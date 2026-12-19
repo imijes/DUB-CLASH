@@ -1247,6 +1247,71 @@ static void test_skank(void)
     }
 }
 
+static int siren_run(sc_siren *s, uint32_t blocks, int *peak, int *step, uint32_t *zc_first, uint32_t *zc_last)
+{   // renders until quiet (returns the blocks) or blocks run out (0); zero crossings in the first / last 100 blocks
+    static int16_t prev; int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK]; *peak = *step = 0; *zc_first = *zc_last = 0;
+    if (sc_siren_quiet(s)) prev = 0;   // from silence; else continuous with the last call
+    for (uint32_t b = 0; b < blocks; b++) {
+        memset(acc, 0, sizeof acc); sc_siren_render(s, acc, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) {
+            o[i] = (int16_t)acc[i]; int a = o[i] < 0 ? -o[i] : o[i]; if (a > *peak) *peak = a;
+            int16_t q = i ? o[i - 1] : prev; int zc = (q < 0) != (o[i] < 0);
+            if (b < 100) *zc_first += zc; else if (b >= blocks - 100) *zc_last += zc;
+        }
+        int m = max_step16(o, SC_BLOCK, prev); if (m > *step) *step = m; prev = o[SC_BLOCK - 1];
+        if (sc_siren_quiet(s)) return (int)b + 1;
+    }
+    return 0;
+}
+
+static void test_siren(void)   // Layer 2: the groove's dub siren
+{
+    static sc_synth sy; static sc_siren s; static sc_groove g;
+    int peak, step; uint32_t z0, z1;
+    sc_synth_init(&sy, 44100); sc_siren_init(&s, sy.inc_tab, 44100);
+    CHECK("siren: idle quiet", sc_siren_quiet(&s) && siren_run(&s, 1, &peak, &step, &z0, &z1) == 1 && !peak);
+    sc_siren_fire(&s, 0);
+    CHECK("siren: velocity 0 ignored", sc_siren_quiet(&s) && !s.hits);
+    uint32_t glide_blocks = SC_SIREN_GLIDE / SC_BLOCK + 100u;   // the fall, then 100 blocks at the bottom
+    sc_siren_fire(&s, 127); int r = siren_run(&s, glide_blocks, &peak, &step, &z0, &z1);
+    CHECK("siren: holds, -19..-17 dBFS, no click", !r && peak > 3600 && peak <= SC_SIREN_PEAK && step < 1200 && s.hits == 1);
+    CHECK("siren: falls an octave (zero crossings ~2:1)", z1 * 10 > z0 * 4 && z1 * 10 < z0 * 6);
+    sc_siren_release(&s); r = siren_run(&s, 400, &peak, &step, &z0, &z1);
+CHECK("siren: a downbeat releases it, no click", r && (uint32_t)r * SC_BLOCK <= SC_SIREN_RELEASE + 2u * SC_BLOCK && step < 1200);
+    sc_siren_fire(&s, 127); r = siren_run(&s, 4000, &peak, &step, &z0, &z1);
+    CHECK("siren: unreleased, it lets go after SC_SIREN_MAX", r && (uint32_t)r * SC_BLOCK >= SC_SIREN_MAX
+          && (uint32_t)r * SC_BLOCK <= SC_SIREN_MAX + SC_SIREN_RELEASE + 2u * SC_BLOCK);
+    sc_siren_fire(&s, 127); siren_run(&s, 20, &peak, &step, &z0, &z1); sc_siren_stop(&s); r = siren_run(&s, 400, &peak, &step, &z0, &z1);
+    CHECK("siren: a groove stop takes it out in ~6 ms", r && (uint32_t)r * SC_BLOCK <= 4u * SC_RAMP_LEN + 2u * SC_BLOCK);
+    sc_siren_set_level(&s, 0); sc_ramp_set(&s.level, 0); sc_siren_fire(&s, 127); siren_run(&s, 200, &peak, &step, &z0, &z1);
+    CHECK("siren: CC114 level 0 mutes it", !peak);
+    sc_ramp_set(&s.level, SC_Q15_ONE); sc_siren_fire(&s, 127); siren_run(&s, 5, &peak, &step, &z0, &z1); sc_siren_silence(&s);
+    CHECK("siren: silence is immediate", sc_siren_quiet(&s) && siren_run(&s, 1, &peak, &step, &z0, &z1) == 1 && !peak);
+
+    // in the groove: once every 2 phrases (bars 8 and 16), from beat 3 of the last bar, released at the downbeat;
+    // 17 bars rendered through the mix at 120 BPM: nothing clipped, under the soft clip's knee
+    for (uint8_t pat = 0; pat < SC_GROOVE_PATS; pat++) {
+        static int16_t dry[SC_BLOCK]; uint32_t clips = 0, fired[4], nf = 0, last = 0, rel = 0; int gp = 0;
+        sc_groove_init(&g, sy.inc_tab, 44100); sc_groove_set_pat(&g, pat); sc_groove_start(&g, 0);
+        uint32_t bars = 17, nblk = (uint32_t)((uint64_t)bars * 2u * 44100u / SC_BLOCK);
+        for (uint32_t b = 0; b < nblk; b++) {
+            uint32_t tick = (uint32_t)((uint64_t)b * SC_BLOCK * 48u / 44100u);   // 120 BPM: 48 ticks a second
+            sc_groove_tick(&g, tick);
+            if (g.siren.hits != last && nf < 4) { fired[nf++] = tick / SC_GROOVE_STEP_TICKS; last = g.siren.hits; }
+            if (nf && g.siren.stage == SC_SIREN_REL && !rel) rel = tick / SC_GROOVE_STEP_TICKS;
+            memset(dry, 0, sizeof dry); sc_groove_mix(&g, dry, SC_BLOCK, &clips);
+            for (unsigned i = 0; i < SC_BLOCK; i++) { int a = dry[i] < 0 ? -dry[i] : dry[i]; if (a > gp) gp = a; }
+        }
+        CHECK(pat ? "siren: steppers fires on bars 8 and 16, beat 3" : "siren: one drop fires on bars 8 and 16, beat 3",
+              nf == 2 && fired[0] == 7u * 16u + 8u && fired[1] == 15u * 16u + 8u && g.siren.hits == 2);
+        CHECK("siren: the next downbeat releases it", rel == 8u * 16u);
+        CHECK("siren: 17 bars with the siren, no dry clip, under the knee", !clips && gp < SC_SOFT_KNEE);
+        sc_groove_stop(&g); sc_siren_fire(&g.siren, 127);
+        sc_groove_silence(&g);
+        CHECK("siren: groove silence (panic) takes the siren too", sc_siren_quiet(&g.siren) && sc_groove_quiet(&g));
+    }
+}
+
 static void test_groove(void)   // after test_bank: the engine groove, driven by the clash cues
 {
     static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
@@ -1272,6 +1337,10 @@ static void test_groove(void)   // after test_bank: the engine groove, driven by
     CHECK("groove: CC113 keys level, organ's untouched", e.groove.organ.keys.target == 0 && e.groove.organ.level.target == 0);
     CC10(SC_CC_GROOVE_KEYS, 127); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: CC113 back to unity", e.groove.organ.keys.target == SC_Q15_ONE);
+    CC10(SC_CC_GROOVE_SIREN, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: CC114 siren level, keys' untouched", e.groove.siren.level.target == 0 && e.groove.organ.keys.target == SC_Q15_ONE);
+    CC10(SC_CC_GROOVE_SIREN, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: CC114 back to unity", e.groove.siren.level.target == SC_Q15_ONE);
     CC10(SC_CC_GROOVE_ORGAN, 127);
     CC10(SC_CC_GROOVE_PAT, 127); CC10(SC_CC_GROOVE_LEVEL, 0); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: CC110 pattern, CC109 level", e.groove.pat == SC_GROOVE_STEPPERS && e.groove.level.target == 0);
@@ -1311,7 +1380,7 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
-    test_guard(); test_bass(); test_drums(); test_skank(); test_groove();
+    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove();
     test_clash_rules();
     test_clash_select();
     test_route_cmds();

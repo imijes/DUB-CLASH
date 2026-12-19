@@ -872,6 +872,8 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.groove.fills;
     else if (!strcmp(what, "sc_keys"))       /* groove piano-chop stabs played (the keys lane) */
         *got = (int)sc_eng.groove.organ.hits[SC_KEYS_LANE];
+    else if (!strcmp(what, "sc_sirens"))     /* groove dub-siren throws fired (one per 8 bars) */
+        *got = (int)sc_eng.groove.siren.hits;
     else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
         *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
     else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */

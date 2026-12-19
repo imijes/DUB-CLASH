@@ -5,6 +5,29 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 6d, build 686E10F1 (dub siren FX layer; not yet flashed)
+
+Same setup as C8E2E3F7 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
+`.ram_text` unchanged. A dub siren joins the groove (`siren.h`): one sine falling A5 -> A4 over ~1 s under a 6 Hz
+triangle wobble (+-3 semitones), <= -17 dBFS, fired from beat 3 of the last bar of every second phrase (bars 8, 16,
+...), released at the next downbeat (~46 ms), self-released after ~2 s at any tempo; a groove stop takes it out in
+~6 ms, a panic at once. New control: CC 114 on the one-shot channel, the siren's level inside the groove (0 off,
+127 unity; `groove.h` `SC_CC_GROOVE_SIREN`). New host probe `sc_sirens` (siren throws fired). CCs 102-113, 120, 123
+unchanged.
+
+Slice 6c on hardware (C8E2E3F7, CoreAudio, MASTER pinned to 4096 by `fm1_remote.py master 4096`, a SEQ round):
+organ CC 112 = 64 is -5.9 dB from 127, removing the organ drops the 200-700 Hz band 5.2 dB; keys CC 113 = 64 is
+-5.8 dB from 127 and the keys lift 700 Hz-2 kHz by 10.1 dB; peak -4.4 dBFS, 0 clipped samples, bars on a 2.000 s
+grid; silent after a CC 120 panic. No crashes; BT late 0/0, heap 11,488 of 24,576 B.
+
+| Store | Device total | Whole firmware | Free | vs Slice 6c (C8E2E3F7) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 258,012 B | 336,932 B | +880 B (siren voice, groove trigger, CC 114, probe) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 82,804 B | 15,500 B | +64 B (engine: the siren's phases, glide, two ramps) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 6c, build C8E2E3F7 (organ balance pass, piano-chop keys lane)
 
 Same setup as FF899881 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).

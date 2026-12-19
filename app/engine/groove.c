@@ -30,6 +30,7 @@ static const sc_groove_pat pats[SC_GROOVE_PATS] = {
 void sc_groove_init(sc_groove *g, const uint32_t *pitch_tab, uint32_t rate)
 {
     sc_bass_init(&g->bass, pitch_tab); sc_drums_init(&g->drums, rate); sc_skank_init(&g->organ, pitch_tab);
+    sc_siren_init(&g->siren, pitch_tab, rate);
     sc_ramp_set(&g->level, SC_GROOVE_LEVEL_Q15); sc_ramp_set(&g->fader, 0);
     g->t0 = g->next = 0; g->pat = SC_GROOVE_ONE_DROP; g->mode = SC_GROOVE_AUTO; g->playing = 0;
     g->starts = g->steps = g->fills = 0;
@@ -44,19 +45,19 @@ void sc_groove_start(sc_groove *g, uint32_t tick)
 void sc_groove_stop(sc_groove *g)
 {
     if (!g->playing) return;
-    g->playing = 0; sc_bass_off(&g->bass); sc_drums_choke(&g->drums); sc_skank_release(&g->organ);   // all out in ~12 ms
+    g->playing = 0; sc_bass_off(&g->bass); sc_drums_choke(&g->drums); sc_skank_release(&g->organ); sc_siren_stop(&g->siren);   // all out in ~12 ms
     sc_ramp_to(&g->fader, 0, SC_GROOVE_FADE);
 }
 
 void sc_groove_silence(sc_groove *g)
 {
-    g->playing = 0; sc_bass_silence(&g->bass); sc_drums_silence(&g->drums); sc_skank_silence(&g->organ); sc_ramp_set(&g->fader, 0);
+    g->playing = 0; sc_bass_silence(&g->bass); sc_drums_silence(&g->drums); sc_skank_silence(&g->organ); sc_siren_silence(&g->siren); sc_ramp_set(&g->fader, 0);
 }
 
 void sc_groove_set_pat(sc_groove *g, uint8_t pat) { g->pat = pat < SC_GROOVE_PATS ? pat : (uint8_t)(SC_GROOVE_PATS - 1); }
 void sc_groove_set_level(sc_groove *g, int16_t q15) { sc_ramp_to(&g->level, q15 < 0 ? 0 : q15, SC_RAMP_LEN); }
 
-int sc_groove_quiet(const sc_groove *g) { return !g->playing && sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ); }
+int sc_groove_quiet(const sc_groove *g) { return !g->playing && sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ) && sc_siren_quiet(&g->siren); }
 
 static void step(sc_groove *g, uint32_t abs)   // abs: steps since the round's step 0
 {
@@ -69,6 +70,10 @@ static void step(sc_groove *g, uint32_t abs)   // abs: steps since the round's s
         sc_drums_fill(&g->drums, (uint8_t)(s - SC_GROOVE_FILL_STEP), (uint8_t)(s == SC_GROOVE_FILL_STEP ? 118 : 96 + 6 * (s - SC_GROOVE_FILL_STEP)));
         if (s == SC_GROOVE_FILL_STEP) g->fills++;
     }
+    uint32_t bar = abs / SC_GROOVE_STEPS;        // the siren: the last bar of every SC_GROOVE_SIREN_PHRASES-th phrase
+    if (s == 0) sc_siren_release(&g->siren);
+    else if (s == SC_GROOVE_SIREN_STEP && bar % (SC_GROOVE_FILL_BARS * SC_GROOVE_SIREN_PHRASES) == SC_GROOVE_FILL_BARS * SC_GROOVE_SIREN_PHRASES - 1u)
+        sc_siren_fire(&g->siren, 112);
     uint8_t b = p->bass[s];
     if (b == SC_GB_REST) sc_bass_off(&g->bass);
     else if (b != SC_GB_TIE) { sc_bass_wave(&g->bass, p->wave); sc_bass_note(&g->bass, b & 0x7Fu, 100, b & SC_GB_SLIDE); }
@@ -88,15 +93,16 @@ void sc_groove_tick(sc_groove *g, uint32_t tick)
 
 void sc_groove_mix(sc_groove *g, int16_t *dry, uint32_t n, uint32_t *clips)
 {
-    if (sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ)) return;   // nothing sounds
+    if (sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ) && sc_siren_quiet(&g->siren)) return;   // nothing sounds
     for (uint32_t i = 0; i < n; i++) g->acc[i] = 0;
     sc_bass_render(&g->bass, g->acc, n);
     sc_drums_render(&g->drums, g->acc, n);
     sc_skank_render(&g->organ, g->acc, n);
+    sc_siren_render(&g->siren, g->acc, n);
     for (uint32_t i = 0; i < n; i++) {
         int16_t gain = sc_mul_q15(sc_ramp_next(&g->level), sc_ramp_next(&g->fader));
-        int32_t x = sc_clamp32(g->acc[i], -65535, 65535);   // bass -9, kick -6, snare -12, hat -20, shaker -26, block -18, timbale -14, organ -3, keys -13 dBFS: < 2x
+        int32_t x = sc_clamp32(g->acc[i], -65535, 65535);   // bass -9, kick -6, snare -12, hat -20, shaker -26, block -18, timbale -14, organ -3, keys -13, siren -17 dBFS: < 2x
         sc_add_sat(&dry[i], (x * gain + (1 << 14)) >> 15, clips);   // 65535 * 32767 < 2^31
     }
-    if (!g->playing && !sc_ramp_gain(&g->fader) && sc_ramp_done(&g->fader)) { sc_bass_silence(&g->bass); sc_drums_silence(&g->drums); sc_skank_silence(&g->organ); }
+    if (!g->playing && !sc_ramp_gain(&g->fader) && sc_ramp_done(&g->fader)) { sc_bass_silence(&g->bass); sc_drums_silence(&g->drums); sc_skank_silence(&g->organ); sc_siren_silence(&g->siren); }
 }
