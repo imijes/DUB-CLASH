@@ -11,6 +11,9 @@ enum { SC_CLASH_IDLE, SC_CLASH_ARMED, SC_CLASH_PLAYING, SC_CLASH_RELOAD, SC_CLAS
 enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, SC_CLASH_VERDICT, SC_CLASH_ABORT };
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_STAMP = 4u, SC_CUE_ROUND_END = 8u };
+// MIDI: CCs on the one-shot track's channel (they follow its channel, midi_route.h); undefined CCs 102..106.
+// START/RELOAD/STAMP/ABORT fire on a value >= 64 (a press); VERDICT's value is the winner (0, 1, 2 a draw).
+enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_STAMP, SC_CC_CLASH_VERDICT, SC_CC_CLASH_ABORT };
 #define SC_CLASH_SIDES 2u
 #define SC_CLASH_LOG   8u    // last transitions, a ring
 typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 bar is 96)
@@ -24,6 +27,7 @@ typedef struct {
     uint32_t t0, last_stamp;           // state entry tick; last stamp's tick
     uint8_t  wins[SC_CLASH_SIDES], draws;
     uint32_t rejected;                 // commands refused (wrong state, over a limit, cooling down)
+    uint32_t no_slot;                  // of those, stamps refused because the stamp slot is not in the bank
     sc_clash_step_log log[SC_CLASH_LOG];
     uint32_t nlog;
 } sc_clash;
@@ -31,6 +35,9 @@ void     sc_clash_defaults(sc_clash_cfg *cfg);   // 4 rounds of 16 bars, 1-bar a
 void     sc_clash_init(sc_clash *c, const sc_clash_cfg *cfg);   // NULL: defaults
 void     sc_clash_reset(sc_clash *c);            // back to IDLE, scores and cues cleared, cfg kept (panic)
 int      sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick);   // 0: refused (counted)
+// STAMP with the caller's bank check: slot_ok 0 (empty bank, slot out of range) refuses it, counted in no_slot,
+// and spends none of the round's stamps. sc_clash_cmd's STAMP is this with slot_ok 1.
+int      sc_clash_stamp(sc_clash *c, int slot_ok, uint32_t tick);
 void     sc_clash_step(sc_clash *c, uint32_t tick);   // timed transitions up to tick
 uint8_t  sc_clash_take_cues(sc_clash *c);
 uint32_t sc_clash_digest(const sc_clash *c);   // FNV-1a over the state fields, for replay checks

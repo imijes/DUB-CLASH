@@ -64,6 +64,27 @@ expect sc_voices 0
 expect note -1
 expect sc_quiet 1
 midi 89 24 00
+# a clash from MIDI: CCs 102..106 on the one-shot track's channel (10). START arms, a bar later (2 s at 120 BPM)
+# the round plays; with the empty bank a stamp is refused and silent; RELOAD rewinds for a beat; ABORT ends it
+midi B9 66 7F
+wait 30
+expect sc_clash 1
+wait 2100
+expect sc_clash 2
+midi B9 68 7F
+wait 30
+expect sc_clash_noslot 1
+expect sc_clash_stamps 0
+expect sc_shots 0
+midi B9 67 7F
+wait 30
+expect sc_clash 3
+wait 600
+expect sc_clash 2
+midi B9 6A 7F
+wait 30
+expect sc_clash 0
+expect sc_quiet 1
 said SOUNDCLASH. OCTAVE +1. WAVE TRIANGLE
 tap ARP
 wait 30
@@ -128,10 +149,10 @@ said BLE DISCONNECTED
 wait 100
 expect ble_dev 0
 unsaid LOST
-# each port's messages counted (plat_midi_count): this is the seventh from USB in this script
+# each port's messages counted (plat_midi_count): this is the eleventh from USB in this script
 midi USB 90 40 50
 wait 20
-expect midi_in_usb 7
+expect midi_in_usb 11
 midi USB 80 40 00
 # Bluetooth's two links, the computer's and the device's: TO_BLE goes to both, each with its own room; their MIDI
 # comes in on PORT_BLE, and plat_midi_in_from says which link (MIDI thru sends it to every other)

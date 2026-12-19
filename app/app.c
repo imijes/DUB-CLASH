@@ -617,6 +617,12 @@ int app_expect(const char *what, int *got)
         *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
     else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */
         *got = sc_eng.synth.wave;
+    else if (!strcmp(what, "sc_clash"))      /* clash state (clash.h SC_CLASH_*), its stamps and refusals */
+        *got = sc_eng.clash.state;
+    else if (!strcmp(what, "sc_clash_stamps"))
+        *got = sc_eng.clash.stamps;
+    else if (!strcmp(what, "sc_clash_noslot"))
+        *got = (int)sc_eng.clash.no_slot;
     else if (!strcmp(what, "sc_bank"))       /* sc_bank_load's result (bank.h: 0 ok, 1 absent) */
         *got = sc_bank_st;
     else if (!strcmp(what, "sc_shots"))      /* one-shots started, and rejected (empty bank, bad index) */

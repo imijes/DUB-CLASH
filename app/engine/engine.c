@@ -62,18 +62,47 @@ void sc_engine_bank(sc_engine *e, const sc_bank *bank) { sc_shot_silence(&e->sho
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
 void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q15); }
 
+static int stamp_slot_ok(const sc_engine *e)
+{
+    sc_sample x;
+    return sc_bank_get(e->shot.bank, e->clash.cfg.stamp_idx, &x);   // NULL or empty bank, or out of range: 0
+}
+
+int sc_engine_clash_stamp_slot(sc_engine *e, uint8_t idx, uint8_t vel)
+{
+    sc_sample x;
+    if (!sc_bank_get(e->shot.bank, idx, &x)) return 0;
+    e->clash.cfg.stamp_idx = idx; e->clash.cfg.stamp_vel = vel < 1u ? 1u : vel > 127u ? 127u : vel;
+    return 1;
+}
+
+static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
+{
+    if (cmd == SC_CLASH_STAMP) sc_clash_stamp(&e->clash, stamp_slot_ok(e), e->clock.tick);
+    else sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick);
+}
+
+static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
+{
+    if (cc == SC_CC_CLASH_VERDICT) { clash_cmd(e, SC_CLASH_VERDICT, v); return; }
+    if (cc < SC_CC_CLASH_START || cc > SC_CC_CLASH_ABORT || v < 64u) return;   // releases and other CCs: nothing
+    static const uint8_t cmd[] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, 0, SC_CLASH_ABORT };
+    clash_cmd(e, cmd[cc - SC_CC_CLASH_START], 0);
+}
+
 // The router/engine boundary: global channel-mode CCs here, everything else by its track.
 static void dispatch(sc_engine *e, const sc_event *ev)
 {
     if (ev->type == SC_EV_TRIG) { sc_shot_trigger(&e->shot, ev->d1, ev->d2); return; }
-    if (ev->type == SC_EV_CLASH) { sc_clash_cmd(&e->clash, ev->d1, ev->d2, e->clock.tick); return; }
+    if (ev->type == SC_EV_CLASH) { clash_cmd(e, ev->d1, ev->d2); return; }
     switch (ev->track) {
     case SC_TRACK_GLOBAL:
         if (ev->type != SC_EV_CC) break;
         if (ev->d1 == SC_CC_ALL_SOUND_OFF) sc_engine_panic(e);
         else if (ev->d1 == SC_CC_ALL_NOTES_OFF) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); }   // ramped
         break;
-    case SC_TRACK_SHOT: {                 // CCs ignored for now; below SC_SHOT_NOTE0 rejected
+    case SC_TRACK_SHOT: {                 // clash CCs (clash.h); below SC_SHOT_NOTE0 rejected
+        if (ev->type == SC_EV_CC) { clash_cc(e, ev->d1, ev->d2); break; }
         uint8_t idx = (uint8_t)(ev->d1 >= SC_SHOT_NOTE0 ? ev->d1 - SC_SHOT_NOTE0 : 0xFFu);
         if (ev->type == SC_EV_NOTE_ON && ev->d2) sc_shot_trigger(&e->shot, idx, ev->d2);
         else if (ev->type == SC_EV_NOTE_OFF) sc_shot_release(&e->shot, idx);   // stops loops only

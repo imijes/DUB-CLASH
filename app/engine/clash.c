@@ -10,7 +10,7 @@ void sc_clash_defaults(sc_clash_cfg *cfg)
 void sc_clash_reset(sc_clash *c)
 {
     c->state = SC_CLASH_IDLE; c->side = c->round = c->reloads = c->stamps = c->cues = 0;
-    c->t0 = c->last_stamp = 0; c->wins[0] = c->wins[1] = c->draws = 0; c->rejected = 0;
+    c->t0 = c->last_stamp = 0; c->wins[0] = c->wins[1] = c->draws = 0; c->rejected = c->no_slot = 0;
     for (uint32_t i = 0; i < SC_CLASH_LOG; i++) c->log[i] = (sc_clash_step_log){0, 0, 0};
     c->nlog = 0;
 }
@@ -32,6 +32,15 @@ static void arm(sc_clash *c, uint32_t tick) { c->reloads = c->stamps = 0; go(c, 
 
 static int refuse(sc_clash *c) { c->rejected++; return 0; }
 
+int sc_clash_stamp(sc_clash *c, int slot_ok, uint32_t tick)
+{
+    sc_clash_step(c, tick);
+    if (c->state != SC_CLASH_PLAYING || c->stamps >= c->cfg.max_stamps
+        || (c->stamps && tick - c->last_stamp < c->cfg.stamp_cooldown)) return refuse(c);
+    if (!slot_ok) { c->no_slot++; return refuse(c); }
+    c->stamps++; c->last_stamp = tick; c->cues |= SC_CUE_STAMP; return 1;
+}
+
 int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
 {
     sc_clash_step(c, tick);               // timed transitions first: commands see the state at their tick
@@ -43,10 +52,7 @@ int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
     case SC_CLASH_CMD_RELOAD:
         if (c->state != SC_CLASH_PLAYING || c->reloads >= c->cfg.max_reloads) return refuse(c);
         c->reloads++; c->cues |= SC_CUE_RELOAD; go(c, SC_CLASH_RELOAD, tick); return 1;
-    case SC_CLASH_STAMP:
-        if (c->state != SC_CLASH_PLAYING || c->stamps >= c->cfg.max_stamps
-            || (c->stamps && tick - c->last_stamp < c->cfg.stamp_cooldown)) return refuse(c);
-        c->stamps++; c->last_stamp = tick; c->cues |= SC_CUE_STAMP; return 1;
+    case SC_CLASH_STAMP: return sc_clash_stamp(c, 1, tick);
     case SC_CLASH_VERDICT:
         if (c->state != SC_CLASH_JUDGE || arg > SC_CLASH_SIDES) return refuse(c);
         if (arg < SC_CLASH_SIDES) c->wins[arg]++; else c->draws++;
@@ -87,7 +93,7 @@ uint32_t sc_clash_digest(const sc_clash *c)
     uint32_t h = 2166136261u;
     h = fnv(h, c->state); h = fnv(h, c->side); h = fnv(h, c->round); h = fnv(h, c->reloads);
     h = fnv(h, c->stamps); h = fnv(h, c->cues); h = fnv(h, c->t0); h = fnv(h, c->last_stamp);
-    h = fnv(h, c->wins[0]); h = fnv(h, c->wins[1]); h = fnv(h, c->draws); h = fnv(h, c->rejected);
+    h = fnv(h, c->wins[0]); h = fnv(h, c->wins[1]); h = fnv(h, c->draws); h = fnv(h, c->rejected); h = fnv(h, c->no_slot);
     h = fnv(h, c->nlog);
     for (uint32_t i = 0; i < SC_CLASH_LOG; i++) { h = fnv(h, c->log[i].tick); h = fnv(h, c->log[i].from); h = fnv(h, c->log[i].to); }
     return h;

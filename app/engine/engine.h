@@ -42,6 +42,9 @@ void sc_engine_panic(sc_engine *e);
 int  sc_engine_quiet(const sc_engine *e);   // a safe boundary: nothing sounding, no panic hold (read-only)
 // bank: validated by sc_bank_load, or NULL (fallback: triggers rejected). Before start or audio thread.
 void sc_engine_bank(sc_engine *e, const sc_bank *bank);
+// The clash stamp's bank slot and velocity (vel clamped 1..127): 0, nothing changed, if the slot is not in the
+// bank loaded now. Stamps check the slot again when they fire (the bank may change), refusing silently.
+int  sc_engine_clash_stamp_slot(sc_engine *e, uint8_t idx, uint8_t vel);
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
 #endif

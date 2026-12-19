@@ -579,7 +579,7 @@ static void test_clash(void)
     sc_engine_render(&e, out, SC_BLOCK);
     sc_event stamp = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_STAMP, 0, SC_TRACK_GLOBAL }; sc_evq_push(&q, &stamp);
     sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("clash: engine stamp fires the bank sample (empty bank: rejected, silent)", e.clash.stamps == 1 && e.shot.rejected == 1);
+    CHECK("clash: engine stamp with no bank refused before the clash spends it", !e.clash.stamps && e.clash.no_slot == 1 && !e.shot.rejected);
     sc_event rl = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_CMD_RELOAD, 0, SC_TRACK_GLOBAL }; sc_evq_push(&q, &rl);
     for (int b = 0; b < 4; b++) sc_engine_render(&e, out, SC_BLOCK);
     CHECK("clash: engine reload releases the voices (ramped)", e.clash.state == SC_CLASH_RELOAD && sc_synth_quiet(&e.synth) && !e.hold);
@@ -588,6 +588,57 @@ static void test_clash(void)
     sc_engine_render(&e, out, SC_BLOCK);
     CHECK("clash: panic resets to idle, drains, silent", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected && !e.clash.stamps
           && !sc_evq_count(&q) && sc_synth_quiet(&e.synth) && !out[0] && !out[SC_BLOCK - 1]);
+}
+
+static void play_until(sc_engine *e, uint8_t state, int16_t *out)   // bounded: at most ~72 s of blocks (a 16-bar round is 32 s)
+{
+    for (int b = 0; b < 100000 && e->clash.state != state; b++) sc_engine_render(e, out, SC_BLOCK);
+}
+
+static void test_clash_stamp(void)   // after test_bank: bank_raw holds the baked fixture
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
+    CHECK("stamp slot: out of range refused, kept", !sc_engine_clash_stamp_slot(&e, SC_RIDDIM_COUNT, 127)
+          && e.clash.cfg.stamp_idx == 0 && sc_engine_clash_stamp_slot(&e, SC_RIDDIM_KICK, 0) && e.clash.cfg.stamp_vel == 1
+          && sc_engine_clash_stamp_slot(&e, SC_RIDDIM_KICK, 200) && e.clash.cfg.stamp_vel == 127);
+    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+    CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("e2e: ch10 CC102 starts the clash", e.clash.state == SC_CLASH_ARMED);
+    CC10(SC_CC_CLASH_START, 0); sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB0, SC_CC_CLASH_ABORT, 127);
+    sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("e2e: CC release and other tracks' CCs do nothing", e.clash.state == SC_CLASH_ARMED && !e.clash.rejected);
+    play_until(&e, SC_CLASH_PLAYING, out);
+    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
+    int any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= out[i];
+    CHECK("e2e: stamp fires the kick", e.clash.state == SC_CLASH_PLAYING && e.clash.stamps == 1 && e.shot.played == 1 && any);
+    for (int b = 0; b < 720; b++) sc_engine_render(&e, out, SC_BLOCK);         // past the stamp cooldown (0.5 s)
+    sc_engine_bank(&e, &none);
+    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
+    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= out[i];
+    CHECK("stamp slot: empty bank -> refused, silent, budget kept", e.clash.no_slot == 1 && e.clash.stamps == 1
+          && e.shot.played == 1 && !any && sc_shot_quiet(&e.shot));
+    sc_engine_bank(&e, &ok); e.clash.cfg.stamp_idx = 200;                    // a slot set before a smaller bank
+    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("stamp slot: out of the loaded bank -> refused", e.clash.no_slot == 2 && e.clash.stamps == 1 && e.shot.played == 1);
+    e.clash.cfg.stamp_idx = SC_RIDDIM_KICK;
+    CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("e2e: CC103 reloads", e.clash.state == SC_CLASH_RELOAD && e.clash.reloads == 1);
+    play_until(&e, SC_CLASH_JUDGE, out);
+    CC10(SC_CC_CLASH_VERDICT, 1); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("e2e: round plays out, CC105 = 1 scores side B", e.clash.wins[1] == 1 && e.clash.round == 1
+          && e.clash.state == SC_CLASH_ARMED);
+    sc_midi_set_track_chan(&r, SC_TRACK_SHOT, 3);                              // clash CCs follow the track
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB3, SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("e2e: remapped track, CC106 on its new channel aborts", e.clash.state == SC_CLASH_IDLE);
+    CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("e2e: ch10 no longer the clash's", e.clash.state == SC_CLASH_IDLE);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB3, SC_CC_CLASH_START, 127);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB3, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("e2e: CC120 panic resets the clash, silent", e.clash.state == SC_CLASH_IDLE && !out[SC_BLOCK - 1] && e.hold);
+    #undef CC10
 }
 
 int main(int argc, char **argv)
@@ -599,5 +650,6 @@ int main(int argc, char **argv)
     test_wave();
     test_clash();
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
+    test_clash_stamp();
     return fails ? 1 : 0;
 }
