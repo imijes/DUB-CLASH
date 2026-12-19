@@ -11,7 +11,7 @@
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
-    uint8_t wave;                        /* 0 sine, 1 triangle; TODO(wave): bypassed, engine is saw-only (synth.c) */
+    uint8_t wave;                        /* 0 sine, 1 triangle (synth.h SC_WAVE_*: the engine crossfades) */
     uint8_t ble_off;                     /* Bluetooth switched off (REC held); 0, the default: on */
     uint8_t rsv[1];
 } settings_t;
@@ -84,6 +84,7 @@ static void key_post(uint8_t type, int32_t note, uint32_t vel)   /* main loop on
     sc_event e = {0, type, 0, 0, (uint8_t)note, (uint8_t)vel, SC_TRACK_SYNTH};
     sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted (sc_keys_q.dropped) */
 }
+static void wave_post(void) { key_post(SC_EV_WAVE, set.wave, 0); }   /* main loop: the synth follows WAVE */
 static void note_on(int32_t note, uint32_t vel)
 {
     voice_note = note;
@@ -176,6 +177,7 @@ void app_init(void)
 {
     engine_init();
     settings_load();
+    wave_post();
 }
 
 /* --------------------------------------------------------------------- UI --- */
@@ -409,6 +411,7 @@ static void input(void)
         } else if (k == EN_PRESET) {
             set.wave ^= 1u;
             set_dirty = 1;
+            wave_post();
             app_say("WAVE", WAVE_NAME[set.wave]);
         } else {
             int_text(ui.turns[k], t);
@@ -583,6 +586,7 @@ void app_file_changed(uint32_t obj)      /* the computer replaced the settings: 
     if (obj != OBJ_SETTINGS)
         return;
     settings_load();
+    wave_post();
     set_dirty = 0;
     ui.redraw = 1;
 }
@@ -611,6 +615,8 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.bus.clips;
     else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
         *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
+    else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */
+        *got = sc_eng.synth.wave;
     else if (!strcmp(what, "sc_bank"))       /* sc_bank_load's result (bank.h: 0 ok, 1 absent) */
         *got = sc_bank_st;
     else if (!strcmp(what, "sc_shots"))      /* one-shots started, and rejected (empty bank, bad index) */

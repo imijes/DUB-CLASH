@@ -460,12 +460,60 @@ static void test_tracks(void)
     CHECK("tracks: shot CC and unrouted events reach no voice", sc_synth_quiet(&en.synth) && sc_shot_quiet(&en.shot));
 }
 
+static void test_wave(void)
+{
+    static sc_synth s; static int16_t a[2048]; sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 127, SC_TRACK_SYNTH };
+    sc_synth_init(&s, 44100);
+    CHECK("wave: default saw, clamped above range", s.wave == SC_WAVE_SAW && sc_synth_set_wave(&s, 200) == SC_WAVE_SAW
+          && sc_synth_set_wave(&s, SC_WAVE_COUNT) == SC_WAVE_COUNT - 1 && !s.xfading);
+    sc_synth_set_wave(&s, SC_WAVE_SINE); sc_synth_render(&s, a, 128);
+    CHECK("wave: change crossfades over SC_RAMP_LEN", !s.xfading && s.wave == SC_WAVE_SINE);
+    sc_synth_event(&s, &on); sc_synth_render(&s, a, 512);                    // settled sine, note 60, vel 127
+    int sine = max_step(a + 256 + 1, 256 - 1, a[256]);
+    sc_synth_set_wave(&s, SC_WAVE_TRI);
+    sc_synth_render(&s, a, 512); int sw = max_step(a + 1, 128 - 1, a[0]); int tri = max_step(a + 256 + 1, 256 - 1, a[256]);
+    int lo = sine > tri ? sine : tri;
+    CHECK("wave: sine -> tri mid-note, no click", s.xfading == 0 && s.wave == SC_WAVE_TRI && sw <= lo + lo / 4 + 8);
+    sc_synth s2 = s; s2.from = SC_WAVE_SINE; s2.xfading = 0;                  // what an unramped switch would do
+    int16_t b[256]; sc_synth_render(&s2, b, 1);
+    s2.wave = SC_WAVE_SINE; sc_synth_render(&s2, b + 1, 64); s2.wave = SC_WAVE_TRI; sc_synth_render(&s2, b + 65, 64);
+    CHECK("wave: (an unramped switch would jump)", max_step(b + 60 + 1, 10 - 1, b[60]) > sw);
+    sc_synth_set_wave(&s, SC_WAVE_SINE); sc_synth_set_wave(&s, SC_WAVE_SAW);
+    CHECK("wave: change during a crossfade waits", s.xfading && s.wave == SC_WAVE_SINE && s.want == SC_WAVE_SAW);
+    sc_synth_render(&s, a, SC_RAMP_LEN); sc_synth_render(&s, a, SC_RAMP_LEN + 32);
+    CHECK("wave: ...then follows, last one wins", !s.xfading && s.wave == SC_WAVE_SAW);
+    sc_synth_set_wave(&s, SC_WAVE_TRI); sc_synth_silence(&s);
+    CHECK("wave: panic lands the crossfade at once", !s.xfading && s.wave == SC_WAVE_TRI && sc_synth_quiet(&s));
+
+    int peak_ok = 1, sat = 0;                                   // headroom: 4 voices, full velocity, every wave
+    for (uint8_t w = 0; w < SC_WAVE_COUNT + 1; w++) {
+        sc_synth_init(&s, 44100); sc_synth_set_wave(&s, w % SC_WAVE_COUNT); sc_synth_render(&s, a, 128);
+        for (uint8_t nt = 0; nt < SC_VOICES; nt++) { sc_event o = { 0, SC_EV_NOTE_ON, 0, 0, (uint8_t)(48 + nt * 7), 127, SC_TRACK_SYNTH }; sc_synth_event(&s, &o); }
+        if (w == SC_WAVE_COUNT) sc_synth_set_wave(&s, SC_WAVE_SINE);   // and mid-crossfade (saw -> sine)
+        sc_synth_render(&s, a, 2048);
+        for (unsigned i = 0; i < 2048; i++) { sat += a[i] == 32767 || a[i] == -32768; if (a[i] > 32512 || a[i] < -32768 + 256) peak_ok = 0; }
+    }
+    CHECK("wave: 4-voice full-velocity headroom on every wave", peak_ok && !sat);
+    sc_synth_init(&s, 44100); sc_synth_set_wave(&s, SC_WAVE_SINE); sc_synth_render(&s, a, 128);
+    sc_event hi = { 0, SC_EV_NOTE_ON, 0, 0, 69, 127, SC_TRACK_SYNTH }; sc_synth_event(&s, &hi); sc_synth_render(&s, a, 2048);
+    int pk = 0; for (unsigned i = 1024; i < 2048; i++) if (a[i] > pk) pk = a[i];
+    CHECK("wave: sine peaks at 1/SC_VOICES of full velocity", pk > 7900 && pk <= 8128);
+
+    static sc_evq q; static sc_engine e; int16_t out[SC_BLOCK]; sc_evq_init(&q);     // the event path
+    sc_engine_init(&e, 44100, 12000, &q, 0, dub_buf, 1024);
+    sc_event wv = { 0, SC_EV_WAVE, 0, 0, 9, 0, SC_TRACK_SYNTH }; sc_evq_push(&q, &wv);
+    sc_engine_render(&e, out, SC_BLOCK);
+    wv.d1 = SC_WAVE_TRI; sc_evq_push(&q, &wv); for (int k = 0; k < 4; k++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("wave: SC_EV_WAVE via the engine, clamped", e.synth.wave == SC_WAVE_TRI && !e.synth.xfading);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
     test_midi_guards(); test_cpu2_edges(); test_bus_counters();
     test_ramp_dub(); test_engine_slice(); test_engine_cpu2(); test_engine_lifecycle();
     test_tracks();
+    test_wave();
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     return fails ? 1 : 0;
 }

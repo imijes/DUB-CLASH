@@ -17,6 +17,7 @@ expect dirty 1
 turn PRESET 1
 wait 30
 expect wave 1
+expect sc_wave 1
 turn K3 3
 wait 300
 expect turns5 3

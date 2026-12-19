@@ -29,8 +29,8 @@ Riddim bank: `app.c` embeds `app/engine/riddims.inc` (baked, git-ignored) when p
 empty and channel-10 one-shots are rejected silently. `app/tests/basic.txt` expects that empty bank
 (`expect sc_bank 1`): update it if a real bank is ever committed. Loop-flagged samples loop until their note-off.
 
-Known gap: TODO(wave) — the WAVE setting (sine/triangle) is bypassed; `synth.c` renders saw only until wave
-selection reaches the engine.
+WAVE: app.c's setting (sine/triangle) reaches the synth as an `SC_EV_WAVE` event; changes crossfade over
+`SC_RAMP_LEN`, and every wave keeps the 4-voice headroom.
 
 Rules:
 - No heap, flash/store writes, logging or blocking waits on the audio path or the CPU2 worker; full queues drop
