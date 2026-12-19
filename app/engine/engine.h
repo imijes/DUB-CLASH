@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MPL-2.0
+// The vertical slice: deterministic clock -> event queue -> synth -> shared voice bus (dry + dub
+// return) -> ramped master. One render call per audio block; no heap, logging, flash or waits.
+#ifndef SC_ENGINE_H
+#define SC_ENGINE_H
+#include <stdint.h>
+#include "clock.h"
+#include "evq.h"
+#include "voice_bus.h"
+#include "delay.h"
+#include "synth.h"
+#include "cpu2.h"
+#define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
+
+typedef struct {
+    sc_clock clock;
+    sc_evq  *in;                  // events from midi/ (consumer side)
+    const sc_cpu2 *cpu2;          // NULL or not RUNNING: render on CPU0 (deterministic fallback)
+    sc_synth synth;
+    sc_dub   dub;
+    sc_bus   bus;
+    sc_ramp  master;              // mute/unmute is ramped
+    int16_t  dry[SC_BLOCK];
+    uint32_t fallback_blocks;     // blocks rendered on CPU0 because CPU2 was not running
+} sc_engine;
+
+// dub_buf/dub_len: pool buffer for the dub send (<= SC_DUB_SEND_BYTES). 0 on bad buffer.
+int  sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, const sc_cpu2 *cpu2,
+                    int16_t *dub_buf, uint32_t dub_len);
+void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n);   // any n; split into SC_BLOCK chunks
+void sc_engine_mute(sc_engine *e, int mute);
+void sc_engine_dub_send(sc_engine *e, int16_t q15);
+#endif

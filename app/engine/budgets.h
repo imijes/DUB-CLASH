@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MPL-2.0
+// Memory caps, by backing store (docs/BUDGETS.md). Ceilings come from base/README.md's measurements
+// (FM-1: 581 KB flash app slot, 96 KB RAM for .data/.bss, 336 KB pool; the template with ble and
+// ble_central uses 209 / 73 / 92 KB). Every SC_* cap below is a PLACEHOLDER until measured on hardware.
+#ifndef SC_BUDGETS_H
+#define SC_BUDGETS_H
+
+#define SC_KIB(n) ((n) * 1024u)
+
+/* RAM (.data/.bss, static): template leaves about 23 KB; Soundclash caps itself at 16 KiB. */
+#define SC_RAM_CAP            SC_KIB(16)
+#define SC_SCRATCH_BYTES      SC_KIB(4)       // placeholder: unioned scratch, one owner at a time
+#define SC_EVQ_LEN            64u             // events per queue (power of two)
+#define SC_EVQ_COUNT          4u              // MIDI in + one out queue per port (SC_PORT_COUNT)
+#define SC_EVENT_BYTES        12u             // sizeof(sc_event), checked in app/tests/test_engine.c
+#define SC_EVQ_RAM_BYTES      (SC_EVQ_COUNT * (SC_EVQ_LEN * SC_EVENT_BYTES + 16u))
+#define SC_STATE_RAM_BYTES    SC_KIB(2)       // placeholder: clock, bus, cpu2, router state, counters
+#define SC_RAM_TOTAL          (SC_SCRATCH_BYTES + SC_EVQ_RAM_BYTES + SC_STATE_RAM_BYTES)
+
+/* Pool (big RAM buffers, fm1-base's pool): template leaves about 244 KB; Soundclash caps itself at 160 KiB. */
+#define SC_POOL_CAP           SC_KIB(160)
+#define SC_DUB_SEND_BYTES     SC_KIB(32)      // placeholder: dub send delay line (~0.37 s int16 mono at 44.1 kHz)
+#define SC_OVERDUB_RING_BYTES SC_KIB(96)      // placeholder: overdub ring (~1.1 s); clash state staged here
+#define SC_POOL_TOTAL         (SC_DUB_SEND_BYTES + SC_OVERDUB_RING_BYTES)
+
+/* Flash/ROM (read-only at runtime): template leaves about 372 KB; code growth needs the rest. */
+#define SC_FLASH_DATA_CAP     SC_KIB(192)
+#define SC_MC_BANK_BYTES      SC_KIB(128)     // placeholder: MC sample bank (tools/bake_riddims.py's max)
+#define SC_FLASH_DATA_TOTAL   (SC_MC_BANK_BYTES)
+
+_Static_assert(SC_RAM_TOTAL <= SC_RAM_CAP, "Soundclash RAM (.bss) caps exceed SC_RAM_CAP");
+_Static_assert(SC_POOL_TOTAL <= SC_POOL_CAP, "Soundclash pool caps exceed SC_POOL_CAP");
+_Static_assert(SC_FLASH_DATA_TOTAL <= SC_FLASH_DATA_CAP, "Soundclash flash data exceeds SC_FLASH_DATA_CAP");
+#endif

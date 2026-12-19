@@ -2,3 +2,5 @@ build/
 .toolchain/
 .DS_Store
 __pycache__/
+# local staging: UI art, raw exports, offline bitmap/audio scripts (never committed)
+.staging/
