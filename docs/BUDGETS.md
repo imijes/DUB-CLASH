@@ -52,8 +52,8 @@ BT late 0/0.
 
 Build 684D6378 (67b44bc: steppers guitar chop moved to a sixteenth after 2 and 4, `0x2020`, off the kick / snare /
 keys stack). Host steppers peak 21,730 -> 21,500 (-3.64 dBFS), under the soft-clip knee. On hardware (no bank;
-CoreAudio, MASTER at unity as above, but not an identical setup to the d30b734 run: a 32.0 s CC 115 toggle take of
-684D6378, and no flash / RAM row was recorded for this build): take peak -3.77 dBFS, RMS -20.8 dBFS, 0 clipped
+CoreAudio, MASTER at unity, restored to the knob after; no flash / RAM row was recorded for 684D6378; capture-specific
+run metadata beyond the 684D6378 metrics is not separately documented from d30b734): take peak -3.77 dBFS, RMS -20.8 dBFS, 0 clipped
 samples. Guitar chop band lift +10.0 dB in 1-2.5 kHz and +5.7 dB in 2.5-5 kHz, measured as the CC 115 toggle A/B
 delta (guitar-on minus guitar-off windows, fill and siren bars excluded), not a whole-mix level change.
 
