@@ -5,9 +5,14 @@
 static const uint32_t top_mhz[12] = { 8372018, 8869844, 9397273, 9956063, 10548082, 11175303,
                                       11839822, 12543854, 13289750, 14080000, 14917240, 15804266 };
 
+void sc_pitch_tab(uint32_t tab[12], uint32_t rate)
+{
+    for (uint32_t i = 0; i < 12; i++) tab[i] = (uint32_t)(((uint64_t)top_mhz[i] << 32) / ((uint64_t)rate * 1000u));
+}
+
 void sc_synth_init(sc_synth *s, uint32_t rate)
 {
-    for (uint32_t i = 0; i < 12; i++) s->inc_tab[i] = (uint32_t)(((uint64_t)top_mhz[i] << 32) / ((uint64_t)rate * 1000u));
+    sc_pitch_tab(s->inc_tab, rate);
     for (uint32_t i = 0; i < SC_VOICES; i++) { s->v[i] = (sc_voice){0}; sc_ramp_set(&s->v[i].amp, 0); }
     s->age = s->steals = 0;
     s->wave = s->from = s->want = SC_WAVE_SAW; s->xfading = 0;   // app.c sends its WAVE at boot
@@ -31,23 +36,14 @@ uint8_t sc_synth_set_wave(sc_synth *s, uint8_t wave)
 // One sample of wave w at phase p, already at voice headroom (|x| <= 32768 >> SC_VOICE_HEADROOM_SHIFT).
 static inline int32_t osc(uint8_t w, uint32_t p)
 {
-    int32_t x = (int16_t)(p >> 16);                           // saw, -1..1 in Q15
-    if (w == SC_WAVE_TRI) {
-        int32_t a = x < 0 ? -x : x;                           // 0..32768
-        x = 2 * a - 32768;                                    // -1..1, continuous
-    } else if (w == SC_WAVE_SINE) {                           // sin(pi x) ~= 4x(1-|x|), then refined
-        int32_t a = x < 0 ? -x : x;
-        int32_t y = (x * (32768 - a)) >> 13;                  // |x(32768-a)| <= 2^28
-        int32_t ay = y < 0 ? -y : y;
-        x = y + ((((y * ay) >> 15) - y) * 7373 >> 15);        // + 0.225 (y|y| - y): < 0.1 % error
-    }
+    int32_t x = w == SC_WAVE_TRI ? sc_osc_tri(p) : w == SC_WAVE_SINE ? sc_osc_sine(p) : sc_osc_saw(p);
     return sc_clamp32(x, -32768, 32767) >> SC_VOICE_HEADROOM_SHIFT;
 }
 
 static void trigger(sc_synth *s, sc_voice *v, uint8_t note, uint8_t chan, uint8_t vel)
 {
     v->note = note; v->chan = chan; v->active = 1; v->pending = 0; v->age = ++s->age;
-    v->phase = 0; v->inc = s->inc_tab[note % 12] >> (10 - note / 12);
+    v->phase = 0; v->inc = sc_pitch_inc(s->inc_tab, note);
     sc_ramp_to(&v->amp, (int16_t)(vel << 8), SC_RAMP_LEN);   // attack from 0: no click
 }
 

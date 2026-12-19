@@ -862,8 +862,12 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_cpu2_st.state;
     else if (!strcmp(what, "sc_fallback"))   /* blocks CPU0 rendered: grows while CPU2 is not running */
         *got = sc_eng.fallback_blocks > 0;
-    else if (!strcmp(what, "sc_clips"))
+    else if (!strcmp(what, "sc_clips"))      /* bus samples past the soft clip (hard full scale) */
         *got = (int)sc_eng.bus.clips;
+    else if (!strcmp(what, "sc_dry_clips"))  /* dry-block samples saturated summing the riddim and the groove */
+        *got = (int)sc_eng.dry_clips;
+    else if (!strcmp(what, "sc_groove"))     /* groove starts (bass + drums; AUTO: rounds with no bank riddim) */
+        *got = (int)sc_eng.groove.starts;
     else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
         *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
     else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */

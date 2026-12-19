@@ -7,14 +7,14 @@ void sc_riddim_init(sc_riddim *r, uint32_t rate)
 {
     sc_shot_init(&r->deck, rate, 0);
     sc_ramp_set(&r->pre, SC_RIDDIM_PRE_Q15); sc_ramp_set(&r->fader, 0); sc_ramp_set(&r->lp, SC_RIDDIM_LP_OPEN);
-    r->cut = SC_RIDDIM_LP_OPEN; r->y = r->err = 0;
+    r->cut = SC_RIDDIM_LP_OPEN; r->f = (sc_lp1){0};
     r->idx = SC_RIDDIM_NONE; r->state = SC_RID_STOP; r->starts = r->pulls = r->missing = 0;
 }
 
 void sc_riddim_silence(sc_riddim *r)
 {
     sc_shot_silence(&r->deck); sc_ramp_set(&r->fader, 0); sc_ramp_set(&r->lp, r->cut);
-    r->y = r->err = 0; r->state = SC_RID_STOP;
+    r->f = (sc_lp1){0}; r->state = SC_RID_STOP;
 }
 
 void sc_riddim_bank(sc_riddim *r, const sc_bank *bank)
@@ -68,19 +68,16 @@ void sc_riddim_set_cut(sc_riddim *r, int16_t q15)
     if (r->state != SC_RID_PULL) sc_ramp_to(&r->lp, r->cut, SC_RAMP_LEN * 4u);
 }
 
-void sc_riddim_mix(sc_riddim *r, int16_t *dry, uint32_t n)
+void sc_riddim_mix(sc_riddim *r, int16_t *dry, uint32_t n, uint32_t *clips)
 {
     if (sc_shot_quiet(&r->deck)) {                      // deck done (faded, or a one-shot ran out)
         if (r->state != SC_RID_PULL) r->state = SC_RID_STOP;
-        if (!r->y) return;                              // filter settled at 0: skip the math
+        if (!r->f.y) return;                              // filter settled at 0: skip the math
     }
     sc_shot_render(&r->deck, r->buf, n);                // an idle deck renders zeros: the filter rings down
     for (uint32_t i = 0; i < n; i++) {
         int32_t x = sc_mul_q15(sc_mul_q15(r->buf[i], sc_ramp_next(&r->pre)), sc_ramp_next(&r->fader));
-        // one-pole low-pass, y += a (x - y): |x - y| <= 65535, a <= 32767, + err < 2^15: fits 32 bits
-        int32_t acc = (x - r->y) * sc_ramp_next(&r->lp) + r->err, q = acc >> 15;
-        r->err = acc - (q << 15); r->y += q;
-        dry[i] = sc_sat16(dry[i] + r->y);
+        sc_add_sat(&dry[i], sc_lp1_step(&r->f, x, sc_ramp_next(&r->lp)), clips);   // |x - y| <= 65535: fits
     }
     if (r->state != SC_RID_PLAY && sc_ramp_done(&r->fader) && !sc_shot_quiet(&r->deck))
         sc_shot_silence(&r->deck);                      // faded: the fader is at 0, no jump

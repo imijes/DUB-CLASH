@@ -5,6 +5,19 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 5, build 365688CC (gain-staging guard, sub/bass monosynth, synthesized dub drums)
+
+Same setup as DAC0E210 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
+The engine stays XIP (its bus calls sources through pointers, which RAM code may not): `.ram_text` unchanged.
+
+| Store | Device total | Whole firmware | Free | vs Slice 4 (DAC0E210) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 254,492 B | 340,452 B | +2,720 B (bus DC blocker + soft clip, bass, drums, groove patterns) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 82,308 B | 15,996 B | +320 B (engine: groove state and its 32-bit block) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 4 with a test bank, build 2F08FD8A (DAC0E210's source plus a local riddim bank)
 
 The DAC0E210 source plus an untracked smoke-test bank (`tools/bake_riddims.py`: 3 synthetic 16 kHz mono samples,

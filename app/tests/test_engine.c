@@ -298,6 +298,9 @@ static int corrupt(uint32_t at, uint8_t v, uint32_t len)   // load a copy with o
     return sc_bank_load(&b, bank_bad, len);
 }
 
+// The bus DC blocker (fx.h) leaves a sub-audible tail after a source with DC in it stops: a few LSB, decaying to
+// exactly 0 over ~0.25 s. "Silent right after a sound" checks allow it; panic and bank swaps clear it outright.
+#define DC_TAIL_OK(x) ((x) >= -16 && (x) <= 16)
 static uint32_t shot_run(const sc_bank *bank, uint8_t idx, int16_t *out, uint32_t n, sc_engine *e)
 {
     static sc_evq q; sc_evq_init(&q);
@@ -306,7 +309,7 @@ static uint32_t shot_run(const sc_bank *bank, uint8_t idx, int16_t *out, uint32_
     sc_event trig = { 0, SC_EV_TRIG, 0, 0, idx, 127, SC_TRACK_SYNTH }; sc_evq_push(&q, &trig);
     uint32_t nz = 0;
     for (uint32_t i = 0; i < n; i += SC_BLOCK) { sc_engine_render(e, out + i, SC_BLOCK); }
-    for (uint32_t i = 0; i < n; i++) nz += out[i] != 0;
+    for (uint32_t i = 0; i < n; i++) nz += !DC_TAIL_OK(out[i]);
     return nz;
 }
 
@@ -338,10 +341,10 @@ static void test_bank(const char *path)
     sc_bank ok; sc_bank_load(&ok, bank_raw, len);
     uint32_t nz = shot_run(&ok, SC_RIDDIM_KICK, o1, 256, &e1);
     shot_run(&ok, SC_RIDDIM_KICK, o2, 256, &e2);
-    int tail0 = 1; for (unsigned i = 100; i < 256; i++) tail0 &= !o1[i];   // 50 frames @22.05k -> 100 out
+    int tail0 = 1; for (unsigned i = 100; i < 256; i++) tail0 &= DC_TAIL_OK(o1[i]);
     CHECK("shot: plays, bounded to its length", nz > 50 && nz <= 100 && tail0 && e1.shot.played == 1
           && e1.shot.pos <= e1.shot.frames && sc_engine_quiet(&e1));
-    CHECK("shot: declicked edges", o1[0] > -1024 && o1[0] < 1024 && o1[99] == 0);
+    CHECK("shot: declicked edges", o1[0] > -1024 && o1[0] < 1024 && DC_TAIL_OK(o1[99]));
     CHECK("shot: deterministic", !memcmp(o1, o2, sizeof o1));
     CHECK("shot: bad index rejected, silent", !shot_run(&ok, SC_RIDDIM_COUNT, o1, 64, &e1) && e1.shot.rejected == 1);
     sc_bank none; sc_bank_load(&none, bank_bad, big);
@@ -385,7 +388,7 @@ static void test_bank(const char *path)
     SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_SKANK, 0, SC_TRACK_SHOT); LRUN(1);
     CHECK("loop: note-off fades it (ramped, not cut)", le.shot.fading && le.shot.active);
     LRUN(2);
-    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= lo[i];
+    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= !DC_TAIL_OK(lo[i]);
     CHECK("loop: stopped within the ramp, silent", sc_shot_quiet(&le.shot) && !any);
     SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_KICK, 120, SC_TRACK_SHOT); LRUN(1);
     SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_KICK, 0, SC_TRACK_SHOT); LRUN(1);
@@ -642,11 +645,12 @@ static void test_clash_stamp(void)   // after test_bank: bank_raw holds the bake
     #undef CC10
 }
 
+static uint32_t rid_clips;
 static int16_t rid_run(sc_riddim *d, uint32_t samples, int16_t *last)   // mix into silence; the peak |x|
 {
     int16_t o[SC_BLOCK]; int16_t peak = 0;
     for (uint32_t done = 0; done < samples; done += SC_BLOCK) {
-        memset(o, 0, sizeof o); sc_riddim_mix(d, o, SC_BLOCK);
+        memset(o, 0, sizeof o); sc_riddim_mix(d, o, SC_BLOCK, &rid_clips);
         for (unsigned i = 0; i < SC_BLOCK; i++) { int16_t a = o[i] < 0 ? (int16_t)-o[i] : o[i]; if (a > peak) peak = a; }
         if (last) *last = o[SC_BLOCK - 1];
     }
@@ -991,6 +995,151 @@ static void test_hud(void)   // the clash page: its lines, its lit buttons, its 
     #undef UNTIL
 }
 
+static int max_step16(const int16_t *x, uint32_t n, int16_t prev)   // largest |x[i] - x[i-1]|
+{
+    int m = 0;
+    for (uint32_t i = 0; i < n; i++) { int d = x[i] - prev; if (d < 0) d = -d; if (d > m) m = d; prev = x[i]; }
+    return m;
+}
+
+static void test_guard(void)   // Slice 5: the bus DC blocker, the cubic soft clip, the dry-clip counter
+{
+    sc_bus b; int16_t out[SC_BLOCK], v = 10000; int first = 0, settled = 1;
+    sc_bus_init(&b); sc_bus_add(&b, loud, &v, 32767);
+    for (uint32_t t = 0; t < 44100; t += SC_BLOCK) { sc_bus_render(&b, out, SC_BLOCK); if (!t) first = out[0]; }
+    for (int k = 0; k < 4; k++) { sc_bus_render(&b, out, SC_BLOCK); for (unsigned i = 0; i < SC_BLOCK; i++) settled &= !out[i]; }
+    CHECK("guard: DC blocker passes a step, settles to exactly 0", first == 9999 && settled && !b.clips && !b.soft);
+    v = 0; sc_bus_render(&b, out, SC_BLOCK);
+    CHECK("guard: DC blocker step back is bounded, no clip", out[0] < 0 && out[0] >= -10000 && !b.clips);
+    uint32_t soft = 0, clips = 0; int mono = 1, sym = 1, prev = -1;
+    for (int32_t x = 0; x <= 40000; x += 7) {
+        int y = sc_softclip(x, &soft, &clips);
+        mono &= y >= prev; sym &= sc_softclip(-x, &soft, &clips) == -y || y == 32767; prev = y;
+    }
+    CHECK("guard: soft clip monotone, symmetric", mono && sym);
+    soft = clips = 0;
+    CHECK("guard: soft clip linear below the knee", sc_softclip(SC_SOFT_KNEE, &soft, &clips) == SC_SOFT_KNEE
+          && sc_softclip(-20000, &soft, &clips) == -20000 && !soft && !clips);
+    int16_t k1 = sc_softclip(32767, &soft, &clips);
+    CHECK("guard: knee compresses, counted soft", k1 > SC_SOFT_KNEE && k1 < 32767 && soft == 1 && !clips);
+    CHECK("guard: past its range: full scale, counted", sc_softclip(60000, &soft, &clips) == 32767
+          && sc_softclip(-60000, &soft, &clips) == -32768 && clips == 2 && soft == 1);
+    int16_t d = 30000; uint32_t dc = 0;
+    sc_add_sat(&d, 1000, &dc); sc_add_sat(&d, 5000, &dc);
+    CHECK("guard: dry add saturates, counted", d == 32767 && dc == 1);
+    d = -30000; sc_add_sat(&d, -5000, &dc);
+    CHECK("guard: dry add negative clip counted", d == -32768 && dc == 2);
+}
+
+static void test_bass(void)
+{
+    static sc_synth sy; static sc_bass b; int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK], prev = 0;
+    sc_synth_init(&sy, 44100); sc_bass_init(&b, sy.inc_tab);
+    CHECK("bass: idle renders nothing", sc_bass_quiet(&b));
+    sc_bass_note(&b, 33, 127, 0);
+    int peak = 0, step = 0, cross = 0;
+    for (uint32_t t = 0; t < 44100; t += SC_BLOCK) {
+        memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) { o[i] = (int16_t)acc[i]; int a = o[i] < 0 ? -o[i] : o[i]; if (a > peak) peak = a;
+                                                  if (t + i && (o[i] >= 0) != (prev >= 0)) cross++; prev = o[i]; }
+        int m = max_step16(o, SC_BLOCK, t ? o[0] : 0); if (m > step) step = m;
+    }
+    CHECK("bass: sine A1 at 55 Hz, under its peak", cross >= 108 && cross <= 112 && peak <= SC_BASS_PEAK + 8 && peak > SC_BASS_PEAK / 2);
+    CHECK("bass: attack and decay without a click", step < 160 && b.stage == SC_BASS_DEC);
+    sc_bass_note(&b, 45, 127, 1);
+    CHECK("bass: slide is legato (no new attack)", b.stage == SC_BASS_DEC && b.inc != b.tgt && b.notes == 2);
+    for (int k = 0; k < 200; k++) { memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK); }
+    CHECK("bass: glide lands on the note", b.inc == b.tgt && b.tgt == sc_pitch_inc(sy.inc_tab, 45));
+    sc_bass_wave(&b, SC_WAVE_SAW);
+    CHECK("bass: wave change waits while it sounds", b.wave == SC_WAVE_SINE && b.want == SC_WAVE_SAW);
+    sc_bass_off(&b); for (int k = 0; k < 32; k++) { memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK); }
+    CHECK("bass: wave taken once silent", b.wave == SC_WAVE_SAW && sc_bass_quiet(&b));
+    sc_bass_note(&b, 28, 127, 0);
+    step = 0; prev = 0;
+    for (int k = 0; k < 400; k++) {
+        memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) o[i] = (int16_t)acc[i];
+        int m = max_step16(o, SC_BLOCK, prev); if (m > step) step = m; prev = o[SC_BLOCK - 1];
+    }
+    CHECK("bass: low-passed saw retrigger, no click", step < 2400 && b.cut < SC_Q15_ONE);
+    uint32_t inc = sc_pitch_inc(sy.inc_tab, 69); int naive = 0, blep = 0;   // 440 Hz: the jump shows
+    for (uint32_t p = 0, i = 0; i < 4410; i++, p += inc) {
+        int dn = sc_osc_saw(p + inc) - sc_osc_saw(p), db = sc_osc_saw_blep(p + inc, inc) - sc_osc_saw_blep(p, inc);
+        if (dn < 0) dn = -dn; if (db < 0) db = -db; if (dn > naive) naive = dn; if (db > blep) blep = db;
+    }
+    CHECK("bass: PolyBLEP saw splits the jump", naive > 60000 && blep <= 50000);
+    sc_bass_off(&b);
+    for (int k = 0; k < 32; k++) { memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK); }
+    CHECK("bass: release ends idle", sc_bass_quiet(&b) && !sc_ramp_gain(&b.env));
+}
+
+static void test_drums(void)
+{
+    static sc_drums a, c; int32_t x[SC_BLOCK], y[SC_BLOCK];
+    sc_drums_init(&a, 44100); sc_drums_init(&c, 44100);
+    sc_drums_hit(&a, 9, 127); sc_drums_hit(&a, SC_DRUM_KICK, 0);
+    CHECK("drums: bad lane / velocity 0 ignored", sc_drums_quiet(&a) && !a.hits);
+    for (uint8_t l = 0; l < SC_DRUM_LANES; l++) {
+        sc_drums_init(&a, 44100); sc_drums_hit(&a, l, 127);
+        int peak = 0, first = 1; uint32_t t = 0; int16_t f0 = 0;
+        for (; t < 44100 && !sc_drums_quiet(&a); t += SC_BLOCK) {
+            memset(x, 0, sizeof x); sc_drums_render(&a, x, SC_BLOCK);
+            if (first) { f0 = (int16_t)x[0]; first = 0; }
+            for (unsigned i = 0; i < SC_BLOCK; i++) { int v = x[i] < 0 ? -x[i] : x[i]; if (v > peak) peak = v; }
+        }
+        static const char *nm[] = { "drums: kick sounds, starts at 0, dies", "drums: snare sounds, dies", "drums: hat sounds, dies fast" };
+        CHECK(nm[l], peak > 1000 && peak <= 32767 && sc_drums_quiet(&a) && (l || f0 == 0) && (l != SC_DRUM_HAT || t < 8192));
+    }
+    sc_drums_init(&a, 44100); sc_drums_hit(&a, SC_DRUM_SNARE, 100); sc_drums_hit(&c, SC_DRUM_SNARE, 100);
+    int same = 1;
+    for (int k = 0; k < 64; k++) { memset(x, 0, sizeof x); memset(y, 0, sizeof y); sc_drums_render(&a, x, SC_BLOCK); sc_drums_render(&c, y, SC_BLOCK);
+                                   same &= !memcmp(x, y, sizeof x); }
+    CHECK("drums: deterministic noise", same);
+    sc_drums_hit(&a, SC_DRUM_HAT, 127); sc_drums_silence(&a);
+    CHECK("drums: silence is immediate", sc_drums_quiet(&a));
+}
+
+static void test_groove(void)   // after test_bank: the engine groove, driven by the clash cues
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+    CHECK("groove: idle, quiet, AUTO", sc_groove_quiet(&e.groove) && e.groove.mode == SC_GROOVE_AUTO && sc_engine_quiet(&e));
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    CHECK("groove: empty bank, round start plays it", e.groove.playing && e.groove.starts == 1 && e.riddim.missing == 1);
+    int peak = 0;
+    for (int b = 0; b < 2756; b++) {                    // 2 s at 120 BPM: one bar of sixteenths
+        sc_engine_render(&e, out, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) { int a = out[i] < 0 ? -out[i] : out[i]; if (a > peak) peak = a; }
+    }
+    CHECK("groove: a bar of steps, audible, nothing clipped", e.groove.steps >= 16 && e.groove.steps <= 17 && peak > 4000
+          && !e.dry_clips && !e.bus.clips && e.groove.drums.hits > 0 && e.groove.bass.notes > 0 && !sc_engine_quiet(&e));
+    CC10(SC_CC_GROOVE_PAT, 127); CC10(SC_CC_GROOVE_LEVEL, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: CC110 pattern, CC109 level", e.groove.pat == SC_GROOVE_STEPPERS && e.groove.level.target == 0);
+    CC10(SC_CC_GROOVE_LEVEL, 127); CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: reload pulls it", !e.groove.playing && e.groove.fader.target == 0);
+    for (int b = 0; b < 160; b++) sc_engine_render(&e, out, SC_BLOCK);   // past the fade, inside the reload's beat
+    CHECK("groove: pulled -> faded, silent", sc_groove_quiet(&e.groove));
+    play_until(&e, SC_CLASH_PLAYING, out);
+    CHECK("groove: restarts with the round", e.groove.playing && e.groove.starts == 2);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: panic silences it", sc_groove_quiet(&e.groove) && !out[SC_BLOCK - 1]);
+    // a bank with a riddim: AUTO leaves the round to it; CC111 >= 64 plays the groove alongside
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: AUTO yields to the bank's riddim", !e.groove.starts && e.riddim.state == SC_RID_PLAY);
+    CC10(SC_CC_GROOVE_MODE, 127); CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: CC111 ON, abort fades the riddim", e.groove.mode == SC_GROOVE_ON && e.clash.state == SC_CLASH_IDLE);
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: ON plays with the riddim", e.groove.playing && e.groove.starts == 1 && e.riddim.state == SC_RID_PLAY);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_NOTES_OFF, 0);
+    for (int b = 0; b < 1000; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: all-notes-off fades it, quiet", sc_groove_quiet(&e.groove) && !e.groove.playing);
+    #undef CC10
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -1003,6 +1152,7 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
+    test_guard(); test_bass(); test_drums(); test_groove();
     test_clash_rules();
     test_clash_select();
     test_route_cmds();

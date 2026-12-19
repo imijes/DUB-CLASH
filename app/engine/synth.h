@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include "ramp.h"
 #include "evq.h"
+#include "osc.h"
 #define SC_VOICES 4u
 #define SC_VOICE_HEADROOM_SHIFT 2   // log2(SC_VOICES)
 _Static_assert((1u << SC_VOICE_HEADROOM_SHIFT) == SC_VOICES, "voice headroom must match SC_VOICES");

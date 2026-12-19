@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MPL-2.0
+// The groove: the bass and the dub drums played by a compact one-bar pattern (16 sixteenth steps) off the engine's
+// deterministic tick clock, through a ramped level and a transport fader, summed into the engine's dry block (so the
+// dub send hears it). The clash drives it like the riddim deck: a round start plays it from step 0, a reload pulls
+// it (fade), a round end or abort fades it, a panic silences it. By default (AUTO) it plays only when the bank has
+// no riddim: a round never starts silent. No heap, logging or waits; 32-bit only.
+#ifndef SC_GROOVE_H
+#define SC_GROOVE_H
+#include <stdint.h>
+#include "bass.h"
+#include "drums.h"
+#include "clock.h"
+#include "voice_bus.h"
+#define SC_GROOVE_STEP_TICKS (SC_PPQN / 4u)   // a sixteenth
+#define SC_GROOVE_STEPS      16u
+#define SC_GROOVE_LEVEL_Q15  23170            // default level -3 dB
+#define SC_GROOVE_FADE       4096u            // samples: the pull-up / stop fade (as the riddim's)
+// bass steps: a note (2..127) retriggers, SC_GB_SLIDE | note glides legato into it, TIE holds, REST releases
+enum { SC_GB_REST = 0, SC_GB_TIE = 1, SC_GB_SLIDE = 0x80 };
+typedef struct { uint16_t lane[SC_DRUM_LANES]; uint8_t wave; uint8_t bass[SC_GROOVE_STEPS]; } sc_groove_pat;
+enum { SC_GROOVE_ONE_DROP, SC_GROOVE_STEPPERS, SC_GROOVE_PATS };
+enum { SC_GROOVE_AUTO, SC_GROOVE_ON };        // AUTO: only when the bank has no riddim; ON: always
+// MIDI: CCs on the one-shot track's channel, after the riddim's 107/108: level, pattern (v >> 6), mode (v >= 64: ON)
+enum { SC_CC_GROOVE_LEVEL = 109, SC_CC_GROOVE_PAT = 110, SC_CC_GROOVE_MODE = 111 };
+typedef struct {
+    sc_bass  bass;
+    sc_drums drums;
+    sc_ramp  level, fader;
+    uint32_t t0, next;            // the tick step 0 fell on; the next step number due
+    uint8_t  pat, mode, playing;  // playing: steps fire (the fader may still be fading after a stop)
+    uint32_t starts, steps;
+    int32_t  acc[SC_BLOCK];
+} sc_groove;
+void sc_groove_init(sc_groove *g, const uint32_t *pitch_tab, uint32_t rate);
+void sc_groove_start(sc_groove *g, uint32_t tick);  // from step 0 at tick (declicked)
+void sc_groove_stop(sc_groove *g);                  // steps stop, bass released, fader to 0
+void sc_groove_silence(sc_groove *g);               // panic: hard stop, settings kept
+void sc_groove_set_pat(sc_groove *g, uint8_t pat);  // clamped; takes effect at the next step
+void sc_groove_set_level(sc_groove *g, int16_t q15);   // ramped
+int  sc_groove_quiet(const sc_groove *g);
+void sc_groove_tick(sc_groove *g, uint32_t tick);   // audio thread, once a block: fires the steps due by tick
+void sc_groove_mix(sc_groove *g, int16_t *dry, uint32_t n, uint32_t *clips);   // n <= SC_BLOCK
+#endif

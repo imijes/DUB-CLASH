@@ -21,7 +21,7 @@ enum { SC_RID_STOP, SC_RID_PLAY, SC_RID_PULL, SC_RID_FADE };   // PULL: faded by
 typedef struct {
     sc_shot  deck;
     sc_ramp  pre, fader, lp;         // preamp level, transport fader, low-pass coefficient
-    int32_t  y, err;                 // low-pass state, its rounding remainder (no dead band, no DC offset)
+    sc_lp1   f;                      // low-pass state (fx.h: no dead band, no DC offset)
     int16_t  cut;                    // the low-pass coefficient set by the user (CC 108), reopened to after a pull
     uint8_t  idx, state;
     uint32_t starts, pulls, missing; // started, pulled up, starts with no riddim in the bank
@@ -38,6 +38,6 @@ void sc_riddim_silence(sc_riddim *r);                // panic: hard stop, filter
 void sc_riddim_set_pre(sc_riddim *r, int16_t q15);   // ramped
 void sc_riddim_set_cut(sc_riddim *r, int16_t q15);   // clamped to [SC_RIDDIM_LP_MIN, open], swept unless pulled
 static inline int16_t sc_riddim_cc_q15(uint8_t v) { return v >= 127u ? 32767 : (int16_t)(v << 8); }
-void sc_riddim_mix(sc_riddim *r, int16_t *dry, uint32_t n);   // n <= SC_BLOCK: renders and adds into dry
-static inline int sc_riddim_quiet(const sc_riddim *r) { return sc_shot_quiet(&r->deck) && !r->y; }
+void sc_riddim_mix(sc_riddim *r, int16_t *dry, uint32_t n, uint32_t *clips);   // n <= SC_BLOCK: adds into dry, clips counted
+static inline int sc_riddim_quiet(const sc_riddim *r) { return sc_shot_quiet(&r->deck) && !r->f.y; }
 #endif

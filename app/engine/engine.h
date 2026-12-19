@@ -13,6 +13,7 @@
 #include "bank.h"
 #include "clash.h"
 #include "riddim.h"
+#include "groove.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 
 typedef struct {
@@ -25,11 +26,13 @@ typedef struct {
     sc_clash clash;               // clash rounds / reload / dub-stamp state (SC_EV_CLASH commands)
     sc_shot  shot;                // one-shots from the riddim bank (SC_EV_TRIG or MIDI ch 10, bank.h); empty bank: rejected
     sc_riddim riddim;             // the clash's riddim loop (riddim.h): summed into dry, so the dub send hears it
+    sc_groove groove;             // synthesized bass + dub drums (groove.h): into dry too; AUTO: rounds with no riddim
     sc_bus   bus;
     sc_ramp  master;              // mute/unmute is ramped
     int16_t  dry[SC_BLOCK];
     uint32_t hold;                // after a panic: samples the master stays shut while the lines empty
     uint32_t fallback_blocks;     // blocks rendered on CPU0 because CPU2 was not running
+    uint32_t dry_clips;           // dry-block samples saturated summing the riddim and the groove (before the bus)
 } sc_engine;
 
 // dub_buf/dub_len: pool buffer for the dub send (<= SC_DUB_SEND_BYTES). 0 on bad buffer.
