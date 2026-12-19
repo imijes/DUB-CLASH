@@ -51,9 +51,11 @@ BT late 0/0.
 | Polish, build 3F5170DD (CC 120 declick tail, steppers keys −2 dB): flash image / RAM | 594,944 B / 98,304 B | 260,796 B / 83,092 B | 334,148 B / 15,212 B | +64 B / +16 B (engine `sc_eng` 2,048 B of 3 KiB: tail ramp + last sample); package, pool, `.ram_text` ±0 |
 
 Build 684D6378 (67b44bc: steppers guitar chop moved to a sixteenth after 2 and 4, `0x2020`, off the kick / snare /
-keys stack). Host steppers peak 21,730 -> 21,500 (-3.64 dBFS), under the soft-clip knee. On hardware (same capture
-setup as above, no bank): take peak -3.77 dBFS, RMS -20.8 dBFS, 0 clipped samples; guitar chop band lift +10.0 dB in
-1-2.5 kHz and +5.7 dB in 2.5-5 kHz.
+keys stack). Host steppers peak 21,730 -> 21,500 (-3.64 dBFS), under the soft-clip knee. On hardware (no bank;
+CoreAudio, MASTER at unity as above, but not an identical setup to the d30b734 run: a 32.0 s CC 115 toggle take of
+684D6378, and no flash / RAM row was recorded for this build): take peak -3.77 dBFS, RMS -20.8 dBFS, 0 clipped
+samples. Guitar chop band lift +10.0 dB in 1-2.5 kHz and +5.7 dB in 2.5-5 kHz, measured as the CC 115 toggle A/B
+delta (guitar-on minus guitar-off windows, fill and siren bars excluded), not a whole-mix level change.
 
 ## Measured: v0.2 Slice 6d, build 686E10F1 (dub siren FX layer; not yet flashed)
 
