@@ -1087,8 +1087,11 @@ static void test_drums(void)
             if (first) { f0 = (int16_t)x[0]; first = 0; }
             for (unsigned i = 0; i < SC_BLOCK; i++) { int v = x[i] < 0 ? -x[i] : x[i]; if (v > peak) peak = v; }
         }
-        static const char *nm[] = { "drums: kick sounds, starts at 0, dies", "drums: snare sounds, dies", "drums: hat sounds, dies fast" };
-        CHECK(nm[l], peak > 1000 && peak <= 32767 && sc_drums_quiet(&a) && (l || f0 == 0) && (l != SC_DRUM_HAT || t < 8192));
+        static const char *nm[] = { "drums: kick sounds, starts at 0, dies", "drums: snare sounds, dies", "drums: hat sounds, dies fast",
+                                    "drums: shaker sounds, dies fast", "drums: woodblock ticks, dies fast", "drums: timbale sounds, dies" };
+        static const int top[] = { 32767, 32767, 32767, 3300, 4200, 9000 };   // the percussion stays well under the kick
+        CHECK(nm[l], peak > (l == SC_DRUM_SHAKER ? 400 : 1000) && peak <= top[l] && sc_drums_quiet(&a) && (l || f0 == 0)
+              && (l < SC_DRUM_HAT || l == SC_DRUM_TIMBALE || t < 8192));
     }
     sc_drums_init(&a, 44100); sc_drums_hit(&a, SC_DRUM_SNARE, 100); sc_drums_hit(&c, SC_DRUM_SNARE, 100);
     int same = 1;
@@ -1097,6 +1100,21 @@ static void test_drums(void)
     CHECK("drums: deterministic noise", same);
     sc_drums_hit(&a, SC_DRUM_HAT, 127); sc_drums_silence(&a);
     CHECK("drums: silence is immediate", sc_drums_quiet(&a));
+    sc_drums_init(&a, 44100); sc_drums_fill(&a, 0, 127); uint32_t hi = a.d[SC_DRUM_TIMBALE].inc;
+    sc_drums_fill(&a, 3, 127); uint32_t lo = a.d[SC_DRUM_TIMBALE].inc; sc_drums_fill(&a, 9, 127);
+    CHECK("drums: fill pitches fall, clamped", hi > lo && a.d[SC_DRUM_TIMBALE].inc == lo && a.hits == 3);
+    sc_drums_fill(&a, 0, 0); CHECK("drums: fill velocity 0 ignored", a.hits == 3);
+    sc_drums_init(&a, 44100); sc_drums_hit(&a, SC_DRUM_KICK, 127); sc_drums_fill(&a, 1, 127); sc_drums_hit(&a, SC_DRUM_SHAKER, 127);
+    int16_t o[SC_BLOCK], prev = 0; int st = 0; uint32_t tq = 0;
+    for (int b = 0; b < 4; b++) { memset(x, 0, sizeof x); sc_drums_render(&a, x, SC_BLOCK);
+                                  for (unsigned i = 0; i < SC_BLOCK; i++) o[i] = (int16_t)x[i]; prev = o[SC_BLOCK - 1]; }
+    sc_drums_choke(&a);
+    for (; tq < 4410 && !sc_drums_quiet(&a); tq += SC_BLOCK) {
+        memset(x, 0, sizeof x); sc_drums_render(&a, x, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) o[i] = (int16_t)x[i];
+        int m = max_step16(o, SC_BLOCK, prev); if (m > st) st = m; prev = o[SC_BLOCK - 1];
+    }
+    CHECK("drums: a choke (groove stop) dies in < 20 ms, smooth", sc_drums_quiet(&a) && tq <= 882 && st < 12000);
 }
 
 static int skank_run(sc_skank *k, uint32_t blocks, int *peak, int *step, int16_t *first)   // renders, measures
@@ -1124,19 +1142,30 @@ static void test_skank(void)
     CHECK("skank: rest / bad note / velocity 0 ignored", sc_skank_quiet(&k) && !k.hits[0] && !k.hits[1]);
     sc_skank_chord(&k, am, 127);
     int blocks = skank_run(&k, 400, &peak, &step, &first);
-    CHECK("skank: chord stab starts at 0, no click, peak < -14 dBFS", first > -200 && first < 200 && step < 800
-          && peak > 2000 && peak < 6600 && k.hits[0] == 1);
+    CHECK("skank: chord stab starts at 0, no click, peak -17..-8 dBFS", first > -400 && first < 400 && step < 1600
+          && peak > 4500 && peak < 13000 && k.hits[0] == 1);
+    int peak127 = peak;
     CHECK("skank: chop decays to idle in attack + decay", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_SKANK_DECAY + 2u * SC_BLOCK);
     sc_skank_bubble(&k, 45, 127); blocks = skank_run(&k, 400, &peak, &step, &first);
-    CHECK("skank: bubble shorter, < -18 dBFS", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_BUBBLE_DECAY + 2u * SC_BLOCK
-          && peak > 1000 && peak < 4000 && step < 800);
+    CHECK("skank: bubble shorter, -19..-12 dBFS", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_BUBBLE_DECAY + 2u * SC_BLOCK
+          && peak > 3600 && peak < 8200 && step < 1600);
     sc_skank_chord(&k, hi, 127); skank_run(&k, 400, &peak, &step, 0);
     k.cut[SC_SKANK_LANE] = SC_Q15_ONE; sc_skank_chord(&k, hi, 127); skank_run(&k, 400, &peak_open, &step, 0);
     CHECK("skank: the low-pass darkens a high chord", peak * 10 < peak_open * 8 && SC_BUBBLE_LP < SC_SKANK_LP);
     k.cut[SC_SKANK_LANE] = SC_SKANK_LP;
     sc_skank_chord(&k, am, 127); skank_run(&k, 2, &peak, &step, 0);
     sc_skank_chord(&k, am, 127); int s2; skank_run(&k, 400, &peak, &s2, 0);
-    CHECK("skank: retrigger mid-chop, no click", s2 < 800);
+    CHECK("skank: retrigger mid-chop, no click", s2 < 1600);
+    {   // CC 112 scaling on two fresh voices (same phases): 64 is half of 127, and as loud as Slice 6's full level
+        static sc_skank a, b; int pa, pb;
+        sc_skank_init(&a, sy.inc_tab); sc_skank_init(&b, sy.inc_tab);
+        sc_skank_set_level(&b, sc_riddim_cc_q15(64)); sc_ramp_set(&b.level, sc_riddim_cc_q15(64));
+        sc_skank_chord(&a, am, 127); skank_run(&a, 400, &pa, &step, 0);
+        sc_skank_chord(&b, am, 127); skank_run(&b, 400, &pb, &step, 0);
+        CHECK("skank: CC112 = 64 is half of 127, as loud as the old full level", pb * 100 > pa * 48 && pb * 100 < pa * 52
+              && pb > 2600 && pa == peak127);
+    }
+    sc_skank_set_level(&k, SC_Q15_ONE);
     sc_skank_set_level(&k, 0); sc_skank_chord(&k, am, 127); skank_run(&k, 3, &peak, &step, 0); skank_run(&k, 400, &peak, &step, 0);
     CHECK("skank: level 0 mutes it (ramped)", !peak);
     sc_skank_set_level(&k, SC_Q15_ONE); sc_skank_chord(&k, am, 127); sc_skank_bubble(&k, 45, 127); skank_run(&k, 2, &peak, &step, 0);
@@ -1164,6 +1193,27 @@ static void test_skank(void)
           && g.organ.hits[1] - bub == 8);
     sc_groove_silence(&g);
     CHECK("skank: groove silence takes the organ too", sc_groove_quiet(&g) && sc_skank_quiet(&g.organ));
+
+    // percussion and fills: shaker / woodblock per pattern, a timbale roll on the last beat of every 4-bar phrase
+    for (uint8_t pat = 0; pat < SC_GROOVE_PATS; pat++) {
+        sc_groove_init(&g, sy.inc_tab, 44100); sc_groove_set_pat(&g, pat); sc_groove_start(&g, 0);
+        uint32_t fill_at[8], nf = 0, shk = 0, blk = 0, lastf = 0;
+        for (uint32_t t = 0; t < SC_GROOVE_FILL_BARS * 2u * SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
+            for (uint32_t l = 0; l < SC_DRUM_LANES; l++) g.drums.d[l].amp = 0;   // no render here: mark each hit afresh
+            sc_groove_tick(&g, t);
+            shk += !!g.drums.d[SC_DRUM_SHAKER].amp; blk += !!g.drums.d[SC_DRUM_BLOCK].amp;
+            if (g.drums.d[SC_DRUM_TIMBALE].amp && nf < 8) fill_at[nf++] = t / SC_GROOVE_STEP_TICKS;
+            if (g.fills != lastf) lastf = g.fills;
+        }
+        uint32_t bar = SC_GROOVE_STEPS, ph = SC_GROOVE_FILL_BARS * bar;   // fills: steps 60..63 and 124..127
+        CHECK(pat ? "perc: steppers, fills on the last beat of each phrase" : "perc: one drop, fills on the last beat of each phrase",
+              g.fills == 2 && nf == 8 && fill_at[0] == ph - 4u && fill_at[3] == ph - 1u && fill_at[4] == 2u * ph - 4u
+              && fill_at[7] == 2u * ph - 1u);
+        CHECK(pat ? "perc: steppers shaker x12 a bar, no woodblock" : "perc: one drop shaker x8, woodblock x2 a bar",
+              pat ? shk == 12u * 8u && !blk : shk == 8u * 8u && blk == 2u * 8u);
+        sc_groove_silence(&g);
+        CHECK("perc: groove silence takes the percussion too", sc_drums_quiet(&g.drums) && sc_groove_quiet(&g));
+    }
 }
 
 static void test_groove(void)   // after test_bank: the engine groove, driven by the clash cues
@@ -1184,7 +1234,7 @@ static void test_groove(void)   // after test_bank: the engine groove, driven by
     CHECK("groove: a bar of steps, audible, nothing clipped", e.groove.steps >= 16 && e.groove.steps <= 17 && peak > 4000
           && !e.dry_clips && !e.bus.clips && e.groove.drums.hits > 0 && e.groove.bass.notes > 0 && !sc_engine_quiet(&e));
     CHECK("groove: the organ skanks in the bar, peak < -2 dBFS", e.groove.organ.hits[0] == 2 && e.groove.organ.hits[1] == 4
-          && peak < 26000);
+          && peak < 26000 && !e.bus.soft);
     CC10(SC_CC_GROOVE_ORGAN, 0); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: CC112 organ level", e.groove.organ.level.target == 0);
     CC10(SC_CC_GROOVE_ORGAN, 127);

@@ -5,6 +5,22 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 6b, build FF899881 (organ +6 dB, percussion lanes and phrase-end timbale fills)
+
+Same setup as 1475E4EB (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
+`.ram_text` unchanged. The organ is 6 dB hotter (chord <= -9 dBFS, bubble <= -12.5 dBFS; CC 112 = 64 now equals
+Slice 6's full level). The drums grow table-driven shaker / woodblock / timbale lanes; a timbale roll ends every
+4-bar phrase; a groove stop chokes the drums and releases the organ (~12 ms, no click). New host probe `sc_fills`
+(fills played). No new CC.
+
+| Store | Device total | Whole firmware | Free | vs Slice 6 (1475E4EB) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 256,284 B | 338,660 B | +480 B (three percussion lanes in the drum tables, fills, choke) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 82,628 B | 15,676 B | +160 B (engine: three more drum lanes, their increments, fill tunings) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 6, build 1475E4EB (skank / bubble organ layered with the groove)
 
 Same setup as 365688CC (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).

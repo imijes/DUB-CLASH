@@ -16,6 +16,8 @@
 #define SC_GROOVE_STEPS      16u
 #define SC_GROOVE_LEVEL_Q15  23170            // default level -3 dB
 #define SC_GROOVE_FADE       4096u            // samples: the pull-up / stop fade (as the riddim's)
+#define SC_GROOVE_FILL_BARS  4u               // a phrase: its last bar ends in a fill
+#define SC_GROOVE_FILL_STEP  12u              // the fill: a timbale on each sixteenth of the last beat, falling
 // bass steps: a note (2..127) retriggers, SC_GB_SLIDE | note glides legato into it, TIE holds, REST releases
 enum { SC_GB_REST = 0, SC_GB_TIE = 1, SC_GB_SLIDE = 0x80 };
 // skank: a chord stab on each set bit, chord[0] in the bar's first half, chord[1] in the second; bubble: an organ
@@ -34,7 +36,7 @@ typedef struct {
     sc_ramp  level, fader;
     uint32_t t0, next;            // the tick step 0 fell on; the next step number due
     uint8_t  pat, mode, playing;  // playing: steps fire (the fader may still be fading after a stop)
-    uint32_t starts, steps;
+    uint32_t starts, steps, fills;
     int32_t  acc[SC_BLOCK];
 } sc_groove;
 void sc_groove_init(sc_groove *g, const uint32_t *pitch_tab, uint32_t rate);
