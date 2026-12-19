@@ -5,6 +5,18 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 4, build DAC0E210 (riddim / stamp slot selection, callsign edits, full-word dub callout)
+
+Same setup as Slice 3 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
+
+| Store | Device total | Whole firmware | Free | vs Slice 3 (4298D105) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 251,772 B | 343,172 B | +2,064 B (SEL commands, callsign edit, clash-page knobs, callouts) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 81,988 B | 16,316 B | +16 B (UI: selection and callsign cursor state) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 3, build 4298D105 (repeat riddims, hype penalties, dubplate stamp metadata; HUD lines)
 
 Same setup as Slice 2 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
@@ -71,8 +83,8 @@ app slot; an install erases them.
 |---|---|---|---|
 | Unioned scratch | RAM | 4 KiB | measured: 0 B in use (nothing uses it yet) |
 | Event queues (5 × 64 events: keys, MIDI in, 3 out) | RAM | ~3.8 KiB | measured: 5 × 780 B = 3,900 B; size of `sc_event` (12 B) is checked in a test |
-| Engine state and counters | RAM | 2 KiB | measured: engine 620 B, router state 16 B, cpu2 20 B, master ramp 12 B |
-| **RAM total** | RAM | ~9.8 of 16 KiB | asserted; measured 5,094 B |
+| Engine state and counters | RAM | 2 KiB | measured (v0.2 Slice 4, DAC0E210): engine 940 B (`sc_eng`; 620 B at f669f12, before the clash rules and riddim deck), router state 16 B, cpu2 20 B, master ramp 12 B |
+| **RAM total** | RAM | ~9.8 of 16 KiB | asserted; measured 5,414 B (Slice 4: router 3,136, keys queue 780, engine 940, output block 512) |
 | Dub send | pool | 32 KiB cap, 32 KiB in use | measured: 32,768 B |
 | Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | measured: 65,536 B |
 | **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 98,304 B |

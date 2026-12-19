@@ -8,7 +8,10 @@
 #include <stdint.h>
 enum { SC_CLASH_IDLE, SC_CLASH_ARMED, SC_CLASH_PLAYING, SC_CLASH_RELOAD, SC_CLASH_JUDGE, SC_CLASH_DONE };
 // commands (SC_EV_CLASH d1; d2 is the verdict's winner: 0 or 1, 2 a draw)
-enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, SC_CLASH_VERDICT, SC_CLASH_ABORT };
+enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, SC_CLASH_VERDICT, SC_CLASH_ABORT,
+       // selection (the engine applies them against its bank; d2 the index): the riddim only between rounds
+       // (IDLE, JUDGE, DONE: a round's plates name the riddim it started on), the stamp slot any time
+       SC_CLASH_SEL_RIDDIM, SC_CLASH_SEL_SLOT };
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_STAMP = 4u, SC_CUE_ROUND_END = 8u };
 // MIDI: CCs on the one-shot track's channel (they follow its channel, midi_route.h); undefined CCs 102..106.
@@ -48,6 +51,12 @@ typedef struct {
 void     sc_clash_defaults(sc_clash_cfg *cfg);   // 4 rounds of 16 bars, 1-bar arm, 1-beat reload, ...
 void     sc_clash_init(sc_clash *c, const sc_clash_cfg *cfg);   // NULL: defaults
 void     sc_clash_tag(sc_clash_cfg *cfg, uint8_t side, const char *s);   // callsign: 6 chars max, printable ASCII
+// callsign edit (main loop only: the engine never reads tags): turn the char at pos (clamped to the tag's end, so
+// pos == length appends) through end-of-tag, A..Z, 0..9; end-of-tag truncates there, never to an empty tag.
+// Returns the new length
+uint32_t sc_clash_tag_edit(sc_clash_cfg *cfg, uint8_t side, uint8_t pos, int delta);
+int      sc_clash_can_select(const sc_clash *c);   // riddim selection allowed now: IDLE, JUDGE or DONE
+int      sc_clash_refuse(sc_clash *c);             // count a refusal (the engine's own checks); returns 0
 void     sc_clash_reset(sc_clash *c);            // back to IDLE, scores and cues cleared, cfg kept (panic)
 int      sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick);   // 0: refused (counted)
 // STAMP with the caller's bank check: slot_ok 0 (empty bank, slot out of range) refuses it, counted in no_slot,

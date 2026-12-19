@@ -233,6 +233,9 @@ static struct {
     uint8_t clash_state, clash_round;    /* ...and its state */
     uint8_t clash_rpt;                   /* ...its repeated riddims */
     uint32_t clash_dub;                  /* ...and its stamps (dubplates) */
+    uint8_t clash_rid, clash_slot;       /* ...its riddim and stamp slot, as last told */
+    uint8_t sel_seen;                    /* ...taken once at the first frame (boot is not a change) */
+    uint8_t tag_cur;                     /* the callsign cursor (K3): A's chars 0..5, then B's */
     uint8_t redraw;
 } ui;
 
@@ -242,14 +245,58 @@ static struct {
 static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, B_FX, B_SEL, B_ENV, B_LFO, B_EDIT, B_HOME};
 static const char *const HUD_LABEL[SC_HUD_ACTIONS] = {"PLAY GO", "FX RLD", "SEL STP", "ENV A", "LFO B", "EDIT DRW",
                                                       "HOME ABT"};
-static void clash_post(uint8_t act)      /* main loop: a page action to the engine, through the keys queue */
+static void text_cat(char *d, const char *s);
+static void int_text(int32_t v, char *b);
+static void clash_send(sc_event e)       /* main loop: a clash command to the engine, through the keys queue */
 {
-    sc_event e = sc_hud_event(act);
     if (!sc_evq_room(&sc_keys_q)) {      /* full (a burst of keys): said, not dropped silently */
         app_say("CLASH", "BUSY");
         return;
     }
     sc_evq_push(&sc_keys_q, &e);
+}
+static void clash_post(uint8_t act) { clash_send(sc_hud_event(act)); }   /* a page action */
+/* K1 / K2 on the clash page: the riddim / stamp slot, stepped through the bank (wrapping); the engine applies it
+ * (the riddim only between rounds, else refused and said) and the frame says the result. Empty bank: NONE. */
+static void clash_select(uint8_t cmd, uint8_t cur, int32_t step)
+{
+    const sc_bank *b = sc_eng.shot.bank;
+    int32_t n = b ? (int32_t)(b->count < SC_RIDDIM_NONE ? b->count : SC_RIDDIM_NONE) : 0, i;
+    sc_event e = sc_hud_event(SC_HUD_ACTIONS);
+    if (n <= 0) {
+        app_say(cmd == SC_CLASH_SEL_RIDDIM ? "RIDDIM" : "SLOT", "NONE");
+        return;
+    }
+    i = cur == SC_RIDDIM_NONE ? (step > 0 ? -1 : 0) : (int32_t)cur;
+    e.d1 = cmd;
+    e.d2 = (uint8_t)(((i + step) % n + n) % n);
+    clash_send(e);
+}
+/* K3 / K4 on the clash page: the callsign cursor, and the char under it (clash.h sc_clash_tag_edit). The engine
+ * never reads the tags (the HUD and the reader do), so the main loop edits them in place. Not saved. */
+static void clash_tag(int32_t move, int32_t turn)
+{
+    char t[16];
+    uint8_t side, pos;
+    uint32_t len;
+    if (move)
+        ui.tag_cur = (uint8_t)(((int32_t)ui.tag_cur + move) % 12 + 12) % 12;
+    side = ui.tag_cur / 6u;
+    pos = ui.tag_cur % 6u;
+    for (len = 0; sc_eng.clash.cfg.tag[side][len]; len++)
+        ;
+    if (pos > len)                           /* past the end: the append position */
+        pos = (uint8_t)len;
+    if (turn)
+        sc_clash_tag_edit(&sc_eng.clash.cfg, side, pos, turn);
+    if (move) {
+        t[0] = 0;
+        text_cat(t, "CHAR ");
+        int_text(pos + 1, t + 5);
+        app_say(side ? "CALLSIGN B" : "CALLSIGN A", t);
+    } else {
+        app_say(side ? "CALLSIGN B" : "CALLSIGN A", sc_eng.clash.cfg.tag[side]);
+    }
 }
 static uint32_t hud_leds(void)           /* the page's lit buttons: SEQ, and the actions the clash would take now */
 {
@@ -515,7 +562,14 @@ static void input(void)
         ui.turns[k] += e;
         ui.turned_at[k] = plat_ms();
         ui.redraw = 1;
-        if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
+        if (ui.page && k >= EN_K1) {         /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
+            if (k == EN_K1)
+                clash_select(SC_CLASH_SEL_RIDDIM, sc_eng.riddim.idx, e);
+            else if (k == EN_K2)
+                clash_select(SC_CLASH_SEL_SLOT, sc_eng.clash.cfg.stamp_idx, e);
+            else
+                clash_tag(k == EN_K3 ? e : 0, k == EN_K4 ? e : 0);
+        } else if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
             btdev_choose(btdev_pick() + e);
             ble_device_say();
         } else if (k == EN_PRESET) {
@@ -731,12 +785,25 @@ void app_frame(void)
             ui.clash_round = c->round;
             sc_status_clash(t, c);
             app_say(c->repeats > ui.clash_rpt ? "REPEAT" : "CLASH", c->state == SC_CLASH_IDLE ? "STOPPED" : t);
-        } else if (c->ndub > ui.clash_dub) {   /* a stamp: its plate, said "R1 S0 A EXCL" */
-            char t[SC_STATUS_LEN];
-            sc_hud_dub(t, c);
-            app_say("DUB", t + 4);
+        } else if (c->ndub > ui.clash_dub) {   /* a stamp: its plate, in words ("DUB A EXCLUSIVE", "RIDDIM 1 SLOT 0") */
+            char a[SC_STATUS_LEN], b[SC_STATUS_LEN];
+            sc_say_dub(a, b, c);
+            app_say(a, b);
         } else if (rej > ui.clash_rej)
             app_say("CLASH", ns > ui.clash_ns ? "NO SLOT" : "REFUSED");
+        else if (ui.sel_seen && (c->cfg.riddim != ui.clash_rid || c->cfg.stamp_idx != ui.clash_slot)) {
+            char t[12];
+            int r = c->cfg.riddim != ui.clash_rid;
+            t[0] = 0;
+            if (r && c->cfg.riddim == SC_CLASH_NO_RIDDIM)
+                text_cat(t, "NONE");
+            else
+                int_text(r ? c->cfg.riddim : c->cfg.stamp_idx, t);
+            app_say(r ? "RIDDIM" : "SLOT", t);
+        }
+        ui.sel_seen = 1;
+        ui.clash_rid = c->cfg.riddim;
+        ui.clash_slot = c->cfg.stamp_idx;
         ui.clash_rpt = c->repeats;
         ui.clash_dub = c->ndub;
         ui.clash_rej = rej;                  /* (a panic clears them: taken as they are) */
@@ -827,6 +894,10 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.clash.pen[atoi(what + 12) & 1];
     else if (!strcmp(what, "sc_clash_dubs"))
         *got = (int)sc_eng.clash.ndub;
+    else if (!strncmp(what, "sc_clash_taglen", 15))   /* a callsign's length (sc_clash_taglen0 / 1) */
+        *got = (int)strlen(sc_eng.clash.cfg.tag[atoi(what + 15) & 1]);
+    else if (!strcmp(what, "sc_clash_slot"))
+        *got = sc_eng.clash.cfg.stamp_idx;
     else if (!strcmp(what, "sc_clash_noslot"))
         *got = (int)sc_eng.clash.no_slot;
     else if (!strcmp(what, "sc_bank"))       /* sc_bank_load's result (bank.h: 0 ok, 1 absent) */

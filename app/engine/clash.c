@@ -16,6 +16,27 @@ void sc_clash_tag(sc_clash_cfg *cfg, uint8_t side, const char *s)
     o[n] = 0;
 }
 
+uint32_t sc_clash_tag_edit(sc_clash_cfg *cfg, uint8_t side, uint8_t pos, int delta)
+{
+    static const char AB[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";   // index 0 is end-of-tag, then AB[i - 1]
+    const int n = (int)sizeof AB;            // 37: end + 36 chars
+    char *o = cfg->tag[side & 1u]; uint32_t len = 0; int cur = 0;
+    while (o[len]) len++;
+    if (pos > len) pos = (uint8_t)len;
+    if (pos >= SC_CLASH_TAG - 1u) pos = SC_CLASH_TAG - 2u;
+    if (o[pos]) { char ch = o[pos] >= 'a' && o[pos] <= 'z' ? (char)(o[pos] - 32) : o[pos];
+                  for (cur = 1; cur < n && AB[cur - 1] != ch; cur++) {}
+                  if (cur == n) cur = 1; }
+    cur = ((cur + delta % n) % n + n) % n;
+    if (!cur && !pos) cur = delta < 0 ? n - 1 : 1;   // never empty
+    if (!cur) { o[pos] = 0; return pos; }
+    o[pos] = AB[cur - 1];
+    if (pos == len) o[pos + 1u] = 0;
+    return len > pos + 1u ? len : pos + 1u;
+}
+
+int sc_clash_can_select(const sc_clash *c) { return c->state == SC_CLASH_IDLE || c->state == SC_CLASH_JUDGE || c->state == SC_CLASH_DONE; }
+
 static void mask_clear(uint32_t *m) { for (uint32_t i = 0; i < SC_CLASH_MASK_WORDS; i++) m[i] = 0; }
 static int  mask_take(uint32_t *m, uint8_t i) { uint32_t b = 1u << (i & 31u), had = m[i >> 5] & b; m[i >> 5] |= b; return had != 0; }
 static int  mask_has(const uint32_t *m, uint8_t i) { return (m[i >> 5] >> (i & 31u)) & 1u; }
@@ -51,6 +72,7 @@ static void go(sc_clash *c, uint8_t to, uint32_t tick)
 static void arm(sc_clash *c, uint32_t tick) { c->reloads = c->stamps = 0; go(c, SC_CLASH_ARMED, tick); }
 
 static int refuse(sc_clash *c) { c->rejected++; return 0; }
+int sc_clash_refuse(sc_clash *c) { return refuse(c); }
 
 int sc_clash_stamp(sc_clash *c, int slot_ok, uint32_t tick)
 {

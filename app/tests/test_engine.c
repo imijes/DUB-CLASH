@@ -796,6 +796,61 @@ static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate
     #undef CC10
 }
 
+static void test_clash_select(void)   // riddim / slot selection, callsign edits, their HUD and callout lines
+{
+    sc_clash_cfg cfg; char s[SC_STATUS_LEN], b[SC_STATUS_LEN]; sc_clash_defaults(&cfg);
+    CHECK("tag edit: A +1 is B", sc_clash_tag_edit(&cfg, 0, 0, 1) == 1 && !strcmp(cfg.tag[0], "B"));
+    CHECK("tag edit: append past the end", sc_clash_tag_edit(&cfg, 0, 4, 1) == 2 && !strcmp(cfg.tag[0], "BA"));
+    CHECK("tag edit: wraps back to end-of-tag, truncates", sc_clash_tag_edit(&cfg, 0, 1, -1) == 1 && !strcmp(cfg.tag[0], "B"));
+    CHECK("tag edit: never empty", sc_clash_tag_edit(&cfg, 0, 0, -2) == 1 && !strcmp(cfg.tag[0], "9"));
+    sc_clash_tag(&cfg, 1, "jahwar"); sc_clash_tag_edit(&cfg, 1, 9, 1);
+    CHECK("tag edit: full tag edits its last char, lowercase taken", !strcmp(cfg.tag[1], "jahwaS"));
+    sc_clash_tag(&cfg, 0, "A"); sc_clash_tag(&cfg, 1, "B");
+    static sc_clash c; sc_clash_init(&c, &cfg);
+    sc_hud_title(s, &c); CHECK("hud: default tags, READY", !strcmp(s, "READY"));
+    uint32_t sig = sc_hud_sig(&(sc_midi_router){0}, &c, 0);
+    sc_clash_tag(&c.cfg, 0, "KILLAS");
+    sc_hud_title(s, &c); CHECK("hud: idle title names the sounds", !strcmp(s, "KILLAS VS B"));
+    CHECK("hud: sig follows callsigns", sc_hud_sig(&(sc_midi_router){0}, &c, 0) != sig);
+    sc_clash_cmd(&c, SC_CLASH_START, 0, 0);
+    sc_hud_title(s, &c); CHECK("hud: round title by callsign", !strcmp(s, "ROUND 1/4  KILLAS"));
+    sc_say_dub(s, b, &c); CHECK("say: dub blank before a stamp", !s[0] && !b[0]);
+    c.cfg.riddim = 2; c.cfg.stamp_idx = 1; sc_clash_step(&c, cfg.arm_ticks); sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1);
+    sc_say_dub(s, b, &c); CHECK("say: dub in full words", !strcmp(s, "DUB KILLAS EXCLUSIVE") && !strcmp(b, "RIDDIM 2 SLOT 1"));
+    c.cfg.riddim = SC_CLASH_NO_RIDDIM; c.dub.riddim = SC_CLASH_NO_RIDDIM; c.dub.excl = 0;
+    sc_say_dub(s, b, &c); CHECK("say: dub without a riddim", !strcmp(s, "DUB KILLAS") && !strcmp(b, "RIDDIM NONE SLOT 1"));
+    CHECK("select: not mid-round", !sc_clash_can_select(&c));
+    // the engine: SEL commands through the keys path (SC_EV_CLASH), against its bank
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK]; sc_bank ok;
+    sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
+    #define SEL(cmd, i) do { sc_event v = { e.clock.tick, SC_EV_CLASH, 0, 0, (cmd), (i), SC_TRACK_SHOT }; \
+                             sc_evq_push(&r.in, &v); sc_engine_render(&e, out, SC_BLOCK); } while (0)
+    SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_KICK);
+    CHECK("engine select: idle riddim taken, the clash follows", e.riddim.idx == SC_RIDDIM_KICK && e.clash.cfg.riddim == SC_RIDDIM_KICK && !e.clash.rejected);
+    SEL(SC_CLASH_SEL_SLOT, 1);
+    CHECK("engine select: slot taken", e.clash.cfg.stamp_idx == 1 && !e.clash.rejected);
+    SEL(SC_CLASH_SEL_SLOT, 200);
+    CHECK("engine select: slot out of the bank refused as NO SLOT", e.clash.cfg.stamp_idx == 1 && e.clash.rejected == 1 && e.clash.no_slot == 1);
+    SEL(SC_CLASH_SEL_RIDDIM, 200);
+    CHECK("engine select: riddim out of the bank refused", e.riddim.idx == SC_RIDDIM_KICK && e.clash.rejected == 2);
+    SEL(SC_CLASH_START, 0); play_until(&e, SC_CLASH_PLAYING, out);
+    SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_SKANK);
+    CHECK("engine select: riddim refused mid-round", e.riddim.idx == SC_RIDDIM_KICK && e.clash.rejected == 3);
+    SEL(SC_CLASH_SEL_SLOT, 0);
+    CHECK("engine select: slot taken mid-round", e.clash.cfg.stamp_idx == 0);
+    play_until(&e, SC_CLASH_JUDGE, out); SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_SKANK);
+    CHECK("engine select: riddim taken between rounds", e.riddim.idx == SC_RIDDIM_SKANK && e.clash.cfg.riddim == SC_RIDDIM_SKANK);
+    SEL(SC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out);
+    CHECK("engine select: a new riddim is no repeat", !e.clash.repeats);
+    sc_clash_tag(&e.clash.cfg, 1, "JAH");
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine select: panic keeps riddim, slot, callsigns", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected
+          && e.clash.cfg.riddim == SC_RIDDIM_SKANK && e.clash.cfg.stamp_idx == 0 && !strcmp(e.clash.cfg.tag[1], "JAH"));
+    #undef SEL
+}
+
 static int voices_on(const sc_engine *e) { int n = 0; for (unsigned i = 0; i < SC_VOICES; i++) n += e->synth.v[i].active; return n; }
 
 static void test_route_cmds(void)   // the settings/command path: main-loop queue -> sc_midi_merge in the render
@@ -949,6 +1004,7 @@ int main(int argc, char **argv)
     test_clash_stamp();
     test_riddim();
     test_clash_rules();
+    test_clash_select();
     test_route_cmds();
     test_hud();
     return fails ? 1 : 0;

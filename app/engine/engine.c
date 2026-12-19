@@ -91,6 +91,11 @@ int sc_engine_clash_stamp_slot(sc_engine *e, uint8_t idx, uint8_t vel)
 
 static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
 {
+    if (cmd == SC_CLASH_SEL_RIDDIM) { if (!sc_clash_can_select(&e->clash) || !sc_engine_riddim(e, arg)) sc_clash_refuse(&e->clash); return; }
+    if (cmd == SC_CLASH_SEL_SLOT) {          // not in the bank: refused as NO SLOT, the old slot kept
+        if (!sc_engine_clash_stamp_slot(e, arg, e->clash.cfg.stamp_vel)) { e->clash.no_slot++; sc_clash_refuse(&e->clash); }
+        return;
+    }
     if (cmd == SC_CLASH_STAMP) sc_clash_stamp(&e->clash, stamp_slot_ok(e), e->clock.tick);
     else if (sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick) && cmd == SC_CLASH_ABORT) sc_riddim_stop(&e->riddim);   // no cue: faded here
 }
