@@ -113,6 +113,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_GROOVE_LEVEL) { sc_groove_set_level(&e->groove, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_PAT) { sc_groove_set_pat(&e->groove, (uint8_t)(v >> 6)); return; }
     if (cc == SC_CC_GROOVE_ORGAN) { sc_skank_set_level(&e->groove.organ, sc_riddim_cc_q15(v)); return; }
+    if (cc == SC_CC_GROOVE_KEYS) { sc_skank_set_keys(&e->groove.organ, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_MODE) { e->groove.mode = v >= 64u ? SC_GROOVE_ON : SC_GROOVE_AUTO; return; }
     if (cc < SC_CC_CLASH_START || cc > SC_CC_CLASH_ABORT || v < 64u) return;   // releases and other CCs: nothing
     static const uint8_t cmd[] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, 0, SC_CLASH_ABORT };

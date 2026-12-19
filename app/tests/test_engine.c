@@ -1142,13 +1142,14 @@ static void test_skank(void)
     CHECK("skank: rest / bad note / velocity 0 ignored", sc_skank_quiet(&k) && !k.hits[0] && !k.hits[1]);
     sc_skank_chord(&k, am, 127);
     int blocks = skank_run(&k, 400, &peak, &step, &first);
-    CHECK("skank: chord stab starts at 0, no click, peak -17..-8 dBFS", first > -400 && first < 400 && step < 1600
-          && peak > 4500 && peak < 13000 && k.hits[0] == 1);
+    CHECK("skank: chord stab starts at 0, no click, peak -13..-5 dBFS", first > -400 && first < 400 && step < 1600
+          && peak > 7000 && peak < 18500 && k.hits[0] == 1);
     int peak127 = peak;
     CHECK("skank: chop decays to idle in attack + decay", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_SKANK_DECAY + 2u * SC_BLOCK);
     sc_skank_bubble(&k, 45, 127); blocks = skank_run(&k, 400, &peak, &step, &first);
-    CHECK("skank: bubble shorter, -19..-12 dBFS", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_BUBBLE_DECAY + 2u * SC_BLOCK
-          && peak > 3600 && peak < 8200 && step < 1600);
+    CHECK("skank: bubble shorter, -15..-9 dBFS", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_BUBBLE_DECAY + 2u * SC_BLOCK
+          && peak > 5800 && peak < 11800 && step < 1600);
+    int bubble127 = peak;
     sc_skank_chord(&k, hi, 127); skank_run(&k, 400, &peak, &step, 0);
     k.cut[SC_SKANK_LANE] = SC_Q15_ONE; sc_skank_chord(&k, hi, 127); skank_run(&k, 400, &peak_open, &step, 0);
     CHECK("skank: the low-pass darkens a high chord", peak * 10 < peak_open * 8 && SC_BUBBLE_LP < SC_SKANK_LP);
@@ -1156,14 +1157,14 @@ static void test_skank(void)
     sc_skank_chord(&k, am, 127); skank_run(&k, 2, &peak, &step, 0);
     sc_skank_chord(&k, am, 127); int s2; skank_run(&k, 400, &peak, &s2, 0);
     CHECK("skank: retrigger mid-chop, no click", s2 < 1600);
-    {   // CC 112 scaling on two fresh voices (same phases): 64 is half of 127, and as loud as Slice 6's full level
+    {   // CC 112 scaling on two fresh voices (same phases): 64 is half of 127, and >= 3 dB over Slice 6b's 64 (~2830)
         static sc_skank a, b; int pa, pb;
         sc_skank_init(&a, sy.inc_tab); sc_skank_init(&b, sy.inc_tab);
         sc_skank_set_level(&b, sc_riddim_cc_q15(64)); sc_ramp_set(&b.level, sc_riddim_cc_q15(64));
         sc_skank_chord(&a, am, 127); skank_run(&a, 400, &pa, &step, 0);
         sc_skank_chord(&b, am, 127); skank_run(&b, 400, &pb, &step, 0);
-        CHECK("skank: CC112 = 64 is half of 127, as loud as the old full level", pb * 100 > pa * 48 && pb * 100 < pa * 52
-              && pb > 2600 && pa == peak127);
+        CHECK("skank: CC112 = 64 is half of 127, +3 dB over Slice 6b", pb * 100 > pa * 48 && pb * 100 < pa * 52
+              && pb > 4000 && pa == peak127);
     }
     sc_skank_set_level(&k, SC_Q15_ONE);
     sc_skank_set_level(&k, 0); sc_skank_chord(&k, am, 127); skank_run(&k, 3, &peak, &step, 0); skank_run(&k, 400, &peak, &step, 0);
@@ -1171,26 +1172,56 @@ static void test_skank(void)
     sc_skank_set_level(&k, SC_Q15_ONE); sc_skank_chord(&k, am, 127); sc_skank_bubble(&k, 45, 127); skank_run(&k, 2, &peak, &step, 0);
     sc_skank_silence(&k);
     CHECK("skank: silence is immediate", sc_skank_quiet(&k) && skank_run(&k, 1, &peak, &step, 0) == 1 && !peak);
+    {   // Slice 6c balance: the organ sits forward of the keys, both under the soft clip's knee summed
+        static const uint8_t kc[SC_SKANK_NOTES] = { 72, 76, 81 };
+        sc_skank_keys(&k, kc, 0);
+        CHECK("keys: velocity 0 ignored", sc_skank_quiet(&k) && !k.hits[SC_KEYS_LANE]);
+        sc_skank_keys(&k, kc, 127); blocks = skank_run(&k, 400, &peak, &step, &first);
+        CHECK("keys: stab -19..-13 dBFS, starts at 0, no click", first > -400 && first < 400 && step < 2400
+              && peak > 3600 && peak < 7400 && k.hits[SC_KEYS_LANE] == 1);
+        CHECK("keys: rings longer than the organ's chop, then idle", blocks
+              && (uint32_t)blocks * SC_BLOCK > SC_SKANK_ATTACK + SC_SKANK_DECAY
+              && (uint32_t)blocks * SC_BLOCK <= SC_KEYS_ATTACK + SC_KEYS_DECAY + 2u * SC_BLOCK);
+        CHECK("keys: under the organ, organ chord + bubble + keys < -1.6 dBFS", peak * 10 < peak127 * 8
+              && peak127 + bubble127 + peak < SC_SOFT_KNEE);
+        sc_skank_set_keys(&k, 0); sc_ramp_set(&k.keys, 0);
+        sc_skank_keys(&k, kc, 127); skank_run(&k, 400, &peak, &step, 0);
+        CHECK("keys: CC113 level 0 mutes the keys", !peak && k.hits[SC_KEYS_LANE] == 2);
+        sc_skank_chord(&k, am, 127); skank_run(&k, 400, &peak, &step, 0);
+        CHECK("keys: CC113 0 leaves the organ", peak * 10 > peak127 * 8 && peak <= 3 * 3 * SC_SKANK_PEAK / 2);
+        sc_ramp_set(&k.keys, SC_Q15_ONE);
+        sc_skank_keys(&k, kc, 127); sc_skank_chord(&k, am, 127); skank_run(&k, 2, &peak, &step, 0);
+        sc_skank_release(&k); int rb = skank_run(&k, 400, &peak, &step, 0);
+        CHECK("keys: a stop releases the keys too, no click", rb && (uint32_t)rb * SC_BLOCK <= 4u * SC_RAMP_LEN + 2u * SC_BLOCK && step < 1600);
+        sc_skank_keys(&k, kc, 127); skank_run(&k, 2, &peak, &step, 0); sc_skank_silence(&k);
+        CHECK("keys: silence is immediate", sc_skank_quiet(&k) && skank_run(&k, 1, &peak, &step, 0) == 1 && !peak);
+    }
 
     // timing and pattern follow off the groove's clock: one drop stabs 2 and 4, steppers every offbeat eighth
     sc_groove_init(&g, sy.inc_tab, 44100);
-    uint32_t at[8], n = 0, last = 0, bub = 0;
+    uint32_t at[8], n = 0, last = 0, bub = 0, kat[8], nk = 0, lastk = 0;
     sc_groove_start(&g, 1000);
     for (uint32_t t = 1000; t < 1000 + SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
         sc_groove_tick(&g, t);
+        if (g.organ.hits[SC_KEYS_LANE] != lastk && nk < 8) { kat[nk++] = (t - 1000) / SC_GROOVE_STEP_TICKS; lastk = g.organ.hits[SC_KEYS_LANE]; }
         if (g.organ.hits[0] != last && n < 8) { at[n++] = (t - 1000) / SC_GROOVE_STEP_TICKS; last = g.organ.hits[0];
             if (at[n - 1] == 4) CHECK("skank: one drop, Am in the first half", g.organ.tone[0].inc == sc_pitch_inc(sy.inc_tab, 57));
             if (at[n - 1] == 12) CHECK("skank: one drop, G in the second half", g.organ.tone[0].inc == sc_pitch_inc(sy.inc_tab, 55)); }
     }
     bub = g.organ.hits[1];
     CHECK("skank: one drop on steps 4 and 12, bubble x4", n == 2 && at[0] == 4 && at[1] == 12 && bub == 4);
+    CHECK("keys: one drop comps the offbeat eighths 2, 6, 10, 14 (C over A, then G voicing)", nk == 4 && kat[0] == 2
+          && kat[1] == 6 && kat[2] == 10 && kat[3] == 14 && g.organ.tone[SC_KEYS_TONE].inc == sc_pitch_inc(sy.inc_tab, 71));
     sc_groove_set_pat(&g, SC_GROOVE_STEPPERS); sc_groove_start(&g, 5000); n = 0; last = g.organ.hits[0]; bub = g.organ.hits[1];
+    nk = 0; lastk = g.organ.hits[SC_KEYS_LANE];
     for (uint32_t t = 5000; t < 5000 + SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
         sc_groove_tick(&g, t);
+        if (g.organ.hits[SC_KEYS_LANE] != lastk && nk < 8) { kat[nk++] = (t - 5000) / SC_GROOVE_STEP_TICKS; lastk = g.organ.hits[SC_KEYS_LANE]; }
         if (g.organ.hits[0] != last && n < 8) { at[n++] = (t - 5000) / SC_GROOVE_STEP_TICKS; last = g.organ.hits[0]; }
     }
     CHECK("skank: steppers on 2, 6, 10, 14, bubble x8", n == 4 && at[0] == 2 && at[1] == 6 && at[2] == 10 && at[3] == 14
           && g.organ.hits[1] - bub == 8);
+    CHECK("keys: steppers on the backbeats 4 and 12, never with an organ stab", nk == 2 && kat[0] == 4 && kat[1] == 12);
     sc_groove_silence(&g);
     CHECK("skank: groove silence takes the organ too", sc_groove_quiet(&g) && sc_skank_quiet(&g.organ));
 
@@ -1233,10 +1264,14 @@ static void test_groove(void)   // after test_bank: the engine groove, driven by
     }
     CHECK("groove: a bar of steps, audible, nothing clipped", e.groove.steps >= 16 && e.groove.steps <= 17 && peak > 4000
           && !e.dry_clips && !e.bus.clips && e.groove.drums.hits > 0 && e.groove.bass.notes > 0 && !sc_engine_quiet(&e));
-    CHECK("groove: the organ skanks in the bar, peak < -2 dBFS", e.groove.organ.hits[0] == 2 && e.groove.organ.hits[1] == 4
+    CHECK("groove: the organ skanks and the keys comp in the bar, peak < -2 dBFS", e.groove.organ.hits[0] == 2 && e.groove.organ.hits[1] == 4 && e.groove.organ.hits[SC_KEYS_LANE] == 4
           && peak < 26000 && !e.bus.soft);
     CC10(SC_CC_GROOVE_ORGAN, 0); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: CC112 organ level", e.groove.organ.level.target == 0);
+    CC10(SC_CC_GROOVE_KEYS, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: CC113 keys level, organ's untouched", e.groove.organ.keys.target == 0 && e.groove.organ.level.target == 0);
+    CC10(SC_CC_GROOVE_KEYS, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: CC113 back to unity", e.groove.organ.keys.target == SC_Q15_ONE);
     CC10(SC_CC_GROOVE_ORGAN, 127);
     CC10(SC_CC_GROOVE_PAT, 127); CC10(SC_CC_GROOVE_LEVEL, 0); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: CC110 pattern, CC109 level", e.groove.pat == SC_GROOVE_STEPPERS && e.groove.level.target == 0);

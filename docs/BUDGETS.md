@@ -5,6 +5,30 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 6c, build C8E2E3F7 (organ balance pass, piano-chop keys lane)
+
+Same setup as FF899881 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
+`.ram_text` unchanged. The organ is lifted again: chord <= -5 dBFS (+4 dB), bubble <= -9 dBFS (+3.5 dB); CC 112 = 64
+sits >= 3 dB over Slice 6b's 64. A keys lane joins the organ voice (`skank.h`, same tones, filters, release and
+silence: gated by groove start / stop / panic): a three-note piano chop <= -13 dBFS, on the offbeat eighths in one
+drop and on the backbeats in steppers, never on an organ stab or (one drop) the kick. New control: CC 113 on the
+one-shot channel, the keys' level inside the groove (0 off, 127 unity; `groove.h` `SC_CC_GROOVE_KEYS`). New host
+probe `sc_keys` (keys stabs played). CCs 102-112, 120, 123 unchanged.
+
+Host vs. hardware level (no change made): the engine has no master trim below unity (engine master and the
+groove's -3 dB `SC_GROOVE_LEVEL_Q15` are the same on both). The ~12 dB gap is MASTER: base's `APP_GAIN(m)` is
+square-law (`fm1b_config.h`), `app_render` maps it Q12 -> Q15 (`master_q12 * 8`, `app.c`), and the int16 -> 24-bit
+shift (`* 256`) is full scale. MASTER at mid travel (2048) gives 1024/4096 = -12 dB; full travel is unity. Host
+captures that set `master 4096` (or a USB tap with `uac_full`) read 12 dB hotter than a device at mid MASTER.
+
+| Store | Device total | Whole firmware | Free | vs Slice 6b (FF899881) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 257,132 B | 337,812 B | +848 B (keys lane, pattern keys data, CC 113, probe) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 82,740 B | 15,564 B | +112 B (engine: three keys tones, a low-pass, a level ramp) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 6b, build FF899881 (organ +6 dB, percussion lanes and phrase-end timbale fills)
 
 Same setup as 1475E4EB (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
