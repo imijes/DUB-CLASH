@@ -21,6 +21,8 @@ typedef struct {
 } settings_t;
 static settings_t set;
 static uint8_t set_dirty;                /* changed since the last save: SAVE is lit */
+static uint8_t set_reset;                /* the last load found a record it could not use: defaults instead */
+static uint8_t set_reset_say;            /* ...said once, by the next frame (SETTINGS RESET) */
 
 static const char *const WAVE_NAME[] = {"SINE", "TRIANGLE"};
 /* the controls by their names in plat.h, in its order */
@@ -35,6 +37,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
  * delay lines live in the pool (docs/BUDGETS.md). voice_note is only what the screen and the checks show. */
 #include "engine/engine.h"
 #include "midi/midi_route.h"
+#include "ui/status.h"
 _Static_assert(sizeof(settings_t) == 12 && SC_TRACK_COUNT == 2, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 16384u                /* samples: SC_DUB_SEND_BYTES, the largest power of two in it */
 #define SC_OVERDUB_LEN 32768u            /* samples: 64 of SC_OVERDUB_RING_BYTES' 96 KiB (power of two) */
@@ -185,16 +188,23 @@ static void settings_defaults(void)
 
 static void settings_load(void)          /* the saved settings, or the defaults when there are none or they are wrong */
 {
-    int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
+    int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set), reset = 0;
     if (n == SET_TPL1_BYTES && set.magic == SET_MAGIC_TPL1) {   /* the old record: keep its fields, channels default */
         settings_t old = set;
         settings_defaults();
         set.octave = old.octave; set.wave = old.wave; set.ble_off = old.ble_off;
-    } else if (n != (int)sizeof set || set.magic != SET_MAGIC)
+    } else if (n != (int)sizeof set || set.magic != SET_MAGIC) {
+        reset = n > 0;                       /* nothing saved yet is no warning; a record we cannot read is */
         settings_defaults();
+    }
     if (set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u || !sc_midi_chan_ok(set.chan[0], 1)
         || !sc_midi_chan_ok(set.chan[1], 1) || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT)
+    {
+        reset = 1;
         settings_defaults();                 /* any field out of range: all defaults (saw omni, shots ch 10, no follow) */
+    }
+    set_reset = (uint8_t)reset;
+    set_reset_say |= (uint8_t)reset;
 }
 
 void app_init(void)
@@ -474,7 +484,7 @@ static void key_cell(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t k, uin
 
 static void draw(void)
 {
-    char t[24];
+    char t[SC_STATUS_LEN];               /* >= 24: the status lines and the rest */
     int32_t note = voice_note;
     uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
@@ -517,6 +527,10 @@ static void draw(void)
         int_text(ui.turns[i], t);
         cv_text(x, y + 13, &FONT_XS, t, lit ? C_WHITE : C_DIM);
     }
+    sc_status_channels(t, &sc_router);       /* the free slot after K4: the channels, the clash's counts */
+    cv_text(236 - text_w(&FONT_XS, t), 116, &FONT_XS, t, C_GRAY);
+    sc_status_counts(t, &sc_eng.clash);
+    cv_text(236 - text_w(&FONT_XS, t), 129, &FONT_XS, t, C_WHITE);
     cv_blit(0, 36);
     /* the keys, black above white: a held key fills to its velocity (amber), its pressure over that (white) */
     cv_begin(240, 60, C_BLACK);
@@ -546,6 +560,8 @@ static void draw(void)
         cv_text(52, 48, &FONT_XS, midi_last_port < NPORTS ? PORT[midi_last_port] : "", C_HI);
         cv_text(82, 48, &FONT_XS, h, C_WHITE);
     }
+    sc_status_clash(t, &sc_eng.clash);       /* the clash: round, side and state */
+    cv_text(236 - text_w(&FONT_XS, t), 48, &FONT_XS, t, sc_eng.clash.state == SC_CLASH_IDLE ? C_DIM : C_HI);
     cv_text(178, 36, &FONT_XS, "VOL", C_GRAY);
     int_text((int32_t)pct, t);
     text_cat(t, "%");
@@ -587,6 +603,18 @@ void app_frame(void)
     if (midi_count != last_midi) {
         last_midi = midi_count;
         ui.redraw = 1;
+    }
+    {                                        /* the status lines: redrawn when the clash or the channels change */
+        static uint32_t last_sig;
+        uint32_t sig = sc_status_sig(&sc_router, &sc_eng.clash);
+        if (sig != last_sig) {
+            last_sig = sig;
+            ui.redraw = 1;
+        }
+    }
+    if (set_reset_say) {                     /* a saved record was refused: said once */
+        set_reset_say = 0;
+        app_say("SETTINGS", "RESET");
     }
     if (pct != last_pct || (uint32_t)(plat_ble_connected() | plat_ble_device() << 1) != last_ble ||
         (ui.msg_until && now >= ui.msg_until)) {
@@ -647,6 +675,8 @@ int app_expect(const char *what, int *got)
         *got = sc_router.track_chan[atoi(what + 7) % SC_TRACK_COUNT];
     else if (!strcmp(what, "sc_follow"))
         *got = sc_router.auto_chan;
+    else if (!strcmp(what, "set_reset"))     /* the last settings load fell back to defaults */
+        *got = set_reset;
     else if (!strcmp(what, "sc_clash"))      /* clash state (clash.h SC_CLASH_*), its stamps and refusals */
         *got = sc_eng.clash.state;
     else if (!strcmp(what, "sc_clash_stamps"))

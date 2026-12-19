@@ -26,6 +26,7 @@ wait 30
 expect sc_chan0 254
 expect sc_chan1 3
 expect sc_follow 5
+expect set_reset 0
 # read it back: 256 bytes from 0, the 12 there are
 sysex F0 00 32 05 4B 00 00 40 00 00 00 00 00 00 00 00 00 01 7A 03 F7
 expect_sysex F0 00 32 05 23 01 00 40 00 00 00 00 00 00 00 00 00 53 06 4D 0A 23 20 00 00 7E 07 14 08 00 40 36 F7
@@ -53,6 +54,7 @@ expect_sysex F0 00 32 05 63 00 00 40 02 00 00 00 60 00 00 00 00 48 5A 76 6A 7F 1
 sysex_out
 # refused field by field: every setting back to its default (saw omni, one-shots channel 10, no follow)
 wait 30
+expect set_reset 1
 expect octave 0
 expect wave 0
 expect sc_chan0 254
@@ -72,3 +74,4 @@ expect octave 2
 expect wave 1
 expect sc_chan1 9
 expect sc_follow 255
+expect set_reset 0

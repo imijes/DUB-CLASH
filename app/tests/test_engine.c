@@ -9,6 +9,7 @@
 #include "../engine/engine.h"
 #include "../midi/midi_route.h"
 #include "../engine/bank.h"
+#include "../ui/status.h"
 #include "riddims.h"   // baked from tests/fixtures/riddims by tests/run_tests.sh (-I app/build/riddims)
 
 static int fails;
@@ -689,6 +690,30 @@ static void test_route_cmds(void)   // the settings/command path: main-loop queu
     #undef RUN
 }
 
+static void test_status(void)   // the screen's status lines
+{
+    static sc_midi_router r; static sc_clash c; char s[SC_STATUS_LEN];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF); sc_clash_init(&c, 0);
+    sc_status_channels(s, &r);  CHECK("status: default channels", !strcmp(s, "CH * 10"));
+    sc_midi_set_track_chan(&r, SC_TRACK_SYNTH, 0); sc_midi_set_track_chan(&r, SC_TRACK_SHOT, SC_CHAN_OFF);
+    sc_midi_set_auto(&r, 15, SC_TRACK_SHOT);
+    sc_status_channels(s, &r);  CHECK("status: remapped, off, follow", !strcmp(s, "CH 1 - F16D"));
+    uint32_t sig = sc_status_sig(&r, &c);
+    sc_status_clash(s, &c);     CHECK("status: clash idle", !strcmp(s, "CLASH -"));
+    sc_status_counts(s, &c);    CHECK("status: no counts while idle", !s[0]);
+    sc_clash_cmd(&c, SC_CLASH_START, 0, 0); sc_clash_step(&c, 96);
+    sc_clash_cmd(&c, SC_CLASH_STAMP, 0, 100); sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, 130);
+    sc_status_clash(s, &c);     CHECK("status: round, side, state", !strcmp(s, "R1A RELD"));
+    sc_status_counts(s, &c);    CHECK("status: reloads, stamps, score", !strcmp(s, "RL1 ST1 0-0"));
+    CHECK("status: signature follows the clash", sc_status_sig(&r, &c) != sig);
+    sc_clash_step(&c, 154 + 16 * 96); sc_clash_cmd(&c, SC_CLASH_VERDICT, 1, 2000);
+    sc_status_clash(s, &c);     CHECK("status: next round, other side", !strcmp(s, "R2B ARM"));
+    c.state = SC_CLASH_DONE; c.wins[0] = 12; c.wins[1] = 3;
+    sc_status_clash(s, &c);     CHECK("status: done, score", !strcmp(s, "DONE 12-3"));
+    c.wins[0] = c.wins[1] = c.reloads = c.stamps = 255;
+    sc_status_counts(s, &c);    CHECK("status: longest line fits", strlen(s) < SC_STATUS_LEN && !strcmp(s, "RL255 ST255 255-255"));
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -696,6 +721,7 @@ int main(int argc, char **argv)
     test_ramp_dub(); test_engine_slice(); test_engine_cpu2(); test_engine_lifecycle();
     test_tracks();
     test_wave();
+    test_status();
     test_clash();
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();

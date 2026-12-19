@@ -42,6 +42,7 @@ expect sc_ok 1
 expect sc_chan0 254
 expect sc_chan1 9
 expect sc_follow 255
+expect set_reset 0
 expect sc_voices 1
 expect sc_quiet 0
 expect sc_cpu2 4
@@ -75,6 +76,7 @@ wait 30
 expect sc_clash 1
 wait 2100
 expect sc_clash 2
+shot clash.png
 midi B9 68 7F
 wait 30
 expect sc_clash_noslot 1
