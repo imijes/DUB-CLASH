@@ -3,7 +3,7 @@
 
 void sc_midi_init(sc_midi_router *r, uint8_t in_mask, uint8_t thru_mask, uint16_t chan_mask)
 {
-    r->in_mask = in_mask; r->thru_mask = thru_mask; r->chan_mask = chan_mask; r->filtered = 0;
+    r->in_mask = in_mask; r->thru_mask = thru_mask; r->chan_mask = chan_mask; r->filtered = r->cmd_refused = 0;
     r->track_chan[SC_TRACK_SYNTH] = SC_CHAN_OMNI;
     r->track_chan[SC_TRACK_SHOT] = SC_SHOT_CHAN_DEFAULT;
     r->auto_chan = SC_CHAN_OFF; r->active = SC_TRACK_SYNTH;
@@ -27,8 +27,6 @@ uint8_t sc_midi_track_of(const sc_midi_router *r, uint8_t chan)
     return SC_TRACK_NONE;
 }
 
-static int valid_chan(uint8_t c, int omni) { return c < 16u || c == SC_CHAN_OFF || (omni && c == SC_CHAN_OMNI); }
-
 static void notes_off(sc_midi_router *r)   // global all-notes-off into the engine (counted if full)
 {
     sc_event e = { 0, SC_EV_CC, 0, 0xFFu, SC_CC_ALL_NOTES_OFF, 0, SC_TRACK_GLOBAL };
@@ -37,16 +35,35 @@ static void notes_off(sc_midi_router *r)   // global all-notes-off into the engi
 
 int sc_midi_set_track_chan(sc_midi_router *r, uint8_t track, uint8_t chan)
 {
-    if (track >= SC_TRACK_COUNT || !valid_chan(chan, 1)) return 0;
+    if (track >= SC_TRACK_COUNT || !sc_midi_chan_ok(chan, 1)) return 0;
     if (r->track_chan[track] != chan) { r->track_chan[track] = chan; notes_off(r); }
     return 1;
 }
 
 int sc_midi_set_auto(sc_midi_router *r, uint8_t chan, uint8_t active_track)
 {
-    if (active_track >= SC_TRACK_COUNT || !valid_chan(chan, 0)) return 0;
+    if (active_track >= SC_TRACK_COUNT || !sc_midi_chan_ok(chan, 0)) return 0;
     if (r->auto_chan != chan || r->active != active_track) { r->auto_chan = chan; r->active = active_track; notes_off(r); }
     return 1;
+}
+
+int sc_midi_apply(sc_midi_router *r, const sc_event *e)
+{
+    if (e->type != SC_EV_ROUTE) return 0;
+    int ok = (e->d1 & SC_ROUTE_FOLLOW) ? sc_midi_set_auto(r, e->d2, (uint8_t)(e->d1 & ~SC_ROUTE_FOLLOW))
+                                       : sc_midi_set_track_chan(r, e->d1, e->d2);
+    if (!ok) r->cmd_refused++;
+    return 1;
+}
+
+void sc_midi_merge(sc_midi_router *r, sc_evq *from, uint32_t tick)
+{
+    sc_event e;
+    while (sc_evq_pop(from, &e)) {
+        if (sc_midi_apply(r, &e)) continue;
+        e.tick = tick;
+        sc_evq_push(&r->in, &e);   // full: dropped and counted
+    }
 }
 
 int sc_midi_ingress(sc_midi_router *r, uint8_t port, uint32_t tick, uint8_t st, uint8_t d1, uint8_t d2)

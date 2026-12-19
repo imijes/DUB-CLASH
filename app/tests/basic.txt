@@ -38,6 +38,10 @@ wait 30
 expect note 60
 # Soundclash's engine (app.c): started, playing the note, CPU2 barred so CPU0 renders, nothing clipped or dropped
 expect sc_ok 1
+# the channel settings reached the router at boot: saw voices omni (254), one-shots channel 10, no follow (255)
+expect sc_chan0 254
+expect sc_chan1 9
+expect sc_follow 255
 expect sc_voices 1
 expect sc_quiet 0
 expect sc_cpu2 4

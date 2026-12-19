@@ -11,6 +11,8 @@
 #define SC_CHAN_OFF   0xFFu      // the track hears nothing
 #define SC_CHAN_OMNI  0xFEu      // the track hears every channel no other track claims
 #define SC_SHOT_CHAN_DEFAULT 9u   // one-shots/drums on MIDI channel 10; the saw voices omni
+// a track's channel (omni allowed) or the follow channel (omni not): the one check, for commands and settings
+static inline int sc_midi_chan_ok(uint8_t c, int omni) { return c < 16u || c == SC_CHAN_OFF || (omni && c == SC_CHAN_OMNI); }
 
 enum { SC_PORT_USB = 0, SC_PORT_UART = 1, SC_PORT_BLE = 2, SC_PORT_COUNT = 3 };
 
@@ -22,6 +24,7 @@ typedef struct {
     uint8_t  auto_chan;        // 0..15: messages on it go to the active track (follow); SC_CHAN_OFF: none
     uint8_t  active;           // the active (selected) track, for auto_chan
     uint32_t filtered;         // messages rejected by port/channel filters
+    uint32_t cmd_refused;      // SC_EV_ROUTE commands with a bad track or channel
     sc_evq   in;               // to the engine
     sc_evq   out[SC_PORT_COUNT];
 } sc_midi_router;
@@ -34,6 +37,16 @@ uint8_t sc_midi_track_of(const sc_midi_router *r, uint8_t chan);   // SC_TRACK_N
 // 0 on a bad track or channel.
 int  sc_midi_set_track_chan(sc_midi_router *r, uint8_t track, uint8_t chan);
 int  sc_midi_set_auto(sc_midi_router *r, uint8_t chan, uint8_t active_track);
+// Channel-table commands from another context (main loop, settings): post an SC_EV_ROUTE event on that
+// context's own queue; sc_midi_merge, in the ingress context, applies it, so r->in keeps one producer.
+#define SC_ROUTE_FOLLOW 0x80u      // d1 flag: set the follow (auto) channel; low bits are the active track
+static inline sc_event sc_midi_route_cmd(uint8_t track, uint8_t chan)            // chan: 0..15, OFF, OMNI
+{ sc_event e = { 0, SC_EV_ROUTE, 0, 0, track, chan, SC_TRACK_GLOBAL }; return e; }
+static inline sc_event sc_midi_follow_cmd(uint8_t chan, uint8_t active_track)     // chan: 0..15 or OFF
+{ sc_event e = { 0, SC_EV_ROUTE, 0, 0, (uint8_t)(SC_ROUTE_FOLLOW | active_track), chan, SC_TRACK_GLOBAL }; return e; }
+int  sc_midi_apply(sc_midi_router *r, const sc_event *e);   // 1: it was a route command (applied or refused)
+// Ingress context: move every event from `from` into r->in stamped `tick`, applying route commands on the way.
+void sc_midi_merge(sc_midi_router *r, sc_evq *from, uint32_t tick);
 // Returns 1 if accepted into r->in. port >= SC_PORT_COUNT is rejected.
 int  sc_midi_ingress(sc_midi_router *r, uint8_t port, uint32_t tick, uint8_t st, uint8_t d1, uint8_t d2);
 // Returns 1 if queued; 0 if no room (drop counted on that queue) or bad port. Anything but a

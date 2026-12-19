@@ -641,6 +641,54 @@ static void test_clash_stamp(void)   // after test_bank: bank_raw holds the bake
     #undef CC10
 }
 
+static int voices_on(const sc_engine *e) { int n = 0; for (unsigned i = 0; i < SC_VOICES; i++) n += e->synth.v[i].active; return n; }
+
+static void test_route_cmds(void)   // the settings/command path: main-loop queue -> sc_midi_merge in the render
+{
+    static sc_midi_router r; static sc_engine e; static sc_evq kq; int16_t out[SC_BLOCK]; sc_event c;
+    sc_bank ok; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF); sc_evq_init(&kq);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
+    #define RUN(blocks) for (int b_ = 0; b_ < (blocks); b_++) { sc_midi_merge(&r, &kq, e.clock.tick); sc_engine_render(&e, out, SC_BLOCK); }
+    sc_midi_ingress(&r, SC_PORT_USB, 0, 0x90, 60, 100); RUN(4);
+    CHECK("route cmd: saw holds a ch1 note", voices_on(&e) == 1);
+    c = sc_midi_route_cmd(SC_TRACK_SYNTH, 1); sc_evq_push(&kq, &c);
+    sc_event key = { 0, SC_EV_NOTE_ON, 0, 0, 64, 90, SC_TRACK_SYNTH }; sc_evq_push(&kq, &key);   // a key after it
+    sc_midi_merge(&r, &kq, e.clock.tick);
+    CHECK("route cmd: applied in the merge, not queued; key stamped behind the notes-off",
+          r.track_chan[SC_TRACK_SYNTH] == 1 && sc_evq_count(&r.in) == 2 && sc_evq_peek(&r.in)->type == SC_EV_CC
+          && r.in.buf[(r.in.tail + 1u) % SC_EVQ_LEN].tick == e.clock.tick);
+    RUN(4);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x80, 60, 0); RUN(1);
+    CHECK("route cmd: remap faded the held note, its late note-off is unrouted", r.filtered == 1 && voices_on(&e) == 1);
+    sc_event koff = key; koff.type = SC_EV_NOTE_OFF; sc_evq_push(&kq, &koff); RUN(4);
+    CHECK("route cmd: no stuck notes", sc_synth_quiet(&e.synth));
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x91, 62, 100); RUN(2);
+    CHECK("route cmd: the new channel plays", voices_on(&e) == 1);
+    c = sc_midi_follow_cmd(5, SC_TRACK_SHOT); sc_evq_push(&kq, &c); RUN(4);
+    CHECK("follow cmd: set, held note released", r.auto_chan == 5 && r.active == SC_TRACK_SHOT && sc_synth_quiet(&e.synth));
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x95, SC_SHOT_NOTE0 + SC_RIDDIM_SKANK, 100); RUN(8);
+    CHECK("follow cmd: the follow channel plays the active track (a loop)", e.shot.active && e.shot.loop);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB5, SC_CC_CLASH_START, 127); RUN(1);
+    CHECK("follow cmd: clash CCs follow it too", e.clash.state == SC_CLASH_ARMED);
+    c = sc_midi_follow_cmd(5, SC_TRACK_SYNTH); sc_evq_push(&kq, &c); RUN(4);
+    CHECK("follow cmd: switching the active track stops the loop", sc_shot_quiet(&e.shot) && r.active == SC_TRACK_SYNTH);
+    uint32_t q0 = sc_evq_count(&r.in);
+    c = sc_midi_route_cmd(SC_TRACK_COUNT, 0); sc_evq_push(&kq, &c);
+    c = sc_midi_route_cmd(SC_TRACK_SHOT, 16); sc_evq_push(&kq, &c);
+    c = sc_midi_follow_cmd(SC_CHAN_OMNI, SC_TRACK_SHOT); sc_evq_push(&kq, &c);
+    sc_midi_merge(&r, &kq, e.clock.tick);
+    CHECK("route cmd: bad commands refused, nothing posted", r.cmd_refused == 3 && sc_evq_count(&r.in) == q0
+          && r.track_chan[SC_TRACK_SHOT] == SC_SHOT_CHAN_DEFAULT && r.auto_chan == 5);
+    c = sc_midi_route_cmd(SC_TRACK_SHOT, SC_CHAN_OFF); sc_evq_push(&kq, &c);
+    c = sc_midi_follow_cmd(SC_CHAN_OFF, SC_TRACK_SYNTH); sc_evq_push(&kq, &c);
+    c = sc_midi_route_cmd(SC_TRACK_SYNTH, SC_CHAN_OMNI); sc_evq_push(&kq, &c); RUN(2);
+    CHECK("route cmd: OFF and OMNI through the path", route(&r, 0x99, 36) == SC_TRACK_SYNTH && route(&r, 0x95, 36) == SC_TRACK_SYNTH
+          && route(&r, 0xB9, SC_CC_ALL_NOTES_OFF) == SC_TRACK_GLOBAL);
+    CHECK("route cmd: 12-byte events, nothing dropped", sizeof(sc_event) == 12 && !r.in.dropped && !kq.dropped);
+    #undef RUN
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -651,5 +699,6 @@ int main(int argc, char **argv)
     test_clash();
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
+    test_route_cmds();
     return fails ? 1 : 0;
 }

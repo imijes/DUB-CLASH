@@ -7,12 +7,16 @@
  * gfx.c and announce.c are in scope. */
 #include "fastmath.h"
 
-#define SET_MAGIC 0x54504C31u            /* "TPL1": the settings record; another magic loads defaults */
+#define SET_MAGIC 0x31534353u            /* "SCS1": the settings record, version 1; another magic loads defaults */
+#define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
+#define SET_TPL1_BYTES 8
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
     uint8_t wave;                        /* 0 sine, 1 triangle (synth.h SC_WAVE_*: the engine crossfades) */
     uint8_t ble_off;                     /* Bluetooth switched off (REC held); 0, the default: on */
+    uint8_t chan[2];                     /* MIDI channel per track (SC_TRACK_*): 0..15, SC_CHAN_OFF, SC_CHAN_OMNI */
+    uint8_t follow_chan, follow_track;   /* the follow channel (0..15 or SC_CHAN_OFF) and the track it plays */
     uint8_t rsv[1];
 } settings_t;
 static settings_t set;
@@ -31,6 +35,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
  * delay lines live in the pool (docs/BUDGETS.md). voice_note is only what the screen and the checks show. */
 #include "engine/engine.h"
 #include "midi/midi_route.h"
+_Static_assert(sizeof(settings_t) == 12 && SC_TRACK_COUNT == 2, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 16384u                /* samples: SC_DUB_SEND_BYTES, the largest power of two in it */
 #define SC_OVERDUB_LEN 32768u            /* samples: 64 of SC_OVERDUB_RING_BYTES' 96 KiB (power of two) */
 _Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES && SC_OVERDUB_LEN * 2u <= SC_OVERDUB_RING_BYTES, "pool caps");
@@ -85,6 +90,15 @@ static void key_post(uint8_t type, int32_t note, uint32_t vel)   /* main loop on
     sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted (sc_keys_q.dropped) */
 }
 static void wave_post(void) { key_post(SC_EV_WAVE, set.wave, 0); }   /* main loop: the synth follows WAVE */
+/* Main loop: the router follows the saved channel settings (set.chan, set.follow_*), applied in the render (the
+ * router's one writer, sc_midi_merge); a change fades held notes out, an unchanged one posts nothing. */
+static void route_post(void)
+{
+    uint8_t t;
+    for (t = 0; t < SC_TRACK_COUNT; t++) { sc_event e = sc_midi_route_cmd(t, set.chan[t]); sc_evq_push(&sc_keys_q, &e); }
+    sc_event f = sc_midi_follow_cmd(set.follow_chan, set.follow_track);
+    sc_evq_push(&sc_keys_q, &f);
+}
 static void note_on(int32_t note, uint32_t vel)
 {
     voice_note = note;
@@ -137,13 +151,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (sc_panic_req) {
         sc_panic_req = 0;
         sc_engine_panic(&sc_eng);
-        while (sc_evq_pop(&sc_keys_q, &e)) {}
+        while (sc_evq_pop(&sc_keys_q, &e))   /* notes go; channel settings still apply */
+            sc_midi_apply(&sc_router, &e);
     }
     midi_in();
-    while (sc_evq_pop(&sc_keys_q, &e)) {     /* keys after MIDI: both due now */
-        e.tick = sc_eng.clock.tick;
-        sc_evq_push(&sc_router.in, &e);
-    }
+    sc_midi_merge(&sc_router, &sc_keys_q, sc_eng.clock.tick);   /* keys after MIDI: both due now */
     sc_engine_render(&sc_eng, sc_out, n);
     sc_ramp_to(&sc_master, (int16_t)sc_clamp32((int32_t)master_q12 * 8, 0, SC_Q15_ONE), (uint16_t)n);
     sc_ramp_apply(&sc_master, sc_out, n);
@@ -164,13 +176,25 @@ static void settings_defaults(void)
     set.octave = 0;
     set.wave = 0;
     set.ble_off = 0;
+    set.chan[SC_TRACK_SYNTH] = SC_CHAN_OMNI;
+    set.chan[SC_TRACK_SHOT] = SC_SHOT_CHAN_DEFAULT;
+    set.follow_chan = SC_CHAN_OFF;
+    set.follow_track = SC_TRACK_SYNTH;
+    set.rsv[0] = 0;
 }
 
 static void settings_load(void)          /* the saved settings, or the defaults when there are none or they are wrong */
 {
-    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC
-        || set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u)
+    int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
+    if (n == SET_TPL1_BYTES && set.magic == SET_MAGIC_TPL1) {   /* the old record: keep its fields, channels default */
+        settings_t old = set;
         settings_defaults();
+        set.octave = old.octave; set.wave = old.wave; set.ble_off = old.ble_off;
+    } else if (n != (int)sizeof set || set.magic != SET_MAGIC)
+        settings_defaults();
+    if (set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u || !sc_midi_chan_ok(set.chan[0], 1)
+        || !sc_midi_chan_ok(set.chan[1], 1) || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT)
+        settings_defaults();                 /* any field out of range: all defaults (saw omni, shots ch 10, no follow) */
 }
 
 void app_init(void)
@@ -178,6 +202,7 @@ void app_init(void)
     engine_init();
     settings_load();
     wave_post();
+    route_post();
 }
 
 /* --------------------------------------------------------------------- UI --- */
@@ -587,6 +612,7 @@ void app_file_changed(uint32_t obj)      /* the computer replaced the settings: 
         return;
     settings_load();
     wave_post();
+    route_post();
     set_dirty = 0;
     ui.redraw = 1;
 }
@@ -617,6 +643,10 @@ int app_expect(const char *what, int *got)
         *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
     else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */
         *got = sc_eng.synth.wave;
+    else if (!strncmp(what, "sc_chan", 7))   /* sc_chan0, sc_chan1: a track's channel in the router; sc_follow */
+        *got = sc_router.track_chan[atoi(what + 7) % SC_TRACK_COUNT];
+    else if (!strcmp(what, "sc_follow"))
+        *got = sc_router.auto_chan;
     else if (!strcmp(what, "sc_clash"))      /* clash state (clash.h SC_CLASH_*), its stamps and refusals */
         *got = sc_eng.clash.state;
     else if (!strcmp(what, "sc_clash_stamps"))
