@@ -213,6 +213,7 @@ void app_init(void)
     settings_load();
     wave_post();
     route_post();
+    plat_stats_enable(1);    /* debug stats: a flash snapshot every 5 min (fm1.toml debug_stats; a no-op without it) */
 }
 
 /* --------------------------------------------------------------------- UI --- */
