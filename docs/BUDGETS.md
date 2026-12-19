@@ -48,6 +48,7 @@ BT late 0/0.
 | RAM (`.data` + `.bss`) | 98,304 B | 83,076 B | 15,228 B | +272 B (engine: guitar tones and filters, section player, counters) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+| Polish, build 3F5170DD (CC 120 declick tail, steppers keys −2 dB): flash image / RAM | 594,944 B / 98,304 B | 260,796 B / 83,092 B | 334,148 B / 15,212 B | +64 B / +16 B (engine `sc_eng` 2,048 B of 3 KiB: tail ramp + last sample); package, pool, `.ram_text` ±0 |
 
 ## Measured: v0.2 Slice 6d, build 686E10F1 (dub siren FX layer; not yet flashed)
 

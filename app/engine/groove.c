@@ -15,7 +15,7 @@ static const sc_groove_pat pats[SC_GROOVE_PATS] = {
     // organ: the skank on 2 and 4, the bubble pushing the "a" of each beat
     { { 0x0100, 0x0100, 0x5555, 0xAAAA, 0x8080, 0 }, SC_WAVE_SINE, { R, R, B(33), T, T, R, B(36), T, R, R, B(31), T, B(28), T, S(31), S(33) },
       0x1010, { { 57, 60, 64 }, { 55, 59, 62 } }, { 0, 0, 0, 45, 0, 0, 0, 52, 0, 0, 0, 43, 0, 0, 0, 50 },
-      0x4444, { { 72, 76, 81 }, { 71, 74, 79 } },     // keys: the offbeat eighths around the organ's 2 and 4
+      0x4444, { { 72, 76, 81 }, { 71, 74, 79 } }, 92, // keys: the offbeat eighths around the organ's 2 and 4
       0x2020, { { 64, 69, 72 }, { 62, 67, 71 } }, { 0, 57, 0, 0, 0, 0, 0, 0, 0, 55, 0, 0, 0, 0, 0, 0 } },
       // guitar: the "ka" a sixteenth after the organ's 2 and 4; the line in the free slot after the dropped one and beat 3
     // steppers: four to the floor, snare on 2 and 4, offbeat hats, a driving low-passed saw in eighths; the shaker
@@ -23,7 +23,8 @@ static const sc_groove_pat pats[SC_GROOVE_PATS] = {
     // organ: the skank on every offbeat eighth, the bubble in double time on the sixteenths between
     { { 0x1111, 0x1010, 0x4444, 0xBBBB, 0x0000, 0 }, SC_WAVE_SAW, { B(33), R, B(33), R, B(36), R, B(36), R, B(31), R, B(31), R, B(28), R, S(31), R },
       0x4444, { { 57, 60, 64 }, { 55, 59, 62 } }, { 0, 45, 0, 45, 0, 52, 0, 52, 0, 43, 0, 43, 0, 50, 0, 50 },
-      0x1010, { { 72, 76, 81 }, { 71, 74, 79 } },     // keys: the backbeats 2 and 4, under the organ's offbeats
+      0x1010, { { 72, 76, 81 }, { 71, 74, 79 } }, 83, // keys: the backbeats 2 and 4, under the organ's offbeats;
+      // 83 = 104 - 2 dB: on the guitar's chop steps, so the chop is not masked (2026-12-19 capture)
       0x1010, { { 64, 69, 72 }, { 62, 67, 71 } }, { 0, 0, 0, 57, 0, 0, 0, 0, 0, 0, 0, 55, 0, 0, 0, 0 } },
       // guitar: the backbeat chop with the keys (never on the organ's offbeats); the line an octave over the bubble
 };
@@ -86,7 +87,7 @@ static void step(sc_groove *g, uint32_t abs)   // abs: steps since the round's s
     else if (b != SC_GB_TIE) { sc_bass_wave(&g->bass, p->wave); sc_bass_note(&g->bass, b & 0x7Fu, 100, b & SC_GB_SLIDE); }
     if (p->skank >> s & 1u) sc_skank_chord(&g->organ, p->chord[s >= SC_GROOVE_STEPS / 2u], (s & 3u) == 2u ? 96 : 110);
     if (p->bubble[s]) sc_skank_bubble(&g->organ, p->bubble[s], 100);
-    if (p->keys >> s & 1u) sc_skank_keys(&g->organ, p->keys_chord[s >= SC_GROOVE_STEPS / 2u], (s & 3u) == 2u ? 92 : 104);
+    if (p->keys >> s & 1u) sc_skank_keys(&g->organ, p->keys_chord[s >= SC_GROOVE_STEPS / 2u], p->keys_vel);
     if (p->gtr >> s & 1u) sc_guitar_chop(&g->guitar, p->gtr_chord[s >= SC_GROOVE_STEPS / 2u], 100);
     if (p->line[s]) sc_guitar_line(&g->guitar, p->line[s], 92);
     g->steps++;

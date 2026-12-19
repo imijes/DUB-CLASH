@@ -29,7 +29,7 @@ enum { SC_GB_REST = 0, SC_GB_TIE = 1, SC_GB_SLIDE = 0x80 };
 // gtr: a guitar chop on each set bit, gtr_chord[0] / [1] by half; line: the stuck line's note per step (0 rests)
 typedef struct { uint16_t lane[SC_DRUM_LANES]; uint8_t wave; uint8_t bass[SC_GROOVE_STEPS];
                  uint16_t skank; uint8_t chord[2][SC_SKANK_NOTES]; uint8_t bubble[SC_GROOVE_STEPS];
-                 uint16_t keys; uint8_t keys_chord[2][SC_SKANK_NOTES];
+                 uint16_t keys; uint8_t keys_chord[2][SC_SKANK_NOTES]; uint8_t keys_vel;
                  uint16_t gtr; uint8_t gtr_chord[2][SC_GUITAR_NOTES]; uint8_t line[SC_GROOVE_STEPS]; } sc_groove_pat;
 enum { SC_GROOVE_ONE_DROP, SC_GROOVE_STEPPERS, SC_GROOVE_PATS };
 enum { SC_GROOVE_AUTO, SC_GROOVE_ON };        // AUTO: only when the bank has no riddim; ON: always

@@ -31,6 +31,8 @@ typedef struct {
     sc_section section;           // round-section callouts / stabs from the bank (section.h): into dry; empty bank: silent
     sc_bus   bus;
     sc_ramp  master;              // mute/unmute is ramped
+    sc_ramp  tail;                // panic declick: the last output sample, ramped to 0 over SC_RAMP_LEN (no step)
+    int16_t  last;                // the last output sample rendered (the tail's start)
     int16_t  dry[SC_BLOCK];
     uint32_t hold;                // after a panic: samples the master stays shut while the lines empty
     uint32_t fallback_blocks;     // blocks rendered on CPU0 because CPU2 was not running

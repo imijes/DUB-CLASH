@@ -22,6 +22,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_section_init(&e->section, rate);
     sc_bus_add(&e->bus, sc_shot_render, &e->shot, SC_SHOT_BUS_Q15);
     sc_ramp_set(&e->master, SC_Q15_ONE);
+    sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
     e->in = in; e->cpu2 = cpu2; e->hold = e->fallback_blocks = e->dry_clips = 0;
     return 1;
@@ -60,7 +61,8 @@ void sc_engine_panic(sc_engine *e)
         if (e->overdub.line.mask + 1u > e->hold) e->hold = e->overdub.line.mask + 1u;
     }
     e->bus.dc = (sc_lp1){0};      // the DC blocker's tail goes too: the master is shut, no step heard
-    sc_ramp_set(&e->master, 0);   // panic is the one place a jump to silence is wanted
+    sc_ramp_set(&e->master, 0);   // panic: the sound stops at once...
+    sc_ramp_set(&e->tail, e->last); sc_ramp_to(&e->tail, 0, SC_RAMP_LEN);   // ...the output glides to 0 (~1.5 ms): no click
 }
 
 int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth) && sc_shot_quiet(&e->shot) && sc_riddim_quiet(&e->riddim)
@@ -188,6 +190,8 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)
         sc_bus_render(&e->bus, out, k);
         sc_ramp_apply(&e->master, out, k);
+        for (uint32_t i = 0; i < k && !sc_ramp_done(&e->tail); i++) out[i] = sc_sat16((int32_t)out[i] + sc_ramp_next(&e->tail));
+        e->last = out[k - 1];
         if (e->hold) {               // lines emptying (send and feedback 0): reopen only after the last old tap
             e->hold = e->hold > k ? e->hold - k : 0;
             if (!e->hold) { e->bus.dc = (sc_lp1){0}; sc_ramp_to(&e->master, SC_Q15_ONE, SC_RAMP_LEN); }   // lines empty: no tail

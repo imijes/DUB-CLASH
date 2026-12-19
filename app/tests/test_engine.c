@@ -167,6 +167,14 @@ static int max_step(const int16_t *x, uint32_t n, int16_t prev)
     return m;
 }
 
+// after a panic: render past the declick tail (SC_RAMP_LEN) and one block more: the tail done, that block exact silence
+static int panic_settled(sc_engine *e, int16_t *out)
+{
+    for (uint32_t t = 0; t < SC_RAMP_LEN + SC_BLOCK; t += SC_BLOCK) sc_engine_render(e, out, SC_BLOCK);
+    int any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= out[i];
+    return !any && sc_ramp_done(&e->tail);
+}
+
 static void test_ramp_dub(void)
 {
     sc_ramp r; sc_ramp_set(&r, SC_Q15_ONE); sc_ramp_to(&r, 0, SC_RAMP_LEN);
@@ -281,8 +289,16 @@ static void test_engine_lifecycle(void)
     CHECK("engine not quiet while playing", !sc_engine_quiet(&e));
     sc_evq_push(&q, &on);
     sc_engine_panic(&e);
-    int silent = 1;
-    for (uint32_t t = 0; t < 2048; t += SC_BLOCK) { sc_engine_render(&e, out, SC_BLOCK); for (unsigned i = 0; i < SC_BLOCK; i++) silent &= !out[i]; }
+    int16_t from = e.last, prev = from; int silent = 1, glide = 1, lim = (from < 0 ? -from : from) / (int)SC_RAMP_LEN + 1;
+    for (uint32_t t = 0; t < 2048; t += SC_BLOCK) {
+        sc_engine_render(&e, out, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) {
+            if (t + i >= SC_RAMP_LEN) { silent &= !out[i]; continue; }   // the declick tail: a glide, never a step
+            int d = out[i] - prev, a = out[i] < 0 ? -out[i] : out[i], ap = prev < 0 ? -prev : prev;
+            glide &= (d < 0 ? -d : d) <= lim && a <= ap; prev = out[i];
+        }
+    }
+    CHECK("panic: no click (the last sample glides to 0 in SC_RAMP_LEN)", from && glide && !prev);
     CHECK("panic: silent while lines empty, queue flushed", silent && !sc_evq_count(&q));
     for (int b = 0; b < 8; b++) sc_engine_render(&e, out, SC_BLOCK);
     int echo = 0; for (unsigned i = 0; i < SC_BLOCK; i++) echo |= out[i];
@@ -401,9 +417,7 @@ static void test_bank(const char *path)
     SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(8);
     sc_engine_panic(&le);
     CHECK("loop: panic clears it at once", sc_shot_quiet(&le.shot) && !le.shot.loop && !le.shot.fading);
-    LRUN(2);
-    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= lo[i];
-    CHECK("loop: stays silent after panic", !any && sc_shot_quiet(&le.shot));
+    CHECK("loop: stays silent after panic", panic_settled(&le, lo) && sc_shot_quiet(&le.shot));
     SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(4);
     SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(1);    // retrigger: steal, then the new loop
     SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_SKANK, 0, SC_TRACK_SHOT); LRUN(4);
@@ -591,7 +605,7 @@ static void test_clash(void)
     sc_engine_panic(&e);
     sc_engine_render(&e, out, SC_BLOCK);
     CHECK("clash: panic resets to idle, drains, silent", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected && !e.clash.stamps
-          && !sc_evq_count(&q) && sc_synth_quiet(&e.synth) && !out[0] && !out[SC_BLOCK - 1]);
+          && !sc_evq_count(&q) && sc_synth_quiet(&e.synth) && panic_settled(&e, out));
 }
 
 static void play_until(sc_engine *e, uint8_t state, int16_t *out)   // bounded: at most ~72 s of blocks (a 16-bar round is 32 s)
@@ -641,7 +655,7 @@ static void test_clash_stamp(void)   // after test_bank: bank_raw holds the bake
     CHECK("e2e: ch10 no longer the clash's", e.clash.state == SC_CLASH_IDLE);
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB3, SC_CC_CLASH_START, 127);
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB3, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("e2e: CC120 panic resets the clash, silent", e.clash.state == SC_CLASH_IDLE && !out[SC_BLOCK - 1] && e.hold);
+    CHECK("e2e: CC120 panic resets the clash, silent", e.clash.state == SC_CLASH_IDLE && e.hold && panic_settled(&e, out));
     #undef CC10
 }
 
@@ -729,7 +743,7 @@ static void test_riddim(void)   // after test_bank: bank_raw holds the baked fix
     CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
     CC10(SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("engine riddim: CC120 panic silences it", e.riddim.state == SC_RID_STOP && sc_riddim_quiet(&e.riddim)
-          && e.clash.state == SC_CLASH_IDLE && !out[SC_BLOCK - 1]);
+          && e.clash.state == SC_CLASH_IDLE && panic_settled(&e, out));
     uint32_t sig = sc_hud_riddim_sig(&e.riddim); e.riddim.state = SC_RID_PLAY;
     CHECK("hud: riddim signature follows its state", sig != sc_hud_riddim_sig(&e.riddim));
     #undef CC10
@@ -1353,7 +1367,7 @@ static void test_groove(void)   // after test_bank: the engine groove, driven by
     for (int b = 0; b < 300; b++) sc_engine_render(&e, out, SC_BLOCK);   // into the round: the organ sounding
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: panic silences it, organ too, at once", sc_groove_quiet(&e.groove) && sc_skank_quiet(&e.groove.organ)
-          && !out[0] && !out[SC_BLOCK - 1]);
+          && panic_settled(&e, out));
     // a bank with a riddim: AUTO leaves the round to it; CC111 >= 64 plays the groove alongside
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
     CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
@@ -1491,7 +1505,7 @@ static void test_section(void)   // after test_bank: round-section callouts / st
     play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("section: the pull-up's restart calls out again", e.section.callouts == 2 && e.section.on);
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: panic silences it at once", sc_section_quiet(&e.section) && !e.section.on && !out[0] && !out[SC_BLOCK - 1]);
+    CHECK("section: panic silences it at once", sc_section_quiet(&e.section) && !e.section.on && panic_settled(&e, out));
     sc_engine_bank(&e, &none); sc_section_start(&e.section, e.clock.tick);
     CHECK("section: bank pulled, start falls back silent", sc_section_quiet(&e.section) && e.section.callouts == 2);
     #undef PHRASE_BLOCKS
