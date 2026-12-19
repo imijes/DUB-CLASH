@@ -227,8 +227,41 @@ static struct {
     uint32_t rec_t;                      /* REC went down (0: not held, or its hold already acted) */
     int32_t turns[NE];                   /* detents since boot, per encoder */
     uint32_t turned_at[NE];              /* when each was last turned: it shows lit for a moment */
+    uint8_t page;                        /* SEQ: 1, the clash page (its HUD, the buttons bound to the clash) */
+    uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
+    uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
+    uint8_t clash_state, clash_round;    /* ...and its state */
     uint8_t redraw;
 } ui;
+
+/* The clash page's buttons (status.h SC_HUD_*): the top row and PLAY, none of them used by the main page but to
+ * name themselves. Nothing here is destructive: ABORT (HOME) needs a second's hold, a verdict only lands in JUDGE,
+ * and the clash refuses the rest out of turn (counted, said). SEQ leaves the page; the keys play throughout. */
+static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, B_FX, B_SEL, B_ENV, B_LFO, B_EDIT, B_HOME};
+static const char *const HUD_LABEL[SC_HUD_ACTIONS] = {"PLAY GO", "FX RLD", "SEL STP", "ENV A", "LFO B", "EDIT DRW",
+                                                      "HOME ABT"};
+static void clash_post(uint8_t act)      /* main loop: a page action to the engine, through the keys queue */
+{
+    sc_event e = sc_hud_event(act);
+    if (!sc_evq_room(&sc_keys_q)) {      /* full (a burst of keys): said, not dropped silently */
+        app_say("CLASH", "BUSY");
+        return;
+    }
+    sc_evq_push(&sc_keys_q, &e);
+}
+static uint32_t hud_leds(void)           /* the page's lit buttons: SEQ, and the actions the clash would take now */
+{
+    uint32_t a = sc_hud_allowed(&sc_eng.clash), m = 1u << B_SEQ, i;
+    for (i = 0; i < SC_HUD_ACTIONS; i++)
+        if (a >> i & 1u)
+            m |= 1u << HUD_BTN[i];
+    return m;
+}
+static int hud_slot_ok(void)             /* main loop, read-only: the stamp's slot is in the bank loaded now */
+{
+    sc_sample x;
+    return sc_bank_get(sc_eng.shot.bank, sc_eng.clash.cfg.stamp_idx, &x);
+}
 
 static void text_cat(char *d, const char *s)
 {
@@ -295,6 +328,15 @@ static void speak(void)
         text_cat(t, o);
         text_cat(t, ". WAVE ");
         text_cat(t, WAVE_NAME[set.wave]);
+        if (ui.page) {                       /* the clash page: its round and state */
+            char c[SC_STATUS_LEN];
+            text_cat(t, ". CLASH ");
+            sc_hud_title(c, &sc_eng.clash);
+            text_cat(t, c);
+            text_cat(t, " ");
+            sc_hud_phase(c, &sc_eng.clash, sc_eng.clock.tick);
+            text_cat(t, c);
+        }
         if (midi_count) {                    /* the last MIDI message in, as the screen shows it */
             static const char *const PORT[NPORTS] = {"USB", "BLE", "TRS"};
             static const char HEX[] = "0123456789ABCDEF";
@@ -403,6 +445,25 @@ static void input(void)
         uint32_t bit = 1u << k;
         if (!(btn & bit) || (ui.btn & bit))
             continue;
+        if (k == B_SEQ) {
+            ui.page ^= 1u;
+            ui.home_t = 0;
+            app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
+            continue;
+        }
+        if (ui.page) {
+            uint8_t a;
+            for (a = 0; a < SC_HUD_ACTIONS && HUD_BTN[a] != k; a++)
+                ;
+            if (a == SC_HUD_ABORT) {
+                ui.home_t = plat_ms();           /* a press: acted on when held (or said on release) */
+                continue;
+            }
+            if (a < SC_HUD_ACTIONS) {
+                clash_post(a);
+                continue;
+            }
+        }
         if (k == B_OCTDN)
             octave_step(-1);
         else if (k == B_OCTUP)
@@ -434,6 +495,17 @@ static void input(void)
                 app_say("BUTTON", "REC");
         }
     }
+    if (ui.home_t) {                         /* HOME on the clash page: held a second, ABORT; a tap, the hint */
+        if (btn >> B_HOME & 1u) {
+            if (plat_ms() - ui.home_t >= 1000u) {
+                ui.home_t = 0;
+                clash_post(SC_HUD_ABORT);
+            }
+        } else {
+            ui.home_t = 0;
+            app_say("HOLD HOME", "TO ABORT");
+        }
+    }
     for (k = 0; k < NE; k++) {               /* an encoder turned: its count; PRESET also changes the wave */
         char t[12];
         if ((e = plat_enc((int)k)) == 0)
@@ -459,7 +531,7 @@ static void input(void)
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);                            /* the unlit buttons glow, readable in the dark */
-    plat_leds(btn | (set_dirty ? 1u << B_SAVE : 0u), keys);
+    plat_leds(btn | (set_dirty ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
 }
 
 void app_input_only(void) { input(); }
@@ -517,8 +589,33 @@ static void draw(void)
         }
     }
     cv_blit(0, 0);
-    /* the buttons, 4 to a row, lit while held; the encoders and their counts, lit for a moment after a turn */
     cv_begin(240, 144, C_BLACK);
+    if (ui.page) {                           /* the clash page: round, phase and its progress, limits, slot, buttons */
+        const sc_clash *c = &sc_eng.clash;
+        uint32_t den, at = sc_hud_progress(c, sc_eng.clock.tick, &den), allowed = sc_hud_allowed(c);
+        sc_hud_title(t, c);
+        cv_text(10, 0, &FONT_B, t, C_WHITE);
+        sc_hud_phase(t, c, sc_eng.clock.tick);
+        cv_text(10, 22, &FONT_B, t, c->state == SC_CLASH_IDLE ? C_GRAY : C_HI);
+        cv_rect(10, 46, 220, 6, C_LINE);
+        if (den)
+            cv_rect(10, 46, (int32_t)(den > 0xFFFFFFu ? at / (den / 220u) : 220u * at / den), 6, C_HI);   /* at <= den */
+        sc_hud_limits(t, c);
+        cv_text(10, 58, &FONT_XS, t, C_WHITE);
+        {
+            int ok = hud_slot_ok();
+            sc_hud_slot(t, c, ok);
+            cv_text(10, 71, &FONT_XS, t, ok ? C_GRAY : C_HI);
+        }
+        sc_hud_refusals(t, c);
+        cv_text(10, 84, &FONT_XS, t, C_HI);
+        for (i = 0; i < SC_HUD_ACTIONS; i++)
+            cell(4 + (int32_t)(i % 4u) * 58, 102 + (int32_t)(i / 4u) * 21, 56, HUD_LABEL[i],
+                 (allowed >> i & 1u) || (ui.btn >> HUD_BTN[i] & 1u));
+        cell(4 + 3 * 58, 123, 56, "SEQ EXIT", 0);
+        cv_blit(0, 36);
+    } else {
+    /* the buttons, 4 to a row, lit while held; the encoders and their counts, lit for a moment after a turn */
     for (i = 0; i < NB; i++)
         cell(4 + (int32_t)(i % 4u) * 58, (int32_t)(i / 4u) * 21, 56, BTN_NAME[i], (ui.btn >> i) & 1u);
     for (i = 0; i < NE; i++) {
@@ -533,6 +630,7 @@ static void draw(void)
     sc_status_counts(t, &sc_eng.clash);
     cv_text(236 - text_w(&FONT_XS, t), 129, &FONT_XS, t, C_WHITE);
     cv_blit(0, 36);
+    }
     /* the keys, black above white: a held key fills to its velocity (amber), its pressure over that (white) */
     cv_begin(240, 60, C_BLACK);
     for (i = 0; i < 16u; i++)
@@ -607,11 +705,26 @@ void app_frame(void)
     }
     {                                        /* the status lines: redrawn when the clash or the channels change */
         static uint32_t last_sig;
-        uint32_t sig = sc_status_sig(&sc_router, &sc_eng.clash);
+        uint32_t sig = ui.page ? sc_hud_sig(&sc_router, &sc_eng.clash, sc_eng.clock.tick) ^ 1u
+                               : sc_status_sig(&sc_router, &sc_eng.clash);
         if (sig != last_sig) {
             last_sig = sig;
             ui.redraw = 1;
         }
+    }
+    {                                        /* the clash said as it moves (buttons or MIDI): its state, a refusal */
+        const sc_clash *c = &sc_eng.clash;
+        uint32_t rej = c->rejected, ns = c->no_slot;
+        if (c->state != ui.clash_state || c->round != ui.clash_round) {
+            char t[SC_STATUS_LEN];
+            ui.clash_state = c->state;
+            ui.clash_round = c->round;
+            sc_status_clash(t, c);
+            app_say("CLASH", c->state == SC_CLASH_IDLE ? "STOPPED" : t);
+        } else if (rej > ui.clash_rej)
+            app_say("CLASH", ns > ui.clash_ns ? "NO SLOT" : "REFUSED");
+        ui.clash_rej = rej;                  /* (a panic clears them: taken as they are) */
+        ui.clash_ns = ns;
     }
     if (set_reset_say) {                     /* a saved record was refused: said once */
         set_reset_say = 0;
@@ -680,6 +793,16 @@ int app_expect(const char *what, int *got)
         *got = set_reset;
     else if (!strcmp(what, "sc_clash"))      /* clash state (clash.h SC_CLASH_*), its stamps and refusals */
         *got = sc_eng.clash.state;
+    else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
+        *got = ui.page;
+    else if (!strcmp(what, "sc_clash_rej"))  /* the clash's refusals, its round (0-based), the wins and draws */
+        *got = (int)sc_eng.clash.rejected;
+    else if (!strcmp(what, "sc_clash_round"))
+        *got = sc_eng.clash.round;
+    else if (!strncmp(what, "sc_clash_wins", 13))
+        *got = sc_eng.clash.wins[atoi(what + 13) & 1];
+    else if (!strcmp(what, "sc_clash_draws"))
+        *got = sc_eng.clash.draws;
     else if (!strcmp(what, "sc_clash_stamps"))
         *got = sc_eng.clash.stamps;
     else if (!strcmp(what, "sc_clash_noslot"))

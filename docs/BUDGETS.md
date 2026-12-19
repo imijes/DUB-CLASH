@@ -5,6 +5,18 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 1, build 1EC220C0 (clash page + button bindings)
+
+Same `./build.sh` setup as below, identity FM-1_2400. Free space is the device total less the whole firmware.
+
+| Store | Device total | Whole firmware | Free | vs v0.1 (f669f12 build) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 246,684 B | 348,260 B | +3,456 B (clash HUD, bindings) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 81,652 B | 16,652 B | ±0 |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: FM-1 device build after f669f12 (crash history + debug stats on)
 
 `./build.sh` (JieLi pi32v2 toolchain in the pinned container; fm1.toml ble + ble_central + companion + crash_history + debug_stats; app_init turns the stats' 5-minute snapshots on). Totals are

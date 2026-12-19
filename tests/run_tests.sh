@@ -25,7 +25,7 @@ if cmp -s "$bk/riddims.bin" "$bk/fade/riddims.bin"; then echo "FAIL bake_riddims
 echo "ok   bake_riddims loop seams: warned, strict fails, fade fixes, non-loops untouched"
 ./build.sh --host
 host=app/build/host/soundclash_host
-for t in app/tests/basic.txt app/tests/companion.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done

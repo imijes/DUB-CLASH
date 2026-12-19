@@ -6,6 +6,8 @@
 #define SC_UI_STATUS_H
 #include <stdint.h>
 #include "../engine/clash.h"
+#include "../engine/clock.h"
+#include "../engine/evq.h"
 #include "../midi/midi_route.h"
 #define SC_STATUS_LEN 24   // a line's buffer: the longest, "RL255 ST255 255-255" (byte counters), is 19 + NUL
 
@@ -56,5 +58,95 @@ static inline uint32_t sc_status_sig(const sc_midi_router *r, const sc_clash *c)
     return (uint32_t)r->track_chan[0] ^ (uint32_t)r->track_chan[1] << 8 ^ (uint32_t)r->auto_chan << 16 ^ (uint32_t)r->active << 24
          ^ ((uint32_t)c->state | (uint32_t)c->round << 3 | (uint32_t)c->side << 11 | (uint32_t)c->reloads << 12
             | (uint32_t)c->stamps << 16 | (uint32_t)c->wins[0] << 20 | (uint32_t)c->wins[1] << 25) * 2654435761u;
+}
+/* ---- the clash page (SEQ): a HUD over the clash state, and the buttons' commands ---- */
+#define SC_HUD_BAR (4u * SC_PPQN)   // a 4/4 bar in engine ticks
+// the page's actions (app.c binds buttons to them); each one is an SC_EV_CLASH command for the keys queue
+enum { SC_HUD_START, SC_HUD_RELOAD, SC_HUD_STAMP, SC_HUD_WIN_A, SC_HUD_WIN_B, SC_HUD_DRAW, SC_HUD_ABORT, SC_HUD_ACTIONS };
+static inline sc_event sc_hud_event(uint8_t act)
+{
+    static const uint8_t CMD[SC_HUD_ACTIONS] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP,
+                                                 SC_CLASH_VERDICT, SC_CLASH_VERDICT, SC_CLASH_VERDICT, SC_CLASH_ABORT };
+    static const uint8_t ARG[SC_HUD_ACTIONS] = { 0, 0, 0, 0, 1, 2, 0 };
+    sc_event e = { 0, SC_EV_CLASH, 0, 0, 0, 0, SC_TRACK_SHOT };
+    if (act < SC_HUD_ACTIONS) { e.d1 = CMD[act]; e.d2 = ARG[act]; }
+    return e;   // an unknown action: d1 0, refused (and counted) by the clash
+}
+// the actions the clash would take now (bit per SC_HUD_*): the page lights their buttons. A guide, not a gate:
+// the clash decides at the command's tick (a stamp may still cool down, or find no slot)
+static inline uint32_t sc_hud_allowed(const sc_clash *c)
+{
+    switch (c->state) {
+    case SC_CLASH_IDLE: return 1u << SC_HUD_START;
+    case SC_CLASH_DONE: return 1u << SC_HUD_START | 1u << SC_HUD_ABORT;
+    case SC_CLASH_PLAYING:
+        return (c->reloads < c->cfg.max_reloads ? 1u << SC_HUD_RELOAD : 0u)
+             | (c->stamps < c->cfg.max_stamps ? 1u << SC_HUD_STAMP : 0u) | 1u << SC_HUD_ABORT;
+    case SC_CLASH_JUDGE: return 1u << SC_HUD_WIN_A | 1u << SC_HUD_WIN_B | 1u << SC_HUD_DRAW | 1u << SC_HUD_ABORT;
+    default: return 1u << SC_HUD_ABORT;   // ARMED, RELOAD
+    }
+}
+// progress through the current state, 0..den (bars while playing, ticks while armed or pulled up); 0 if untimed
+static inline uint32_t sc_hud_progress(const sc_clash *c, uint32_t tick, uint32_t *den)
+{
+    uint32_t len = c->state == SC_CLASH_PLAYING ? c->cfg.round_ticks : c->state == SC_CLASH_ARMED ? c->cfg.arm_ticks
+                 : c->state == SC_CLASH_RELOAD ? c->cfg.reload_ticks : 0u, in = tick - c->t0;
+    *den = len;
+    return !len ? 0u : in > len ? len : in;
+}
+// "ROUND 1/4  SIDE A"; "READY" idle; "FINAL 2-1 D1" done (wins A-B, draws)
+static inline void sc_hud_title(char *o, const sc_clash *c)
+{
+    if (c->state == SC_CLASH_IDLE) { sc_st_put(o, "READY"); return; }
+    if (c->state == SC_CLASH_DONE) {
+        o = sc_st_put(o, "FINAL "); o = sc_st_num(o, c->wins[0]); o = sc_st_put(o, "-"); o = sc_st_num(o, c->wins[1]);
+        if (c->draws) { o = sc_st_put(o, " D"); sc_st_num(o, c->draws); }
+        return;
+    }
+    o = sc_st_put(o, "ROUND "); o = sc_st_num(o, c->round + 1u); o = sc_st_put(o, "/"); o = sc_st_num(o, c->cfg.rounds);
+    sc_st_put(o, c->side ? "  SIDE B" : "  SIDE A");
+}
+// the state's line: "ARMING", "BAR 3/16", "PULL UP", "JUDGE", "PLAY: START" ...
+static inline void sc_hud_phase(char *o, const sc_clash *c, uint32_t tick)
+{
+    uint32_t den, at = sc_hud_progress(c, tick, &den);
+    switch (c->state) {
+    case SC_CLASH_PLAYING: {
+        uint32_t bars = (den + SC_HUD_BAR - 1u) / SC_HUD_BAR, bar = at / SC_HUD_BAR + 1u;
+        o = sc_st_put(o, "BAR "); o = sc_st_num(o, bar > bars ? bars : bar); o = sc_st_put(o, "/"); sc_st_num(o, bars);
+        return; }
+    case SC_CLASH_ARMED:  sc_st_put(o, "ARMING"); return;
+    case SC_CLASH_RELOAD: sc_st_put(o, "PULL UP"); return;
+    case SC_CLASH_JUDGE:  sc_st_put(o, "JUDGE"); return;
+    case SC_CLASH_DONE:   sc_st_put(o, "CLASH OVER"); return;
+    default:              sc_st_put(o, "IDLE"); return;
+    }
+}
+// "RLD 1/3 STP 2/4" (longest "RLD 255/255 STP 255/255", 23)
+static inline void sc_hud_limits(char *o, const sc_clash *c)
+{
+    o = sc_st_put(o, "RLD "); o = sc_st_num(o, c->reloads); o = sc_st_put(o, "/"); o = sc_st_num(o, c->cfg.max_reloads);
+    o = sc_st_put(o, " STP "); o = sc_st_num(o, c->stamps); o = sc_st_put(o, "/"); sc_st_num(o, c->cfg.max_stamps);
+}
+// "SLOT 0 V127 OK" / "SLOT 0 V127 EMPTY" (not in the bank: stamps refused)
+static inline void sc_hud_slot(char *o, const sc_clash *c, int slot_ok)
+{
+    o = sc_st_put(o, "SLOT "); o = sc_st_num(o, c->cfg.stamp_idx); o = sc_st_put(o, " V"); o = sc_st_num(o, c->cfg.stamp_vel);
+    sc_st_put(o, slot_ok ? " OK" : " EMPTY");
+}
+// "REFUSED 3 NO SLOT 1" (counters capped at 999 shown); blank when nothing was refused
+static inline void sc_hud_refusals(char *o, const sc_clash *c)
+{
+    *o = 0;
+    if (!c->rejected) return;
+    o = sc_st_put(o, "REFUSED "); o = sc_st_num(o, c->rejected);
+    if (c->no_slot) { o = sc_st_put(o, " NO SLOT "); sc_st_num(o, c->no_slot); }
+}
+// the page's redraw signature: the status signature, the bar (or beat while armed), the refusals
+static inline uint32_t sc_hud_sig(const sc_midi_router *r, const sc_clash *c, uint32_t tick)
+{
+    uint32_t den, at = sc_hud_progress(c, tick, &den);
+    return sc_status_sig(r, c) ^ (at / (c->state == SC_CLASH_PLAYING ? SC_HUD_BAR : SC_PPQN)) * 40503u
+         ^ (c->rejected << 16 | (c->no_slot & 0xFFFFu)) * 2246822519u ^ c->draws * 3266489917u;
 }
 #endif

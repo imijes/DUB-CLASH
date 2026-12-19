@@ -1,0 +1,81 @@
+# The clash page (SEQ) in the host simulator: its buttons drive the clash (clash.h), the HUD follows, and a
+# CC 120 panic ends it. Run by tests/run_tests.sh after basic.txt.
+wait 600
+listen
+tap SEQ
+wait 30
+expect sc_page 1
+said CLASH PAGE
+# out of turn: RELOAD while idle is refused, counted and said; the clash stays idle
+tap FX
+wait 30
+expect sc_clash 0
+expect sc_clash_rej 1
+said REFUSED
+# PLAY starts: armed, a bar later (2 s at 120 BPM) the round plays
+tap PLAY
+wait 30
+expect sc_clash 1
+said R1A ARM
+wait 2100
+expect sc_clash 2
+shot clash-page.png
+# SEL stamps: the bank is empty, so it is refused as NO SLOT and spends none of the round's stamps
+tap SEL
+wait 30
+expect sc_clash_noslot 1
+expect sc_clash_stamps 0
+said NO SLOT
+# FX reloads: pulled up for a beat, then playing again
+tap FX
+wait 30
+expect sc_clash 3
+wait 600
+listen
+expect sc_clash 2
+# a verdict out of turn is refused: the round goes on
+tap ENV
+wait 30
+expect sc_clash 2
+expect sc_clash_wins0 0
+# 16 bars later, JUDGE: LFO gives side B the round, the next one arms with side A's score 0-1
+wait 32500
+expect sc_clash 4
+shot clash-judge.png
+tap LFO
+wait 30
+expect sc_clash_wins1 1
+expect sc_clash_round 1
+expect sc_clash 1
+# HOME tapped: only the hint, the clash goes on; held a second: ABORT
+tap HOME
+wait 30
+said HOLD HOME
+expect sc_clash 1
+press HOME
+wait 1100
+release HOME
+wait 30
+expect sc_clash 0
+said STOPPED
+# CC 120 (all sound off) mid-clash: the panic resets the clash to idle, its counters cleared, nothing sounding
+tap PLAY
+wait 30
+expect sc_clash 1
+midi B9 78 00
+wait 30
+expect sc_clash 0
+expect sc_clash_rej 0
+expect sc_clash_wins1 0
+# (the panic holds the master shut while the delay lines empty: quiet after that)
+wait 1000
+expect sc_quiet 1
+# SEQ again: the main page, where FX only names itself and the clash is left alone
+tap SEQ
+wait 30
+expect sc_page 0
+tap FX
+wait 30
+said BUTTON FX
+expect sc_clash 0
+expect sc_drops 0

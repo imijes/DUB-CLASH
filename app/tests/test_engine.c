@@ -714,6 +714,74 @@ static void test_status(void)   // the screen's status lines
     sc_status_counts(s, &c);    CHECK("status: longest line fits", strlen(s) < SC_STATUS_LEN && !strcmp(s, "RL255 ST255 255-255"));
 }
 
+static void test_hud(void)   // the clash page: its lines, its lit buttons, its actions through the keys queue, panic
+{
+    static sc_midi_router r; static sc_engine e; static sc_evq kq; static sc_clash c; int16_t out[SC_BLOCK];
+    char s[SC_STATUS_LEN]; uint32_t den;
+    sc_clash_init(&c, 0);
+    sc_hud_title(s, &c);  CHECK("hud: idle title", !strcmp(s, "READY"));
+    sc_hud_phase(s, &c, 0); CHECK("hud: idle phase", !strcmp(s, "IDLE"));
+    CHECK("hud: idle allows only START", sc_hud_allowed(&c) == 1u << SC_HUD_START);
+    CHECK("hud: no progress while idle", sc_hud_progress(&c, 50, &den) == 0 && den == 0);
+    sc_hud_refusals(s, &c); CHECK("hud: no refusals line", !s[0]);
+    sc_clash_cmd(&c, SC_CLASH_START, 0, 0);
+    sc_hud_phase(s, &c, 10); CHECK("hud: arming", !strcmp(s, "ARMING") && sc_hud_allowed(&c) == 1u << SC_HUD_ABORT);
+    sc_clash_step(&c, 96 + 2 * SC_HUD_BAR + 5);
+    sc_hud_title(s, &c);  CHECK("hud: round title", !strcmp(s, "ROUND 1/4  SIDE A"));
+    sc_hud_phase(s, &c, 96 + 2 * SC_HUD_BAR + 5); CHECK("hud: bar 3 of 16", !strcmp(s, "BAR 3/16"));
+    CHECK("hud: progress in ticks", sc_hud_progress(&c, 96 + 2 * SC_HUD_BAR + 5, &den) == 2 * SC_HUD_BAR + 5 && den == 16 * SC_HUD_BAR);
+    CHECK("hud: playing allows reload, stamp, abort",
+          sc_hud_allowed(&c) == (1u << SC_HUD_RELOAD | 1u << SC_HUD_STAMP | 1u << SC_HUD_ABORT));
+    uint32_t sig = sc_hud_sig(&r, &c, 96 + 2 * SC_HUD_BAR + 5);
+    CHECK("hud: signature steady within a bar", sig == sc_hud_sig(&r, &c, 96 + 2 * SC_HUD_BAR + 90));
+    CHECK("hud: signature moves with the bar", sig != sc_hud_sig(&r, &c, 96 + 3 * SC_HUD_BAR + 1));
+    c.reloads = c.cfg.max_reloads; c.stamps = c.cfg.max_stamps;
+    CHECK("hud: spent limits drop their buttons", sc_hud_allowed(&c) == 1u << SC_HUD_ABORT);
+    sc_hud_limits(s, &c); CHECK("hud: limits", !strcmp(s, "RLD 3/3 STP 4/4"));
+    c.reloads = c.stamps = c.cfg.max_reloads = c.cfg.max_stamps = c.cfg.stamp_idx = 255;
+    sc_hud_limits(s, &c); CHECK("hud: longest limits fit", strlen(s) < SC_STATUS_LEN);
+    sc_hud_slot(s, &c, 0); CHECK("hud: longest slot fits, empty", strlen(s) < SC_STATUS_LEN && !strcmp(s, "SLOT 255 V127 EMPTY"));
+    c.rejected = 5000; c.no_slot = 5000;
+    sc_hud_refusals(s, &c); CHECK("hud: refusals capped and fit", !strcmp(s, "REFUSED 999 NO SLOT 999"));
+    c.state = SC_CLASH_DONE; c.wins[0] = 2; c.wins[1] = 1; c.draws = 1;
+    sc_hud_title(s, &c);  CHECK("hud: final score", !strcmp(s, "FINAL 2-1 D1"));
+    CHECK("hud: an unknown action is refused by the clash", sc_hud_event(SC_HUD_ACTIONS).d1 == 0);
+    // the buttons' path: actions -> keys queue -> sc_midi_merge -> the engine's clash, as app.c posts them
+    sc_bank empty; sc_bank_load(&empty, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF); sc_evq_init(&kq);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &empty);
+    #define ACT(a) do { sc_event x_ = sc_hud_event(a); sc_evq_push(&kq, &x_); } while (0)
+    #define HRUN(blocks) for (int b_ = 0; b_ < (blocks); b_++) { sc_midi_merge(&r, &kq, e.clock.tick); sc_engine_render(&e, out, SC_BLOCK); }
+    #define UNTIL(cond) for (int g_ = 0; g_ < 200000 && !(cond); g_++) { HRUN(1); }
+    ACT(SC_HUD_RELOAD); HRUN(2);
+    CHECK("hud path: reload while idle refused", e.clash.state == SC_CLASH_IDLE && e.clash.rejected == 1);
+    ACT(SC_HUD_START); HRUN(2);
+    CHECK("hud path: start arms", e.clash.state == SC_CLASH_ARMED);
+    UNTIL(e.clash.state == SC_CLASH_PLAYING);
+    ACT(SC_HUD_STAMP); HRUN(2);
+    CHECK("hud path: stamp on an empty bank refused as no slot", e.clash.stamps == 0 && e.clash.no_slot == 1);
+    ACT(SC_HUD_WIN_A); HRUN(2);
+    CHECK("hud path: verdict out of turn refused", e.clash.state == SC_CLASH_PLAYING && e.clash.wins[0] == 0);
+    ACT(SC_HUD_RELOAD); HRUN(2);
+    CHECK("hud path: reload pulls up", e.clash.state == SC_CLASH_RELOAD && e.clash.reloads == 1);
+    UNTIL(e.clash.state == SC_CLASH_JUDGE);
+    CHECK("hud path: round reaches judge", e.clash.state == SC_CLASH_JUDGE);
+    ACT(SC_HUD_WIN_B); HRUN(2);
+    CHECK("hud path: B wins, round 2 arms for side B", e.clash.wins[1] == 1 && e.clash.round == 1 && e.clash.side == 1
+          && e.clash.state == SC_CLASH_ARMED);
+    ACT(SC_HUD_ABORT); HRUN(2);
+    CHECK("hud path: abort to idle", e.clash.state == SC_CLASH_IDLE);
+    // panic: CC 120 on any accepted channel resets the clash (state, score, refusals) and the queue drains
+    ACT(SC_HUD_START); HRUN(2);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); HRUN(2);
+    CHECK("hud path: CC 120 panic resets the clash", e.clash.state == SC_CLASH_IDLE && e.clash.wins[1] == 0
+          && e.clash.rejected == 0 && e.clash.no_slot == 0);
+    CHECK("hud path: nothing dropped", r.in.dropped == 0 && kq.dropped == 0);
+    #undef ACT
+    #undef HRUN
+    #undef UNTIL
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -726,5 +794,6 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_route_cmds();
+    test_hud();
     return fails ? 1 : 0;
 }
