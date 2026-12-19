@@ -35,6 +35,12 @@ expect wave 1
 midi 90 3C 64
 wait 30
 expect note 60
+# Soundclash's engine (app.c): started, playing the note, CPU2 barred so CPU0 renders, nothing clipped or dropped
+expect sc_ok 1
+expect sc_voices 1
+expect sc_quiet 0
+expect sc_cpu2 4
+expect sc_fallback 1
 wav note.wav
 wait 200
 wavstop
@@ -42,6 +48,10 @@ expect peak_db_min -30
 midi 80 3C 00
 listen
 wait 100
+expect sc_voices 0
+expect sc_quiet 1
+expect sc_clips 0
+expect sc_drops 0
 said SOUNDCLASH. OCTAVE +1. WAVE TRIANGLE
 tap ARP
 wait 30

@@ -11,7 +11,7 @@
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
-    uint8_t wave;                        /* 0 sine, 1 triangle */
+    uint8_t wave;                        /* 0 sine, 1 triangle; TODO(wave): bypassed, engine is saw-only (synth.c) */
     uint8_t ble_off;                     /* Bluetooth switched off (REC held); 0, the default: on */
     uint8_t rsv[1];
 } settings_t;
@@ -24,22 +24,57 @@ static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO
                                          "PLAY", "REC", "OCT-", "OCT+"};
 static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2", "K3", "K4"};
 
-/* ------------------------------------------------------------------ voice --- */
-/* one voice, the last note wins; the main loop and MIDI in set it, the audio interrupt plays it */
-static volatile int32_t voice_note = -1;     /* MIDI note, -1 = released */
-static volatile float voice_vel = 1.0f;      /* the note's velocity, 0..1 */
-static float voice_phase, voice_level, gain_now;   /* gain_now glides to MASTER: no step at a block's edge */
+/* ----------------------------------------------------------------- engine --- */
+/* Soundclash's engine (engine/, midi/: MPL-2.0, no heap, logging, flash or waits in the render). MIDI in goes
+ * through the router (port and channel filters) in the audio interrupt, which also consumes it; the keys post to
+ * their own queue from the main loop, moved over at the top of each render (one producer per queue). The big
+ * delay lines live in the pool (docs/BUDGETS.md). voice_note is only what the screen and the checks show. */
+#include "engine/engine.h"
+#include "midi/midi_route.h"
+#define SC_DUB_LEN 16384u                /* samples: SC_DUB_SEND_BYTES, the largest power of two in it */
+#define SC_OVERDUB_LEN 32768u            /* samples: 64 of SC_OVERDUB_RING_BYTES' 96 KiB (power of two) */
+_Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES && SC_OVERDUB_LEN * 2u <= SC_OVERDUB_RING_BYTES, "pool caps");
+_Static_assert((SC_DUB_LEN + SC_OVERDUB_LEN) * 2u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
+static int16_t sc_dub_buf[SC_DUB_LEN] PLAT_POOL, sc_overdub_buf[SC_OVERDUB_LEN] PLAT_POOL;
+static sc_midi_router sc_router;         /* in: the engine's queue */
+static sc_evq sc_keys_q;                 /* keys -> engine */
+static sc_cpu2 sc_cpu2_st;               /* barred: no fm1_cpu1 ops bound yet, so CPU0 renders (counted) */
+static sc_engine sc_eng;
+static sc_ramp sc_master;                /* MASTER, glided across each block */
+static int16_t sc_out[APP_BLOCK];
+static volatile uint8_t sc_panic_req;    /* app_panic -> the render (the engine belongs to the audio interrupt) */
+static uint8_t sc_ok;                    /* the engine started */
 
+static void engine_init(void)
+{
+    sc_midi_init(&sc_router, 0x07u, 0u, 0xFFFFu);   /* every port, every channel, no thru (as the template) */
+    sc_evq_init(&sc_keys_q);
+    sc_cpu2_init(&sc_cpu2_st, 0);
+    sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
+                      sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN));
+    sc_ramp_set(&sc_master, 0);
+}
+
+static volatile int32_t voice_note = -1;     /* MIDI note, -1 = released (the last note wins) */
+
+static void key_post(uint8_t type, int32_t note, uint32_t vel)   /* main loop only */
+{
+    sc_event e = {0, type, 0, 0, (uint8_t)note, (uint8_t)vel};
+    sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted (sc_keys_q.dropped) */
+}
 static void note_on(int32_t note, uint32_t vel)
 {
-    voice_vel = (float)vel / 127.0f;
     voice_note = note;
+    key_post(SC_EV_NOTE_ON, note, vel);
 }
 static void note_off(int32_t note)
 {
     if (voice_note == note)
         voice_note = -1;
+    key_post(SC_EV_NOTE_OFF, note, 0);
 }
+
+static uint8_t sc_port(int port) { return port == PORT_BLE ? SC_PORT_BLE : port == PORT_TRS ? SC_PORT_UART : SC_PORT_USB; }
 
 static volatile uint32_t midi_last, midi_last_port, midi_count;   /* the last message in (shown), and how many */
 static void midi_in(void)                    /* audio interrupt: the packets that came in */
@@ -47,45 +82,54 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
     uint32_t pkt;
     int port;
     while (plat_midi_in(&pkt, &port)) {
-        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24;
+        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu, hi = st & 0xF0u;
         if (st != 0xF8u && st != 0xFEu) {    /* (clock and active sensing would flood the screen) */
             midi_last = pkt;
             midi_last_port = (uint32_t)port;
             midi_count++;
         }
-        if ((st & 0xF0u) == 0x90u && d2)
-            note_on((int32_t)d1, d2);
-        else if ((st & 0xF0u) == 0x80u || (st & 0xF0u) == 0x90u)
-            note_off((int32_t)d1);
+        if (hi != 0x80u && hi != 0x90u && hi != 0xB0u && st != 0xF8u)
+            continue;                        /* only what the engine reads */
+        if (hi == 0x90u && d2)
+            voice_note = (int32_t)d1;
+        else if ((hi == 0x80u || hi == 0x90u) && voice_note == (int32_t)d1)
+            voice_note = -1;
+        sc_midi_ingress(&sc_router, sc_port(port), sc_eng.clock.tick, (uint8_t)st, (uint8_t)d1, (uint8_t)d2);
     }
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t i;
-    int32_t note = voice_note;
-    float target = note >= 0 ? 0.25f * voice_vel : 0.0f;
-    float inc = note >= 0 ? 440.0f * fm_exp2f((float)(note - 69) / 12.0f) / 44100.0f : 0.0f;
-    float gain = (float)master_q12 / 4096.0f * 8300000.0f;   /* MASTER, read once a block */
-    midi_in();
-    for (i = 0; i < n; i++) {
-        float s;
-        voice_level += (target - voice_level) * 0.002f;          /* ~10 ms attack and release */
-        gain_now += (gain - gain_now) * 0.004f;                  /* ~5 ms: turning MASTER does not click */
-        voice_phase += inc;
-        if (voice_phase >= 1.0f)
-            voice_phase -= 1.0f;
-        s = set.wave ? 4.0f * fm_fabsf(voice_phase - 0.5f) - 1.0f : fm_sinf(voice_phase * 6.2831853f);
-        s *= voice_level * gain_now;
-        lr[2 * i] = (int32_t)s;
-        lr[2 * i + 1] = (int32_t)s;
+    sc_event e;
+    if (n > APP_BLOCK)
+        n = APP_BLOCK;
+    if (!sc_ok || !n) {
+        for (i = 0; i < 2 * n; i++)
+            lr[i] = 0;
+        return;
     }
+    if (sc_panic_req) {
+        sc_panic_req = 0;
+        sc_engine_panic(&sc_eng);
+        while (sc_evq_pop(&sc_keys_q, &e)) {}
+    }
+    midi_in();
+    while (sc_evq_pop(&sc_keys_q, &e)) {     /* keys after MIDI: both due now */
+        e.tick = sc_eng.clock.tick;
+        sc_evq_push(&sc_router.in, &e);
+    }
+    sc_engine_render(&sc_eng, sc_out, n);
+    sc_ramp_to(&sc_master, (int16_t)sc_clamp32((int32_t)master_q12 * 8, 0, SC_Q15_ONE), (uint16_t)n);
+    sc_ramp_apply(&sc_master, sc_out, n);
+    for (i = 0; i < n; i++)                  /* int16 -> the platform's 24 bits */
+        lr[2 * i] = lr[2 * i + 1] = (int32_t)sc_out[i] * 256;
 }
 
 void app_panic(void)
 {
     voice_note = -1;
-    voice_level = 0.0f;
+    sc_panic_req = 1;                        /* the next render silences the engine */
 }
 
 /* --------------------------------------------------------------- settings --- */
@@ -104,7 +148,11 @@ static void settings_load(void)          /* the saved settings, or the defaults 
         settings_defaults();
 }
 
-void app_init(void) { settings_load(); }
+void app_init(void)
+{
+    engine_init();
+    settings_load();
+}
 
 /* --------------------------------------------------------------------- UI --- */
 static struct {
@@ -505,7 +553,7 @@ void app_frame(void)
 /* ------------------------------------------------------------ companion --- */
 /* the computer's side (fm1.toml companion = true: docs/COMPANION.md): the saved settings are a file a page can
  * download and send back (app.h APP_FILE_OBJS); the platform checks a file whole before it saves it */
-int app_file_busy(void) { return 0; }   /* (nothing plays on its own here: a file may come at any time) */
+int app_file_busy(void) { return sc_ok && !sc_engine_quiet(&sc_eng); }   /* a safe boundary: nothing sounding */
 void app_file_changed(uint32_t obj)      /* the computer replaced the settings: use them */
 {
     if (obj != OBJ_SETTINGS)
@@ -524,6 +572,23 @@ int app_expect(const char *what, int *got)
         *got = set.wave;
     else if (!strcmp(what, "note"))
         *got = voice_note;
+    else if (!strcmp(what, "sc_voices")) {   /* the engine's voices sounding */
+        uint32_t k;
+        *got = 0;
+        for (k = 0; k < SC_VOICES; k++)
+            *got += sc_eng.synth.v[k].active;
+    } else if (!strcmp(what, "sc_ok"))
+        *got = sc_ok;
+    else if (!strcmp(what, "sc_cpu2"))       /* sc_cpu2_state: 4 barred */
+        *got = (int)sc_cpu2_st.state;
+    else if (!strcmp(what, "sc_fallback"))   /* blocks CPU0 rendered: grows while CPU2 is not running */
+        *got = sc_eng.fallback_blocks > 0;
+    else if (!strcmp(what, "sc_clips"))
+        *got = (int)sc_eng.bus.clips;
+    else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
+        *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
+    else if (!strcmp(what, "sc_quiet"))
+        *got = sc_engine_quiet(&sc_eng);
     else if (!strcmp(what, "dirty"))
         *got = set_dirty;
     else if (!strcmp(what, "vel"))           /* the last key's velocity and pressure */

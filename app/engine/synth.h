@@ -21,5 +21,7 @@ typedef struct { sc_voice v[SC_VOICES]; uint32_t inc_tab[12], age, steals; } sc_
 
 void sc_synth_init(sc_synth *s, uint32_t rate);                   // off-path: builds the pitch table
 void sc_synth_event(sc_synth *s, const sc_event *e);              // note on/off; others ignored
+void sc_synth_silence(sc_synth *s);                          // panic: every voice off at gain 0, now
+int  sc_synth_quiet(const sc_synth *s);                      // 1: nothing sounding or pending
 void sc_synth_render(void *ctx, int16_t *out, uint32_t n);        // sc_render_fn
 #endif

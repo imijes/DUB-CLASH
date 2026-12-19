@@ -3,6 +3,7 @@
 
 static void src_dry(void *ctx, int16_t *o, uint32_t n) { const int16_t *d = ((sc_engine *)ctx)->dry; for (uint32_t i = 0; i < n; i++) o[i] = d[i]; }
 static void src_dub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->dub, e->dry, o, n); }
+static void src_overdub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->overdub, e->dry, o, n); }
 
 int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, const sc_cpu2 *cpu2,
                    int16_t *dub_buf, uint32_t dub_len)
@@ -14,9 +15,42 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_bus_add(&e->bus, src_dry, e, SC_Q15_ONE);
     sc_bus_add(&e->bus, src_dub, e, SC_DUB_RETURN_Q15);
     sc_ramp_set(&e->master, SC_Q15_ONE);
-    e->in = in; e->cpu2 = cpu2; e->fallback_blocks = 0;
+    e->overdub.line.buf = 0;
+    e->in = in; e->cpu2 = cpu2; e->hold = e->fallback_blocks = 0;
     return 1;
 }
+
+int sc_engine_attach_overdub(sc_engine *e, int16_t *buf, uint32_t len)
+{
+    if (e->overdub.line.buf || !sc_dub_init(&e->overdub, buf, len, SC_OVERDUB_RING_BYTES)) return 0;
+    if (sc_bus_add(&e->bus, src_overdub, e, SC_DUB_RETURN_Q15)) return 1;
+    e->overdub.line.buf = 0;
+    return 0;
+}
+
+void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15)
+{
+    if (!e->overdub.line.buf) return;
+    sc_dub_set_send(&e->overdub, send_q15);
+    sc_dub_set_feedback(&e->overdub, keep_q15);
+}
+
+static void dub_shut(sc_dub *d) { sc_ramp_set(&d->send, 0); d->fb = 0; }
+
+void sc_engine_panic(sc_engine *e)
+{
+    sc_synth_silence(&e->synth);
+    while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
+    dub_shut(&e->dub);
+    e->hold = e->dub.line.mask + 1u;
+    if (e->overdub.line.buf) {
+        dub_shut(&e->overdub);
+        if (e->overdub.line.mask + 1u > e->hold) e->hold = e->overdub.line.mask + 1u;
+    }
+    sc_ramp_set(&e->master, 0);   // panic is the one place a jump to silence is wanted
+}
+
+int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth); }
 
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
 void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q15); }
@@ -35,6 +69,10 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_synth_render(&e->synth, e->dry, k);   // CPU2 offload not wired yet: always rendered here
         sc_bus_render(&e->bus, out, k);
         sc_ramp_apply(&e->master, out, k);
+        if (e->hold) {               // lines emptying (send and feedback 0): reopen only after the last old tap
+            e->hold = e->hold > k ? e->hold - k : 0;
+            if (!e->hold) sc_ramp_to(&e->master, SC_Q15_ONE, SC_RAMP_LEN);
+        }
         out += k; n -= k;
     }
 }

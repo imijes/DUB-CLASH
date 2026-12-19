@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "synth.h"
 
+// TODO(wave): saw only; app.c's WAVE setting (sine/triangle) is bypassed until wave selection reaches here.
+
 // MIDI notes 120..131 in mHz; lower octaves shift the phase increment right.
 static const uint32_t top_mhz[12] = { 8372018, 8869844, 9397273, 9956063, 10548082, 11175303,
                                       11839822, 12543854, 13289750, 14080000, 14917240, 15804266 };
@@ -59,4 +61,16 @@ void sc_synth_render(void *ctx, int16_t *out, uint32_t n)
             v->phase += v->inc;
         }
     }
+}
+
+void sc_synth_silence(sc_synth *s)
+{
+    for (uint32_t i = 0; i < SC_VOICES; i++) { s->v[i].active = s->v[i].pending = 0; sc_ramp_set(&s->v[i].amp, 0); }
+}
+
+int sc_synth_quiet(const sc_synth *s)
+{
+    for (uint32_t i = 0; i < SC_VOICES; i++)
+        if (s->v[i].active || s->v[i].pending || sc_ramp_gain(&s->v[i].amp)) return 0;
+    return 1;
 }

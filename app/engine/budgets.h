@@ -11,7 +11,7 @@
 #define SC_RAM_CAP            SC_KIB(16)
 #define SC_SCRATCH_BYTES      SC_KIB(4)       // placeholder: unioned scratch, one owner at a time
 #define SC_EVQ_LEN            64u             // events per queue (power of two)
-#define SC_EVQ_COUNT          4u              // MIDI in + one out queue per port (SC_PORT_COUNT)
+#define SC_EVQ_COUNT          5u              // keys in + MIDI in + one out queue per port (SC_PORT_COUNT)
 #define SC_EVENT_BYTES        12u             // sizeof(sc_event), checked in app/tests/test_engine.c
 #define SC_EVQ_RAM_BYTES      (SC_EVQ_COUNT * (SC_EVQ_LEN * SC_EVENT_BYTES + 16u))
 #define SC_STATE_RAM_BYTES    SC_KIB(2)       // placeholder: clock, bus, cpu2, router state, counters
@@ -21,7 +21,10 @@
 #define SC_POOL_CAP           SC_KIB(160)
 #define SC_DUB_SEND_BYTES     SC_KIB(32)      // placeholder: dub send delay line (~0.37 s int16 mono at 44.1 kHz)
 #define SC_OVERDUB_RING_BYTES SC_KIB(96)      // placeholder: overdub ring (~1.1 s); clash state staged here
-#define SC_POOL_TOTAL         (SC_DUB_SEND_BYTES + SC_OVERDUB_RING_BYTES)
+#define SC_POOL_TOTAL         (SC_DUB_SEND_BYTES + SC_OVERDUB_RING_BYTES)   // caps: 128 KiB, asserted <= 160 KiB
+/* In use (app.c's power-of-two delay lines, a sub-usage of the caps above, not a ceiling):
+   32 KiB dub + 64 KiB overdub = 96 KiB; the overdub cap's other 32 KiB is headroom. */
+#define SC_POOL_IN_USE        SC_KIB(32 + 64)
 
 /* Flash/ROM (read-only at runtime): template leaves about 372 KB; code growth needs the rest. */
 #define SC_FLASH_DATA_CAP     SC_KIB(192)
@@ -30,5 +33,6 @@
 
 _Static_assert(SC_RAM_TOTAL <= SC_RAM_CAP, "Soundclash RAM (.bss) caps exceed SC_RAM_CAP");
 _Static_assert(SC_POOL_TOTAL <= SC_POOL_CAP, "Soundclash pool caps exceed SC_POOL_CAP");
+_Static_assert(SC_POOL_IN_USE <= SC_POOL_TOTAL, "Soundclash pool use exceeds its caps");
 _Static_assert(SC_FLASH_DATA_TOTAL <= SC_FLASH_DATA_CAP, "Soundclash flash data exceeds SC_FLASH_DATA_CAP");
 #endif

@@ -6,6 +6,13 @@ set -eu
 cd "$(dirname "$0")/.."
 "${PYTHON:-python3}" tools/check_identity.py      # FM-1_24 + version (tools/check_identity.py)
 "${PYTHON:-python3}" tools/bake_riddims.py --check   # baker contract and cap (budgets.h)
+fx=tests/fixtures/riddims; bk=app/build/riddims        # baker v1: fixture bakes to golden bytes, overflow fails
+"${PYTHON:-python3}" tools/bake_riddims.py "$fx" --out "$bk"
+(cd "$bk" && shasum -a 256 -c "$OLDPWD/$fx/expected.sha256")
+if "${PYTHON:-python3}" tools/bake_riddims.py "$fx" --check --max-bytes 64 2>/dev/null; then
+    echo "FAIL bake_riddims accepted an over-cap bank"; exit 1
+fi
+echo "ok   bake_riddims rejects an over-cap bank"
 ./build.sh --host
 host=app/build/host/soundclash_host
 for t in app/tests/basic.txt app/tests/companion.txt; do

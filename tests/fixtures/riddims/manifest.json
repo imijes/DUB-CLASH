@@ -1,0 +1,13 @@
+{
+ "samples": [
+  {
+   "file": "kick.wav",
+   "name": "kick"
+  },
+  {
+   "file": "skank.wav",
+   "name": "skank",
+   "loop": true
+  }
+ ]
+}

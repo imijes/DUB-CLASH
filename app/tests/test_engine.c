@@ -91,7 +91,7 @@ static void test_bus(void)
 }
 
 _Static_assert(sizeof(sc_event) == SC_EVENT_BYTES, "SC_EVENT_BYTES out of date (budgets.h)");
-_Static_assert(SC_EVQ_COUNT == 1 + SC_PORT_COUNT, "SC_EVQ_COUNT out of date (budgets.h)");
+_Static_assert(SC_EVQ_COUNT == 2 + SC_PORT_COUNT, "SC_EVQ_COUNT out of date (budgets.h)");
 
 static void test_midi_guards(void)
 {
@@ -262,10 +262,33 @@ static void test_engine_cpu2(void)
     CHECK("engine CPU2 barred: stays on CPU0", c.state == SC_CPU2_BARRED && e.fallback_blocks == 2);
 }
 
+static int16_t od_buf[SC_OVERDUB_RING_BYTES / 2];
+
+static void test_engine_lifecycle(void)
+{
+    static sc_evq q; static sc_engine e; int16_t out[SC_BLOCK]; sc_evq_init(&q);
+    sc_engine_init(&e, 44100, 12000, &q, 0, dub_buf, 1024);
+    CHECK("overdub refuses over cap", !sc_engine_attach_overdub(&e, od_buf, 65536));
+    CHECK("overdub attaches once", sc_engine_attach_overdub(&e, od_buf, 2048) && !sc_engine_attach_overdub(&e, od_buf, 2048));
+    sc_engine_overdub(&e, SC_Q15_ONE, 32767); sc_engine_dub_send(&e, SC_Q15_ONE);
+    CHECK("overdub keep clamped", e.overdub.fb == SC_DUB_FB_MAX);
+    sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 127 }; sc_evq_push(&q, &on);
+    for (int b = 0; b < 100; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine not quiet while playing", !sc_engine_quiet(&e));
+    sc_evq_push(&q, &on);
+    sc_engine_panic(&e);
+    int silent = 1;
+    for (uint32_t t = 0; t < 2048; t += SC_BLOCK) { sc_engine_render(&e, out, SC_BLOCK); for (unsigned i = 0; i < SC_BLOCK; i++) silent &= !out[i]; }
+    CHECK("panic: silent while lines empty, queue flushed", silent && !sc_evq_count(&q));
+    for (int b = 0; b < 8; b++) sc_engine_render(&e, out, SC_BLOCK);
+    int echo = 0; for (unsigned i = 0; i < SC_BLOCK; i++) echo |= out[i];
+    CHECK("panic: lines clear, master reopened, quiet", !echo && sc_engine_quiet(&e) && sc_ramp_gain(&e.master) == SC_Q15_ONE);
+}
+
 int main(void)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
     test_midi_guards(); test_cpu2_edges(); test_bus_counters();
-    test_ramp_dub(); test_engine_slice(); test_engine_cpu2();
+    test_ramp_dub(); test_engine_slice(); test_engine_cpu2(); test_engine_lifecycle();
     return fails ? 1 : 0;
 }

@@ -13,14 +13,20 @@ has been measured on an FM-1. Change the header and this page together.
 | Cap | Store | Size | Status |
 |---|---|---|---|
 | Unioned scratch | RAM | 4 KiB | placeholder |
-| Event queues (4 × 64 events) | RAM | ~3.1 KiB | derived from `SC_EVQ_*`; size of `sc_event` is checked in a test |
+| Event queues (5 × 64 events: keys, MIDI in, 3 out) | RAM | ~3.8 KiB | derived from `SC_EVQ_*`; size of `sc_event` is checked in a test |
 | Engine state and counters | RAM | 2 KiB | placeholder |
-| **RAM total** | RAM | ~9.1 of 16 KiB | asserted |
-| Dub send | pool | 32 KiB | placeholder |
-| Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB | placeholder |
-| **Pool total** | pool | 128 of 160 KiB | asserted |
+| **RAM total** | RAM | ~9.8 of 16 KiB | asserted |
+| Dub send | pool | 32 KiB cap, 32 KiB in use | placeholder |
+| Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | placeholder |
+| **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted |
 | MC sample bank (`tools/bake_riddims.py --max-bytes`) | flash | 128 KiB | placeholder |
 | **Flash data total** | flash | 128 of 192 KiB | asserted |
+
+The 96 KiB in use is app.c's two power-of-two delay lines (32 KiB dub + 64 KiB overdub), a sub-usage of the
+128 KiB of caps, which in turn sit under the 160 KiB pool ceiling.
+
+Known gap: TODO(wave) — the WAVE setting (sine/triangle) is bypassed; `synth.c` renders saw only until wave
+selection reaches the engine.
 
 Rules:
 - No heap, flash/store writes, logging or blocking waits on the audio path or the CPU2 worker; full queues drop

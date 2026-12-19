@@ -18,9 +18,11 @@ typedef struct {
     const sc_cpu2 *cpu2;          // NULL or not RUNNING: render on CPU0 (deterministic fallback)
     sc_synth synth;
     sc_dub   dub;
+    sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
     sc_bus   bus;
     sc_ramp  master;              // mute/unmute is ramped
     int16_t  dry[SC_BLOCK];
+    uint32_t hold;                // after a panic: samples the master stays shut while the lines empty
     uint32_t fallback_blocks;     // blocks rendered on CPU0 because CPU2 was not running
 } sc_engine;
 
@@ -28,6 +30,12 @@ typedef struct {
 int  sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, const sc_cpu2 *cpu2,
                     int16_t *dub_buf, uint32_t dub_len);
 void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n);   // any n; split into SC_BLOCK chunks
+// overdub ring in the pool (<= SC_OVERDUB_RING_BYTES); 0 on bad buffer or a full bus
+int  sc_engine_attach_overdub(sc_engine *e, int16_t *buf, uint32_t len);
+void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15);   // record level (ramped), loop keep
+// audio thread only: hard silence (voices, queue, sends, feedback), master shut until the lines are clear
+void sc_engine_panic(sc_engine *e);
+int  sc_engine_quiet(const sc_engine *e);   // a safe boundary: nothing sounding, no panic hold (read-only)
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
 #endif

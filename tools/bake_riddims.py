@@ -1,31 +1,44 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Bake riddim/MC samples into SOUNDCLASH's flash bank (stub: contract locked, baking not implemented).
+"""Bake riddim/MC samples into SOUNDCLASH's flash bank (v1: deterministic, capped).
 
-CLI (locked):
+CLI:
   bake_riddims.py SRC [--out DIR] [--max-bytes N] [--check]
-    SRC          folder of mono or stereo WAV files, normally under .staging/ (ignored, never committed)
+    SRC          folder of 16-bit PCM WAV files, normally under .staging/ (ignored, never committed);
+                 optional SRC/manifest.json: {"samples": [{"file": "a.wav", "name": "A", "loop": false}, ...]}
+                 sets order, names and loop flags; without it every *.wav is baked in name order, no loop
     --out        where riddims.bin and riddims.h go (default app/engine)
     --max-bytes  bank cap; default and upper bound SC_MC_BANK_BYTES from app/engine/budgets.h
-    --check      validate the contract (cap readable, flags sane) and exit 0 without baking
+    --check      validate (the contract; with SRC, also the bake and its size) and write nothing
 
 Output schema, version 1 (SCHEMA_VERSION), little-endian:
-  riddims.bin  header: magic "SCRB", u16 schema, u16 count, u32 total_bytes
-               then count entries: u32 offset, u32 frames, u16 rate_hz, u16 flags (bit0 loop)
-               then int16 mono sample data, 4-byte aligned; total_bytes <= --max-bytes
-  riddims.h    SC_RIDDIM_SCHEMA, SC_RIDDIM_COUNT and one SC_RIDDIM_<NAME> index per sample
+  riddims.bin  header: magic "SCRB", u16 schema, u16 count, u32 total_bytes (the whole file)
+               then count entries: u32 offset (from file start), u32 frames, u16 rate_hz, u16 flags (bit0 loop)
+               then int16 mono sample data, each sample 4-byte aligned (zero pad); total_bytes <= --max-bytes
+  riddims.h    SC_RIDDIM_SCHEMA, SC_RIDDIM_COUNT, SC_RIDDIM_BYTES and one SC_RIDDIM_<NAME> index per sample
+Stereo is downmixed to mono as floor((L + R) / 2). Same input, same bytes: no timestamps, sorted order.
 
-Exit codes: 0 ok (--check), 1 over the cap or bad input, 2 not implemented.
+Exit codes: 0 ok, 1 over the cap or bad input (nothing written).
 Use only material you have the rights to; record credits in CREDITS.md.
 """
 import argparse
+import json
 import pathlib
 import re
+import struct
 import sys
+import wave
 
 SCHEMA_VERSION = 1
 MAGIC = b"SCRB"
+HEADER = struct.Struct("<4sHHI")
+ENTRY = struct.Struct("<IIHH")
+FLAG_LOOP = 1
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+class BakeError(Exception):
+    pass
 
 
 def bank_cap() -> int:
@@ -37,24 +50,97 @@ def bank_cap() -> int:
     return int(m.group(1)) * 1024 if m.group(1) else int(m.group(2))
 
 
+def c_name(s: str) -> str:
+    n = re.sub(r"[^A-Z0-9]+", "_", s.upper()).strip("_")
+    if not n or n[0].isdigit():
+        raise BakeError(f"bad sample name {s!r}")
+    return n
+
+
+def entries(src: pathlib.Path):
+    man = src / "manifest.json"
+    if man.exists():
+        try:
+            items = json.loads(man.read_text())["samples"]
+            return [(src / i["file"], c_name(i.get("name", pathlib.Path(i["file"]).stem)), bool(i.get("loop")))
+                    for i in items]
+        except (ValueError, KeyError, TypeError) as e:
+            raise BakeError(f"{man}: {e}")
+    return [(p, c_name(p.stem), False) for p in sorted(src.glob("*.wav"))]
+
+
+def read_mono(path: pathlib.Path):
+    try:
+        with wave.open(str(path), "rb") as w:
+            ch, width, rate, frames = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+            raw = w.readframes(frames)
+    except (OSError, wave.Error, EOFError) as e:
+        raise BakeError(f"{path}: {e}")
+    if width != 2 or ch not in (1, 2) or not 0 < rate <= 0xFFFF or frames == 0:
+        raise BakeError(f"{path}: need 16-bit mono/stereo PCM, rate 1..65535, >0 frames")
+    s = struct.unpack(f"<{frames * ch}h", raw)
+    if ch == 2:
+        s = [(s[i] + s[i + 1]) >> 1 for i in range(0, len(s), 2)]
+    return rate, s
+
+
+def bake(src: pathlib.Path, cap: int):
+    """Returns (bin bytes, header text) or raises BakeError."""
+    items = entries(src)
+    if not items or len(items) > 0xFFFF:
+        raise BakeError(f"{src}: no samples (or too many)")
+    names = [n for _, n, _ in items]
+    if len(set(names)) != len(names):
+        raise BakeError("duplicate sample names")
+    off = HEADER.size + ENTRY.size * len(items)
+    off = (off + 3) & ~3
+    table, data = [], bytearray()
+    for path, _, loop in items:
+        rate, s = read_mono(path)
+        table.append(ENTRY.pack(off + len(data), len(s), rate, FLAG_LOOP if loop else 0))
+        data += struct.pack(f"<{len(s)}h", *s)
+        data += b"\0" * (-len(data) & 3)
+    head = HEADER.pack(MAGIC, SCHEMA_VERSION, len(items), 0) + b"".join(table)
+    head += b"\0" * (-len(head) & 3)
+    total = len(head) + len(data)
+    if total > cap:
+        raise BakeError(f"bank is {total} B, over the {cap} B cap")
+    blob = HEADER.pack(MAGIC, SCHEMA_VERSION, len(items), total) + head[HEADER.size:] + bytes(data)
+    h = ["// SPDX-License-Identifier: MPL-2.0", "// Generated by tools/bake_riddims.py; do not edit.",
+         "#pragma once", f"#define SC_RIDDIM_SCHEMA {SCHEMA_VERSION}u", f"#define SC_RIDDIM_COUNT {len(items)}u",
+         f"#define SC_RIDDIM_BYTES {total}u"]
+    h += [f"#define SC_RIDDIM_{n} {i}u" for i, n in enumerate(names)]
+    return blob, "\n".join(h) + "\n"
+
+
 def main() -> int:
     cap = bank_cap()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("src", nargs="?", help="folder of WAV files (e.g. .staging/riddims)")
     ap.add_argument("--out", default="app/engine", help="where riddims.bin/riddims.h go")
     ap.add_argument("--max-bytes", type=int, default=cap, help=f"bank cap (<= {cap})")
-    ap.add_argument("--check", action="store_true", help="validate the contract and exit")
+    ap.add_argument("--check", action="store_true", help="validate and write nothing")
     a = ap.parse_args()
     if not 0 < a.max_bytes <= cap:
         print(f"bake_riddims: --max-bytes must be 1..{cap}", file=sys.stderr)
         return 1
-    if a.check:
-        print(f"ok   bake_riddims contract: schema {SCHEMA_VERSION}, cap {a.max_bytes} B")
-        return 0
     if not a.src:
+        if a.check:
+            print(f"ok   bake_riddims contract: schema {SCHEMA_VERSION}, cap {a.max_bytes} B")
+            return 0
         ap.error("SRC is required unless --check")
-    print("bake_riddims: not implemented yet", file=sys.stderr)
-    return 2
+    try:
+        blob, hdr = bake(pathlib.Path(a.src), a.max_bytes)
+    except BakeError as e:
+        print(f"bake_riddims: {e}", file=sys.stderr)
+        return 1
+    if not a.check:
+        out = pathlib.Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "riddims.bin").write_bytes(blob)
+        (out / "riddims.h").write_text(hdr)
+    print(f"ok   bake_riddims: {struct.unpack_from('<H', blob, 6)[0]} samples, {len(blob)} of {a.max_bytes} B")
+    return 0
 
 
 if __name__ == "__main__":
