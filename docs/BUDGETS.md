@@ -1,8 +1,27 @@
 # SOUNDCLASH budgets
 
 Caps live in `app/engine/budgets.h`: a `_Static_assert` per backing store fails the build when its caps sum past
-its ceiling. Ceilings come from base/README.md's measurements; every Soundclash cap is a **placeholder** until it
-has been measured on an FM-1. Change the header and this page together.
+its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps were **measured** against an FM-1
+device build at commit 1317362 (below): each cap's status gives the use found there. Change the header and this page
+together, and measure again after a change that moves them.
+
+## Measured: FM-1 device build at 1317362
+
+`./build.sh` (JieLi pi32v2 toolchain in the pinned container; fm1.toml ble + ble_central + companion). Totals are
+the build's own report; Soundclash's share is the `sc_*` symbols in `app/build/soundclash.elf`.
+
+| Store | Device total | Whole firmware | Soundclash's share |
+|---|---|---|---|
+| Flash: app image | 581 KB slot | 237,020 B | `engine/` + `midi/` `.text` ≈ 6.3 KB (plus `app.c` and its UI) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — |
+| RAM (`.data` + `.bss`) | 98,304 B | 81,636 B | 5,094 B (router 3,136, keys queue 780, engine 620, output block 512) |
+| Pool | 344,064 B | 196,696 B | 98,304 B (overdub 65,536 + dub 32,768) |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | — |
+
+The build's checks passed: no 64-bit multiply inlined beside a load, no soft-double routines, register access in
+felucca-bsp only.
+
+## Caps
 
 | Store | Device total | Template uses (ble + ble_central) | Soundclash ceiling |
 |---|---|---|---|
@@ -12,14 +31,14 @@ has been measured on an FM-1. Change the header and this page together.
 
 | Cap | Store | Size | Status |
 |---|---|---|---|
-| Unioned scratch | RAM | 4 KiB | placeholder |
-| Event queues (5 × 64 events: keys, MIDI in, 3 out) | RAM | ~3.8 KiB | derived from `SC_EVQ_*`; size of `sc_event` is checked in a test |
-| Engine state and counters | RAM | 2 KiB | placeholder |
-| **RAM total** | RAM | ~9.8 of 16 KiB | asserted |
-| Dub send | pool | 32 KiB cap, 32 KiB in use | placeholder |
-| Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | placeholder |
-| **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted |
-| MC sample bank (`tools/bake_riddims.py --max-bytes`; `engine/bank.c` rejects a bank over it and reads it in place, no pool copy) | flash | 128 KiB | placeholder |
+| Unioned scratch | RAM | 4 KiB | measured: 0 B in use (nothing uses it yet) |
+| Event queues (5 × 64 events: keys, MIDI in, 3 out) | RAM | ~3.8 KiB | measured: 5 × 780 B = 3,900 B; size of `sc_event` (12 B) is checked in a test |
+| Engine state and counters | RAM | 2 KiB | measured: engine 620 B, router state 16 B, cpu2 20 B, master ramp 12 B |
+| **RAM total** | RAM | ~9.8 of 16 KiB | asserted; measured 5,094 B |
+| Dub send | pool | 32 KiB cap, 32 KiB in use | measured: 32,768 B |
+| Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | measured: 65,536 B |
+| **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 98,304 B |
+| MC sample bank (`tools/bake_riddims.py --max-bytes`; `engine/bank.c` rejects a bank over it and reads it in place, no pool copy) | flash | 128 KiB | measured: 0 B (no bank embedded at 1317362) |
 | **Flash data total** | flash | 128 of 192 KiB | asserted |
 
 The 96 KiB in use is app.c's two power-of-two delay lines (32 KiB dub + 64 KiB overdub), a sub-usage of the
