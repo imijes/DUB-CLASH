@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "template",
+  "name": "fm1-base",
+  "author": "Charles Vestal",
+  "license": "MPL-2.0",
+  "tagline": "a starting point for FM-1 firmware",
+  "description": "The smallest complete firmware for the FM-1, made to be copied. The keys play a simple voice with velocity and pressure, your settings save, MIDI goes in and out over USB and Bluetooth and comes in over TRS, and it works with a screen reader.",
+  "tags": ["synth", "utility"],
+  "install": "https://charlesvestal.github.io/fm1-base/install/",
+  "site": "https://charlesvestal.github.io/fm1-base/",
+  "source": "https://github.com/charlesvestal/fm1-base",
+  "hardware": {
+    "models": ["FM-1"],
+    "flash": ["856014", "B36014"],
+    "features": ["bluetooth-midi", "bluetooth-midi-devices", "usb-audio-in", "usb-audio-out", "velocity", "pressure", "screen-reader", "companion"]
+  }
+}
