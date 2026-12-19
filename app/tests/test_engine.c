@@ -1099,6 +1099,73 @@ static void test_drums(void)
     CHECK("drums: silence is immediate", sc_drums_quiet(&a));
 }
 
+static int skank_run(sc_skank *k, uint32_t blocks, int *peak, int *step, int16_t *first)   // renders, measures
+{
+    static int16_t prev; int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK]; uint32_t b = 0; *peak = *step = 0;
+    if (sc_skank_quiet(k)) prev = 0;   // from silence; else continuous with the last call
+    for (; b < blocks; b++) {
+        memset(acc, 0, sizeof acc); sc_skank_render(k, acc, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) { o[i] = (int16_t)acc[i]; int a = o[i] < 0 ? -o[i] : o[i]; if (a > *peak) *peak = a; }
+        if (!b && first) *first = o[0];
+        int m = max_step16(o, SC_BLOCK, prev); if (m > *step) *step = m; prev = o[SC_BLOCK - 1];
+        if (sc_skank_quiet(k)) return (int)b + 1;
+    }
+    return 0;
+}
+
+static void test_skank(void)
+{
+    static sc_synth sy; static sc_skank k; static sc_groove g;
+    static const uint8_t am[SC_SKANK_NOTES] = { 57, 60, 64 }, hi[SC_SKANK_NOTES] = { 96, 100, 103 };
+    int peak, step, peak_open; int16_t first = 0;
+    sc_synth_init(&sy, 44100); sc_skank_init(&k, sy.inc_tab);
+    CHECK("skank: idle quiet", sc_skank_quiet(&k) && skank_run(&k, 1, &peak, &step, 0) == 1 && !peak);
+    sc_skank_bubble(&k, 0, 100); sc_skank_bubble(&k, 200, 100); sc_skank_chord(&k, am, 0);
+    CHECK("skank: rest / bad note / velocity 0 ignored", sc_skank_quiet(&k) && !k.hits[0] && !k.hits[1]);
+    sc_skank_chord(&k, am, 127);
+    int blocks = skank_run(&k, 400, &peak, &step, &first);
+    CHECK("skank: chord stab starts at 0, no click, peak < -14 dBFS", first > -200 && first < 200 && step < 800
+          && peak > 2000 && peak < 6600 && k.hits[0] == 1);
+    CHECK("skank: chop decays to idle in attack + decay", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_SKANK_DECAY + 2u * SC_BLOCK);
+    sc_skank_bubble(&k, 45, 127); blocks = skank_run(&k, 400, &peak, &step, &first);
+    CHECK("skank: bubble shorter, < -18 dBFS", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_BUBBLE_DECAY + 2u * SC_BLOCK
+          && peak > 1000 && peak < 4000 && step < 800);
+    sc_skank_chord(&k, hi, 127); skank_run(&k, 400, &peak, &step, 0);
+    k.cut[SC_SKANK_LANE] = SC_Q15_ONE; sc_skank_chord(&k, hi, 127); skank_run(&k, 400, &peak_open, &step, 0);
+    CHECK("skank: the low-pass darkens a high chord", peak * 10 < peak_open * 8 && SC_BUBBLE_LP < SC_SKANK_LP);
+    k.cut[SC_SKANK_LANE] = SC_SKANK_LP;
+    sc_skank_chord(&k, am, 127); skank_run(&k, 2, &peak, &step, 0);
+    sc_skank_chord(&k, am, 127); int s2; skank_run(&k, 400, &peak, &s2, 0);
+    CHECK("skank: retrigger mid-chop, no click", s2 < 800);
+    sc_skank_set_level(&k, 0); sc_skank_chord(&k, am, 127); skank_run(&k, 3, &peak, &step, 0); skank_run(&k, 400, &peak, &step, 0);
+    CHECK("skank: level 0 mutes it (ramped)", !peak);
+    sc_skank_set_level(&k, SC_Q15_ONE); sc_skank_chord(&k, am, 127); sc_skank_bubble(&k, 45, 127); skank_run(&k, 2, &peak, &step, 0);
+    sc_skank_silence(&k);
+    CHECK("skank: silence is immediate", sc_skank_quiet(&k) && skank_run(&k, 1, &peak, &step, 0) == 1 && !peak);
+
+    // timing and pattern follow off the groove's clock: one drop stabs 2 and 4, steppers every offbeat eighth
+    sc_groove_init(&g, sy.inc_tab, 44100);
+    uint32_t at[8], n = 0, last = 0, bub = 0;
+    sc_groove_start(&g, 1000);
+    for (uint32_t t = 1000; t < 1000 + SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
+        sc_groove_tick(&g, t);
+        if (g.organ.hits[0] != last && n < 8) { at[n++] = (t - 1000) / SC_GROOVE_STEP_TICKS; last = g.organ.hits[0];
+            if (at[n - 1] == 4) CHECK("skank: one drop, Am in the first half", g.organ.tone[0].inc == sc_pitch_inc(sy.inc_tab, 57));
+            if (at[n - 1] == 12) CHECK("skank: one drop, G in the second half", g.organ.tone[0].inc == sc_pitch_inc(sy.inc_tab, 55)); }
+    }
+    bub = g.organ.hits[1];
+    CHECK("skank: one drop on steps 4 and 12, bubble x4", n == 2 && at[0] == 4 && at[1] == 12 && bub == 4);
+    sc_groove_set_pat(&g, SC_GROOVE_STEPPERS); sc_groove_start(&g, 5000); n = 0; last = g.organ.hits[0]; bub = g.organ.hits[1];
+    for (uint32_t t = 5000; t < 5000 + SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
+        sc_groove_tick(&g, t);
+        if (g.organ.hits[0] != last && n < 8) { at[n++] = (t - 5000) / SC_GROOVE_STEP_TICKS; last = g.organ.hits[0]; }
+    }
+    CHECK("skank: steppers on 2, 6, 10, 14, bubble x8", n == 4 && at[0] == 2 && at[1] == 6 && at[2] == 10 && at[3] == 14
+          && g.organ.hits[1] - bub == 8);
+    sc_groove_silence(&g);
+    CHECK("skank: groove silence takes the organ too", sc_groove_quiet(&g) && sc_skank_quiet(&g.organ));
+}
+
 static void test_groove(void)   // after test_bank: the engine groove, driven by the clash cues
 {
     static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
@@ -1116,6 +1183,11 @@ static void test_groove(void)   // after test_bank: the engine groove, driven by
     }
     CHECK("groove: a bar of steps, audible, nothing clipped", e.groove.steps >= 16 && e.groove.steps <= 17 && peak > 4000
           && !e.dry_clips && !e.bus.clips && e.groove.drums.hits > 0 && e.groove.bass.notes > 0 && !sc_engine_quiet(&e));
+    CHECK("groove: the organ skanks in the bar, peak < -2 dBFS", e.groove.organ.hits[0] == 2 && e.groove.organ.hits[1] == 4
+          && peak < 26000);
+    CC10(SC_CC_GROOVE_ORGAN, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove: CC112 organ level", e.groove.organ.level.target == 0);
+    CC10(SC_CC_GROOVE_ORGAN, 127);
     CC10(SC_CC_GROOVE_PAT, 127); CC10(SC_CC_GROOVE_LEVEL, 0); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: CC110 pattern, CC109 level", e.groove.pat == SC_GROOVE_STEPPERS && e.groove.level.target == 0);
     CC10(SC_CC_GROOVE_LEVEL, 127); CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
@@ -1124,8 +1196,10 @@ static void test_groove(void)   // after test_bank: the engine groove, driven by
     CHECK("groove: pulled -> faded, silent", sc_groove_quiet(&e.groove));
     play_until(&e, SC_CLASH_PLAYING, out);
     CHECK("groove: restarts with the round", e.groove.playing && e.groove.starts == 2);
+    for (int b = 0; b < 300; b++) sc_engine_render(&e, out, SC_BLOCK);   // into the round: the organ sounding
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: panic silences it", sc_groove_quiet(&e.groove) && !out[SC_BLOCK - 1]);
+    CHECK("groove: panic silences it, organ too, at once", sc_groove_quiet(&e.groove) && sc_skank_quiet(&e.groove.organ)
+          && !out[0] && !out[SC_BLOCK - 1]);
     // a bank with a riddim: AUTO leaves the round to it; CC111 >= 64 plays the groove alongside
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
     CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
@@ -1152,7 +1226,7 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
-    test_guard(); test_bass(); test_drums(); test_groove();
+    test_guard(); test_bass(); test_drums(); test_skank(); test_groove();
     test_clash_rules();
     test_clash_select();
     test_route_cmds();

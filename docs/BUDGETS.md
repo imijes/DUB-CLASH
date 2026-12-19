@@ -5,6 +5,21 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 6, build 1475E4EB (skank / bubble organ layered with the groove)
+
+Same setup as 365688CC (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
+`.ram_text` unchanged (the organ renders XIP inside the groove). New control: CC 112 on the one-shot channel, the
+organ's level inside the groove (0 off, 127 unity; `groove.h` `SC_CC_GROOVE_ORGAN`). Organ headroom: chord stab
+<= -15 dBFS, bubble <= -18.5 dBFS before the groove level.
+
+| Store | Device total | Whole firmware | Free | vs Slice 5 (365688CC) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 255,804 B | 339,140 B | +1,312 B (organ voice, pattern skank/chord/bubble data, CC 112) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 82,468 B | 15,836 B | +160 B (engine: four organ tones, two low-passes, level ramp) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 5, build 365688CC (gain-staging guard, sub/bass monosynth, synthesized dub drums)
 
 Same setup as DAC0E210 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
