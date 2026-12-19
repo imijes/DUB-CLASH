@@ -60,6 +60,25 @@ void sc_engine_bank(sc_engine *e, const sc_bank *bank) { sc_shot_silence(&e->sho
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
 void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q15); }
 
+// The router/engine boundary: global channel-mode CCs here, everything else by its track.
+static void dispatch(sc_engine *e, const sc_event *ev)
+{
+    if (ev->type == SC_EV_TRIG) { sc_shot_trigger(&e->shot, ev->d1, ev->d2); return; }
+    switch (ev->track) {
+    case SC_TRACK_GLOBAL:
+        if (ev->type != SC_EV_CC) break;
+        if (ev->d1 == SC_CC_ALL_SOUND_OFF) sc_engine_panic(e);
+        else if (ev->d1 == SC_CC_ALL_NOTES_OFF) sc_synth_release_all(&e->synth);   // ramped; one-shots finish
+        break;
+    case SC_TRACK_SHOT:                   // note-offs and CCs ignored for now; below SC_SHOT_NOTE0 rejected
+        if (ev->type == SC_EV_NOTE_ON && ev->d2)
+            sc_shot_trigger(&e->shot, (uint8_t)(ev->d1 >= SC_SHOT_NOTE0 ? ev->d1 - SC_SHOT_NOTE0 : 0xFFu), ev->d2);
+        break;
+    case SC_TRACK_SYNTH: sc_synth_event(&e->synth, ev); break;
+    default: break;
+    }
+}
+
 void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
 {
     while (n) {
@@ -67,13 +86,9 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_clock_advance(&e->clock, k);
         const sc_event *ev;
         while ((ev = sc_evq_peek(e->in)) && (int32_t)(ev->tick - e->clock.tick) <= 0) {   // due events only
-            if (ev->type == SC_EV_TRIG) sc_shot_trigger(&e->shot, ev->d1, ev->d2);
-            else if (ev->chan == SC_SHOT_CHAN && (ev->type == SC_EV_NOTE_ON || ev->type == SC_EV_NOTE_OFF)) {
-                if (ev->type == SC_EV_NOTE_ON && ev->d2)   // one-shots: note-offs ignored; below 36 rejected
-                    sc_shot_trigger(&e->shot, (uint8_t)(ev->d1 >= SC_SHOT_NOTE0 ? ev->d1 - SC_SHOT_NOTE0 : 0xFFu), ev->d2);
-            }
-            else sc_synth_event(&e->synth, ev);
-            sc_evq_drop(e->in);
+            sc_event x = *ev;
+            sc_evq_drop(e->in);           // dropped first: a panic below may flush the queue
+            dispatch(e, &x);
         }
         if (!e->cpu2 || !sc_cpu2_offloaded(e->cpu2)) e->fallback_blocks++;
         sc_synth_render(&e->synth, e->dry, k);   // CPU2 offload not wired yet: always rendered here

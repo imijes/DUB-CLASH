@@ -7,6 +7,10 @@
 #include "../engine/evq.h"
 
 #define SC_MIDI_NOFF_RESERVE 8u   // out-queue slots only note-offs may use: a full queue never strands a note
+// Per-track channel table (one byte a track): 0..15 = MIDI channel 1..16, or one of these.
+#define SC_CHAN_OFF   0xFFu      // the track hears nothing
+#define SC_CHAN_OMNI  0xFEu      // the track hears every channel no other track claims
+#define SC_SHOT_CHAN_DEFAULT 9u   // one-shots/drums on MIDI channel 10; the saw voices omni
 
 enum { SC_PORT_USB = 0, SC_PORT_UART = 1, SC_PORT_BLE = 2, SC_PORT_COUNT = 3 };
 
@@ -14,12 +18,22 @@ typedef struct {
     uint8_t  in_mask;          // bit per port accepted on ingress
     uint8_t  thru_mask;        // bit per port echoed out
     uint16_t chan_mask;        // bit per MIDI channel accepted (channel messages)
+    uint8_t  track_chan[SC_TRACK_COUNT];   // notes and CCs follow the track's channel
+    uint8_t  auto_chan;        // 0..15: messages on it go to the active track (follow); SC_CHAN_OFF: none
+    uint8_t  active;           // the active (selected) track, for auto_chan
     uint32_t filtered;         // messages rejected by port/channel filters
     sc_evq   in;               // to the engine
     sc_evq   out[SC_PORT_COUNT];
 } sc_midi_router;
 
 void sc_midi_init(sc_midi_router *r, uint8_t in_mask, uint8_t thru_mask, uint16_t chan_mask);
+// Resolution, one track per message: auto_chan -> active track, then a track's own channel, then the first
+// OMNI track; none -> filtered. Channel-mode CCs (120..127) on any accepted channel are SC_TRACK_GLOBAL.
+uint8_t sc_midi_track_of(const sc_midi_router *r, uint8_t chan);   // SC_TRACK_NONE when unrouted
+// Same context as ingress (one producer for r->in). A change posts all-notes-off so nothing is stranded.
+// 0 on a bad track or channel.
+int  sc_midi_set_track_chan(sc_midi_router *r, uint8_t track, uint8_t chan);
+int  sc_midi_set_auto(sc_midi_router *r, uint8_t chan, uint8_t active_track);
 // Returns 1 if accepted into r->in. port >= SC_PORT_COUNT is rejected.
 int  sc_midi_ingress(sc_midi_router *r, uint8_t port, uint32_t tick, uint8_t st, uint8_t d1, uint8_t d2);
 // Returns 1 if queued; 0 if no room (drop counted on that queue) or bad port. Anything but a

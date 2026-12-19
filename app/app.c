@@ -81,7 +81,7 @@ static volatile int32_t voice_note = -1;     /* MIDI note, -1 = released (the la
 
 static void key_post(uint8_t type, int32_t note, uint32_t vel)   /* main loop only */
 {
-    sc_event e = {0, type, 0, 0, (uint8_t)note, (uint8_t)vel};
+    sc_event e = {0, type, 0, 0, (uint8_t)note, (uint8_t)vel, SC_TRACK_SYNTH};
     sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted (sc_keys_q.dropped) */
 }
 static void note_on(int32_t note, uint32_t vel)
@@ -112,8 +112,8 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
         }
         if (hi != 0x80u && hi != 0x90u && hi != 0xB0u && st != 0xF8u)
             continue;                        /* only what the engine reads */
-        if ((st & 0x0Fu) == SC_SHOT_CHAN)    /* one-shot triggers: no note on the screen */
-            ;
+        if (hi != 0xB0u && st != 0xF8u && sc_midi_track_of(&sc_router, (uint8_t)(st & 0x0Fu)) != SC_TRACK_SYNTH)
+            ;                                /* not the saw voices' notes: nothing on the screen */
         else if (hi == 0x90u && d2)
             voice_note = (int32_t)d1;
         else if ((hi == 0x80u || hi == 0x90u) && voice_note == (int32_t)d1)

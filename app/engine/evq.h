@@ -5,7 +5,10 @@
 #include <stdint.h>
 #include "budgets.h"
 
-typedef struct { uint32_t tick; uint8_t type, chan, port, d1, d2; } sc_event;   // shared event struct
+typedef struct { uint32_t tick; uint8_t type, chan, port, d1, d2, track; } sc_event;   // shared event struct
+// track: which engine part an event is for (midi_route.c sets it from its channel table); 0 = the saw voices
+enum { SC_TRACK_SYNTH = 0, SC_TRACK_SHOT = 1, SC_TRACK_COUNT = 2, SC_TRACK_GLOBAL = 0xFE, SC_TRACK_NONE = 0xFF };
+enum { SC_CC_ALL_SOUND_OFF = 120, SC_CC_ALL_NOTES_OFF = 123, SC_CC_MODE_FIRST = 120 };   // global (channel mode)
 enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK = 0xF8,
        SC_EV_TRIG = 0x01 };   // internal (never a MIDI status): one-shot, d1 bank index, d2 velocity
 

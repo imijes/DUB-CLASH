@@ -11,8 +11,7 @@
 #define SC_BANK_HEAD     12u      // "SCRB", u16 schema, u16 count, u32 total_bytes
 #define SC_BANK_ENTRY    12u      // u32 offset, u32 frames, u16 rate_hz, u16 flags
 #define SC_BANK_LOOP     1u       // flags bit0. TODO(loop): read but ignored; v1 plays every sample once
-#define SC_SHOT_CHAN     9u       // the trigger source: MIDI channel 10 note-ons (never reach the saw voices)
-#define SC_SHOT_NOTE0    36u      // ... note 36 (C1, GM kick) is bank index 0, 37 index 1, and so on
+#define SC_SHOT_NOTE0    36u      // SC_TRACK_SHOT note-ons (MIDI channel 10 by default, midi_route.h): note 36 (C1, GM kick) is bank index 0, 37 index 1, and so on
 #define SC_SHOT_BUS_Q15  16384    // one-shot on the bus at -6 dB: headroom over the saw voices
 enum { SC_BANK_OK, SC_BANK_ABSENT, SC_BANK_ALIGN, SC_BANK_SIZE, SC_BANK_MAGIC, SC_BANK_VERSION, SC_BANK_BAD_ENTRY };
 typedef struct { const int16_t *pcm; uint32_t frames; uint16_t rate, flags; } sc_sample;

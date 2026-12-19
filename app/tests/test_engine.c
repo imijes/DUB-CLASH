@@ -115,7 +115,7 @@ static void test_midi_guards(void)
           sc_evq_room(&r.out[SC_PORT_UART]) == SC_MIDI_NOFF_RESERVE && r.out[SC_PORT_UART].dropped == 3 + SC_MIDI_NOFF_RESERVE);
     CHECK("backpressure: in keeps its own bound", in == SC_EVQ_LEN && r.in.dropped == 3);
     CHECK("backpressure: CC refused inside reserve", !sc_midi_send(&r, SC_PORT_UART, &e));
-    sc_event off = { 0, SC_EV_NOTE_OFF, 0, 0, 60, 0 }; unsigned offs = 0;
+    sc_event off = { 0, SC_EV_NOTE_OFF, 0, 0, 60, 0, SC_TRACK_SYNTH }; unsigned offs = 0;
     while (sc_midi_send(&r, SC_PORT_UART, &off)) offs++;
     CHECK("backpressure: note-offs fill the reserve", offs == SC_MIDI_NOFF_RESERVE && sc_evq_room(&r.out[SC_PORT_UART]) == 0);
     CHECK("backpressure: note-off refused only when truly full", !sc_midi_send(&r, SC_PORT_UART, &off));
@@ -206,7 +206,7 @@ static void test_engine_slice(void)
     CHECK("engine init", sc_engine_init(&e, 44100, 12000, &q, 0, dub_buf, 4096));
     _Static_assert(sizeof(sc_engine) <= SC_STATE_RAM_BYTES, "sc_engine exceeds SC_STATE_RAM_BYTES");
     // 120 BPM at 44.1 kHz: a tick is ~919 samples. An event stamped tick 2 must wait for tick 2.
-    sc_event on = { 2, SC_EV_NOTE_ON, 0, 0, 69, 127 };
+    sc_event on = { 2, SC_EV_NOTE_ON, 0, 0, 69, 127, SC_TRACK_SYNTH };
     sc_evq_push(&q, &on);
     sc_engine_render(&e, out, SC_BLOCK * 8);
     CHECK("engine holds future event until its tick", sc_evq_count(&q) == 1 && max_step(out, SC_BLOCK * 8, 0) == 0);
@@ -215,7 +215,7 @@ static void test_engine_slice(void)
     CHECK("engine plays due event", sc_evq_count(&q) == 0 && e.synth.v[0].active);
     // steal: four held notes, a fifth steals the oldest. Per sample, the stolen voice's gain must
     // move by at most one ramp step and the new note may only start from gain 0.
-    for (uint8_t nt = 70; nt < 74; nt++) { sc_event o = { e.clock.tick, SC_EV_NOTE_ON, 0, 0, nt, 127 }; sc_evq_push(&q, &o); }
+    for (uint8_t nt = 70; nt < 74; nt++) { sc_event o = { e.clock.tick, SC_EV_NOTE_ON, 0, 0, nt, 127, SC_TRACK_SYNTH }; sc_evq_push(&q, &o); }
     sc_voice *v0 = &e.synth.v[0]; int16_t pg = sc_ramp_gain(&v0->amp); uint8_t pn = v0->note;
     for (unsigned t = 0; t < SC_BLOCK * 40; t++) {
         sc_engine_render(&e, out, 1);
@@ -236,7 +236,7 @@ static void test_engine_slice(void)
     CHECK("engine mute ramps to silence", silent && (g_first != 0 || prev == 0));
     // release: note-offs fade every voice; voices end idle at gain 0
     sc_engine_mute(&e, 0);
-    for (uint8_t nt = 69; nt < 74; nt++) { sc_event o = { e.clock.tick, SC_EV_NOTE_OFF, 0, 0, nt, 0 }; sc_evq_push(&q, &o); }
+    for (uint8_t nt = 69; nt < 74; nt++) { sc_event o = { e.clock.tick, SC_EV_NOTE_OFF, 0, 0, nt, 0, SC_TRACK_SYNTH }; sc_evq_push(&q, &o); }
     sc_engine_render(&e, out, SC_BLOCK * 4);
     int idle = 1; for (unsigned i = 0; i < SC_VOICES; i++) idle &= !e.synth.v[i].active && !sc_ramp_gain(&e.synth.v[i].amp);
     CHECK("engine note-offs release all voices", idle);
@@ -249,7 +249,7 @@ static void test_engine_cpu2(void)
     int16_t out[SC_BLOCK]; sc_evq_init(&q);
     sc_cpu2_init(&c, &ops); up = 1; beat = 1; sc_cpu2_poll(&c); sc_cpu2_poll(&c);
     sc_engine_init(&e, 44100, 12000, &q, &c, dub_buf, 4096);
-    sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100 }; sc_evq_push(&q, &on);
+    sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH }; sc_evq_push(&q, &on);
     sc_engine_render(&e, out, SC_BLOCK);
     CHECK("engine CPU2 running: not counted as fallback", e.fallback_blocks == 0);
     beat = 0; for (unsigned i = 0; i < SC_CPU2_MISS_LIMIT; i++) sc_cpu2_poll(&c);
@@ -275,7 +275,7 @@ static void test_engine_lifecycle(void)
     CHECK("overdub attaches once", sc_engine_attach_overdub(&e, od_buf, 2048) && !sc_engine_attach_overdub(&e, od_buf, 2048));
     sc_engine_overdub(&e, SC_Q15_ONE, 32767); sc_engine_dub_send(&e, SC_Q15_ONE);
     CHECK("overdub keep clamped", e.overdub.fb == SC_DUB_FB_MAX);
-    sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 127 }; sc_evq_push(&q, &on);
+    sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 127, SC_TRACK_SYNTH }; sc_evq_push(&q, &on);
     for (int b = 0; b < 100; b++) sc_engine_render(&e, out, SC_BLOCK);
     CHECK("engine not quiet while playing", !sc_engine_quiet(&e));
     sc_evq_push(&q, &on);
@@ -302,7 +302,7 @@ static uint32_t shot_run(const sc_bank *bank, uint8_t idx, int16_t *out, uint32_
     static sc_evq q; sc_evq_init(&q);
     sc_engine_init(e, 44100, 12000, &q, 0, dub_buf, 1024);
     sc_engine_bank(e, bank);
-    sc_event trig = { 0, SC_EV_TRIG, 0, 0, idx, 127 }; sc_evq_push(&q, &trig);
+    sc_event trig = { 0, SC_EV_TRIG, 0, 0, idx, 127, SC_TRACK_SYNTH }; sc_evq_push(&q, &trig);
     uint32_t nz = 0;
     for (uint32_t i = 0; i < n; i += SC_BLOCK) { sc_engine_render(e, out + i, SC_BLOCK); }
     for (uint32_t i = 0; i < n; i++) nz += out[i] != 0;
@@ -353,10 +353,10 @@ static void test_bank(const char *path)
         for (unsigned i = 0; i < SC_BLOCK; i++) { int d = o1[i] - prev; if (d < 0) d = -d; if (d > jump) jump = d; prev = o1[i]; } }
     static sc_evq mq; static sc_engine me; sc_evq_init(&mq);   // the wired source: MIDI channel 10 note-ons
     sc_engine_init(&me, 44100, 12000, &mq, 0, dub_buf, 1024); sc_engine_bank(&me, &ok);
-    sc_event ch10[] = { { 0, SC_EV_NOTE_ON, SC_SHOT_CHAN, 0, SC_SHOT_NOTE0 - 1, 100 },   // rejected (idle)
-                        { 0, SC_EV_NOTE_ON, SC_SHOT_CHAN, 0, SC_SHOT_NOTE0 + SC_RIDDIM_KICK, 100 },
-                        { 0, SC_EV_NOTE_OFF, SC_SHOT_CHAN, 0, SC_SHOT_NOTE0 + SC_RIDDIM_KICK, 0 },
-                        { 0, SC_EV_NOTE_ON, 0, 0, 60, 100 } };
+    sc_event ch10[] = { { 0, SC_EV_NOTE_ON, 9, 0, SC_SHOT_NOTE0 - 1, 100, SC_TRACK_SHOT },   // rejected (idle)
+                        { 0, SC_EV_NOTE_ON, 9, 0, SC_SHOT_NOTE0 + SC_RIDDIM_KICK, 100, SC_TRACK_SHOT },
+                        { 0, SC_EV_NOTE_OFF, 9, 0, SC_SHOT_NOTE0 + SC_RIDDIM_KICK, 0, SC_TRACK_SHOT },
+                        { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH } };
     for (unsigned i = 0; i < 4; i++) sc_evq_push(&mq, &ch10[i]);
     sc_engine_render(&me, o1, SC_BLOCK);
     uint32_t saw = 0; for (unsigned i = 0; i < SC_VOICES; i++) saw += me.synth.v[i].active;
@@ -369,11 +369,64 @@ static void test_bank(const char *path)
     CHECK("shot: steal fades, then plays the new one", e1.shot.played == 2 && sc_shot_quiet(&e1.shot) && jump < 16384);
 }
 
+static uint8_t route(sc_midi_router *r, uint8_t st, uint8_t d1)   // ingress one message, the track it got
+{
+    sc_event e; while (sc_evq_pop(&r->in, &e)) {}
+    if (!sc_midi_ingress(r, SC_PORT_USB, 0, st, d1, 100)) return SC_TRACK_NONE;
+    sc_evq_pop(&r->in, &e); return e.track;
+}
+
+static void test_tracks(void)
+{
+    static sc_midi_router r; sc_event e;
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    CHECK("tracks: defaults, ch10 one-shots, saw omni", route(&r, 0x99, 36) == SC_TRACK_SHOT
+          && route(&r, 0x90, 60) == SC_TRACK_SYNTH && route(&r, 0x9F, 60) == SC_TRACK_SYNTH);
+    CHECK("tracks: CC follows the track's channel", route(&r, 0xB9, 74) == SC_TRACK_SHOT && route(&r, 0xB2, 74) == SC_TRACK_SYNTH);
+    CHECK("tracks: channel-mode CC is global", route(&r, 0xB9, SC_CC_ALL_NOTES_OFF) == SC_TRACK_GLOBAL
+          && route(&r, 0xF8, 0) == SC_TRACK_GLOBAL);
+    uint32_t f = r.filtered;
+    CHECK("tracks: remap posts all-notes-off", sc_midi_set_track_chan(&r, SC_TRACK_SHOT, 3) && sc_evq_pop(&r.in, &e)
+          && e.type == SC_EV_CC && e.d1 == SC_CC_ALL_NOTES_OFF && e.track == SC_TRACK_GLOBAL && !sc_evq_count(&r.in));
+    CHECK("tracks: remapped, ch10 back to omni", route(&r, 0x93, 36) == SC_TRACK_SHOT && route(&r, 0x99, 36) == SC_TRACK_SYNTH
+          && route(&r, 0xB3, 1) == SC_TRACK_SHOT);
+    CHECK("tracks: same channel posts nothing", sc_midi_set_track_chan(&r, SC_TRACK_SHOT, 3) && !sc_evq_count(&r.in));
+    sc_midi_set_track_chan(&r, SC_TRACK_SYNTH, SC_CHAN_OFF);
+    CHECK("tracks: OFF, no omni -> unrouted, filtered", route(&r, 0x90, 60) == SC_TRACK_NONE && r.filtered == f + 1
+          && route(&r, 0x93, 36) == SC_TRACK_SHOT && route(&r, 0xB0, SC_CC_ALL_SOUND_OFF) == SC_TRACK_GLOBAL);
+    sc_midi_set_track_chan(&r, SC_TRACK_SHOT, SC_CHAN_OMNI);
+    CHECK("tracks: omni hears every channel", route(&r, 0x90, 60) == SC_TRACK_SHOT && route(&r, 0x9F, 60) == SC_TRACK_SHOT);
+    CHECK("tracks: bad args refused", !sc_midi_set_track_chan(&r, SC_TRACK_COUNT, 0) && !sc_midi_set_track_chan(&r, 0, 16)
+          && !sc_midi_set_auto(&r, SC_CHAN_OMNI, 0) && !sc_midi_set_auto(&r, 0, SC_TRACK_COUNT));
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_midi_set_auto(&r, 0, SC_TRACK_SHOT);
+    CHECK("tracks: auto channel follows the active track", route(&r, 0x90, 36) == SC_TRACK_SHOT && route(&r, 0xB0, 7) == SC_TRACK_SHOT
+          && (sc_midi_set_auto(&r, 0, SC_TRACK_SYNTH), route(&r, 0x90, 36) == SC_TRACK_SYNTH) && route(&r, 0x99, 36) == SC_TRACK_SHOT);
+    sc_midi_init(&r, 0x01, 0, 0xFFFF);
+    CHECK("tracks: port filter still first", !sc_midi_ingress(&r, SC_PORT_BLE, 0, 0x99, 36, 100) && r.filtered == 1);
+
+    static sc_evq q; static sc_engine en; int16_t out[SC_BLOCK]; sc_evq_init(&q);   // the engine side
+    sc_engine_init(&en, 44100, 12000, &q, 0, dub_buf, 1024);
+    sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH }, cc = { 0, SC_EV_CC, 0, 0, 0, 0, SC_TRACK_GLOBAL };
+    sc_evq_push(&q, &on); sc_engine_render(&en, out, SC_BLOCK);
+    cc.d1 = SC_CC_ALL_NOTES_OFF; sc_evq_push(&q, &cc);
+    for (int b = 0; b < 4; b++) sc_engine_render(&en, out, SC_BLOCK);
+    CHECK("tracks: global all-notes-off releases (ramped), no panic", sc_synth_quiet(&en.synth) && !en.hold);
+    sc_evq_push(&q, &on); sc_engine_render(&en, out, SC_BLOCK);
+    cc.d1 = SC_CC_ALL_SOUND_OFF; sc_evq_push(&q, &cc); sc_evq_push(&q, &on);
+    sc_engine_render(&en, out, SC_BLOCK);
+    CHECK("tracks: global all-sound-off panics, flushes the rest", sc_synth_quiet(&en.synth) && en.hold && !sc_evq_count(&q));
+    sc_event shot_cc = { 0, SC_EV_CC, 9, 0, 1, 127, SC_TRACK_SHOT }, none = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_NONE };
+    sc_evq_push(&q, &shot_cc); sc_evq_push(&q, &none); sc_engine_render(&en, out, SC_BLOCK);
+    CHECK("tracks: shot CC and unrouted events reach no voice", sc_synth_quiet(&en.synth) && sc_shot_quiet(&en.shot));
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
     test_midi_guards(); test_cpu2_edges(); test_bus_counters();
     test_ramp_dub(); test_engine_slice(); test_engine_cpu2(); test_engine_lifecycle();
+    test_tracks();
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     return fails ? 1 : 0;
 }

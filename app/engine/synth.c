@@ -63,6 +63,16 @@ void sc_synth_render(void *ctx, int16_t *out, uint32_t n)
     }
 }
 
+void sc_synth_release_all(sc_synth *s)
+{
+    for (uint32_t i = 0; i < SC_VOICES; i++) {
+        sc_voice *v = &s->v[i];
+        v->pending = 0;
+        if (v->active) { v->active = 0; sc_ramp_to(&v->amp, 0, SC_RAMP_LEN); }
+        else if (!sc_ramp_done(&v->amp)) sc_ramp_to(&v->amp, 0, SC_RAMP_LEN);   // a steal in flight
+    }
+}
+
 void sc_synth_silence(sc_synth *s)
 {
     for (uint32_t i = 0; i < SC_VOICES; i++) { s->v[i].active = s->v[i].pending = 0; sc_ramp_set(&s->v[i].amp, 0); }
