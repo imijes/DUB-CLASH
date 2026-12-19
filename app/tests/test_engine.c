@@ -507,6 +507,89 @@ static void test_wave(void)
     CHECK("wave: SC_EV_WAVE via the engine, clamped", e.synth.wave == SC_WAVE_TRI && !e.synth.xfading);
 }
 
+typedef struct { uint32_t tick; uint8_t cmd, arg; } clash_rec;
+static const clash_rec clash_script[] = {   // a recorded clash: ticks, commands
+    { 10, SC_CLASH_START, 0 }, { 200, SC_CLASH_STAMP, 0 }, { 210, SC_CLASH_STAMP, 0 }, { 260, SC_CLASH_STAMP, 0 },
+    { 300, SC_CLASH_CMD_RELOAD, 0 }, { 400, SC_CLASH_VERDICT, 0 }, { 2000, SC_CLASH_VERDICT, 1 },
+    { 2100, SC_CLASH_STAMP, 0 }, { 4000, SC_CLASH_VERDICT, 2 },
+};
+
+static uint32_t clash_replay(sc_clash *c)
+{
+    sc_clash_init(c, 0);
+    for (unsigned i = 0; i < sizeof clash_script / sizeof clash_script[0]; i++) {
+        sc_clash_cmd(c, clash_script[i].cmd, clash_script[i].arg, clash_script[i].tick);
+        sc_clash_take_cues(c);
+    }
+    sc_clash_step(c, 5000);
+    return sc_clash_digest(c);
+}
+
+static void test_clash(void)
+{
+    static sc_clash c; sc_clash_cfg cfg; sc_clash_defaults(&cfg);
+    sc_clash_init(&c, 0);
+    CHECK("clash: idle, nothing but START accepted", c.state == SC_CLASH_IDLE && !sc_clash_cmd(&c, SC_CLASH_STAMP, 0, 0)
+          && !sc_clash_cmd(&c, SC_CLASH_ABORT, 0, 0) && !sc_clash_cmd(&c, 99, 0, 0) && c.rejected == 3);
+    CHECK("clash: START arms", sc_clash_cmd(&c, SC_CLASH_START, 0, 10) && c.state == SC_CLASH_ARMED && c.side == 0);
+    sc_clash_step(&c, 10 + cfg.arm_ticks - 1);
+    CHECK("clash: armed until the arm ticks pass", c.state == SC_CLASH_ARMED && !sc_clash_take_cues(&c));
+    sc_clash_step(&c, 10 + cfg.arm_ticks + 5);
+    CHECK("clash: round starts on the exact tick", c.state == SC_CLASH_PLAYING && c.t0 == 10 + cfg.arm_ticks
+          && sc_clash_take_cues(&c) == SC_CUE_ROUND_START);
+    uint32_t t = c.t0;
+    CHECK("clash: stamp cued", sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + 1) && sc_clash_take_cues(&c) == SC_CUE_STAMP);
+    CHECK("clash: stamp cooldown", !sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + cfg.stamp_cooldown)
+          && sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + 1 + cfg.stamp_cooldown));
+    for (uint32_t k = 2; k < 8; k++) sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + k * 100);
+    CHECK("clash: stamps capped per round", c.stamps == cfg.max_stamps);
+    sc_clash_take_cues(&c);
+    t = t + 900;
+    CHECK("clash: reload cues and rewinds", sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, t) && c.state == SC_CLASH_RELOAD
+          && sc_clash_take_cues(&c) == SC_CUE_RELOAD && !sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + 1));
+    sc_clash_step(&c, t + cfg.reload_ticks);
+    CHECK("clash: pulled up, round timer restarted", c.state == SC_CLASH_PLAYING && c.t0 == t + cfg.reload_ticks
+          && sc_clash_take_cues(&c) == SC_CUE_ROUND_START);
+    for (int k = 0; k < 5; k++) { sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, c.t0 + 1); sc_clash_step(&c, c.t0 + cfg.reload_ticks + 1); }
+    CHECK("clash: reloads capped per round", c.reloads == cfg.max_reloads && c.state == SC_CLASH_PLAYING);
+    sc_clash_take_cues(&c);
+    sc_clash_step(&c, c.t0 + cfg.round_ticks);
+    CHECK("clash: round ends, judge", c.state == SC_CLASH_JUDGE && sc_clash_take_cues(&c) == SC_CUE_ROUND_END
+          && !sc_clash_cmd(&c, SC_CLASH_VERDICT, 3, c.t0));
+    CHECK("clash: verdict scores, next round, other side, limits reset", sc_clash_cmd(&c, SC_CLASH_VERDICT, 1, c.t0 + 1)
+          && c.wins[1] == 1 && c.round == 1 && c.side == 1 && c.state == SC_CLASH_ARMED && !c.stamps && !c.reloads);
+    for (int r = 1; r < cfg.rounds; r++) { sc_clash_step(&c, c.t0 + cfg.arm_ticks + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 2, c.t0); }
+    CHECK("clash: last verdict -> done, START again allowed", c.state == SC_CLASH_DONE && c.draws == cfg.rounds - 1
+          && sc_clash_cmd(&c, SC_CLASH_START, 0, c.t0 + 1) && !c.wins[1] && c.state == SC_CLASH_ARMED);
+    CHECK("clash: abort -> idle, cues dropped", sc_clash_cmd(&c, SC_CLASH_ABORT, 0, c.t0 + 2) && c.state == SC_CLASH_IDLE
+          && !sc_clash_take_cues(&c));
+    static sc_clash r1, r2;
+    uint32_t d1 = clash_replay(&r1), d2 = clash_replay(&r2);
+    CHECK("clash: deterministic replay", d1 == d2 && r1.round == 2 && !r1.wins[0] && r1.wins[1] == 1   // tick-400 verdict
+          && r1.draws == 1 && r1.state == SC_CLASH_PLAYING && r1.rejected == 2 && r1.nlog == 10);      // refused mid-round
+    sc_clash_cmd(&r2, SC_CLASH_STAMP, 0, 5001);
+    CHECK("clash: digest sees a difference", sc_clash_digest(&r2) != d1);
+
+    static sc_evq q; static sc_engine e; int16_t out[SC_BLOCK]; sc_evq_init(&q);   // through the engine
+    sc_engine_init(&e, 44100, 12000, &q, 0, dub_buf, 1024);
+    sc_event start = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_START, 0, SC_TRACK_GLOBAL };
+    sc_evq_push(&q, &start);
+    while (e.clash.state != SC_CLASH_PLAYING) sc_engine_render(&e, out, SC_BLOCK);
+    sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH }; on.tick = e.clock.tick; sc_evq_push(&q, &on);
+    sc_engine_render(&e, out, SC_BLOCK);
+    sc_event stamp = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_STAMP, 0, SC_TRACK_GLOBAL }; sc_evq_push(&q, &stamp);
+    sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash: engine stamp fires the bank sample (empty bank: rejected, silent)", e.clash.stamps == 1 && e.shot.rejected == 1);
+    sc_event rl = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_CMD_RELOAD, 0, SC_TRACK_GLOBAL }; sc_evq_push(&q, &rl);
+    for (int b = 0; b < 4; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash: engine reload releases the voices (ramped)", e.clash.state == SC_CLASH_RELOAD && sc_synth_quiet(&e.synth) && !e.hold);
+    sc_evq_push(&q, &on); sc_evq_push(&q, &rl);
+    sc_engine_panic(&e);
+    sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash: panic resets to idle, drains, silent", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected && !e.clash.stamps
+          && !sc_evq_count(&q) && sc_synth_quiet(&e.synth) && !out[0] && !out[SC_BLOCK - 1]);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -514,6 +597,7 @@ int main(int argc, char **argv)
     test_ramp_dub(); test_engine_slice(); test_engine_cpu2(); test_engine_lifecycle();
     test_tracks();
     test_wave();
+    test_clash();
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     return fails ? 1 : 0;
 }

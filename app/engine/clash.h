@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MPL-2.0
+// Clash state skeleton: rounds between two sounds, reload (rewind/pull-up) cues and dub-stamp triggers.
+// Deterministic: state depends only on the commands and the engine clock ticks they arrive at, so a
+// recorded command list replays to the same digest. Fixed size, no heap, no logging; plain data, so it
+// can be staged in RAM and committed at a safe boundary later. No UI or assets yet.
+#ifndef SC_CLASH_H
+#define SC_CLASH_H
+#include <stdint.h>
+enum { SC_CLASH_IDLE, SC_CLASH_ARMED, SC_CLASH_PLAYING, SC_CLASH_RELOAD, SC_CLASH_JUDGE, SC_CLASH_DONE };
+// commands (SC_EV_CLASH d1; d2 is the verdict's winner: 0 or 1, 2 a draw)
+enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, SC_CLASH_VERDICT, SC_CLASH_ABORT };
+// cues for the engine (bitmask, taken once)
+enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_STAMP = 4u, SC_CUE_ROUND_END = 8u };
+#define SC_CLASH_SIDES 2u
+#define SC_CLASH_LOG   8u    // last transitions, a ring
+typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 bar is 96)
+    uint32_t arm_ticks, round_ticks, reload_ticks, stamp_cooldown;
+    uint8_t  rounds, max_reloads, max_stamps, stamp_idx, stamp_vel;
+} sc_clash_cfg;
+typedef struct { uint32_t tick; uint8_t from, to; } sc_clash_step_log;
+typedef struct {
+    sc_clash_cfg cfg;
+    uint8_t  state, side, round, reloads, stamps, cues;
+    uint32_t t0, last_stamp;           // state entry tick; last stamp's tick
+    uint8_t  wins[SC_CLASH_SIDES], draws;
+    uint32_t rejected;                 // commands refused (wrong state, over a limit, cooling down)
+    sc_clash_step_log log[SC_CLASH_LOG];
+    uint32_t nlog;
+} sc_clash;
+void     sc_clash_defaults(sc_clash_cfg *cfg);   // 4 rounds of 16 bars, 1-bar arm, 1-beat reload, ...
+void     sc_clash_init(sc_clash *c, const sc_clash_cfg *cfg);   // NULL: defaults
+void     sc_clash_reset(sc_clash *c);            // back to IDLE, scores and cues cleared, cfg kept (panic)
+int      sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick);   // 0: refused (counted)
+void     sc_clash_step(sc_clash *c, uint32_t tick);   // timed transitions up to tick
+uint8_t  sc_clash_take_cues(sc_clash *c);
+uint32_t sc_clash_digest(const sc_clash *c);   // FNV-1a over the state fields, for replay checks
+#endif

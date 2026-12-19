@@ -11,6 +11,7 @@
 #include "synth.h"
 #include "cpu2.h"
 #include "bank.h"
+#include "clash.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 
 typedef struct {
@@ -20,6 +21,7 @@ typedef struct {
     sc_synth synth;
     sc_dub   dub;
     sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
+    sc_clash clash;               // clash rounds / reload / dub-stamp state (SC_EV_CLASH commands)
     sc_shot  shot;                // one-shots from the riddim bank (SC_EV_TRIG or MIDI ch 10, bank.h); empty bank: rejected
     sc_bus   bus;
     sc_ramp  master;              // mute/unmute is ramped

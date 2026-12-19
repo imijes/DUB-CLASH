@@ -15,6 +15,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_bus_add(&e->bus, src_dry, e, SC_Q15_ONE);
     sc_bus_add(&e->bus, src_dub, e, SC_DUB_RETURN_Q15);
     sc_shot_init(&e->shot, rate, 0);
+    sc_clash_init(&e->clash, 0);
     sc_bus_add(&e->bus, sc_shot_render, &e->shot, SC_SHOT_BUS_Q15);
     sc_ramp_set(&e->master, SC_Q15_ONE);
     e->overdub.line.buf = 0;
@@ -43,6 +44,7 @@ void sc_engine_panic(sc_engine *e)
 {
     sc_synth_silence(&e->synth);
     sc_shot_silence(&e->shot);
+    sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
     dub_shut(&e->dub);
     e->hold = e->dub.line.mask + 1u;
@@ -64,6 +66,7 @@ void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q1
 static void dispatch(sc_engine *e, const sc_event *ev)
 {
     if (ev->type == SC_EV_TRIG) { sc_shot_trigger(&e->shot, ev->d1, ev->d2); return; }
+    if (ev->type == SC_EV_CLASH) { sc_clash_cmd(&e->clash, ev->d1, ev->d2, e->clock.tick); return; }
     switch (ev->track) {
     case SC_TRACK_GLOBAL:
         if (ev->type != SC_EV_CC) break;
@@ -81,6 +84,16 @@ static void dispatch(sc_engine *e, const sc_event *ev)
     }
 }
 
+// Clash cues -> sound: a reload pulls the tune up (ramped release of voices and one-shots), a stamp fires the
+// configured bank sample (empty bank: rejected and counted, silent). Round start/end make no sound yet.
+static void clash_cues(sc_engine *e)
+{
+    sc_clash_step(&e->clash, e->clock.tick);
+    uint8_t q = sc_clash_take_cues(&e->clash);
+    if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); }
+    if (q & SC_CUE_STAMP) sc_shot_trigger(&e->shot, e->clash.cfg.stamp_idx, e->clash.cfg.stamp_vel);
+}
+
 void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
 {
     while (n) {
@@ -92,6 +105,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             sc_evq_drop(e->in);           // dropped first: a panic below may flush the queue
             dispatch(e, &x);
         }
+        clash_cues(e);
         if (!e->cpu2 || !sc_cpu2_offloaded(e->cpu2)) e->fallback_blocks++;
         sc_synth_render(&e->synth, e->dry, k);   // CPU2 offload not wired yet: always rendered here
         sc_bus_render(&e->bus, out, k);
