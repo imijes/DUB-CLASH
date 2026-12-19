@@ -1055,7 +1055,8 @@ static void test_bass(void)
     for (uint32_t t = 0; t < 44100; t += SC_BLOCK) {
         memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK);
         for (unsigned i = 0; i < SC_BLOCK; i++) { o[i] = (int16_t)acc[i]; int a = o[i] < 0 ? -o[i] : o[i]; if (a > peak) peak = a;
-                                                  if (t + i && (o[i] >= 0) != (prev >= 0)) cross++; prev = o[i]; }
+                                                  if (t + i && (o[i] >= 0) != (prev >= 0)) cross++;
+                                                  prev = o[i]; }
         int m = max_step16(o, SC_BLOCK, t ? o[0] : 0); if (m > step) step = m;
     }
     CHECK("bass: sine A1 at 55 Hz, under its peak", cross >= 108 && cross <= 112 && peak <= SC_BASS_PEAK + 8 && peak > SC_BASS_PEAK / 2);
@@ -1079,7 +1080,10 @@ static void test_bass(void)
     uint32_t inc = sc_pitch_inc(sy.inc_tab, 69); int naive = 0, blep = 0;   // 440 Hz: the jump shows
     for (uint32_t p = 0, i = 0; i < 4410; i++, p += inc) {
         int dn = sc_osc_saw(p + inc) - sc_osc_saw(p), db = sc_osc_saw_blep(p + inc, inc) - sc_osc_saw_blep(p, inc);
-        if (dn < 0) dn = -dn; if (db < 0) db = -db; if (dn > naive) naive = dn; if (db > blep) blep = db;
+        if (dn < 0) dn = -dn;
+        if (db < 0) db = -db;
+        if (dn > naive) naive = dn;
+        if (db > blep) blep = db;
     }
     CHECK("bass: PolyBLEP saw splits the jump", naive > 60000 && blep <= 50000);
     sc_bass_off(&b);
@@ -1121,7 +1125,8 @@ static void test_drums(void)
     sc_drums_init(&a, 44100); sc_drums_hit(&a, SC_DRUM_KICK, 127); sc_drums_fill(&a, 1, 127); sc_drums_hit(&a, SC_DRUM_SHAKER, 127);
     int16_t o[SC_BLOCK], prev = 0; int st = 0; uint32_t tq = 0;
     for (int b = 0; b < 4; b++) { memset(x, 0, sizeof x); sc_drums_render(&a, x, SC_BLOCK);
-                                  for (unsigned i = 0; i < SC_BLOCK; i++) o[i] = (int16_t)x[i]; prev = o[SC_BLOCK - 1]; }
+                                  for (unsigned i = 0; i < SC_BLOCK; i++) o[i] = (int16_t)x[i];
+                                  prev = o[SC_BLOCK - 1]; }
     sc_drums_choke(&a);
     for (; tq < 4410 && !sc_drums_quiet(&a); tq += SC_BLOCK) {
         memset(x, 0, sizeof x); sc_drums_render(&a, x, SC_BLOCK);
@@ -1389,7 +1394,9 @@ static int gtr_run(sc_guitar *g, uint32_t blocks, int *peak, int *step)   // blo
         memset(acc, 0, sizeof acc); sc_guitar_render(g, acc, SC_BLOCK);
         for (unsigned i = 0; i < SC_BLOCK; i++) {
             int a = acc[i] < 0 ? -acc[i] : acc[i], d = acc[i] - prev; d = d < 0 ? -d : d;
-            if (a > *peak) *peak = a; if (d > *step) *step = d; prev = acc[i];
+            if (a > *peak) *peak = a;
+            if (d > *step) *step = d;
+            prev = acc[i];
         }
         if (sc_guitar_quiet(g)) return (int)b + 1;
     }
