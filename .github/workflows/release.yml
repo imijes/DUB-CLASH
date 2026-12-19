@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: template-release-${{ github.ref }}             # <- yours
+  group: soundclash-release-${{ github.ref }}             # <- yours
   cancel-in-progress: false
 
 jobs:
@@ -36,7 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TITLE: TEMPLATE                                  # <- yours
+          TITLE: SOUNDCLASH                                # <- yours
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then exit 0; fi
@@ -65,7 +65,7 @@ jobs:
       tests-block: true
       build: |
         set -euo pipefail
-        pkg=template                                       # <- yours
+        pkg=soundclash                                     # <- yours
         # the builder checks out without submodules: fm1-base (base/) and its felucca-bsp (base/bsp/), at the
         # commits this one links
         git submodule update --init --recursive
@@ -84,6 +84,7 @@ jobs:
         if [[ "$GITHUB_REF" == refs/tags/* ]]; then
           version=${GITHUB_REF_NAME#v}
           ./build.sh --release "$version"
+          python3 tools/check_identity.py "app/build/$pkg-$version.fwsc" "$version"   # FM-1_24XXYYZZ
           cp "app/build/$pkg-$version.fwsc" build/release-assets/
           cp "app/build/$pkg.bin" "build/release-assets/$pkg-$version-app.bin"
           # (the tests check the update path against app/build/$pkg.fwsc: there, the release package itself)
@@ -93,6 +94,7 @@ jobs:
           cp "app/build/$pkg-$version.rfm1" build/release-assets/
         else
           ./build.sh
+          python3 tools/check_identity.py "app/build/$pkg.fwsc"                         # FM-1_2400
           cp "app/build/$pkg.fwsc" build/release-assets/
           cp "app/build/$pkg.bin" "build/release-assets/$pkg-app.bin"
           ./build.sh --rfm1
@@ -103,7 +105,7 @@ jobs:
         # <- yours: any other assets, into build/release-assets/
       test: |
         set -euo pipefail
-        pkg=template                                       # <- yours
+        pkg=soundclash                                     # <- yours
         [ -f "app/build/$pkg.fwsc" ]
         # <- yours: anything the tests need beside this repository, fetched at fixed commits
         sh tests/run_tests.sh

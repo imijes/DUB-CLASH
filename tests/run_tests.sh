@@ -4,8 +4,9 @@
 # (as base/template/README.md shows). Called by .github/workflows/release.yml.
 set -eu
 cd "$(dirname "$0")/.."
+"${PYTHON:-python3}" tools/check_identity.py      # FM-1_24 + version (tools/check_identity.py)
 ./build.sh --host
-host=$(ls app/build/host/*_host | head -1)
+host=app/build/host/soundclash_host
 for t in app/tests/basic.txt app/tests/companion.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
