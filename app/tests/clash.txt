@@ -23,6 +23,9 @@ expect sc_clash 2
 expect sc_riddim_idx 255
 expect sc_riddim_miss 1
 expect sc_riddim 0
+# the round start's bank callout: none in the empty bank, counted, silent (section.h)
+expect sc_callouts 0
+expect sc_cues_missing 1
 shot clash-page.png
 # SEL stamps: the bank is empty, so it is refused as NO SLOT and spends none of the round's stamps
 tap SEL
@@ -39,6 +42,8 @@ wait 600
 listen
 expect sc_clash 2
 expect sc_riddim_miss 2
+expect sc_cues_missing 2
+expect sc_stabs 0
 # a verdict out of turn is refused: the round goes on
 tap ENV
 wait 30

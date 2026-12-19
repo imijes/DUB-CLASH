@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Measured: v0.2 Slice 7, build 30BF34C1 (bank-backed section cues, guitar chop layer; not yet flashed)
+## Measured: v0.2 Slice 7, build 30BF34C1 (bank-backed section cues, guitar chop layer)
 
 Same setup as 686E10F1 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
 `.ram_text` unchanged. Round sections (`section.h`): a round start (and a pull-up's restart) fires a bank callout,
@@ -26,9 +26,20 @@ level (0 off, 127 unity; `groove.h` `SC_CC_GROOVE_GUITAR`, `section.h` `SC_CC_SE
 `sc_guitar` (chops played), `sc_callouts`, `sc_stabs`, `sc_cues_missing` (cues with no bank sample). CCs 102-114,
 120 and 123 are unchanged, and so are the buttons and the HUD.
 
-Cap change: `SC_STATE_RAM_BYTES` (placeholder) 2 -> 3 KiB. `sc_engine` grows from 1,888 B to 2,192 B, and
-`SC_RAM_TOTAL` goes from 10,064 B to 11,088 B, under `SC_RAM_CAP` 16 KiB. The section player borrows the riddim
-deck's block as scratch (no new buffer).
+Cap change: `SC_STATE_RAM_BYTES` (placeholder) goes from 2 to 3 KiB, so `SC_RAM_TOTAL` goes from 10,064 B to 11,088 B,
+under `SC_RAM_CAP` 16 KiB. `sc_engine` is 2,192 B in the 64-bit host test, which asserts the cap (1,888 B before),
+and 2,032 B on the device (`sc_eng` in the ELF). The device would still fit 2 KiB, with 16 B to spare, but the host
+assert would not. The section player borrows the riddim deck's block as scratch (no new buffer).
+
+On hardware (flashed d30b734, FM-1_2400 running; CoreAudio, MASTER pinned to 4096 = unity by `fm1_remote.py master
+4096`, one SEQ clash round, no bank, CC 115 toggled per 2-bar window): 0 clipped samples. The take peaks at
+-4.2 dBFS, RMS -20.8 dBFS. One drop peaks at -5.6 dBFS with the guitar on and off. Steppers peaks at -4.7 dBFS on,
+-5.5 off. Bars sit on a 2.000 s grid and the round lasts 32.0 s. No click outliers (second-difference peaks
+<= 2.2x their 99.9th percentile in every bar) and no zero run over 85 ms (one drop's silent beat 1). In 60 ms after
+each chop step the guitar adds +9 to +10 dB in 300 Hz-5 kHz in one drop and +1 to +2 dB in steppers (with the
+keys). Over whole bars it adds <= +0.9 dB in any band. With no bank, no callout or stab sounds, and the output is
+digital silence (0 LSB) after the round end and a CC 120 panic. No crashes saved; heap 11,488 of 24,576 B;
+BT late 0/0.
 
 | Store | Device total | Whole firmware | Free | vs Slice 6d (686E10F1) |
 |---|---|---|---|---|
@@ -221,8 +232,8 @@ app slot; an install erases them.
 |---|---|---|---|
 | Unioned scratch | RAM | 4 KiB | measured: 0 B in use (nothing uses it yet) |
 | Event queues (5 × 64 events: keys, MIDI in, 3 out) | RAM | ~3.8 KiB | measured: 5 × 780 B = 3,900 B; size of `sc_event` (12 B) is checked in a test |
-| Engine state and counters | RAM | 2 KiB | measured (v0.2 Slice 4, DAC0E210): engine 940 B (`sc_eng`; 620 B at f669f12, before the clash rules and riddim deck), router state 16 B, cpu2 20 B, master ramp 12 B |
-| **RAM total** | RAM | ~9.8 of 16 KiB | asserted; measured 5,414 B (Slice 4: router 3,136, keys queue 780, engine 940, output block 512) |
+| Engine state and counters | RAM | 3 KiB (2 KiB before Slice 7) | measured (v0.2 Slice 7, 30BF34C1): engine 2,032 B on the device (`sc_eng`; 2,192 B in the 64-bit host test that asserts the cap; 940 B at Slice 4), router state 16 B, cpu2 20 B, master ramp 12 B |
+| **RAM total** | RAM | 11,088 B (~10.8 KiB) of 16 KiB | asserted; measured 6,460 B (Slice 7: router 3,136, keys queue 780, engine 2,032, output block 512) |
 | Dub send | pool | 32 KiB cap, 32 KiB in use | measured: 32,768 B |
 | Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | measured: 65,536 B |
 | **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 98,304 B |
@@ -235,6 +246,29 @@ The 96 KiB in use is app.c's two power-of-two delay lines (32 KiB dub + 64 KiB o
 Riddim bank: `app.c` embeds `app/engine/riddims.inc` (baked, git-ignored) when present; without it the bank is
 empty and channel-10 one-shots are rejected silently. `app/tests/basic.txt` expects that empty bank
 (`expect sc_bank 1`): update it if a real bank is ever committed. Loop-flagged samples loop until their note-off.
+
+## MIDI controls and host probes
+
+This table is the one place that lists them all; the headers named here hold the values. Clash CCs follow the
+one-shot track's channel (channel 10 by default, `midi_route.h`). Press CCs fire on a value >= 64. Level CCs map
+0 to off and 127 to unity, ramped.
+
+| CC | Control | Header |
+|---|---|---|
+| 102 / 103 / 104 / 106 | clash START / RELOAD / STAMP / ABORT (press) | `clash.h` |
+| 105 | VERDICT: the value names the winner (0, 1; 2 a draw) | `clash.h` |
+| 107 / 108 | riddim preamp level / low-pass cutoff | `riddim.h` |
+| 109 / 110 / 111 | groove level / pattern (v >> 6: one drop, steppers) / mode (>= 64 ON, else AUTO) | `groove.h` |
+| 112 / 113 / 114 / 115 | groove organ / keys / siren / guitar level | `groove.h` |
+| 116 | section cues' level (bank callouts and stabs) | `section.h` |
+| 120 (channel mode) | all sound off: panic, hard silence, clash reset | `evq.h` |
+| 123 (channel mode) | all notes off: ramped release and stop of every layer | `evq.h` |
+
+Host probes (`expect NAME N` in `app/tests/*.txt`, `app.c`): `sc_groove` (groove starts), `sc_fills` (phrase-end
+fills), `sc_keys` (keys stabs), `sc_sirens` (siren throws), `sc_guitar` (guitar chops), `sc_callouts` (round-start
+bank callouts), `sc_stabs` (phrase bank stabs), `sc_cues_missing` (section cues with no bank sample), with the
+older `sc_clips`, `sc_dry_clips`, `sc_drops`, `sc_bank`, `sc_shots` / `sc_shot_rej`, `sc_riddim*` and
+`sc_clash*` probes.
 
 WAVE: app.c's setting (sine/triangle) reaches the synth as an `SC_EV_WAVE` event; changes crossfade over
 `SC_RAMP_LEN`, and every wave keeps the 4-voice headroom.
