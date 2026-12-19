@@ -1421,7 +1421,7 @@ static void test_guitar(void)   // Slice 7: the groove's skank / stuck-line guit
     sc_guitar_silence(&k);
     CHECK("guitar: silence is immediate", sc_guitar_quiet(&k) && gtr_run(&k, 1, &peak, &step) == 1 && !peak);
     // in the groove: chop / line steps per pattern, never on the organ's skank; 17 bars with and without it
-    static const uint16_t want_chop[SC_GROOVE_PATS] = { 0x2020, 0x1010 }, want_line[SC_GROOVE_PATS] = { 0x0202, 0x0808 };
+    static const uint16_t want_chop[SC_GROOVE_PATS] = { 0x2020, 0x2020 }, want_line[SC_GROOVE_PATS] = { 0x0202, 0x0808 };
     for (uint8_t pat = 0; pat < SC_GROOVE_PATS; pat++) {
         int gp[2] = { 0, 0 }; uint32_t clips = 0;
         for (int with = 0; with < 2; with++) {
@@ -1442,7 +1442,7 @@ static void test_guitar(void)   // Slice 7: the groove's skank / stuck-line guit
                 for (unsigned i = 0; i < SC_BLOCK; i++) { int a = dry[i] < 0 ? -dry[i] : dry[i]; if (a > gp[with]) gp[with] = a; }
             }
             if (with) {
-                CHECK(pat ? "guitar: steppers chops on 2 and 4, line on 3 / 11" : "guitar: one drop chops a 16th after 2 and 4, line on 1 / 9",
+                CHECK(pat ? "guitar: steppers chops a 16th after 2 and 4, line on 3 / 11" : "guitar: one drop chops a 16th after 2 and 4, line on 1 / 9",
                       chop == want_chop[pat] && line == want_line[pat] && g.guitar.hits[SC_GTR_CHOP] == 34 && g.guitar.hits[SC_GTR_LINE] == 34);
                 CHECK("guitar: never on the organ's skank", !(chop & skank) && skank);
                 sc_groove_stop(&g); for (int b = 0; b < 400; b++) { memset(dry, 0, sizeof dry); sc_groove_mix(&g, dry, SC_BLOCK, &clips); }

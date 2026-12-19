@@ -15,8 +15,8 @@ stolen, at -9 dB into dry, where the dub send hears them. With no bank, no non-l
 bank change, or level 0, nothing sounds and the cue is counted. A reload or abort stops them (ramped), a round end
 lets the last cue ring, a panic silences at once. A guitar chop joins the groove (`guitar.h`): a three-note
 PolyBLEP-saw stab with a pick scratch, band-passed (~650 Hz to 4 kHz), <= -17 dBFS, plus a muted stuck line
-<= -22 dBFS. One drop chops a sixteenth after 2 and 4 with the line on steps 1 and 9; steppers chops on 2 and 4
-with the line on steps 3 and 11. It never lands on an organ skank. A groove stop chokes it in ~6 ms and a panic
+<= -22 dBFS. One drop chops a sixteenth after 2 and 4 with the line on steps 1 and 9; steppers chops a sixteenth after
+2 and 4 too (`0x2020`, off its kick / snare / keys backbeats) with the line on steps 3 and 11. It never lands on an organ skank. A groove stop chokes it in ~6 ms and a panic
 silences it. Headroom on the host over 17 bars: one drop's peak stays -5.3 dBFS (17,746, +0 LSB); steppers goes
 21,610 -> 21,831 (+0.09 dB), under the soft-clip knee, 0 dry clips. The organ / keys and the guitar share one chop
 envelope (`chop.h`).

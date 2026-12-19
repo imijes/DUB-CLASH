@@ -25,8 +25,9 @@ static const sc_groove_pat pats[SC_GROOVE_PATS] = {
       0x4444, { { 57, 60, 64 }, { 55, 59, 62 } }, { 0, 45, 0, 45, 0, 52, 0, 52, 0, 43, 0, 43, 0, 50, 0, 50 },
       0x1010, { { 72, 76, 81 }, { 71, 74, 79 } }, 83, // keys: the backbeats 2 and 4, under the organ's offbeats;
       // 83 = 104 - 2 dB: on the guitar's chop steps, so the chop is not masked (2026-12-19 capture)
-      0x1010, { { 64, 69, 72 }, { 62, 67, 71 } }, { 0, 0, 0, 57, 0, 0, 0, 0, 0, 0, 0, 55, 0, 0, 0, 0 } },
-      // guitar: the backbeat chop with the keys (never on the organ's offbeats); the line an octave over the bubble
+      0x2020, { { 64, 69, 72 }, { 62, 67, 71 } }, { 0, 0, 0, 57, 0, 0, 0, 0, 0, 0, 0, 55, 0, 0, 0, 0 } },
+      // guitar: the "ka" a sixteenth after the keys' 2 and 4, off the kick / snare / keys stack and the organ's
+      // offbeats (its shared top note no longer doubles the keys'); the line an octave over the bubble
 };
 #undef B
 #undef S
