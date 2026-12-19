@@ -1368,6 +1368,136 @@ static void test_groove(void)   // after test_bank: the engine groove, driven by
     #undef CC10
 }
 
+static int gtr_run(sc_guitar *g, uint32_t blocks, int *peak, int *step)   // blocks until quiet (0: still sounding)
+{
+    static int32_t acc[SC_BLOCK]; int prev = 0; *peak = *step = 0;
+    for (uint32_t b = 0; b < blocks; b++) {
+        memset(acc, 0, sizeof acc); sc_guitar_render(g, acc, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) {
+            int a = acc[i] < 0 ? -acc[i] : acc[i], d = acc[i] - prev; d = d < 0 ? -d : d;
+            if (a > *peak) *peak = a; if (d > *step) *step = d; prev = acc[i];
+        }
+        if (sc_guitar_quiet(g)) return (int)b + 1;
+    }
+    return 0;
+}
+
+static void test_guitar(void)   // Slice 7: the groove's skank / stuck-line guitar chop
+{
+    static sc_synth sy; static sc_guitar k; static sc_groove g;
+    static const uint8_t am[SC_GUITAR_NOTES] = { 64, 69, 72 }, rest[SC_GUITAR_NOTES] = { 0, 0, 0 };
+    int peak, step, r;
+    sc_synth_init(&sy, 44100); sc_guitar_init(&k, sy.inc_tab);
+    CHECK("guitar: idle quiet", sc_guitar_quiet(&k) && gtr_run(&k, 1, &peak, &step) == 1 && !peak);
+    sc_guitar_chop(&k, am, 0); sc_guitar_chop(&k, rest, 100); sc_guitar_line(&k, 0, 100);
+    CHECK("guitar: velocity 0, rests ignored", sc_guitar_quiet(&k) && !k.hits[SC_GTR_CHOP] && !k.hits[SC_GTR_LINE]);
+    sc_guitar_chop(&k, am, 127); r = gtr_run(&k, 400, &peak, &step);
+    printf("   guitar chop: peak %d, step %d\n", peak, step);
+    CHECK("guitar: chop -24..-17 dBFS, staccato, ramped", r && (uint32_t)r * SC_BLOCK <= SC_GUITAR_DECAY + 4u * SC_BLOCK
+          && peak > 2000 && peak <= 4600 && step < 4000 && k.hits[SC_GTR_CHOP] == 1);
+    sc_guitar_line(&k, 57, 127); r = gtr_run(&k, 400, &peak, &step);
+    printf("   guitar line: peak %d, step %d\n", peak, step);
+    CHECK("guitar: stuck line <= -22 dBFS, muted", r && (uint32_t)r * SC_BLOCK <= SC_LINE_DECAY + 4u * SC_BLOCK
+          && peak > 800 && peak <= 2600 && k.hits[SC_GTR_LINE] == 1);
+    sc_guitar_chop(&k, am, 127); gtr_run(&k, 2, &peak, &step); sc_guitar_release(&k); r = gtr_run(&k, 400, &peak, &step);
+    CHECK("guitar: a groove stop chokes it in ~6 ms", r && (uint32_t)r * SC_BLOCK <= 4u * SC_RAMP_LEN + 3u * SC_BLOCK);
+    sc_ramp_set(&k.level, 0); sc_guitar_chop(&k, am, 127); gtr_run(&k, 200, &peak, &step);
+    CHECK("guitar: CC115 level 0 mutes it", !peak);
+    sc_ramp_set(&k.level, SC_Q15_ONE); sc_guitar_chop(&k, am, 127); sc_guitar_line(&k, 57, 127); gtr_run(&k, 3, &peak, &step);
+    sc_guitar_silence(&k);
+    CHECK("guitar: silence is immediate", sc_guitar_quiet(&k) && gtr_run(&k, 1, &peak, &step) == 1 && !peak);
+    // in the groove: chop / line steps per pattern, never on the organ's skank; 17 bars with and without it
+    static const uint16_t want_chop[SC_GROOVE_PATS] = { 0x2020, 0x1010 }, want_line[SC_GROOVE_PATS] = { 0x0202, 0x0808 };
+    for (uint8_t pat = 0; pat < SC_GROOVE_PATS; pat++) {
+        int gp[2] = { 0, 0 }; uint32_t clips = 0;
+        for (int with = 0; with < 2; with++) {
+            static int16_t dry[SC_BLOCK]; uint16_t chop = 0, line = 0, skank = 0; uint32_t lc = 0, ll = 0, lk = 0;
+            sc_groove_init(&g, sy.inc_tab, 44100); sc_groove_set_pat(&g, pat); sc_groove_start(&g, 0);
+            if (!with) sc_ramp_set(&g.guitar.level, 0);
+            uint32_t nblk = (uint32_t)((uint64_t)17u * 2u * 44100u / SC_BLOCK);
+            for (uint32_t b = 0; b < nblk; b++) {
+                uint32_t tick = (uint32_t)((uint64_t)b * SC_BLOCK * 48u / 44100u);
+                sc_groove_tick(&g, tick);
+                uint32_t st = (g.steps - 1u) % SC_GROOVE_STEPS;
+                if (g.steps <= SC_GROOVE_STEPS) {      // the first bar: which steps each lane fired on
+                    if (g.guitar.hits[SC_GTR_CHOP] != lc) { chop |= (uint16_t)(1u << st); lc = g.guitar.hits[SC_GTR_CHOP]; }
+                    if (g.guitar.hits[SC_GTR_LINE] != ll) { line |= (uint16_t)(1u << st); ll = g.guitar.hits[SC_GTR_LINE]; }
+                    if (g.organ.hits[SC_SKANK_LANE] != lk) { skank |= (uint16_t)(1u << st); lk = g.organ.hits[SC_SKANK_LANE]; }
+                }
+                memset(dry, 0, sizeof dry); sc_groove_mix(&g, dry, SC_BLOCK, &clips);
+                for (unsigned i = 0; i < SC_BLOCK; i++) { int a = dry[i] < 0 ? -dry[i] : dry[i]; if (a > gp[with]) gp[with] = a; }
+            }
+            if (with) {
+                CHECK(pat ? "guitar: steppers chops on 2 and 4, line on 3 / 11" : "guitar: one drop chops a 16th after 2 and 4, line on 1 / 9",
+                      chop == want_chop[pat] && line == want_line[pat] && g.guitar.hits[SC_GTR_CHOP] == 34 && g.guitar.hits[SC_GTR_LINE] == 34);
+                CHECK("guitar: never on the organ's skank", !(chop & skank) && skank);
+                sc_groove_stop(&g); for (int b = 0; b < 400; b++) { memset(dry, 0, sizeof dry); sc_groove_mix(&g, dry, SC_BLOCK, &clips); }
+                CHECK("guitar: groove stop chokes it, groove quiet", sc_guitar_quiet(&g.guitar) && sc_groove_quiet(&g));
+                sc_groove_start(&g, 0); sc_groove_tick(&g, 48); sc_groove_silence(&g);
+                CHECK("guitar: groove silence (panic) takes it", sc_guitar_quiet(&g.guitar) && sc_groove_quiet(&g));
+            }
+        }
+        printf("   guitar pat %u: groove peak %d without, %d with (%d LSB)\n", pat, gp[0], gp[1], gp[1] - gp[0]);
+        CHECK(pat ? "guitar: steppers 17 bars, no dry clip, under the knee, +< 0.5 dB" : "guitar: one drop 17 bars, no dry clip, <= -5.3 dBFS, +< 0.5 dB",
+              !clips && gp[1] < (pat ? SC_SOFT_KNEE : 17760) && gp[1] * 100 < gp[0] * 106);
+    }
+}
+
+static void test_section(void)   // after test_bank: round-section callouts / stabs from the fixture bank
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
+    sc_section_bank(&e.section, &ok);
+    CHECK("section: slots are the bank's non-loop entries (the kick twice)", e.section.callout == 0 && e.section.stab == 0);
+    sc_section_bank(&e.section, &none);
+    CHECK("section: empty bank, no slots", e.section.callout == SC_SECTION_NONE && e.section.stab == SC_SECTION_NONE);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+    #define PHRASE_BLOCKS 11025                     // 4 bars at 120 BPM: 8 s of blocks
+    // absent bank: cues counted, silent; the groove (AUTO) still plays the round
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: no bank, the callout is missing, silent", !e.section.callouts && e.section.missing == 1 && sc_section_quiet(&e.section));
+    for (int b = 0; b < PHRASE_BLOCKS + 8; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: no bank, the phrase stab is missing, silent", !e.section.stabs && e.section.missing == 2 && sc_section_quiet(&e.section) && e.groove.playing);
+    // the fixture bank: a callout on the round start, a stab on each phrase downbeat after it
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    uint32_t t0 = e.clash.t0; sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: round start fires the callout", e.section.callouts == 1 && !e.section.stabs && e.section.shot.played == 1 && e.section.on);
+    uint32_t at = 0; int peak = 0;
+    for (int b = 0; b < 2 * PHRASE_BLOCKS + 8; b++) {
+        uint32_t was = e.section.stabs; sc_engine_render(&e, out, SC_BLOCK);
+        if (e.section.stabs != was && !at) at = e.clock.tick - t0;
+        for (unsigned i = 0; i < SC_BLOCK; i++) { int a = out[i] < 0 ? -out[i] : out[i]; if (a > peak) peak = a; }
+    }
+    CHECK("section: a stab on each phrase downbeat (bars 5, 9)", e.section.stabs == 2 && at >= SC_SECTION_PHRASE && at <= SC_SECTION_PHRASE + 1u);
+    CHECK("section: cues with the riddim, nothing clipped", !e.dry_clips && !e.bus.clips && e.riddim.state == SC_RID_PLAY);
+    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
+    uint32_t sp = e.shot.played;
+    for (int b = 0; b < PHRASE_BLOCKS + 8; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: stabs never steal the stamp's player", e.section.stabs == 3 && e.shot.played == sp && sp >= 1);
+    play_until(&e, SC_CLASH_JUDGE, out);
+    CHECK("section: round end stops the timer", !e.section.on);
+    uint32_t miss = e.section.missing, pl = e.section.shot.played;
+    CC10(SC_CC_SECTION_LEVEL, 0); CC10(SC_CC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: CC116 level 0, the callout skipped (counted)", e.section.level.target == 0 && e.section.callouts == 1
+          && e.section.missing == miss + 1u && e.section.shot.played == pl);
+    CC10(SC_CC_SECTION_LEVEL, 127);
+    for (int b = 0; b < PHRASE_BLOCKS + 8; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: CC116 unity, the phrase stab again", e.section.level.target == SC_Q15_ONE && e.section.stabs == 4);
+    CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: reload stops it (timer off, ramped)", !e.section.on);
+    play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: the pull-up's restart calls out again", e.section.callouts == 2 && e.section.on);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("section: panic silences it at once", sc_section_quiet(&e.section) && !e.section.on && !out[0] && !out[SC_BLOCK - 1]);
+    sc_engine_bank(&e, &none); sc_section_start(&e.section, e.clock.tick);
+    CHECK("section: bank pulled, start falls back silent", sc_section_quiet(&e.section) && e.section.callouts == 2);
+    #undef PHRASE_BLOCKS
+    #undef CC10
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -1380,7 +1510,7 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
-    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove();
+    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove(); test_guitar(); test_section();
     test_clash_rules();
     test_clash_select();
     test_route_cmds();

@@ -874,6 +874,14 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.groove.organ.hits[SC_KEYS_LANE];
     else if (!strcmp(what, "sc_sirens"))     /* groove dub-siren throws fired (one per 8 bars) */
         *got = (int)sc_eng.groove.siren.hits;
+    else if (!strcmp(what, "sc_guitar"))     /* groove guitar chops played (the skank chop lane) */
+        *got = (int)sc_eng.groove.guitar.hits[SC_GTR_CHOP];
+    else if (!strcmp(what, "sc_callouts"))   /* round-start bank callouts played (empty bank: 0, section.h) */
+        *got = (int)sc_eng.section.callouts;
+    else if (!strcmp(what, "sc_stabs"))      /* phrase bank stabs played in rounds */
+        *got = (int)sc_eng.section.stabs;
+    else if (!strcmp(what, "sc_cues_missing")) /* section cues with no bank sample (silent fallback) */
+        *got = (int)sc_eng.section.missing;
     else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
         *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
     else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */

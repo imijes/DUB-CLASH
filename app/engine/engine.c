@@ -19,6 +19,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_clash_init(&e->clash, 0);
     sc_riddim_init(&e->riddim, rate);
     sc_groove_init(&e->groove, e->synth.inc_tab, rate);
+    sc_section_init(&e->section, rate);
     sc_bus_add(&e->bus, sc_shot_render, &e->shot, SC_SHOT_BUS_Q15);
     sc_ramp_set(&e->master, SC_Q15_ONE);
     e->overdub.line.buf = 0;
@@ -49,6 +50,7 @@ void sc_engine_panic(sc_engine *e)
     sc_shot_silence(&e->shot);
     sc_riddim_silence(&e->riddim);
     sc_groove_silence(&e->groove);
+    sc_section_silence(&e->section);
     sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
     dub_shut(&e->dub);
@@ -62,11 +64,11 @@ void sc_engine_panic(sc_engine *e)
 }
 
 int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth) && sc_shot_quiet(&e->shot) && sc_riddim_quiet(&e->riddim)
-                                         && sc_groove_quiet(&e->groove); }
+                                         && sc_groove_quiet(&e->groove) && sc_section_quiet(&e->section); }
 
 void sc_engine_bank(sc_engine *e, const sc_bank *bank)
 {
-    sc_shot_silence(&e->shot); e->shot.bank = bank; sc_riddim_bank(&e->riddim, bank);
+    sc_shot_silence(&e->shot); e->shot.bank = bank; sc_riddim_bank(&e->riddim, bank); sc_section_bank(&e->section, bank);
     e->bus.dc = (sc_lp1){0};                 // a hard stop already: no DC-blocker tail after it
     e->clash.cfg.riddim = e->riddim.idx;     // SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM: repeats untracked
 }
@@ -102,7 +104,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
         return;
     }
     if (cmd == SC_CLASH_STAMP) sc_clash_stamp(&e->clash, stamp_slot_ok(e), e->clock.tick);
-    else if (sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick) && cmd == SC_CLASH_ABORT) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); }   // no cue: faded here
+    else if (sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick) && cmd == SC_CLASH_ABORT) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }   // no cue: faded here
 }
 
 static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
@@ -115,6 +117,8 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_GROOVE_ORGAN) { sc_skank_set_level(&e->groove.organ, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_KEYS) { sc_skank_set_keys(&e->groove.organ, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_SIREN) { sc_siren_set_level(&e->groove.siren, sc_riddim_cc_q15(v)); return; }
+    if (cc == SC_CC_GROOVE_GUITAR) { sc_guitar_set_level(&e->groove.guitar, sc_riddim_cc_q15(v)); return; }
+    if (cc == SC_CC_SECTION_LEVEL) { sc_section_set_level(&e->section, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_MODE) { e->groove.mode = v >= 64u ? SC_GROOVE_ON : SC_GROOVE_AUTO; return; }
     if (cc < SC_CC_CLASH_START || cc > SC_CC_CLASH_ABORT || v < 64u) return;   // releases and other CCs: nothing
     static const uint8_t cmd[] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, 0, SC_CLASH_ABORT };
@@ -130,7 +134,7 @@ static void dispatch(sc_engine *e, const sc_event *ev)
     case SC_TRACK_GLOBAL:
         if (ev->type != SC_EV_CC) break;
         if (ev->d1 == SC_CC_ALL_SOUND_OFF) sc_engine_panic(e);
-        else if (ev->d1 == SC_CC_ALL_NOTES_OFF) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); }   // ramped
+        else if (ev->d1 == SC_CC_ALL_NOTES_OFF) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }   // ramped
         break;
     case SC_TRACK_SHOT: {                 // clash CCs (clash.h); below SC_SHOT_NOTE0 rejected
         if (ev->type == SC_EV_CC) { clash_cc(e, ev->d1, ev->d2); break; }
@@ -147,16 +151,18 @@ static void dispatch(sc_engine *e, const sc_event *ev)
 // Clash cues -> sound: a reload pulls the tune up (ramped release of voices and one-shots), a stamp fires the
 // configured bank sample (empty bank: rejected and counted, silent). The riddim follows: a round start plays it
 // from the top (also after a pull-up), a reload pulls it (fade, filter closes), a round end fades it out. The
-// groove follows the same cues, from step 0 on the round start's tick (AUTO: only with no riddim in the bank).
+// groove follows the same cues, from step 0 on the round start's tick (AUTO: only with no riddim in the bank); so
+// do the section cues (section.h): a callout on the round start, a stab each phrase, stopped by a reload.
 static void clash_cues(sc_engine *e)
 {
     sc_clash_step(&e->clash, e->clock.tick);
     uint8_t q = sc_clash_take_cues(&e->clash);
-    if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); }
-    if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); }
+    if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
+    if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
     if (q & SC_CUE_ROUND_START) {
         sc_riddim_start(&e->riddim);
         if (e->groove.mode == SC_GROOVE_ON || e->riddim.idx == SC_RIDDIM_NONE) sc_groove_start(&e->groove, e->clock.tick);
+        sc_section_start(&e->section, e->clock.tick);
     }
     if (q & SC_CUE_STAMP) sc_shot_trigger(&e->shot, e->clash.cfg.stamp_idx, e->clash.cfg.stamp_vel);
 }
@@ -176,8 +182,10 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         if (!e->cpu2 || !sc_cpu2_offloaded(e->cpu2)) e->fallback_blocks++;
         sc_synth_render(&e->synth, e->dry, k);   // CPU2 offload not wired yet: always rendered here
         sc_groove_tick(&e->groove, e->clock.tick);
+        sc_section_tick(&e->section, e->clock.tick);
         sc_riddim_mix(&e->riddim, e->dry, k, &e->dry_clips);   // the riddim joins the dry block: the dub send hears it
         sc_groove_mix(&e->groove, e->dry, k, &e->dry_clips);   // and the groove
+        sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)
         sc_bus_render(&e->bus, out, k);
         sc_ramp_apply(&e->master, out, k);
         if (e->hold) {               // lines emptying (send and feedback 0): reopen only after the last old tap

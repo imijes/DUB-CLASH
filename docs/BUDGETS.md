@@ -5,6 +5,39 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 7, build 30BF34C1 (bank-backed section cues, guitar chop layer; not yet flashed)
+
+Same setup as 686E10F1 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
+`.ram_text` unchanged. Round sections (`section.h`): a round start (and a pull-up's restart) fires a bank callout,
+each 4-bar phrase downbeat inside the round fires a bank stab. Both are the bank's non-loop entries: the callout the
+first, the stab the second (or the first again). They play on their own one-shot player, so a stamp is never
+stolen, at -9 dB into dry, where the dub send hears them. With no bank, no non-loop entry, a slot missing after a
+bank change, or level 0, nothing sounds and the cue is counted. A reload or abort stops them (ramped), a round end
+lets the last cue ring, a panic silences at once. A guitar chop joins the groove (`guitar.h`): a three-note
+PolyBLEP-saw stab with a pick scratch, band-passed (~650 Hz to 4 kHz), <= -17 dBFS, plus a muted stuck line
+<= -22 dBFS. One drop chops a sixteenth after 2 and 4 with the line on steps 1 and 9; steppers chops on 2 and 4
+with the line on steps 3 and 11. It never lands on an organ skank. A groove stop chokes it in ~6 ms and a panic
+silences it. Headroom on the host over 17 bars: one drop's peak stays -5.3 dBFS (17,746, +0 LSB); steppers goes
+21,610 -> 21,831 (+0.09 dB), under the soft-clip knee, 0 dry clips. The organ / keys and the guitar share one chop
+envelope (`chop.h`).
+
+New controls on the one-shot channel: CC 115 sets the guitar's level inside the groove, CC 116 the section cues'
+level (0 off, 127 unity; `groove.h` `SC_CC_GROOVE_GUITAR`, `section.h` `SC_CC_SECTION_LEVEL`). New host probes:
+`sc_guitar` (chops played), `sc_callouts`, `sc_stabs`, `sc_cues_missing` (cues with no bank sample). CCs 102-114,
+120 and 123 are unchanged, and so are the buttons and the HUD.
+
+Cap change: `SC_STATE_RAM_BYTES` (placeholder) 2 -> 3 KiB. `sc_engine` grows from 1,888 B to 2,192 B, and
+`SC_RAM_TOTAL` goes from 10,064 B to 11,088 B, under `SC_RAM_CAP` 16 KiB. The section player borrows the riddim
+deck's block as scratch (no new buffer).
+
+| Store | Device total | Whole firmware | Free | vs Slice 6d (686E10F1) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 260,732 B | 334,212 B | +2,720 B (guitar voice, pattern guitar data, section cues, CC 115/116, probes) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 83,076 B | 15,228 B | +272 B (engine: guitar tones and filters, section player, counters) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 6d, build 686E10F1 (dub siren FX layer; not yet flashed)
 
 Same setup as C8E2E3F7 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).

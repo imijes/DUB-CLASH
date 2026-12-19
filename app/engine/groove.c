@@ -7,20 +7,25 @@
 #define R SC_GB_REST
 // Bit i of a lane is step i (0 = beat 1). A minor: A1 33, C2 36, G1 31, E1 28. Organ: Am (A3 C4 E4) then G (G3 B3
 // D4); the bubble an octave over the bass, A2 45 / E3 52, G2 43 / D3 50. Keys an octave over the organ, inverted:
-// C5 E5 A5 (72 76 81) then B4 D5 G5 (71 74 79).
+// C5 E5 A5 (72 76 81) then B4 D5 G5 (71 74 79). Guitar: E4 A4 C5 (64 69 72) then D4 G4 B4 (62 67 71); the stuck
+// line A3 57 / G3 55, muted.
 static const sc_groove_pat pats[SC_GROOVE_PATS] = {
     // one drop: kick and rim together on beat 3 only, hats on the eighths, a round sine bass that skips the one;
     // a soft shaker on the sixteenths between, a woodblock tick leading into beats 3 and 1
     // organ: the skank on 2 and 4, the bubble pushing the "a" of each beat
     { { 0x0100, 0x0100, 0x5555, 0xAAAA, 0x8080, 0 }, SC_WAVE_SINE, { R, R, B(33), T, T, R, B(36), T, R, R, B(31), T, B(28), T, S(31), S(33) },
       0x1010, { { 57, 60, 64 }, { 55, 59, 62 } }, { 0, 0, 0, 45, 0, 0, 0, 52, 0, 0, 0, 43, 0, 0, 0, 50 },
-      0x4444, { { 72, 76, 81 }, { 71, 74, 79 } } },   // keys: the offbeat eighths around the organ's 2 and 4
+      0x4444, { { 72, 76, 81 }, { 71, 74, 79 } },     // keys: the offbeat eighths around the organ's 2 and 4
+      0x2020, { { 64, 69, 72 }, { 62, 67, 71 } }, { 0, 57, 0, 0, 0, 0, 0, 0, 0, 55, 0, 0, 0, 0, 0, 0 } },
+      // guitar: the "ka" a sixteenth after the organ's 2 and 4; the line in the free slot after the dropped one and beat 3
     // steppers: four to the floor, snare on 2 and 4, offbeat hats, a driving low-passed saw in eighths; the shaker
     // on every sixteenth but the offbeat hats'
     // organ: the skank on every offbeat eighth, the bubble in double time on the sixteenths between
     { { 0x1111, 0x1010, 0x4444, 0xBBBB, 0x0000, 0 }, SC_WAVE_SAW, { B(33), R, B(33), R, B(36), R, B(36), R, B(31), R, B(31), R, B(28), R, S(31), R },
       0x4444, { { 57, 60, 64 }, { 55, 59, 62 } }, { 0, 45, 0, 45, 0, 52, 0, 52, 0, 43, 0, 43, 0, 50, 0, 50 },
-      0x1010, { { 72, 76, 81 }, { 71, 74, 79 } } },   // keys: the backbeats 2 and 4, under the organ's offbeats
+      0x1010, { { 72, 76, 81 }, { 71, 74, 79 } },     // keys: the backbeats 2 and 4, under the organ's offbeats
+      0x1010, { { 64, 69, 72 }, { 62, 67, 71 } }, { 0, 0, 0, 57, 0, 0, 0, 0, 0, 0, 0, 55, 0, 0, 0, 0 } },
+      // guitar: the backbeat chop with the keys (never on the organ's offbeats); the line an octave over the bubble
 };
 #undef B
 #undef S
@@ -30,7 +35,7 @@ static const sc_groove_pat pats[SC_GROOVE_PATS] = {
 void sc_groove_init(sc_groove *g, const uint32_t *pitch_tab, uint32_t rate)
 {
     sc_bass_init(&g->bass, pitch_tab); sc_drums_init(&g->drums, rate); sc_skank_init(&g->organ, pitch_tab);
-    sc_siren_init(&g->siren, pitch_tab, rate);
+    sc_siren_init(&g->siren, pitch_tab, rate); sc_guitar_init(&g->guitar, pitch_tab);
     sc_ramp_set(&g->level, SC_GROOVE_LEVEL_Q15); sc_ramp_set(&g->fader, 0);
     g->t0 = g->next = 0; g->pat = SC_GROOVE_ONE_DROP; g->mode = SC_GROOVE_AUTO; g->playing = 0;
     g->starts = g->steps = g->fills = 0;
@@ -45,19 +50,21 @@ void sc_groove_start(sc_groove *g, uint32_t tick)
 void sc_groove_stop(sc_groove *g)
 {
     if (!g->playing) return;
-    g->playing = 0; sc_bass_off(&g->bass); sc_drums_choke(&g->drums); sc_skank_release(&g->organ); sc_siren_stop(&g->siren);   // all out in ~12 ms
+    g->playing = 0; sc_bass_off(&g->bass); sc_drums_choke(&g->drums); sc_skank_release(&g->organ); sc_siren_stop(&g->siren); sc_guitar_release(&g->guitar);   // all out in ~12 ms
     sc_ramp_to(&g->fader, 0, SC_GROOVE_FADE);
 }
 
 void sc_groove_silence(sc_groove *g)
 {
-    g->playing = 0; sc_bass_silence(&g->bass); sc_drums_silence(&g->drums); sc_skank_silence(&g->organ); sc_siren_silence(&g->siren); sc_ramp_set(&g->fader, 0);
+    g->playing = 0; sc_bass_silence(&g->bass); sc_drums_silence(&g->drums); sc_skank_silence(&g->organ); sc_siren_silence(&g->siren); sc_guitar_silence(&g->guitar);
+    sc_ramp_set(&g->fader, 0);
 }
 
 void sc_groove_set_pat(sc_groove *g, uint8_t pat) { g->pat = pat < SC_GROOVE_PATS ? pat : (uint8_t)(SC_GROOVE_PATS - 1); }
 void sc_groove_set_level(sc_groove *g, int16_t q15) { sc_ramp_to(&g->level, q15 < 0 ? 0 : q15, SC_RAMP_LEN); }
 
-int sc_groove_quiet(const sc_groove *g) { return !g->playing && sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ) && sc_siren_quiet(&g->siren); }
+int sc_groove_quiet(const sc_groove *g) { return !g->playing && sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ) && sc_siren_quiet(&g->siren)
+                                            && sc_guitar_quiet(&g->guitar); }
 
 static void step(sc_groove *g, uint32_t abs)   // abs: steps since the round's step 0
 {
@@ -80,6 +87,8 @@ static void step(sc_groove *g, uint32_t abs)   // abs: steps since the round's s
     if (p->skank >> s & 1u) sc_skank_chord(&g->organ, p->chord[s >= SC_GROOVE_STEPS / 2u], (s & 3u) == 2u ? 96 : 110);
     if (p->bubble[s]) sc_skank_bubble(&g->organ, p->bubble[s], 100);
     if (p->keys >> s & 1u) sc_skank_keys(&g->organ, p->keys_chord[s >= SC_GROOVE_STEPS / 2u], (s & 3u) == 2u ? 92 : 104);
+    if (p->gtr >> s & 1u) sc_guitar_chop(&g->guitar, p->gtr_chord[s >= SC_GROOVE_STEPS / 2u], 100);
+    if (p->line[s]) sc_guitar_line(&g->guitar, p->line[s], 92);
     g->steps++;
 }
 
@@ -93,16 +102,19 @@ void sc_groove_tick(sc_groove *g, uint32_t tick)
 
 void sc_groove_mix(sc_groove *g, int16_t *dry, uint32_t n, uint32_t *clips)
 {
-    if (sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ) && sc_siren_quiet(&g->siren)) return;   // nothing sounds
+    if (sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ) && sc_siren_quiet(&g->siren)
+        && sc_guitar_quiet(&g->guitar)) return;   // nothing sounds
     for (uint32_t i = 0; i < n; i++) g->acc[i] = 0;
     sc_bass_render(&g->bass, g->acc, n);
     sc_drums_render(&g->drums, g->acc, n);
     sc_skank_render(&g->organ, g->acc, n);
     sc_siren_render(&g->siren, g->acc, n);
+    sc_guitar_render(&g->guitar, g->acc, n);
     for (uint32_t i = 0; i < n; i++) {
         int16_t gain = sc_mul_q15(sc_ramp_next(&g->level), sc_ramp_next(&g->fader));
-        int32_t x = sc_clamp32(g->acc[i], -65535, 65535);   // bass -9, kick -6, snare -12, hat -20, shaker -26, block -18, timbale -14, organ -3, keys -13, siren -17 dBFS: < 2x
+        int32_t x = sc_clamp32(g->acc[i], -65535, 65535);   // bass -9, kick -6, snare -12, hat -20, shaker -26, block -18, timbale -14, organ -3, keys -13, siren -17, guitar -17 / -23 dBFS: < 2x
         sc_add_sat(&dry[i], (x * gain + (1 << 14)) >> 15, clips);   // 65535 * 32767 < 2^31
     }
-    if (!g->playing && !sc_ramp_gain(&g->fader) && sc_ramp_done(&g->fader)) { sc_bass_silence(&g->bass); sc_drums_silence(&g->drums); sc_skank_silence(&g->organ); sc_siren_silence(&g->siren); }
+    if (!g->playing && !sc_ramp_gain(&g->fader) && sc_ramp_done(&g->fader)) { sc_bass_silence(&g->bass); sc_drums_silence(&g->drums); sc_skank_silence(&g->organ); sc_siren_silence(&g->siren);
+                                                                               sc_guitar_silence(&g->guitar); }
 }

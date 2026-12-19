@@ -13,6 +13,7 @@
 #include "ramp.h"
 #include "osc.h"
 #include "fx.h"
+#include "chop.h"
 #define SC_SKANK_NOTES   3u
 #define SC_KEYS_TONE     (SC_SKANK_NOTES + 1u)   // the first keys tone
 #define SC_SKANK_TONES   (2u * SC_SKANK_NOTES + 1u)   // the chord's notes, the bubble, the keys' notes
@@ -28,8 +29,7 @@
 #define SC_BUBBLE_LP     4400        // ~1 kHz: rounder, under the skank
 #define SC_KEYS_LP       16000       // ~5 kHz: brighter than the organ
 enum { SC_SKANK_LANE, SC_BUBBLE_LANE, SC_KEYS_LANE, SC_SKANK_LANES };
-enum { SC_TONE_IDLE, SC_TONE_ATK, SC_TONE_DEC };
-typedef struct { uint32_t phase, inc; sc_ramp env; int16_t peak; uint16_t decay; uint8_t stage, oct; } sc_organ_tone;   // oct: the octave partial's shift (organ 1: half, keys 2: a quarter)
+typedef sc_chop_tone sc_organ_tone;   // chop.h; oct: the octave partial's shift (organ 1: half, keys 2: a quarter)
 typedef struct {
     sc_organ_tone tone[SC_SKANK_TONES];
     sc_lp1   f[SC_SKANK_LANES];

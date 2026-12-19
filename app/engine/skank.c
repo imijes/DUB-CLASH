@@ -12,11 +12,7 @@ void sc_skank_init(sc_skank *k, const uint32_t *tab)
 static void strike(sc_skank *k, sc_organ_tone *t, uint8_t note, uint8_t vel, int16_t peak, uint16_t attack, uint16_t decay, uint8_t oct)
 {
     if (!note || note > 127u || !vel) return;
-    t->oct = oct;
-    t->inc = sc_pitch_inc(k->tab, note);             // phase kept: a re-strike at a new pitch cannot click
-    t->peak = (int16_t)(((int32_t)vel * peak) / 127); t->decay = decay;
-    sc_ramp_to(&t->env, t->peak, attack);           // from the level now
-    t->stage = SC_TONE_ATK;
+    t->oct = oct; sc_chop_strike(t, sc_pitch_inc(k->tab, note), vel, peak, attack, decay);
 }
 
 void sc_skank_chord(sc_skank *k, const uint8_t *notes, uint8_t vel)
@@ -44,12 +40,12 @@ void sc_skank_set_keys(sc_skank *k, int16_t q15) { sc_ramp_to(&k->keys, q15 < 0 
 void sc_skank_release(sc_skank *k)
 {
     for (uint32_t t = 0; t < SC_SKANK_TONES; t++)
-        if (k->tone[t].stage != SC_TONE_IDLE) { sc_ramp_to(&k->tone[t].env, 0, 4u * SC_RAMP_LEN); k->tone[t].stage = SC_TONE_DEC; }
+        sc_chop_release(&k->tone[t], 4u * SC_RAMP_LEN);
 }
 
 void sc_skank_silence(sc_skank *k)
 {
-    for (uint32_t t = 0; t < SC_SKANK_TONES; t++) { sc_ramp_set(&k->tone[t].env, 0); k->tone[t].stage = SC_TONE_IDLE; }
+    for (uint32_t t = 0; t < SC_SKANK_TONES; t++) sc_chop_silence(&k->tone[t]);
     for (uint32_t l = 0; l < SC_SKANK_LANES; l++) k->f[l] = (sc_lp1){0};
 }
 
@@ -64,12 +60,8 @@ static int32_t tone_next(sc_organ_tone *t)   // 8' + 4' >> oct, |x| <= 49152; x 
 {
     if (t->stage == SC_TONE_IDLE) return 0;
     int32_t x = sc_osc_sine(t->phase) + (sc_osc_sine(t->phase << 1) >> t->oct);
-    int32_t y = (x * sc_ramp_next(&t->env)) >> 15;
+    int32_t y = (x * sc_chop_env(t)) >> 15;
     t->phase += t->inc;
-    if (sc_ramp_done(&t->env)) {
-        if (t->stage == SC_TONE_ATK) { sc_ramp_to(&t->env, 0, t->decay); t->stage = SC_TONE_DEC; }
-        else t->stage = SC_TONE_IDLE;            // decayed to 0
-    }
     return y;
 }
 

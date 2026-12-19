@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // The groove: the bass and the dub drums played by a compact one-bar pattern (16 sixteenth steps) off the engine's
-// deterministic tick clock, with the skank / bubble organ, the piano chop (skank.h) and a dub siren (siren.h) on top, through a ramped level and a transport fader, summed into the engine's dry block (so the
+// deterministic tick clock, with the skank / bubble organ, the piano chop (skank.h), the guitar chop (guitar.h) and a dub siren (siren.h) on top, through a ramped level and a transport fader, summed into the engine's dry block (so the
 // dub send hears it). The clash drives it like the riddim deck: a round start plays it from step 0, a reload pulls
 // it (fade), a round end or abort fades it, a panic silences it. By default (AUTO) it plays only when the bank has
 // no riddim: a round never starts silent. No heap, logging or waits; 32-bit only.
@@ -11,6 +11,7 @@
 #include "drums.h"
 #include "skank.h"
 #include "siren.h"
+#include "guitar.h"
 #include "clock.h"
 #include "voice_bus.h"
 #define SC_GROOVE_STEP_TICKS (SC_PPQN / 4u)   // a sixteenth
@@ -24,21 +25,25 @@
 // bass steps: a note (2..127) retriggers, SC_GB_SLIDE | note glides legato into it, TIE holds, REST releases
 enum { SC_GB_REST = 0, SC_GB_TIE = 1, SC_GB_SLIDE = 0x80 };
 // skank: a chord stab on each set bit, chord[0] in the bar's first half, chord[1] in the second; bubble: an organ
-// note per step (0 rests); keys: a piano stab on each set bit, keys_chord[0] / [1] by half as the skank's
+// note per step (0 rests); keys: a piano stab on each set bit, keys_chord[0] / [1] by half as the skank's;
+// gtr: a guitar chop on each set bit, gtr_chord[0] / [1] by half; line: the stuck line's note per step (0 rests)
 typedef struct { uint16_t lane[SC_DRUM_LANES]; uint8_t wave; uint8_t bass[SC_GROOVE_STEPS];
                  uint16_t skank; uint8_t chord[2][SC_SKANK_NOTES]; uint8_t bubble[SC_GROOVE_STEPS];
-                 uint16_t keys; uint8_t keys_chord[2][SC_SKANK_NOTES]; } sc_groove_pat;
+                 uint16_t keys; uint8_t keys_chord[2][SC_SKANK_NOTES];
+                 uint16_t gtr; uint8_t gtr_chord[2][SC_GUITAR_NOTES]; uint8_t line[SC_GROOVE_STEPS]; } sc_groove_pat;
 enum { SC_GROOVE_ONE_DROP, SC_GROOVE_STEPPERS, SC_GROOVE_PATS };
 enum { SC_GROOVE_AUTO, SC_GROOVE_ON };        // AUTO: only when the bank has no riddim; ON: always
 // MIDI: CCs on the one-shot track's channel, after the riddim's 107/108: level, pattern (v >> 6), mode (v >= 64: ON),
-// the organ's level inside the groove (0 off, 127 unity), the keys' level, the siren's (the same)
+// the organ's level inside the groove (0 off, 127 unity), the keys' level, the siren's, the guitar's (the same)
 enum { SC_CC_GROOVE_LEVEL = 109, SC_CC_GROOVE_PAT = 110, SC_CC_GROOVE_MODE = 111, SC_CC_GROOVE_ORGAN = 112,
-       SC_CC_GROOVE_KEYS = 113, SC_CC_GROOVE_SIREN = 114 };
+       SC_CC_GROOVE_KEYS = 113, SC_CC_GROOVE_SIREN = 114,
+       SC_CC_GROOVE_GUITAR = 115 };
 typedef struct {
     sc_bass  bass;
     sc_drums drums;
     sc_skank organ;
     sc_siren siren;
+    sc_guitar guitar;
     sc_ramp  level, fader;
     uint32_t t0, next;            // the tick step 0 fell on; the next step number due
     uint8_t  pat, mode, playing;  // playing: steps fire (the fader may still be fading after a stop)
