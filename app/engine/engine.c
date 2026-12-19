@@ -14,6 +14,8 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_bus_init(&e->bus);
     sc_bus_add(&e->bus, src_dry, e, SC_Q15_ONE);
     sc_bus_add(&e->bus, src_dub, e, SC_DUB_RETURN_Q15);
+    sc_shot_init(&e->shot, rate, 0);
+    sc_bus_add(&e->bus, sc_shot_render, &e->shot, SC_SHOT_BUS_Q15);
     sc_ramp_set(&e->master, SC_Q15_ONE);
     e->overdub.line.buf = 0;
     e->in = in; e->cpu2 = cpu2; e->hold = e->fallback_blocks = 0;
@@ -40,6 +42,7 @@ static void dub_shut(sc_dub *d) { sc_ramp_set(&d->send, 0); d->fb = 0; }
 void sc_engine_panic(sc_engine *e)
 {
     sc_synth_silence(&e->synth);
+    sc_shot_silence(&e->shot);
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
     dub_shut(&e->dub);
     e->hold = e->dub.line.mask + 1u;
@@ -50,7 +53,9 @@ void sc_engine_panic(sc_engine *e)
     sc_ramp_set(&e->master, 0);   // panic is the one place a jump to silence is wanted
 }
 
-int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth); }
+int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth) && sc_shot_quiet(&e->shot); }
+
+void sc_engine_bank(sc_engine *e, const sc_bank *bank) { sc_shot_silence(&e->shot); e->shot.bank = bank; }
 
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
 void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q15); }
@@ -62,7 +67,12 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_clock_advance(&e->clock, k);
         const sc_event *ev;
         while ((ev = sc_evq_peek(e->in)) && (int32_t)(ev->tick - e->clock.tick) <= 0) {   // due events only
-            sc_synth_event(&e->synth, ev);
+            if (ev->type == SC_EV_TRIG) sc_shot_trigger(&e->shot, ev->d1, ev->d2);
+            else if (ev->chan == SC_SHOT_CHAN && (ev->type == SC_EV_NOTE_ON || ev->type == SC_EV_NOTE_OFF)) {
+                if (ev->type == SC_EV_NOTE_ON && ev->d2)   // one-shots: note-offs ignored; below 36 rejected
+                    sc_shot_trigger(&e->shot, (uint8_t)(ev->d1 >= SC_SHOT_NOTE0 ? ev->d1 - SC_SHOT_NOTE0 : 0xFFu), ev->d2);
+            }
+            else sc_synth_event(&e->synth, ev);
             sc_evq_drop(e->in);
         }
         if (!e->cpu2 || !sc_cpu2_offloaded(e->cpu2)) e->fallback_blocks++;

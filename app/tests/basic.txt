@@ -52,6 +52,17 @@ expect sc_voices 0
 expect sc_quiet 1
 expect sc_clips 0
 expect sc_drops 0
+# no riddims.inc baked into engine/: the bank is empty, so a channel-10 trigger is rejected and silent, the
+# saw voices untouched
+expect sc_bank 1
+midi 99 24 64
+wait 30
+expect sc_shot_rej 1
+expect sc_shots 0
+expect sc_voices 0
+expect note -1
+expect sc_quiet 1
+midi 89 24 00
 said SOUNDCLASH. OCTAVE +1. WAVE TRIANGLE
 tap ARP
 wait 30
@@ -116,10 +127,10 @@ said BLE DISCONNECTED
 wait 100
 expect ble_dev 0
 unsaid LOST
-# each port's messages counted (plat_midi_count): this is the fifth from USB in this script
+# each port's messages counted (plat_midi_count): this is the seventh from USB in this script
 midi USB 90 40 50
 wait 20
-expect midi_in_usb 5
+expect midi_in_usb 7
 midi USB 80 40 00
 # Bluetooth's two links, the computer's and the device's: TO_BLE goes to both, each with its own room; their MIDI
 # comes in on PORT_BLE, and plat_midi_in_from says which link (MIDI thru sends it to every other)

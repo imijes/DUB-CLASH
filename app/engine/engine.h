@@ -10,6 +10,7 @@
 #include "delay.h"
 #include "synth.h"
 #include "cpu2.h"
+#include "bank.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 
 typedef struct {
@@ -19,6 +20,7 @@ typedef struct {
     sc_synth synth;
     sc_dub   dub;
     sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
+    sc_shot  shot;                // one-shots from the riddim bank (SC_EV_TRIG or MIDI ch 10, bank.h); empty bank: rejected
     sc_bus   bus;
     sc_ramp  master;              // mute/unmute is ramped
     int16_t  dry[SC_BLOCK];
@@ -36,6 +38,8 @@ void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15);   // r
 // audio thread only: hard silence (voices, queue, sends, feedback), master shut until the lines are clear
 void sc_engine_panic(sc_engine *e);
 int  sc_engine_quiet(const sc_engine *e);   // a safe boundary: nothing sounding, no panic hold (read-only)
+// bank: validated by sc_bank_load, or NULL (fallback: triggers rejected). Before start or audio thread.
+void sc_engine_bank(sc_engine *e, const sc_bank *bank);
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
 #endif

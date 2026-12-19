@@ -4,3 +4,7 @@ build/
 __pycache__/
 # local staging: UI art, raw exports, offline bitmap/audio scripts (never committed)
 .staging/
+# baked riddim bank (tools/bake_riddims.py): generated, never committed until a real bank fits the budgets
+app/engine/riddims.bin
+app/engine/riddims.h
+app/engine/riddims.inc

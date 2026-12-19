@@ -44,6 +44,26 @@ static sc_ramp sc_master;                /* MASTER, glided across each block */
 static int16_t sc_out[APP_BLOCK];
 static volatile uint8_t sc_panic_req;    /* app_panic -> the render (the engine belongs to the audio interrupt) */
 static uint8_t sc_ok;                    /* the engine started */
+/* The riddim bank: tools/bake_riddims.py's riddims.inc, embedded read-only (flash, no pool copy) when baked into
+ * engine/; without it the bank is empty and every one-shot is rejected, silently (bank.h). */
+#if defined(__has_include)
+#if __has_include("engine/riddims.inc")
+#define SC_HAVE_BANK 1
+#endif
+#endif
+#ifdef SC_HAVE_BANK
+static const _Alignas(4) uint8_t sc_bank_blob[] = {
+#include "engine/riddims.inc"
+};
+_Static_assert(sizeof sc_bank_blob <= SC_MC_BANK_BYTES, "riddims.inc over SC_MC_BANK_BYTES");
+#define SC_BANK_BLOB sc_bank_blob
+#define SC_BANK_LEN ((uint32_t)sizeof sc_bank_blob)
+#else
+#define SC_BANK_BLOB ((const uint8_t *)0)
+#define SC_BANK_LEN 0u
+#endif
+static sc_bank sc_bank_rom;
+static uint8_t sc_bank_st;               /* sc_bank_load's result: 0 ok, 1 absent, ... (bank.h) */
 
 static void engine_init(void)
 {
@@ -52,6 +72,8 @@ static void engine_init(void)
     sc_cpu2_init(&sc_cpu2_st, 0);
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
                       sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN));
+    sc_bank_st = (uint8_t)sc_bank_load(&sc_bank_rom, SC_BANK_BLOB, SC_BANK_LEN);   /* boot, not the audio path */
+    sc_engine_bank(&sc_eng, &sc_bank_rom);   /* empty on error: deterministic silent fallback */
     sc_ramp_set(&sc_master, 0);
 }
 
@@ -90,7 +112,9 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
         }
         if (hi != 0x80u && hi != 0x90u && hi != 0xB0u && st != 0xF8u)
             continue;                        /* only what the engine reads */
-        if (hi == 0x90u && d2)
+        if ((st & 0x0Fu) == SC_SHOT_CHAN)    /* one-shot triggers: no note on the screen */
+            ;
+        else if (hi == 0x90u && d2)
             voice_note = (int32_t)d1;
         else if ((hi == 0x80u || hi == 0x90u) && voice_note == (int32_t)d1)
             voice_note = -1;
@@ -587,6 +611,12 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.bus.clips;
     else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
         *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
+    else if (!strcmp(what, "sc_bank"))       /* sc_bank_load's result (bank.h: 0 ok, 1 absent) */
+        *got = sc_bank_st;
+    else if (!strcmp(what, "sc_shots"))      /* one-shots started, and rejected (empty bank, bad index) */
+        *got = (int)sc_eng.shot.played;
+    else if (!strcmp(what, "sc_shot_rej"))
+        *got = (int)sc_eng.shot.rejected;
     else if (!strcmp(what, "sc_quiet"))
         *got = sc_engine_quiet(&sc_eng);
     else if (!strcmp(what, "dirty"))

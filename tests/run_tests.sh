@@ -21,6 +21,6 @@ for t in app/tests/basic.txt app/tests/companion.txt; do
 done
 echo "== app/tests/test_engine.c"
 mkdir -p app/build/host
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -o app/build/host/test_engine \
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bk" -o app/build/host/test_engine \
     app/tests/test_engine.c app/engine/*.c app/midi/*.c
-app/build/host/test_engine
+app/build/host/test_engine "$bk/riddims.bin"

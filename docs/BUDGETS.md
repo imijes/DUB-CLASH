@@ -19,11 +19,15 @@ has been measured on an FM-1. Change the header and this page together.
 | Dub send | pool | 32 KiB cap, 32 KiB in use | placeholder |
 | Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | placeholder |
 | **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted |
-| MC sample bank (`tools/bake_riddims.py --max-bytes`) | flash | 128 KiB | placeholder |
+| MC sample bank (`tools/bake_riddims.py --max-bytes`; `engine/bank.c` rejects a bank over it and reads it in place, no pool copy) | flash | 128 KiB | placeholder |
 | **Flash data total** | flash | 128 of 192 KiB | asserted |
 
 The 96 KiB in use is app.c's two power-of-two delay lines (32 KiB dub + 64 KiB overdub), a sub-usage of the
 128 KiB of caps, which in turn sit under the 160 KiB pool ceiling.
+
+Riddim bank: `app.c` embeds `app/engine/riddims.inc` (baked, git-ignored) when present; without it the bank is
+empty and channel-10 one-shots are rejected silently. `app/tests/basic.txt` expects that empty bank
+(`expect sc_bank 1`): update it if a real bank is ever committed. TODO(loop): the loop flag is read, not played.
 
 Known gap: TODO(wave) — the WAVE setting (sine/triangle) is bypassed; `synth.c` renders saw only until wave
 selection reaches the engine.

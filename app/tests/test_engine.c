@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 // Host-simulator checks for app/engine and app/midi (built and run by tests/run_tests.sh).
 #include <stdio.h>
+#include <string.h>
 #include "../engine/clock.h"
 #include "../engine/evq.h"
 #include "../engine/voice_bus.h"
 #include "../engine/cpu2.h"
 #include "../engine/engine.h"
 #include "../midi/midi_route.h"
+#include "../engine/bank.h"
+#include "riddims.h"   // baked from tests/fixtures/riddims by tests/run_tests.sh (-I app/build/riddims)
 
 static int fails;
 #define CHECK(name, cond) do { if (cond) printf("ok %s\n", name); else { printf("FAIL %s (%s:%d)\n", name, __FILE__, __LINE__); fails++; } } while (0)
@@ -285,10 +288,92 @@ static void test_engine_lifecycle(void)
     CHECK("panic: lines clear, master reopened, quiet", !echo && sc_engine_quiet(&e) && sc_ramp_gain(&e.master) == SC_Q15_ONE);
 }
 
-int main(void)
+static uint32_t bank_raw[SC_MC_BANK_BYTES / 4u + 1u];   // aligned stand-in for the flash copy
+static uint32_t bank_bad[SC_MC_BANK_BYTES / 4u + 1u];
+
+static int corrupt(uint32_t at, uint8_t v, uint32_t len)   // load a copy with one byte changed
+{
+    sc_bank b; memcpy(bank_bad, bank_raw, SC_RIDDIM_BYTES); ((uint8_t *)bank_bad)[at] = v;
+    return sc_bank_load(&b, bank_bad, len);
+}
+
+static uint32_t shot_run(const sc_bank *bank, uint8_t idx, int16_t *out, uint32_t n, sc_engine *e)
+{
+    static sc_evq q; sc_evq_init(&q);
+    sc_engine_init(e, 44100, 12000, &q, 0, dub_buf, 1024);
+    sc_engine_bank(e, bank);
+    sc_event trig = { 0, SC_EV_TRIG, 0, 0, idx, 127 }; sc_evq_push(&q, &trig);
+    uint32_t nz = 0;
+    for (uint32_t i = 0; i < n; i += SC_BLOCK) { sc_engine_render(e, out + i, SC_BLOCK); }
+    for (uint32_t i = 0; i < n; i++) nz += out[i] != 0;
+    return nz;
+}
+
+static void test_bank(const char *path)
+{
+    sc_bank b; sc_sample s; uint32_t len = 0;
+    FILE *f = fopen(path, "rb");
+    if (f) { len = (uint32_t)fread(bank_raw, 1, sizeof bank_raw, f); fclose(f); }
+    CHECK("bank: valid fixture loads", sc_bank_load(&b, bank_raw, len) == SC_BANK_OK && len == SC_RIDDIM_BYTES
+          && b.count == SC_RIDDIM_COUNT && SC_RIDDIM_SCHEMA == SC_BANK_SCHEMA);
+    CHECK("bank: entries match the bake", sc_bank_get(&b, SC_RIDDIM_KICK, &s) && s.frames == 50 && s.rate == 22050
+          && !(s.flags & SC_BANK_LOOP) && sc_bank_get(&b, SC_RIDDIM_SKANK, &s) && (s.flags & SC_BANK_LOOP)
+          && !sc_bank_get(&b, SC_RIDDIM_COUNT, &s));
+    CHECK("bank: absent -> empty", sc_bank_load(&b, 0, 0) == SC_BANK_ABSENT && !b.count && !sc_bank_get(&b, 0, &s));
+    CHECK("bank: bad magic", corrupt(0, 'X', len) == SC_BANK_MAGIC);
+    CHECK("bank: bad schema", corrupt(4, 2, len) == SC_BANK_VERSION);
+    CHECK("bank: truncated", corrupt(0, 'S', len - 4) == SC_BANK_SIZE);
+    CHECK("bank: entry past end", corrupt(SC_BANK_HEAD + 5, 0x7F, len) == SC_BANK_BAD_ENTRY);
+    CHECK("bank: misaligned entry", corrupt(SC_BANK_HEAD, (uint8_t)(((uint8_t *)bank_raw)[SC_BANK_HEAD] + 2), len) == SC_BANK_BAD_ENTRY);
+    CHECK("bank: zero count", corrupt(6, 0, len) == SC_BANK_BAD_ENTRY);
+    memcpy((uint8_t *)bank_bad + 1, bank_raw, len);
+    CHECK("bank: misaligned blob", sc_bank_load(&b, (uint8_t *)bank_bad + 1, len) == SC_BANK_ALIGN && !b.count);
+    uint32_t big = SC_MC_BANK_BYTES + 4u; memcpy(bank_bad, bank_raw, len);
+    ((uint8_t *)bank_bad)[8] = (uint8_t)big; ((uint8_t *)bank_bad)[9] = (uint8_t)(big >> 8);
+    ((uint8_t *)bank_bad)[10] = (uint8_t)(big >> 16); ((uint8_t *)bank_bad)[11] = 0;
+    CHECK("bank: over the 128 KiB cap", sc_bank_load(&b, bank_bad, big) == SC_BANK_SIZE && !b.count);
+
+    static sc_engine e1, e2; static int16_t o1[256], o2[256];
+    sc_bank ok; sc_bank_load(&ok, bank_raw, len);
+    uint32_t nz = shot_run(&ok, SC_RIDDIM_KICK, o1, 256, &e1);
+    shot_run(&ok, SC_RIDDIM_KICK, o2, 256, &e2);
+    int tail0 = 1; for (unsigned i = 100; i < 256; i++) tail0 &= !o1[i];   // 50 frames @22.05k -> 100 out
+    CHECK("shot: plays, bounded to its length", nz > 50 && nz <= 100 && tail0 && e1.shot.played == 1
+          && e1.shot.pos <= e1.shot.frames && sc_engine_quiet(&e1));
+    CHECK("shot: declicked edges", o1[0] > -1024 && o1[0] < 1024 && o1[99] == 0);
+    CHECK("shot: deterministic", !memcmp(o1, o2, sizeof o1));
+    CHECK("shot: bad index rejected, silent", !shot_run(&ok, SC_RIDDIM_COUNT, o1, 64, &e1) && e1.shot.rejected == 1);
+    sc_bank none; sc_bank_load(&none, bank_bad, big);
+    CHECK("shot: invalid bank fallback silent", !shot_run(&none, 0, o1, 64, &e1) && e1.shot.rejected == 1
+          && !shot_run(0, 0, o1, 64, &e2) && e2.shot.rejected == 1);
+    shot_run(&ok, SC_RIDDIM_SKANK, o1, 32, &e1);
+    sc_shot_trigger(&e1.shot, SC_RIDDIM_KICK, 100);     // steal mid-sample
+    int16_t prev = o1[31]; int jump = 0;
+    for (int k = 0; k < 8; k++) { sc_engine_render(&e1, o1, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) { int d = o1[i] - prev; if (d < 0) d = -d; if (d > jump) jump = d; prev = o1[i]; } }
+    static sc_evq mq; static sc_engine me; sc_evq_init(&mq);   // the wired source: MIDI channel 10 note-ons
+    sc_engine_init(&me, 44100, 12000, &mq, 0, dub_buf, 1024); sc_engine_bank(&me, &ok);
+    sc_event ch10[] = { { 0, SC_EV_NOTE_ON, SC_SHOT_CHAN, 0, SC_SHOT_NOTE0 - 1, 100 },   // rejected (idle)
+                        { 0, SC_EV_NOTE_ON, SC_SHOT_CHAN, 0, SC_SHOT_NOTE0 + SC_RIDDIM_KICK, 100 },
+                        { 0, SC_EV_NOTE_OFF, SC_SHOT_CHAN, 0, SC_SHOT_NOTE0 + SC_RIDDIM_KICK, 0 },
+                        { 0, SC_EV_NOTE_ON, 0, 0, 60, 100 } };
+    for (unsigned i = 0; i < 4; i++) sc_evq_push(&mq, &ch10[i]);
+    sc_engine_render(&me, o1, SC_BLOCK);
+    uint32_t saw = 0; for (unsigned i = 0; i < SC_VOICES; i++) saw += me.synth.v[i].active;
+    CHECK("shot: ch10 note-on triggers, note-off ignored, low note rejected, saw on ch1",
+          me.shot.played == 1 && me.shot.rejected == 1 && saw == 1);
+    sc_engine_panic(&me);
+    CHECK("shot: panic silences it", sc_shot_quiet(&me.shot) && !me.synth.v[0].active);
+    sc_engine_bank(&me, &none); sc_evq_push(&mq, &ch10[1]); sc_engine_render(&me, o1, SC_BLOCK);
+    CHECK("shot: ch10 with an invalid bank rejected", me.shot.rejected == 2 && sc_shot_quiet(&me.shot));
+    CHECK("shot: steal fades, then plays the new one", e1.shot.played == 2 && sc_shot_quiet(&e1.shot) && jump < 16384);
+}
+
+int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
     test_midi_guards(); test_cpu2_edges(); test_bus_counters();
     test_ramp_dub(); test_engine_slice(); test_engine_cpu2(); test_engine_lifecycle();
+    test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     return fails ? 1 : 0;
 }

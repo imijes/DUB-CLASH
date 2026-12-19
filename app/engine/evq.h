@@ -6,7 +6,8 @@
 #include "budgets.h"
 
 typedef struct { uint32_t tick; uint8_t type, chan, port, d1, d2; } sc_event;   // shared event struct
-enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK = 0xF8 };
+enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK = 0xF8,
+       SC_EV_TRIG = 0x01 };   // internal (never a MIDI status): one-shot, d1 bank index, d2 velocity
 
 typedef struct {
     sc_event buf[SC_EVQ_LEN];
