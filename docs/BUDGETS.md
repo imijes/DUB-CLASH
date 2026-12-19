@@ -5,6 +5,19 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 2, build 4E320C7C (riddim deck: preamp, low-pass, reload fade; HUD lines)
+
+Same setup as Slice 1, built without a baked riddim bank (`riddims.*` untracked): the bank's 128 KiB flash cap is
+not spent here. Checks passed (no 64-bit multiply beside a load, no soft-double).
+
+| Store | Device total | Whole firmware | Free | vs Slice 1 (1EC220C0) |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 248,476 B | 346,468 B | +1,792 B (riddim deck, HUD lines) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 81,844 B | 16,460 B | +192 B (`sc_riddim` in the engine: deck, 3 ramps, block) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 1, build 1EC220C0 (clash page + button bindings)
 
 Same `./build.sh` setup as below, identity FM-1_2400. Free space is the device total less the whole firmware.

@@ -19,6 +19,10 @@ expect sc_clash 1
 said R1A ARM
 wait 2100
 expect sc_clash 2
+# the riddim: the bank is empty here, so the round start finds none (RID NONE on the HUD), counted, silent
+expect sc_riddim_idx 255
+expect sc_riddim_miss 1
+expect sc_riddim 0
 shot clash-page.png
 # SEL stamps: the bank is empty, so it is refused as NO SLOT and spends none of the round's stamps
 tap SEL
@@ -33,6 +37,7 @@ expect sc_clash 3
 wait 600
 listen
 expect sc_clash 2
+expect sc_riddim_miss 2
 # a verdict out of turn is refused: the round goes on
 tap ENV
 wait 30

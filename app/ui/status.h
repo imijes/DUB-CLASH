@@ -8,6 +8,7 @@
 #include "../engine/clash.h"
 #include "../engine/clock.h"
 #include "../engine/evq.h"
+#include "../engine/riddim.h"
 #include "../midi/midi_route.h"
 #define SC_STATUS_LEN 24   // a line's buffer: the longest, "RL255 ST255 255-255" (byte counters), is 19 + NUL
 
@@ -141,6 +142,26 @@ static inline void sc_hud_refusals(char *o, const sc_clash *c)
     if (!c->rejected) return;
     o = sc_st_put(o, "REFUSED "); o = sc_st_num(o, c->rejected);
     if (c->no_slot) { o = sc_st_put(o, " NO SLOT "); sc_st_num(o, c->no_slot); }
+}
+// the riddim's transport: "RID1 PLAY" / "RID1 PULL" / "RID1 FADE" / "RID1 STOP"; "RID NONE" (no loop in the bank)
+static inline void sc_hud_riddim(char *o, const sc_riddim *d)
+{
+    static const char *const ST[] = { " STOP", " PLAY", " PULL", " FADE" };
+    if (d->idx == SC_RIDDIM_NONE) { sc_st_put(o, "RID NONE"); return; }
+    o = sc_st_put(o, "RID"); o = sc_st_num(o, d->idx);
+    sc_st_put(o, d->state < sizeof ST / sizeof ST[0] ? ST[d->state] : " ?");
+}
+static inline uint32_t sc_hud_pct(int16_t q15) { return q15 <= 0 ? 0u : ((uint32_t)q15 * 100u + 16383u) >> 15; }
+// its FX, as set (ramp targets, 0..100): "PRE50 LP100"; the low-pass while a pull-up has it closed: "PRE50 LP3"
+static inline void sc_hud_fx(char *o, const sc_riddim *d)
+{
+    o = sc_st_put(o, "PRE"); o = sc_st_num(o, sc_hud_pct(d->pre.target));
+    o = sc_st_put(o, " LP"); sc_st_num(o, sc_hud_pct(d->lp.target));
+}
+static inline uint32_t sc_hud_riddim_sig(const sc_riddim *d)
+{
+    return ((uint32_t)d->idx | (uint32_t)d->state << 8 | sc_hud_pct(d->pre.target) << 12 | sc_hud_pct(d->lp.target) << 20)
+         * 2654435761u;
 }
 // the page's redraw signature: the status signature, the bar (or beat while armed), the refusals
 static inline uint32_t sc_hud_sig(const sc_midi_router *r, const sc_clash *c, uint32_t tick)

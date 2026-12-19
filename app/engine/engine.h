@@ -12,6 +12,7 @@
 #include "cpu2.h"
 #include "bank.h"
 #include "clash.h"
+#include "riddim.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 
 typedef struct {
@@ -23,6 +24,7 @@ typedef struct {
     sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
     sc_clash clash;               // clash rounds / reload / dub-stamp state (SC_EV_CLASH commands)
     sc_shot  shot;                // one-shots from the riddim bank (SC_EV_TRIG or MIDI ch 10, bank.h); empty bank: rejected
+    sc_riddim riddim;             // the clash's riddim loop (riddim.h): summed into dry, so the dub send hears it
     sc_bus   bus;
     sc_ramp  master;              // mute/unmute is ramped
     int16_t  dry[SC_BLOCK];
@@ -45,6 +47,8 @@ void sc_engine_bank(sc_engine *e, const sc_bank *bank);
 // The clash stamp's bank slot and velocity (vel clamped 1..127): 0, nothing changed, if the slot is not in the
 // bank loaded now. Stamps check the slot again when they fire (the bank may change), refusing silently.
 int  sc_engine_clash_stamp_slot(sc_engine *e, uint8_t idx, uint8_t vel);
+// the riddim: a bank index (0, nothing changed, if not in the bank loaded now). Before start or audio thread.
+int  sc_engine_riddim(sc_engine *e, uint8_t idx);
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
 #endif

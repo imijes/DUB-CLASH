@@ -642,6 +642,95 @@ static void test_clash_stamp(void)   // after test_bank: bank_raw holds the bake
     #undef CC10
 }
 
+static int16_t rid_run(sc_riddim *d, uint32_t samples, int16_t *last)   // mix into silence; the peak |x|
+{
+    int16_t o[SC_BLOCK]; int16_t peak = 0;
+    for (uint32_t done = 0; done < samples; done += SC_BLOCK) {
+        memset(o, 0, sizeof o); sc_riddim_mix(d, o, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) { int16_t a = o[i] < 0 ? (int16_t)-o[i] : o[i]; if (a > peak) peak = a; }
+        if (last) *last = o[SC_BLOCK - 1];
+    }
+    return peak;
+}
+
+static void test_riddim(void)   // after test_bank: bank_raw holds the baked fixture (KICK one-shot, SKANK loop)
+{
+    static sc_riddim d; static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK], last; char s[SC_STATUS_LEN];
+    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
+    sc_riddim_init(&d, 44100); sc_riddim_bank(&d, &none);
+    sc_hud_riddim(s, &d); CHECK("riddim: empty bank -> none", d.idx == SC_RIDDIM_NONE && !strcmp(s, "RID NONE"));
+    sc_riddim_start(&d);
+    CHECK("riddim: start without one counted, silent", d.missing == 1 && d.state == SC_RID_STOP && !rid_run(&d, 256, 0));
+    sc_riddim_bank(&d, &ok);
+    CHECK("riddim: bank's first loop is the riddim", d.idx == SC_RIDDIM_SKANK);
+    CHECK("riddim: select checks the bank", !sc_riddim_select(&d, SC_RIDDIM_COUNT) && d.idx == SC_RIDDIM_SKANK
+          && sc_riddim_select(&d, SC_RIDDIM_KICK) && sc_riddim_select(&d, SC_RIDDIM_SKANK));
+    sc_riddim_start(&d);
+    int16_t play = rid_run(&d, 4096, 0);
+    sc_hud_riddim(s, &d);
+    CHECK("riddim: plays the loop", d.state == SC_RID_PLAY && d.starts == 1 && d.deck.loop && play > 0 && !strcmp(s, "RID1 PLAY"));
+    sc_riddim_pull(&d);
+    CHECK("riddim: pull closes the filter", d.state == SC_RID_PULL && d.pulls == 1 && d.lp.target == SC_RIDDIM_LP_PULL);
+    sc_hud_fx(s, &d); CHECK("hud: fx while pulled", !strcmp(s, "PRE50 LP3"));
+    rid_run(&d, SC_RIDDIM_FADE - 256, 0);
+    int16_t tail = rid_run(&d, 256, 0);
+    CHECK("riddim: pull fades (no jump at its end)", tail < play / 8 + 1);
+    rid_run(&d, 8192, &last);
+    CHECK("riddim: pulled -> silent, deck stopped, waits", d.state == SC_RID_PULL && sc_riddim_quiet(&d) && !last
+          && !rid_run(&d, 256, 0));
+    sc_riddim_pull(&d); CHECK("riddim: pull twice counts once", d.pulls == 1);
+    sc_riddim_start(&d); rid_run(&d, SC_BLOCK, 0);
+    CHECK("riddim: restart from the top, filter reopens", d.state == SC_RID_PLAY && d.starts == 2 && d.deck.active
+          && d.lp.target == SC_RIDDIM_LP_OPEN);
+    sc_hud_fx(s, &d); CHECK("hud: fx open", !strcmp(s, "PRE50 LP100"));
+    sc_riddim_stop(&d); rid_run(&d, SC_RIDDIM_FADE + 8192, &last);
+    CHECK("riddim: stop fades to STOP", d.state == SC_RID_STOP && sc_riddim_quiet(&d) && !last);
+    sc_riddim_start(&d); rid_run(&d, 512, 0); sc_riddim_silence(&d);
+    CHECK("riddim: silence is immediate", d.state == SC_RID_STOP && sc_riddim_quiet(&d) && !rid_run(&d, 256, 0));
+    // the low-pass has no dead band: a constant loop settles to the same level, open or nearly closed
+    static uint32_t dc_raw[8];
+    uint8_t *b8 = (uint8_t *)dc_raw; static const uint8_t head[24] = { 'S','C','R','B', 1,0, 1,0, 32,0,0,0,
+                                                                       24,0,0,0, 4,0,0,0, 0x44,0xAC, 1,0 };
+    memcpy(b8, head, 24); for (int i = 0; i < 4; i++) { b8[24 + 2 * i] = 0xE8; b8[25 + 2 * i] = 0x03; }   // 1000
+    sc_bank dc; CHECK("riddim: dc bank loads", sc_bank_load(&dc, dc_raw, 32) == SC_BANK_OK);
+    int16_t open, closed;
+    sc_riddim_bank(&d, &dc); sc_riddim_start(&d); rid_run(&d, 8192, &open);
+    sc_riddim_set_cut(&d, 0); rid_run(&d, 44100, &closed);
+    CHECK("riddim: low-pass settles exactly (no DC offset)", open > 400 && closed == open && d.cut == SC_RIDDIM_LP_MIN);
+    sc_riddim_set_pre(&d, 0); rid_run(&d, 44100, &last);
+    CHECK("riddim: preamp to 0 is silent", !last);
+    // the engine: clash cues drive it, CCs 107/108 set its FX, abort and CC 120 stop it
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
+    CHECK("engine riddim: index from the bank", e.riddim.idx == SC_RIDDIM_SKANK && !sc_engine_riddim(&e, 200)
+          && sc_engine_riddim(&e, SC_RIDDIM_SKANK));
+    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+    CC10(SC_CC_RIDDIM_PRE, 127); CC10(SC_CC_RIDDIM_CUT, 64); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine riddim: CC107 preamp, CC108 cutoff", e.riddim.pre.target == 32767 && e.riddim.cut == 16384);
+    CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine riddim: armed, not yet playing", e.riddim.state == SC_RID_STOP && !e.riddim.starts);
+    play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine riddim: round start plays it", e.riddim.state == SC_RID_PLAY && e.riddim.starts == 1);
+    CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine riddim: reload pulls it", e.riddim.state == SC_RID_PULL && e.riddim.pulls == 1);
+    play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine riddim: pulled up, it restarts", e.riddim.state == SC_RID_PLAY && e.riddim.starts == 2
+          && e.riddim.lp.target == 16384);
+    play_until(&e, SC_CLASH_JUDGE, out);
+    for (int b = 0; b < 600; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine riddim: round end fades it out", e.riddim.state == SC_RID_STOP && sc_riddim_quiet(&e.riddim));
+    CC10(SC_CC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine riddim: abort fades it", e.clash.state == SC_CLASH_IDLE && e.riddim.state == SC_RID_FADE);
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
+    CC10(SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine riddim: CC120 panic silences it", e.riddim.state == SC_RID_STOP && sc_riddim_quiet(&e.riddim)
+          && e.clash.state == SC_CLASH_IDLE && !out[SC_BLOCK - 1]);
+    uint32_t sig = sc_hud_riddim_sig(&e.riddim); e.riddim.state = SC_RID_PLAY;
+    CHECK("hud: riddim signature follows its state", sig != sc_hud_riddim_sig(&e.riddim));
+    #undef CC10
+}
+
 static int voices_on(const sc_engine *e) { int n = 0; for (unsigned i = 0; i < SC_VOICES; i++) n += e->synth.v[i].active; return n; }
 
 static void test_route_cmds(void)   // the settings/command path: main-loop queue -> sc_midi_merge in the render
@@ -793,6 +882,7 @@ int main(int argc, char **argv)
     test_clash();
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
+    test_riddim();
     test_route_cmds();
     test_hud();
     return fails ? 1 : 0;

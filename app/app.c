@@ -607,6 +607,10 @@ static void draw(void)
             sc_hud_slot(t, c, ok);
             cv_text(10, 71, &FONT_XS, t, ok ? C_GRAY : C_HI);
         }
+        sc_hud_riddim(t, &sc_eng.riddim);    /* right of limits and slot: the riddim's transport and its FX */
+        cv_text(230 - text_w(&FONT_XS, t), 58, &FONT_XS, t, sc_eng.riddim.state == SC_RID_PLAY ? C_HI : C_GRAY);
+        sc_hud_fx(t, &sc_eng.riddim);
+        cv_text(230 - text_w(&FONT_XS, t), 71, &FONT_XS, t, C_GRAY);
         sc_hud_refusals(t, c);
         cv_text(10, 84, &FONT_XS, t, C_HI);
         for (i = 0; i < SC_HUD_ACTIONS; i++)
@@ -705,7 +709,7 @@ void app_frame(void)
     }
     {                                        /* the status lines: redrawn when the clash or the channels change */
         static uint32_t last_sig;
-        uint32_t sig = ui.page ? sc_hud_sig(&sc_router, &sc_eng.clash, sc_eng.clock.tick) ^ 1u
+        uint32_t sig = ui.page ? (sc_hud_sig(&sc_router, &sc_eng.clash, sc_eng.clock.tick) ^ sc_hud_riddim_sig(&sc_eng.riddim) ^ 1u)
                                : sc_status_sig(&sc_router, &sc_eng.clash);
         if (sig != last_sig) {
             last_sig = sig;
@@ -813,6 +817,14 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.shot.played;
     else if (!strcmp(what, "sc_shot_rej"))
         *got = (int)sc_eng.shot.rejected;
+    else if (!strcmp(what, "sc_riddim"))     /* the riddim's transport (riddim.h SC_RID_*), its index, starts, misses */
+        *got = sc_eng.riddim.state;
+    else if (!strcmp(what, "sc_riddim_idx"))
+        *got = sc_eng.riddim.idx;
+    else if (!strcmp(what, "sc_riddim_starts"))
+        *got = (int)sc_eng.riddim.starts;
+    else if (!strcmp(what, "sc_riddim_miss"))
+        *got = (int)sc_eng.riddim.missing;
     else if (!strcmp(what, "sc_quiet"))
         *got = sc_engine_quiet(&sc_eng);
     else if (!strcmp(what, "dirty"))
