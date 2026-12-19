@@ -10,7 +10,7 @@
 #include "../engine/evq.h"
 #include "../engine/riddim.h"
 #include "../midi/midi_route.h"
-#define SC_STATUS_LEN 24   // a line's buffer: the longest, "RL255 ST255 255-255" (byte counters), is 19 + NUL
+#define SC_STATUS_LEN 28   // a line's buffer: the longest, "DUB R255 S255 SOUNDA EXCL", is 25 + NUL
 
 static inline char *sc_st_put(char *o, const char *s) { while (*s) *o++ = *s++; *o = 0; return o; }
 static inline char *sc_st_num(char *o, uint32_t v)   // unsigned, up to 3 digits (counters are small)
@@ -158,6 +158,26 @@ static inline void sc_hud_fx(char *o, const sc_riddim *d)
     o = sc_st_put(o, "PRE"); o = sc_st_num(o, sc_hud_pct(d->pre.target));
     o = sc_st_put(o, " LP"); sc_st_num(o, sc_hud_pct(d->lp.target));
 }
+// repeat riddims and hype penalties (A-B): "RPT 1 PEN 0-1"; blank before any repeat
+static inline void sc_hud_repeat(char *o, const sc_clash *c)
+{
+    *o = 0;
+    if (!c->repeats) return;
+    o = sc_st_put(o, "RPT "); o = sc_st_num(o, c->repeats); o = sc_st_put(o, " PEN ");
+    o = sc_st_num(o, c->pen[0]); o = sc_st_put(o, "-"); sc_st_num(o, c->pen[1]);
+}
+// the last Exclusive Dubplate Stamp: "DUB R1 S0 A EXCL" (riddim, slot, callsign; EXCL: the other sound has not
+// stamped that slot); "R-" with no riddim; blank before the clash's first stamp. o + 4 is the line without "DUB "
+static inline void sc_hud_dub(char *o, const sc_clash *c)
+{
+    *o = 0;
+    if (!c->ndub) return;
+    o = sc_st_put(o, "DUB R");
+    o = c->dub.riddim == SC_CLASH_NO_RIDDIM ? sc_st_put(o, "-") : sc_st_num(o, c->dub.riddim);
+    o = sc_st_put(o, " S"); o = sc_st_num(o, c->dub.slot); o = sc_st_put(o, " ");
+    o = sc_st_put(o, c->cfg.tag[c->dub.side & 1u]);
+    if (c->dub.excl) sc_st_put(o, " EXCL");
+}
 static inline uint32_t sc_hud_riddim_sig(const sc_riddim *d)
 {
     return ((uint32_t)d->idx | (uint32_t)d->state << 8 | sc_hud_pct(d->pre.target) << 12 | sc_hud_pct(d->lp.target) << 20)
@@ -168,6 +188,7 @@ static inline uint32_t sc_hud_sig(const sc_midi_router *r, const sc_clash *c, ui
 {
     uint32_t den, at = sc_hud_progress(c, tick, &den);
     return sc_status_sig(r, c) ^ (at / (c->state == SC_CLASH_PLAYING ? SC_HUD_BAR : SC_PPQN)) * 40503u
-         ^ (c->rejected << 16 | (c->no_slot & 0xFFFFu)) * 2246822519u ^ c->draws * 3266489917u;
+         ^ (c->rejected << 16 | (c->no_slot & 0xFFFFu)) * 2246822519u ^ c->draws * 3266489917u
+         ^ ((uint32_t)c->repeats | (uint32_t)c->pen[0] << 8 | (uint32_t)c->pen[1] << 16) * 668265263u ^ c->ndub * 374761393u;
 }
 #endif

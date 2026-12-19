@@ -231,6 +231,8 @@ static struct {
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
+    uint8_t clash_rpt;                   /* ...its repeated riddims */
+    uint32_t clash_dub;                  /* ...and its stamps (dubplates) */
     uint8_t redraw;
 } ui;
 
@@ -613,6 +615,10 @@ static void draw(void)
         cv_text(230 - text_w(&FONT_XS, t), 71, &FONT_XS, t, C_GRAY);
         sc_hud_refusals(t, c);
         cv_text(10, 84, &FONT_XS, t, C_HI);
+        sc_hud_dub(t, c);                    /* right of the phase: the last dubplate stamp; under FX: repeats */
+        cv_text(230 - text_w(&FONT_XS, t), 26, &FONT_XS, t, c->dub.excl ? C_HI : C_GRAY);
+        sc_hud_repeat(t, c);
+        cv_text(230 - text_w(&FONT_XS, t), 84, &FONT_XS, t, C_HI);
         for (i = 0; i < SC_HUD_ACTIONS; i++)
             cell(4 + (int32_t)(i % 4u) * 58, 102 + (int32_t)(i / 4u) * 21, 56, HUD_LABEL[i],
                  (allowed >> i & 1u) || (ui.btn >> HUD_BTN[i] & 1u));
@@ -724,9 +730,15 @@ void app_frame(void)
             ui.clash_state = c->state;
             ui.clash_round = c->round;
             sc_status_clash(t, c);
-            app_say("CLASH", c->state == SC_CLASH_IDLE ? "STOPPED" : t);
+            app_say(c->repeats > ui.clash_rpt ? "REPEAT" : "CLASH", c->state == SC_CLASH_IDLE ? "STOPPED" : t);
+        } else if (c->ndub > ui.clash_dub) {   /* a stamp: its plate, said "R1 S0 A EXCL" */
+            char t[SC_STATUS_LEN];
+            sc_hud_dub(t, c);
+            app_say("DUB", t + 4);
         } else if (rej > ui.clash_rej)
             app_say("CLASH", ns > ui.clash_ns ? "NO SLOT" : "REFUSED");
+        ui.clash_rpt = c->repeats;
+        ui.clash_dub = c->ndub;
         ui.clash_rej = rej;                  /* (a panic clears them: taken as they are) */
         ui.clash_ns = ns;
     }
@@ -809,6 +821,12 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.clash.draws;
     else if (!strcmp(what, "sc_clash_stamps"))
         *got = sc_eng.clash.stamps;
+    else if (!strcmp(what, "sc_clash_rpt"))  /* repeated riddims, a sound's hype penalty, stamps (dubplates) */
+        *got = sc_eng.clash.repeats;
+    else if (!strncmp(what, "sc_clash_pen", 12))
+        *got = sc_eng.clash.pen[atoi(what + 12) & 1];
+    else if (!strcmp(what, "sc_clash_dubs"))
+        *got = (int)sc_eng.clash.ndub;
     else if (!strcmp(what, "sc_clash_noslot"))
         *got = (int)sc_eng.clash.no_slot;
     else if (!strcmp(what, "sc_bank"))       /* sc_bank_load's result (bank.h: 0 ok, 1 absent) */

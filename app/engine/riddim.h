@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include "bank.h"
 #include "voice_bus.h"
-#define SC_RIDDIM_NONE    0xFFu
+#define SC_RIDDIM_NONE    0xFFu   // == SC_CLASH_NO_RIDDIM (clash.h)
 #define SC_RIDDIM_FADE    4096u      // samples (~93 ms at 44.1 kHz): the pull-up / stop fade and filter sweep
 #define SC_RIDDIM_PRE_Q15 16384      // preamp default -6 dB: headroom, summed with the saw voices into dry
 #define SC_RIDDIM_LP_OPEN 32767      // low-pass coefficient (Q15): 32767 open, smaller darker

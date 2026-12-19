@@ -16,11 +16,20 @@ enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_STAMP = 4u, SC_CUE_RO
 enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_STAMP, SC_CC_CLASH_VERDICT, SC_CC_CLASH_ABORT };
 #define SC_CLASH_SIDES 2u
 #define SC_CLASH_LOG   8u    // last transitions, a ring
+#define SC_CLASH_TAG   7u    // a sound's callsign: up to 6 chars + NUL ("A", "B" by default)
+#define SC_CLASH_NO_RIDDIM 0xFFu   // no riddim in the bank: round starts are not tracked for repeats
+#define SC_CLASH_MASK_WORDS 8u     // a bit per uint8_t index (riddims, stamp slots)
 typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 bar is 96)
     uint32_t arm_ticks, round_ticks, reload_ticks, stamp_cooldown;
     uint8_t  rounds, max_reloads, max_stamps, stamp_idx, stamp_vel;
+    uint8_t  riddim;         // the riddim a round start plays (the engine keeps it in step with its deck)
+    uint8_t  repeat_pen;     // hype penalty for a round start on a riddim already played this clash (saturates)
+    char     tag[SC_CLASH_SIDES][SC_CLASH_TAG];
 } sc_clash_cfg;
 typedef struct { uint32_t tick; uint8_t from, to; } sc_clash_step_log;
+// an Exclusive Dubplate Stamp: what the last accepted stamp played, for whom. excl: the other sound has not
+// stamped that slot this clash (a plate only this sound holds)
+typedef struct { uint32_t tick; uint8_t round, side, riddim, slot, excl; } sc_clash_dub;
 typedef struct {
     sc_clash_cfg cfg;
     uint8_t  state, side, round, reloads, stamps, cues;
@@ -30,9 +39,15 @@ typedef struct {
     uint32_t no_slot;                  // of those, stamps refused because the stamp slot is not in the bank
     sc_clash_step_log log[SC_CLASH_LOG];
     uint32_t nlog;
+    // repeat-riddim tracking (cleared by START and reset): riddims started this clash, slots each sound stamped
+    uint32_t played[SC_CLASH_MASK_WORDS], plates[SC_CLASH_SIDES][SC_CLASH_MASK_WORDS];
+    uint8_t  repeats, pen[SC_CLASH_SIDES];   // repeated round starts; each sound's hype penalty (saturating)
+    uint32_t ndub;                           // stamps accepted this clash (dub is the last; 0: none yet)
+    sc_clash_dub dub;
 } sc_clash;
 void     sc_clash_defaults(sc_clash_cfg *cfg);   // 4 rounds of 16 bars, 1-bar arm, 1-beat reload, ...
 void     sc_clash_init(sc_clash *c, const sc_clash_cfg *cfg);   // NULL: defaults
+void     sc_clash_tag(sc_clash_cfg *cfg, uint8_t side, const char *s);   // callsign: 6 chars max, printable ASCII
 void     sc_clash_reset(sc_clash *c);            // back to IDLE, scores and cues cleared, cfg kept (panic)
 int      sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick);   // 0: refused (counted)
 // STAMP with the caller's bank check: slot_ok 0 (empty bank, slot out of range) refuses it, counted in no_slot,

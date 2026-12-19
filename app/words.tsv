@@ -5,3 +5,6 @@ SOUNDCLASH	sound clash
 K1 OCTAVE	knob 1, octave
 K2 WAVE	knob 2, wave
 SETTINGS RESET	settings reset
+EXCL	exclusive
+RPT	repeat
+PEN	penalty

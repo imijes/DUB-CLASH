@@ -30,6 +30,7 @@ wait 30
 expect sc_clash_noslot 1
 expect sc_clash_stamps 0
 said NO SLOT
+expect sc_clash_dubs 0
 # FX reloads: pulled up for a beat, then playing again
 tap FX
 wait 30
@@ -52,6 +53,9 @@ wait 30
 expect sc_clash_wins1 1
 expect sc_clash_round 1
 expect sc_clash 1
+# the bank is empty: no riddim, so round starts are not tracked as repeats (no hype penalty)
+expect sc_clash_rpt 0
+expect sc_clash_pen1 0
 # HOME tapped: only the hint, the clash goes on; held a second: ABORT
 tap HOME
 wait 30

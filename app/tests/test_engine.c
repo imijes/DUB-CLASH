@@ -731,6 +731,71 @@ static void test_riddim(void)   // after test_bank: bank_raw holds the baked fix
     #undef CC10
 }
 
+static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate stamp metadata, their HUD lines
+{
+    static sc_clash c; sc_clash_cfg cfg; char s[SC_STATUS_LEN]; sc_clash_defaults(&cfg);
+    sc_clash_tag(&cfg, 0, "killa sound!"); sc_clash_tag(&cfg, 1, "");
+    CHECK("rules: tags trimmed to 6 printable", !strcmp(cfg.tag[0], "killas") && !cfg.tag[1][0]);
+    sc_clash_tag(&cfg, 1, "JAH"); cfg.riddim = 3; cfg.stamp_idx = 5;
+    sc_clash_init(&c, &cfg);
+    sc_hud_repeat(s, &c); CHECK("hud: repeat blank before any", !s[0]);
+    sc_hud_dub(s, &c); CHECK("hud: dub blank before any stamp", !s[0]);
+    uint32_t sig0 = sc_hud_sig(&(sc_midi_router){0}, &c, 0);
+    sc_clash_cmd(&c, SC_CLASH_START, 0, 0); sc_clash_step(&c, cfg.arm_ticks);
+    CHECK("rules: first play of a riddim, no penalty", c.state == SC_CLASH_PLAYING && !c.repeats && !c.pen[0]);
+    uint32_t t = c.t0 + 1;
+    CHECK("rules: stamp accepted", sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t) && c.ndub == 1);
+    CHECK("rules: dub metadata", c.dub.tick == t && c.dub.round == 0 && c.dub.side == 0 && c.dub.riddim == 3
+          && c.dub.slot == 5 && c.dub.excl);
+    sc_hud_dub(s, &c); CHECK("hud: dub line", !strcmp(s, "DUB R3 S5 killas EXCL"));
+    sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, t + 1); sc_clash_step(&c, t + 1 + cfg.reload_ticks);
+    CHECK("rules: a pull-up restart is no repeat", c.state == SC_CLASH_PLAYING && !c.repeats);
+    sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 0, c.t0);
+    sc_clash_step(&c, c.t0 + cfg.arm_ticks);
+    CHECK("rules: side B repeats the riddim: B penalised", c.state == SC_CLASH_PLAYING && c.side == 1 && c.repeats == 1
+          && c.pen[0] == 0 && c.pen[1] == 1);
+    sc_hud_repeat(s, &c); CHECK("hud: repeat line", !strcmp(s, "RPT 1 PEN 0-1"));
+    sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1);
+    CHECK("rules: B stamps A's plate: not exclusive", c.ndub == 2 && c.dub.side == 1 && c.dub.round == 1 && !c.dub.excl);
+    sc_hud_dub(s, &c); CHECK("hud: dub line, not exclusive", !strcmp(s, "DUB R3 S5 JAH"));
+    c.cfg.stamp_idx = 6; sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1 + cfg.stamp_cooldown);
+    CHECK("rules: a fresh plate is exclusive", c.dub.slot == 6 && c.dub.excl && c.ndub == 3);
+    CHECK("hud: sig follows repeats and stamps", sc_hud_sig(&(sc_midi_router){0}, &c, c.t0) != sig0);
+    c.cfg.riddim = SC_CLASH_NO_RIDDIM;
+    sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 2, c.t0); sc_clash_step(&c, c.t0 + cfg.arm_ticks);
+    CHECK("rules: no riddim, untracked", c.state == SC_CLASH_PLAYING && c.repeats == 1);
+    sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1); sc_hud_dub(s, &c);
+    CHECK("hud: dub line without a riddim", !strcmp(s, "DUB R- S6 killas"));
+    c.cfg.riddim = 3; c.cfg.repeat_pen = 200; c.pen[1] = 100;
+    sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 0, c.t0); sc_clash_step(&c, c.t0 + cfg.arm_ticks);
+    CHECK("rules: penalty saturates", c.side == 1 && c.pen[1] == 255 && c.repeats == 2);
+    uint32_t d = sc_clash_digest(&c); c.dub.excl ^= 1u;
+    CHECK("rules: digest covers the dub", sc_clash_digest(&c) != d);
+    sc_clash_cmd(&c, SC_CLASH_ABORT, 0, c.t0 + 1); sc_clash_cmd(&c, SC_CLASH_START, 0, c.t0 + 2);
+    CHECK("rules: a new clash clears repeats, penalties, plates", !c.repeats && !c.pen[0] && !c.pen[1] && !c.ndub
+          && !c.played[0] && !c.plates[0][0] && !strcmp(c.cfg.tag[1], "JAH"));
+    sc_clash_reset(&c); CHECK("rules: reset clears them too", !c.ndub && !c.repeats);
+    // the engine keeps the clash's riddim in step with its deck
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
+    sc_engine_bank(&e, &none); CHECK("engine rules: empty bank, no riddim tracked", e.clash.cfg.riddim == SC_CLASH_NO_RIDDIM);
+    sc_engine_bank(&e, &ok); CHECK("engine rules: bank's riddim tracked", e.clash.cfg.riddim == SC_RIDDIM_SKANK);
+    sc_engine_riddim(&e, SC_RIDDIM_KICK); CHECK("engine rules: select follows", e.clash.cfg.riddim == SC_RIDDIM_KICK);
+    sc_engine_riddim(&e, SC_RIDDIM_SKANK);
+    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine rules: CC104 stamp records the plate", e.clash.ndub == 1 && e.clash.dub.riddim == SC_RIDDIM_SKANK
+          && e.clash.dub.slot == e.clash.cfg.stamp_idx && e.clash.dub.excl);
+    play_until(&e, SC_CLASH_JUDGE, out); CC10(SC_CC_CLASH_VERDICT, 1); play_until(&e, SC_CLASH_PLAYING, out);
+    CHECK("engine rules: one riddim, round 2 is a repeat", e.clash.repeats == 1 && e.clash.pen[1] == 1);
+    CC10(SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("engine rules: CC120 panic clears them", !e.clash.repeats && !e.clash.ndub && e.clash.state == SC_CLASH_IDLE);
+    #undef CC10
+}
+
 static int voices_on(const sc_engine *e) { int n = 0; for (unsigned i = 0; i < SC_VOICES; i++) n += e->synth.v[i].active; return n; }
 
 static void test_route_cmds(void)   // the settings/command path: main-loop queue -> sc_midi_merge in the render
@@ -883,6 +948,7 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
+    test_clash_rules();
     test_route_cmds();
     test_hud();
     return fails ? 1 : 0;

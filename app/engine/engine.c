@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "engine.h"
+_Static_assert(SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM, "the clash takes the deck's index as is");
 
 static void src_dry(void *ctx, int16_t *o, uint32_t n) { const int16_t *d = ((sc_engine *)ctx)->dry; for (uint32_t i = 0; i < n; i++) o[i] = d[i]; }
 static void src_dub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->dub, e->dry, o, n); }
@@ -59,8 +60,17 @@ void sc_engine_panic(sc_engine *e)
 
 int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth) && sc_shot_quiet(&e->shot) && sc_riddim_quiet(&e->riddim); }
 
-void sc_engine_bank(sc_engine *e, const sc_bank *bank) { sc_shot_silence(&e->shot); e->shot.bank = bank; sc_riddim_bank(&e->riddim, bank); }
-int  sc_engine_riddim(sc_engine *e, uint8_t idx) { return sc_riddim_select(&e->riddim, idx); }
+void sc_engine_bank(sc_engine *e, const sc_bank *bank)
+{
+    sc_shot_silence(&e->shot); e->shot.bank = bank; sc_riddim_bank(&e->riddim, bank);
+    e->clash.cfg.riddim = e->riddim.idx;     // SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM: repeats untracked
+}
+int  sc_engine_riddim(sc_engine *e, uint8_t idx)
+{
+    int ok = sc_riddim_select(&e->riddim, idx);
+    e->clash.cfg.riddim = e->riddim.idx;     // the clash tracks repeats of the riddim a round start plays
+    return ok;
+}
 
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
 void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q15); }
