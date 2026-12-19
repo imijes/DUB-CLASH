@@ -5,6 +5,20 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v0.2 Slice 4 with a test bank, build 2F08FD8A (DAC0E210's source plus a local riddim bank)
+
+The DAC0E210 source plus an untracked smoke-test bank (`tools/bake_riddims.py`: 3 synthetic 16 kHz mono samples,
+88,048 B of the 131,072 B cap). Not a release build: the bank's sources stay in `.staging/` and are not committed.
+Checks passed (no 64-bit multiply beside a load, no soft-double).
+
+| Store | Device total | Whole firmware | Free | vs DAC0E210 |
+|---|---|---|---|---|
+| Flash: app image | 581 KB slot (594,944 B) | 339,836 B | 255,108 B | +88,064 B (embedded bank 88,048 B + 16 B alignment) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 81,988 B | 16,316 B | ±0 (the bank is read in place from flash) |
+| Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
+
 ## Measured: v0.2 Slice 4, build DAC0E210 (riddim / stamp slot selection, callsign edits, full-word dub callout)
 
 Same setup as Slice 3 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
@@ -88,7 +102,7 @@ app slot; an install erases them.
 | Dub send | pool | 32 KiB cap, 32 KiB in use | measured: 32,768 B |
 | Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | measured: 65,536 B |
 | **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 98,304 B |
-| MC sample bank (`tools/bake_riddims.py --max-bytes`; `engine/bank.c` rejects a bank over it and reads it in place, no pool copy) | flash | 128 KiB | measured: 0 B (no bank embedded) |
+| MC sample bank (`tools/bake_riddims.py --max-bytes`; `engine/bank.c` rejects a bank over it and reads it in place, no pool copy) | flash | 128 KiB | measured: 0 B (no bank embedded); 88,048 B in the 2F08FD8A smoke-test build |
 | **Flash data total** | flash | 128 of 192 KiB | asserted |
 
 The 96 KiB in use is app.c's two power-of-two delay lines (32 KiB dub + 64 KiB overdub), a sub-usage of the
