@@ -27,7 +27,7 @@ The 96 KiB in use is app.c's two power-of-two delay lines (32 KiB dub + 64 KiB o
 
 Riddim bank: `app.c` embeds `app/engine/riddims.inc` (baked, git-ignored) when present; without it the bank is
 empty and channel-10 one-shots are rejected silently. `app/tests/basic.txt` expects that empty bank
-(`expect sc_bank 1`): update it if a real bank is ever committed. TODO(loop): the loop flag is read, not played.
+(`expect sc_bank 1`): update it if a real bank is ever committed. Loop-flagged samples loop until their note-off.
 
 Known gap: TODO(wave) — the WAVE setting (sine/triangle) is bypassed; `synth.c` renders saw only until wave
 selection reaches the engine.

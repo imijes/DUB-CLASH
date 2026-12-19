@@ -68,12 +68,14 @@ static void dispatch(sc_engine *e, const sc_event *ev)
     case SC_TRACK_GLOBAL:
         if (ev->type != SC_EV_CC) break;
         if (ev->d1 == SC_CC_ALL_SOUND_OFF) sc_engine_panic(e);
-        else if (ev->d1 == SC_CC_ALL_NOTES_OFF) sc_synth_release_all(&e->synth);   // ramped; one-shots finish
+        else if (ev->d1 == SC_CC_ALL_NOTES_OFF) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); }   // ramped
         break;
-    case SC_TRACK_SHOT:                   // note-offs and CCs ignored for now; below SC_SHOT_NOTE0 rejected
-        if (ev->type == SC_EV_NOTE_ON && ev->d2)
-            sc_shot_trigger(&e->shot, (uint8_t)(ev->d1 >= SC_SHOT_NOTE0 ? ev->d1 - SC_SHOT_NOTE0 : 0xFFu), ev->d2);
+    case SC_TRACK_SHOT: {                 // CCs ignored for now; below SC_SHOT_NOTE0 rejected
+        uint8_t idx = (uint8_t)(ev->d1 >= SC_SHOT_NOTE0 ? ev->d1 - SC_SHOT_NOTE0 : 0xFFu);
+        if (ev->type == SC_EV_NOTE_ON && ev->d2) sc_shot_trigger(&e->shot, idx, ev->d2);
+        else if (ev->type == SC_EV_NOTE_OFF) sc_shot_release(&e->shot, idx);   // stops loops only
         break;
+    }
     case SC_TRACK_SYNTH: sc_synth_event(&e->synth, ev); break;
     default: break;
     }

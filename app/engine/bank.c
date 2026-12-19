@@ -50,7 +50,7 @@ void sc_shot_init(sc_shot *s, uint32_t rate, const sc_bank *bank)
     s->bank = bank; s->rate = rate ? rate : 1u;
     s->pcm = 0; s->frames = s->pos = s->frac = s->step = s->left = s->tail = 0;
     sc_ramp_set(&s->amp, 0);
-    s->active = s->pending = 0; s->played = s->rejected = 0;
+    s->active = s->pending = s->idx = s->loop = s->fading = 0; s->played = s->rejected = 0;
 }
 
 static uint32_t min32(uint32_t a, uint32_t b) { return a < b ? a : b; }
@@ -63,19 +63,36 @@ static void start(sc_shot *s, uint8_t idx, uint8_t vel)
     if (!step) step = 1;
     uint64_t left = (((uint64_t)x.frames << 16) + step - 1u) / step;   // cold: once per trigger, not per sample
     s->pcm = x.pcm; s->frames = x.frames; s->pos = s->frac = 0; s->step = step;
+    s->idx = idx; s->loop = (uint8_t)(x.flags & SC_BANK_LOOP); s->fading = 0;
     s->left = left > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)left;
-    s->tail = min32(SC_RAMP_LEN, s->left / 2u);
+    s->tail = s->loop ? SC_RAMP_LEN : min32(SC_RAMP_LEN, s->left / 2u);   // a loop has no end fade until stopped
     sc_ramp_set(&s->amp, 0);
     sc_ramp_to(&s->amp, (int16_t)(vel << 8), (uint16_t)(s->tail ? s->tail : 1u));   // declicked attack
     s->active = 1; s->played++;
+}
+
+static void fade(sc_shot *s)   // fade out over at most SC_RAMP_LEN, then stop (idempotent: never lengthens)
+{
+    if (s->fading) return;
+    s->fading = 1; s->left = min32(SC_RAMP_LEN, s->left); s->tail = 0;
+    sc_ramp_to(&s->amp, 0, (uint16_t)s->left);
 }
 
 void sc_shot_trigger(sc_shot *s, uint8_t idx, uint8_t vel)
 {
     if (!s->active) { start(s, idx, vel); return; }
     s->pending = 1; s->p_idx = idx; s->p_vel = vel;          // steal: fade the old one out first
-    s->left = min32(SC_RAMP_LEN, s->left); s->tail = 0;
-    sc_ramp_to(&s->amp, 0, (uint16_t)s->left);
+    fade(s);
+}
+
+void sc_shot_stop(sc_shot *s) { s->pending = 0; if (s->active) fade(s); }
+
+void sc_shot_release(sc_shot *s, uint8_t idx)
+{
+    sc_sample x;
+    if (s->pending && s->p_idx == idx && sc_bank_get(s->bank, idx, &x) && (x.flags & SC_BANK_LOOP))
+        s->pending = 0;                                       // released before its steal finished
+    if (s->active && s->loop && s->idx == idx && !s->pending) fade(s);
 }
 
 void sc_shot_render(void *ctx, int16_t *out, uint32_t n)
@@ -85,6 +102,8 @@ void sc_shot_render(void *ctx, int16_t *out, uint32_t n)
         if (!s->active || s->pos >= s->frames) { s->active = 0; out[i] = 0; continue; }   // bounds guard
         out[i] = sc_mul_q15(s->pcm[s->pos], sc_ramp_next(&s->amp));
         s->frac += s->step; s->pos += s->frac >> 16; s->frac &= 0xFFFFu;
+        if (s->loop && s->pos >= s->frames) s->pos %= s->frames;   // wrap (only here); the seam is the bake's job
+        if (s->loop && !s->fading) continue;                       // loops run until stopped
         if (--s->left == s->tail && s->tail) sc_ramp_to(&s->amp, 0, (uint16_t)s->tail);
         if (!s->left) {
             s->active = 0;
@@ -93,5 +112,5 @@ void sc_shot_render(void *ctx, int16_t *out, uint32_t n)
     }
 }
 
-void sc_shot_silence(sc_shot *s) { s->active = s->pending = 0; s->left = 0; sc_ramp_set(&s->amp, 0); }
+void sc_shot_silence(sc_shot *s) { s->active = s->pending = s->loop = s->fading = 0; s->left = 0; sc_ramp_set(&s->amp, 0); }
 int  sc_shot_quiet(const sc_shot *s) { return !s->active && !s->pending; }

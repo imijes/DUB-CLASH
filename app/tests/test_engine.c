@@ -367,6 +367,45 @@ static void test_bank(const char *path)
     sc_engine_bank(&me, &none); sc_evq_push(&mq, &ch10[1]); sc_engine_render(&me, o1, SC_BLOCK);
     CHECK("shot: ch10 with an invalid bank rejected", me.shot.rejected == 2 && sc_shot_quiet(&me.shot));
     CHECK("shot: steal fades, then plays the new one", e1.shot.played == 2 && sc_shot_quiet(&e1.shot) && jump < 16384);
+
+    // loops: the skank sample is loop-flagged (manifest.json), the kick is not
+    static sc_evq lq; static sc_engine le; static int16_t lo[SC_BLOCK]; sc_evq_init(&lq);
+    sc_engine_init(&le, 44100, 12000, &lq, 0, dub_buf, 1024); sc_engine_bank(&le, &ok);
+    #define SHOT_EV(type, note, vel, trk) do { sc_event x_ = { 0, type, 9, 0, (uint8_t)(SC_SHOT_NOTE0 + (note)), vel, trk }; \
+        sc_evq_push(&lq, &x_); } while (0)
+    #define LRUN(blocks) for (int b_ = 0; b_ < (blocks); b_++) sc_engine_render(&le, lo, SC_BLOCK)
+    int any;
+    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(20);      // 640 samples over a 33-frame sample
+    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= lo[i];
+    CHECK("loop: keeps playing past its length, in bounds", le.shot.active && le.shot.loop && any
+          && le.shot.pos < le.shot.frames && le.shot.played == 1 && !sc_engine_quiet(&le));
+    SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_KICK, 0, SC_TRACK_SHOT); LRUN(4);
+    CHECK("loop: another note's note-off leaves it", le.shot.active && !le.shot.fading);
+    SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_SKANK, 0, SC_TRACK_SHOT); LRUN(1);
+    CHECK("loop: note-off fades it (ramped, not cut)", le.shot.fading && le.shot.active);
+    LRUN(2);
+    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= lo[i];
+    CHECK("loop: stopped within the ramp, silent", sc_shot_quiet(&le.shot) && !any);
+    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_KICK, 120, SC_TRACK_SHOT); LRUN(1);
+    SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_KICK, 0, SC_TRACK_SHOT); LRUN(1);
+    CHECK("one-shot: note-off ignored, plays on", le.shot.active && !le.shot.fading && !le.shot.loop);
+    LRUN(4);
+    CHECK("one-shot: completes by itself", sc_shot_quiet(&le.shot) && le.shot.played == 2);
+    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(8);
+    SHOT_EV(SC_EV_CC, 0, 0, SC_TRACK_GLOBAL); lq.buf[(lq.head - 1u) % SC_EVQ_LEN].d1 = SC_CC_ALL_NOTES_OFF; LRUN(3);
+    CHECK("loop: all-notes-off stops it (ramped)", sc_shot_quiet(&le.shot));
+    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(8);
+    sc_engine_panic(&le);
+    CHECK("loop: panic clears it at once", sc_shot_quiet(&le.shot) && !le.shot.loop && !le.shot.fading);
+    LRUN(2);
+    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= lo[i];
+    CHECK("loop: stays silent after panic", !any && sc_shot_quiet(&le.shot));
+    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(4);
+    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(1);    // retrigger: steal, then the new loop
+    SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_SKANK, 0, SC_TRACK_SHOT); LRUN(4);
+    CHECK("loop: note-off during a retrigger's fade leaves nothing looping", sc_shot_quiet(&le.shot));
+    #undef SHOT_EV
+    #undef LRUN
 }
 
 static uint8_t route(sc_midi_router *r, uint8_t st, uint8_t d1)   // ingress one message, the track it got

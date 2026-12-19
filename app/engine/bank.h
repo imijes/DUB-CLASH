@@ -10,7 +10,7 @@
 #define SC_BANK_SCHEMA   1u
 #define SC_BANK_HEAD     12u      // "SCRB", u16 schema, u16 count, u32 total_bytes
 #define SC_BANK_ENTRY    12u      // u32 offset, u32 frames, u16 rate_hz, u16 flags
-#define SC_BANK_LOOP     1u       // flags bit0. TODO(loop): read but ignored; v1 plays every sample once
+#define SC_BANK_LOOP     1u       // flags bit0: loops until its note-off, all-notes-off, a steal or a panic
 #define SC_SHOT_NOTE0    36u      // SC_TRACK_SHOT note-ons (MIDI channel 10 by default, midi_route.h): note 36 (C1, GM kick) is bank index 0, 37 index 1, and so on
 #define SC_SHOT_BUS_Q15  16384    // one-shot on the bus at -6 dB: headroom over the saw voices
 enum { SC_BANK_OK, SC_BANK_ABSENT, SC_BANK_ALIGN, SC_BANK_SIZE, SC_BANK_MAGIC, SC_BANK_VERSION, SC_BANK_BAD_ENTRY };
@@ -28,11 +28,14 @@ typedef struct {
     uint32_t left, tail;             // output samples left; fade-out length at the end
     sc_ramp  amp;
     uint8_t  active, pending, p_idx, p_vel;
+    uint8_t  idx, loop, fading;      // playing index; it loops; fading out (steal or stop: left counts down)
     uint32_t played, rejected;
 } sc_shot;
 void sc_shot_init(sc_shot *s, uint32_t rate, const sc_bank *bank);   // bank may be NULL (fallback)
 void sc_shot_trigger(sc_shot *s, uint8_t idx, uint8_t vel);         // audio thread; steals via a ramp
 void sc_shot_render(void *ctx, int16_t *out, uint32_t n);          // sc_render_fn
+void sc_shot_release(sc_shot *s, uint8_t idx);   // note-off: a loop of idx fades out (one-shots play on)
+void sc_shot_stop(sc_shot *s);                   // ramped stop of whatever plays, pending dropped
 void sc_shot_silence(sc_shot *s);
 int  sc_shot_quiet(const sc_shot *s);
 #endif
