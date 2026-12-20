@@ -17,7 +17,7 @@
 #define SC_RIDDIM_LP_MIN  256
 // auto-duck: while the synth groove plays (CC 111 ON over a bank riddim) the preamp is capped at the CC 107 = 32
 // level (-12 dBFS gain): the groove + normalized-bank headroom. A ceiling, not a cut: CC 107 <= 32 is untouched
-#define SC_RIDDIM_DUCK_Q15  8192     // == sc_riddim_cc_q15(32)
+#define SC_RIDDIM_DUCK_Q15  8192     // == sc_riddim_cc_q15(32): asserted below
 #define SC_RIDDIM_DUCK_IN   (SC_RAMP_LEN * 4u)   // ~6 ms: down before the groove's first hit is loud
 #define SC_RIDDIM_DUCK_OUT  SC_RIDDIM_FADE      // ~93 ms: back up as the groove fades out
 // MIDI: CCs on the one-shot track's channel, after the clash's 102..106 (clash.h): preamp level, filter cutoff
@@ -43,7 +43,9 @@ void sc_riddim_silence(sc_riddim *r);                // panic: hard stop, filter
 void sc_riddim_set_pre(sc_riddim *r, int16_t q15);   // ramped
 void sc_riddim_duck(sc_riddim *r, int on);         // per block: ceiling ramps to DUCK (on) or open; idempotent
 void sc_riddim_set_cut(sc_riddim *r, int16_t q15);   // clamped to [SC_RIDDIM_LP_MIN, open], swept unless pulled
-static inline int16_t sc_riddim_cc_q15(uint8_t v) { return v >= 127u ? 32767 : (int16_t)(v << 8); }
+#define SC_RIDDIM_CC_Q15(v) ((v) >= 127u ? 32767 : (int16_t)((v) << 8))   // CC value -> Q15 level; 127 = unity
+static inline int16_t sc_riddim_cc_q15(uint8_t v) { return SC_RIDDIM_CC_Q15(v); }
+_Static_assert(SC_RIDDIM_DUCK_Q15 == SC_RIDDIM_CC_Q15(32u), "duck ceiling must equal CC 107 = 32");
 void sc_riddim_mix(sc_riddim *r, int16_t *dry, uint32_t n, uint32_t *clips);   // n <= SC_BLOCK: adds into dry, clips counted
 static inline int sc_riddim_quiet(const sc_riddim *r) { return sc_shot_quiet(&r->deck) && !r->f.y; }
 #endif

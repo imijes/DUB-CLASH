@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "midi_route.h"
+_Static_assert(SC_EVQ_OUT_LEN > SC_MIDI_NOFF_RESERVE, "out queues need room past the note-off reserve");
+_Static_assert(SC_EVQ_OUT_COUNT == SC_PORT_COUNT, "SC_EVQ_OUT_COUNT out of date (budgets.h)");
 
 void sc_midi_init(sc_midi_router *r, uint8_t in_mask, uint8_t thru_mask, uint16_t chan_mask)
 {
@@ -8,15 +10,15 @@ void sc_midi_init(sc_midi_router *r, uint8_t in_mask, uint8_t thru_mask, uint16_
     r->track_chan[SC_TRACK_SHOT] = SC_SHOT_CHAN_DEFAULT;
     r->auto_chan = SC_CHAN_OFF; r->active = SC_TRACK_SYNTH;
     sc_evq_init(&r->in);
-    for (int p = 0; p < SC_PORT_COUNT; p++) sc_evq_init(&r->out[p]);
+    for (int p = 0; p < SC_PORT_COUNT; p++) sc_evq_out_init(&r->out[p]);
 }
 
 int sc_midi_send(sc_midi_router *r, uint8_t port, const sc_event *e)
 {
     if (port >= SC_PORT_COUNT) return 0;
     uint32_t need = e->type == SC_EV_NOTE_OFF ? 1u : SC_MIDI_NOFF_RESERVE + 1u;
-    if (sc_evq_room(&r->out[port]) < need) { r->out[port].dropped++; return 0; }
-    return sc_evq_push(&r->out[port], e);
+    if (sc_evq_out_room(&r->out[port]) < need) { r->out[port].h.dropped++; return 0; }
+    return sc_evq_out_push(&r->out[port], e);
 }
 
 uint8_t sc_midi_track_of(const sc_midi_router *r, uint8_t chan)

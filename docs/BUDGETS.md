@@ -5,6 +5,31 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: 3cc7a6b (build 2433B30F) and the out-queue trim (build 4F1B5E0F)
+
+Same setup as 30BF34C1 (no baked riddim bank; `app/engine/riddims.*` absent). Checks passed (no 64-bit multiply beside
+a load, no soft-double). Trim: the three MIDI out queues (`sc_evq_out`, `SC_EVQ_OUT_LEN`) go from 64 to 16 events. Their
+only producer is thru (`thru_mask` 0 in app.c) and nothing drains them yet, so the device never fills them; 16 keeps 8
+slots past the 8-slot note-off reserve (asserted in `midi_route.c`), and the host tests cover room, reserve, drops and
+drain at the new depth. Keys and MIDI in stay at 64 (`SC_EVQ_LEN`). One ring core in `evq.c` serves both depths. Also
+asserted at compile time: `SC_RIDDIM_DUCK_Q15 == SC_RIDDIM_CC_Q15(32)` (`riddim.h`). The audio path is unchanged: the
+same duck, the same CC 107/108/111/116/120/123 handling, `sc_overdub_buf` kept.
+
+| Store | Device total | 3cc7a6b (2433B30F) | Free | Trim (4F1B5E0F) | Free | Δ |
+|---|---|---|---|---|---|---|
+| Flash: app image | 594,944 B | 260,940 B | 334,004 B (56.1%) | 260,988 B | 333,956 B (56.1%) | +48 B (ring core takes a depth) |
+| Package (`soundclash.fwsc`) | — | 616,895 B | — | 616,895 B | — | ±0 |
+| RAM (`.data` + `.bss`) | 98,304 B | 83,108 B | 15,196 B (15.5%) | 81,380 B | 16,924 B (17.2%) | −1,728 B (`sc_router` 3,136 -> 1,408 B) |
+| Pool | 344,064 B | 196,696 B | 147,368 B (42.8%) | 196,696 B | 147,368 B (42.8%) | ±0 (`sc_overdub_buf` 64 KiB kept) |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B (76.8%) | 7,604 B | 25,164 B (76.8%) | ±0 |
+
+3cc7a6b vs 3F5170DD: flash +144 B, RAM +16 B (`sc_eng` 2,048 -> 2,060 B: the duck ramp). The build's `sizes.json`
+gives the app slot as 581,564 B (320,576 B free after the trim, 55.1%); the rows above keep this page's 594,944 B.
+Largest RAM owners after the trim (of 81,380 B): fm1-base's heap 24,576 (30.2%), tasks 8,464 (10.4%), `uo_ring` 8,192
+(10.1%); Soundclash: `sc_eng` 2,060 (2.5%), `sc_router` 1,408 (1.7%), `sc_keys_q` 780 (1.0%), `sc_out` 512 (0.6%). Pool:
+`cv_px` 69,120 (35.1%), `sc_overdub_buf` 65,536 (33.3%), `sc_dub_buf` 32,768 (16.7%). Flash: fonts lead (L 19,776 B,
+7.6%); `sc_*` code is ~18.7 KB (7.2%), engine read-only data ~276 B. `.ram_text` holds no Soundclash code.
+
 ## Measured: v0.2 Slice 7, build 30BF34C1 (bank-backed section cues, guitar chop layer)
 
 Same setup as 686E10F1 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
@@ -248,9 +273,9 @@ app slot; an install erases them.
 | Cap | Store | Size | Status |
 |---|---|---|---|
 | Unioned scratch | RAM | 4 KiB | measured: 0 B in use (nothing uses it yet) |
-| Event queues (5 × 64 events: keys, MIDI in, 3 out) | RAM | ~3.8 KiB | measured: 5 × 780 B = 3,900 B; size of `sc_event` (12 B) is checked in a test |
+| Event queues (2 × 64 events: keys, MIDI in; 3 × 16: MIDI out) | RAM | 2,192 B | measured (4F1B5E0F): 2 × 780 + 3 × 204 = 2,172 B (3,900 B before: 5 × 64); size of `sc_event` (12 B) is checked in a test |
 | Engine state and counters | RAM | 3 KiB (2 KiB before Slice 7) | measured (v0.2 Slice 7, 30BF34C1): engine 2,032 B on the device (`sc_eng`; 2,192 B in the 64-bit host test that asserts the cap; 940 B at Slice 4), router state 16 B, cpu2 20 B, master ramp 12 B |
-| **RAM total** | RAM | 11,088 B (~10.8 KiB) of 16 KiB | asserted; measured 6,460 B (Slice 7: router 3,136, keys queue 780, engine 2,032, output block 512) |
+| **RAM total** | RAM | 9,360 B (~9.1 KiB) of 16 KiB (11,088 B before the out-queue trim) | asserted; measured 4,760 B (4F1B5E0F: router 1,408, keys queue 780, engine 2,060, output block 512; 6,488 B at 3cc7a6b) |
 | Dub send | pool | 32 KiB cap, 32 KiB in use | measured: 32,768 B |
 | Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | measured: 65,536 B |
 | **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 98,304 B |

@@ -26,7 +26,7 @@ typedef struct {
     uint32_t filtered;         // messages rejected by port/channel filters
     uint32_t cmd_refused;      // SC_EV_ROUTE commands with a bad track or channel
     sc_evq   in;               // to the engine
-    sc_evq   out[SC_PORT_COUNT];
+    sc_evq_out out[SC_PORT_COUNT];   // SC_EVQ_OUT_LEN deep: thru and sends
 } sc_midi_router;
 
 void sc_midi_init(sc_midi_router *r, uint8_t in_mask, uint8_t thru_mask, uint16_t chan_mask);

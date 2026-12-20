@@ -90,7 +90,7 @@ static volatile int32_t voice_note = -1;     /* MIDI note, -1 = released (the la
 static void key_post(uint8_t type, int32_t note, uint32_t vel)   /* main loop only */
 {
     sc_event e = {0, type, 0, 0, (uint8_t)note, (uint8_t)vel, SC_TRACK_SYNTH};
-    sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted (sc_keys_q.dropped) */
+    sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted (sc_keys_q.h.dropped) */
 }
 static void wave_post(void) { key_post(SC_EV_WAVE, set.wave, 0); }   /* main loop: the synth follows WAVE */
 /* Main loop: the router follows the saved channel settings (set.chan, set.follow_*), applied in the render (the
@@ -883,7 +883,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sc_cues_missing")) /* section cues with no bank sample (silent fallback) */
         *got = (int)sc_eng.section.missing;
     else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
-        *got = (int)(sc_router.in.dropped + sc_keys_q.dropped);
+        *got = (int)(sc_router.in.h.dropped + sc_keys_q.h.dropped);
     else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */
         *got = sc_eng.synth.wave;
     else if (!strncmp(what, "sc_chan", 7))   /* sc_chan0, sc_chan1: a track's channel in the router; sc_follow */

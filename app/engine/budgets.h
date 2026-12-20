@@ -11,9 +11,13 @@
 #define SC_RAM_CAP            SC_KIB(16)
 #define SC_SCRATCH_BYTES      SC_KIB(4)       // placeholder: unioned scratch, one owner at a time
 #define SC_EVQ_LEN            64u             // events per queue (power of two)
-#define SC_EVQ_COUNT          5u              // keys in + MIDI in + one out queue per port (SC_PORT_COUNT)
+#define SC_EVQ_COUNT          2u              // full-depth queues: keys in + MIDI in
+#define SC_EVQ_OUT_LEN        16u             // events per MIDI out queue (power of two, > SC_MIDI_NOFF_RESERVE);
+                                              // thru only (off in app.c) and no drain yet: 64 -> 16 after 3cc7a6b
+#define SC_EVQ_OUT_COUNT      3u              // one out queue per port (SC_PORT_COUNT)
 #define SC_EVENT_BYTES        12u             // sizeof(sc_event), checked in app/tests/test_engine.c
-#define SC_EVQ_RAM_BYTES      (SC_EVQ_COUNT * (SC_EVQ_LEN * SC_EVENT_BYTES + 16u))
+#define SC_EVQ_RAM_BYTES      (SC_EVQ_COUNT * (SC_EVQ_LEN * SC_EVENT_BYTES + 16u) + \
+                               SC_EVQ_OUT_COUNT * (SC_EVQ_OUT_LEN * SC_EVENT_BYTES + 16u))
 #define SC_STATE_RAM_BYTES    SC_KIB(3)       // placeholder: clock, bus, cpu2, router state, counters (2 -> 3 KiB: v0.2 slice 7)
 #define SC_RAM_TOTAL          (SC_SCRATCH_BYTES + SC_EVQ_RAM_BYTES + SC_STATE_RAM_BYTES)
 

@@ -15,11 +15,17 @@ enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK
        SC_EV_CLASH = 0x03,    // internal: clash command, d1 = SC_CLASH_* command, d2 its argument (clash.h)
        SC_EV_ROUTE = 0x04 };  // internal: channel-table command, applied by midi_route.c, never reaches the engine
 
+// One ring core for every depth (a power of two); each queue type pairs a header with its own storage.
 typedef struct {
-    sc_event buf[SC_EVQ_LEN];
     volatile uint32_t head, tail;   // head: producer writes; tail: consumer writes
     uint32_t dropped;
-} sc_evq;
+} sc_evq_hdr;
+uint32_t sc_ring_count(const sc_evq_hdr *h);
+int      sc_ring_push(sc_evq_hdr *h, sc_event *buf, uint32_t len, const sc_event *e);   // 0 when full (counted)
+int      sc_ring_pop(sc_evq_hdr *h, const sc_event *buf, uint32_t len, sc_event *e);    // 0 when empty
+
+typedef struct { sc_evq_hdr h; sc_event buf[SC_EVQ_LEN]; } sc_evq;              // keys in, MIDI in
+typedef struct { sc_evq_hdr h; sc_event buf[SC_EVQ_OUT_LEN]; } sc_evq_out;      // one per MIDI out port
 
 void     sc_evq_init(sc_evq *q);
 uint32_t sc_evq_count(const sc_evq *q);
@@ -28,4 +34,9 @@ int      sc_evq_push(sc_evq *q, const sc_event *e);   // 0 when full (drop count
 int      sc_evq_pop(sc_evq *q, sc_event *e);          // 0 when empty
 const sc_event *sc_evq_peek(const sc_evq *q);       // oldest event or NULL; consumer only
 void     sc_evq_drop(sc_evq *q);                     // discard the peeked event
+static inline void     sc_evq_out_init(sc_evq_out *q) { q->h.head = q->h.tail = q->h.dropped = 0; }
+static inline uint32_t sc_evq_out_count(const sc_evq_out *q) { return sc_ring_count(&q->h); }
+static inline uint32_t sc_evq_out_room(const sc_evq_out *q) { return SC_EVQ_OUT_LEN - sc_ring_count(&q->h); }
+static inline int sc_evq_out_push(sc_evq_out *q, const sc_event *e) { return sc_ring_push(&q->h, q->buf, SC_EVQ_OUT_LEN, e); }
+static inline int sc_evq_out_pop(sc_evq_out *q, sc_event *e) { return sc_ring_pop(&q->h, q->buf, SC_EVQ_OUT_LEN, e); }
 #endif

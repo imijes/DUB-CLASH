@@ -32,7 +32,7 @@ static void test_evq_midi(void)
 {
     sc_evq q; sc_evq_init(&q); sc_event e = {0}; int n = 0;
     while (sc_evq_push(&q, &e)) n++;
-    CHECK("evq bounded at SC_EVQ_LEN", n == SC_EVQ_LEN && sc_evq_room(&q) == 0 && q.dropped == 1);
+    CHECK("evq bounded at SC_EVQ_LEN", n == SC_EVQ_LEN && sc_evq_room(&q) == 0 && q.h.dropped == 1);
     while (sc_evq_pop(&q, &e)) n--;
     CHECK("evq drains", n == 0 && sc_evq_count(&q) == 0);
 
@@ -44,12 +44,12 @@ static void test_evq_midi(void)
     CHECK("midi accept", sc_midi_ingress(&r, SC_PORT_USB, 7, 0x90, 60, 0));
     sc_evq_pop(&r.in, &e);
     CHECK("midi vel0 -> note off, tick stamped", e.type == SC_EV_NOTE_OFF && e.chan == 0 && e.tick == 7 && e.port == SC_PORT_USB);
-    CHECK("midi thru to other port", sc_evq_count(&r.out[SC_PORT_UART]) == 1);
+    CHECK("midi thru to other port", sc_evq_out_count(&r.out[SC_PORT_UART]) == 1);
     sc_midi_ingress(&r, SC_PORT_UART, 0, 0xF8, 0, 0);
-    CHECK("midi thru skips source port", sc_evq_count(&r.out[SC_PORT_UART]) == 1);
+    CHECK("midi thru skips source port", sc_evq_out_count(&r.out[SC_PORT_UART]) == 1);
     n = 0;
     while (sc_midi_send(&r, SC_PORT_USB, &e)) n++;
-    CHECK("midi out room check", n == SC_EVQ_LEN && r.out[SC_PORT_USB].dropped == 1);
+    CHECK("midi out room check", n == SC_EVQ_OUT_LEN && r.out[SC_PORT_USB].h.dropped == 1);
 }
 
 static int up, beat;
@@ -95,7 +95,7 @@ static void test_bus(void)
 }
 
 _Static_assert(sizeof(sc_event) == SC_EVENT_BYTES, "SC_EVENT_BYTES out of date (budgets.h)");
-_Static_assert(SC_EVQ_COUNT == 2 + SC_PORT_COUNT, "SC_EVQ_COUNT out of date (budgets.h)");
+_Static_assert(SC_EVQ_COUNT == 2 && SC_EVQ_OUT_COUNT == SC_PORT_COUNT, "SC_EVQ_COUNT / SC_EVQ_OUT_COUNT out of date (budgets.h)");
 
 static void test_midi_guards(void)
 {
@@ -104,8 +104,8 @@ static void test_midi_guards(void)
     sc_midi_init(&r, 0x07, 0x07, 0xFFFF);
     sc_midi_ingress(&r, SC_PORT_BLE, 0, 0x95, 64, 1);
     CHECK("guard: thru skips source, reaches others",
-          sc_evq_count(&r.out[SC_PORT_BLE]) == 0 && sc_evq_count(&r.out[SC_PORT_USB]) == 1 &&
-          sc_evq_count(&r.out[SC_PORT_UART]) == 1);
+          sc_evq_out_count(&r.out[SC_PORT_BLE]) == 0 && sc_evq_out_count(&r.out[SC_PORT_USB]) == 1 &&
+          sc_evq_out_count(&r.out[SC_PORT_UART]) == 1);
     sc_evq_pop(&r.in, &e);
     CHECK("guard: channel split from type", e.type == SC_EV_NOTE_ON && e.chan == 5 && e.port == SC_PORT_BLE);
     // backpressure: a full out queue drops and counts, ingress to the engine is unaffected
@@ -113,14 +113,15 @@ static void test_midi_guards(void)
     int in = 0;
     for (unsigned i = 0; i < SC_EVQ_LEN + 3; i++) in += sc_midi_ingress(&r, SC_PORT_USB, i, 0xB0, 1, (uint8_t)i);
     CHECK("backpressure: out drops counted, note-off reserve kept",
-          sc_evq_room(&r.out[SC_PORT_UART]) == SC_MIDI_NOFF_RESERVE && r.out[SC_PORT_UART].dropped == 3 + SC_MIDI_NOFF_RESERVE);
-    CHECK("backpressure: in keeps its own bound", in == SC_EVQ_LEN && r.in.dropped == 3);
+          sc_evq_out_room(&r.out[SC_PORT_UART]) == SC_MIDI_NOFF_RESERVE &&
+          r.out[SC_PORT_UART].h.dropped == SC_EVQ_LEN + 3 - (SC_EVQ_OUT_LEN - SC_MIDI_NOFF_RESERVE));
+    CHECK("backpressure: in keeps its own bound", in == SC_EVQ_LEN && r.in.h.dropped == 3);
     CHECK("backpressure: CC refused inside reserve", !sc_midi_send(&r, SC_PORT_UART, &e));
     sc_event off = { 0, SC_EV_NOTE_OFF, 0, 0, 60, 0, SC_TRACK_SYNTH }; unsigned offs = 0;
     while (sc_midi_send(&r, SC_PORT_UART, &off)) offs++;
-    CHECK("backpressure: note-offs fill the reserve", offs == SC_MIDI_NOFF_RESERVE && sc_evq_room(&r.out[SC_PORT_UART]) == 0);
+    CHECK("backpressure: note-offs fill the reserve", offs == SC_MIDI_NOFF_RESERVE && sc_evq_out_room(&r.out[SC_PORT_UART]) == 0);
     CHECK("backpressure: note-off refused only when truly full", !sc_midi_send(&r, SC_PORT_UART, &off));
-    for (unsigned i = 0; i <= SC_MIDI_NOFF_RESERVE; i++) sc_evq_pop(&r.out[SC_PORT_UART], &e);
+    for (unsigned i = 0; i <= SC_MIDI_NOFF_RESERVE; i++) sc_evq_out_pop(&r.out[SC_PORT_UART], &e);
     CHECK("backpressure: send resumes after drain", sc_midi_send(&r, SC_PORT_UART, &e));
     CHECK("guard: send to bad port refused", !sc_midi_send(&r, SC_PORT_COUNT, &e));
     CHECK("guard: realtime passes channel mask", (sc_midi_init(&r, 0x01, 0, 0), sc_midi_ingress(&r, SC_PORT_USB, 0, 0xF8, 0, 0)));
@@ -412,7 +413,7 @@ static void test_bank(const char *path)
     LRUN(4);
     CHECK("one-shot: completes by itself", sc_shot_quiet(&le.shot) && le.shot.played == 2);
     SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(8);
-    SHOT_EV(SC_EV_CC, 0, 0, SC_TRACK_GLOBAL); lq.buf[(lq.head - 1u) % SC_EVQ_LEN].d1 = SC_CC_ALL_NOTES_OFF; LRUN(3);
+    SHOT_EV(SC_EV_CC, 0, 0, SC_TRACK_GLOBAL); lq.buf[(lq.h.head - 1u) % SC_EVQ_LEN].d1 = SC_CC_ALL_NOTES_OFF; LRUN(3);
     CHECK("loop: all-notes-off stops it (ramped)", sc_shot_quiet(&le.shot));
     SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(8);
     sc_engine_panic(&le);
@@ -895,7 +896,7 @@ static void test_route_cmds(void)   // the settings/command path: main-loop queu
     sc_midi_merge(&r, &kq, e.clock.tick);
     CHECK("route cmd: applied in the merge, not queued; key stamped behind the notes-off",
           r.track_chan[SC_TRACK_SYNTH] == 1 && sc_evq_count(&r.in) == 2 && sc_evq_peek(&r.in)->type == SC_EV_CC
-          && r.in.buf[(r.in.tail + 1u) % SC_EVQ_LEN].tick == e.clock.tick);
+          && r.in.buf[(r.in.h.tail + 1u) % SC_EVQ_LEN].tick == e.clock.tick);
     RUN(4);
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x80, 60, 0); RUN(1);
     CHECK("route cmd: remap faded the held note, its late note-off is unrouted", r.filtered == 1 && voices_on(&e) == 1);
@@ -923,7 +924,7 @@ static void test_route_cmds(void)   // the settings/command path: main-loop queu
     c = sc_midi_route_cmd(SC_TRACK_SYNTH, SC_CHAN_OMNI); sc_evq_push(&kq, &c); RUN(2);
     CHECK("route cmd: OFF and OMNI through the path", route(&r, 0x99, 36) == SC_TRACK_SYNTH && route(&r, 0x95, 36) == SC_TRACK_SYNTH
           && route(&r, 0xB9, SC_CC_ALL_NOTES_OFF) == SC_TRACK_GLOBAL);
-    CHECK("route cmd: 12-byte events, nothing dropped", sizeof(sc_event) == 12 && !r.in.dropped && !kq.dropped);
+    CHECK("route cmd: 12-byte events, nothing dropped", sizeof(sc_event) == 12 && !r.in.h.dropped && !kq.h.dropped);
     #undef RUN
 }
 
@@ -1013,7 +1014,7 @@ static void test_hud(void)   // the clash page: its lines, its lit buttons, its 
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); HRUN(2);
     CHECK("hud path: CC 120 panic resets the clash", e.clash.state == SC_CLASH_IDLE && e.clash.wins[1] == 0
           && e.clash.rejected == 0 && e.clash.no_slot == 0);
-    CHECK("hud path: nothing dropped", r.in.dropped == 0 && kq.dropped == 0);
+    CHECK("hud path: nothing dropped", r.in.h.dropped == 0 && kq.h.dropped == 0);
     #undef ACT
     #undef HRUN
     #undef UNTIL
