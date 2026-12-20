@@ -99,6 +99,7 @@ static void engine_init(void)
     sc_btin_feed_init(&sc_bt_feed, &sc_bt, &sc_cpu2_st, 0, 0);
     sc_bank_st = (uint8_t)sc_bank_load(&sc_bank_rom, SC_BANK_BLOB, SC_BANK_LEN);   /* boot, not the audio path */
     sc_engine_bank(&sc_eng, &sc_bank_rom);   /* empty on error: deterministic silent fallback */
+    sc_eng.clash.cfg.chain = 1;              /* Clash mode: 16-bar volleys back to back, judged at the end (CC 118 off) */
     sc_ramp_set(&sc_master, 0);
 }
 
@@ -145,9 +146,11 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
             midi_last_port = (uint32_t)port;
             midi_count++;
         }
-        if (hi != 0x80u && hi != 0x90u && hi != 0xB0u && st != 0xF8u)
-            continue;                        /* only what the engine reads */
-        if (hi != 0xB0u && st != 0xF8u && sc_midi_track_of(&sc_router, (uint8_t)(st & 0x0Fu)) != SC_TRACK_SYNTH)
+        if (hi != 0x80u && hi != 0x90u && hi != 0xB0u && (st < 0xF8u || st > 0xFCu || st == 0xF9u))
+            continue;                        /* only what the engine reads (clock, Start / Continue / Stop: clocksrc.h) */
+        if (st >= 0xF8u)
+            ;                                /* realtime: nothing on the screen */
+        else if (hi != 0xB0u && sc_midi_track_of(&sc_router, (uint8_t)(st & 0x0Fu)) != SC_TRACK_SYNTH)
             ;                                /* not the saw voices' notes: nothing on the screen */
         else if (hi == 0x90u && d2)
             voice_note = (int32_t)d1;
@@ -1026,6 +1029,22 @@ int app_expect(const char *what, int *got)
         *got = set_reset;
     else if (!strcmp(what, "sc_clash"))      /* clash state (clash.h SC_CLASH_*), its stamps and refusals */
         *got = sc_eng.clash.state;
+    else if (!strcmp(what, "sc_clash_side"))  /* the side playing (0 A, 1 B); Clash mode on (CC 118) */
+        *got = sc_eng.clash.side;
+    else if (!strcmp(what, "sc_clash_chain"))
+        *got = sc_eng.clash.cfg.chain;
+    else if (!strcmp(what, "sc_tune"))       /* Clash mode's tune (engine.h SC_TUNE_*), its fallbacks and hand-backs */
+        *got = sc_eng.tune;
+    else if (!strcmp(what, "sc_tune_falls"))
+        *got = (int)sc_eng.tune_falls;
+    else if (!strcmp(what, "sc_tune_backs"))
+        *got = (int)sc_eng.tune_backs;
+    else if (!strcmp(what, "sc_groove_on"))  /* the synth groove is playing now */
+        *got = sc_eng.groove.playing;
+    else if (!strcmp(what, "sc_clk_src"))    /* the clock's source (clocksrc.h SC_CLK_*), ticks from other ports */
+        *got = sc_eng.csrc.src;
+    else if (!strcmp(what, "sc_clk_ignored"))
+        *got = (int)sc_eng.csrc.ignored;
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
     else if (!strcmp(what, "sc_clash_rej"))  /* the clash's refusals, its round (0-based), the wins and draws */

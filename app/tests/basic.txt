@@ -70,11 +70,12 @@ expect note -1
 expect sc_quiet 1
 midi 89 24 00
 # a clash from MIDI: CCs 102..106 on the one-shot track's channel (10). START arms, a bar later (2 s at 120 BPM)
-# the round plays; with the empty bank a stamp is refused and silent; RELOAD rewinds for a beat; ABORT ends it
+# the round plays; with the empty bank a stamp is refused and silent; RELOAD rewinds for a beat; ABORT ends it.
+# Clash mode (the default): the arm and the pull-up's restart wait for the next bar line, so up to a bar longer
 midi B9 66 7F
 wait 30
 expect sc_clash 1
-wait 2100
+wait 4100
 expect sc_clash 2
 shot clash.png
 midi B9 68 7F
@@ -85,7 +86,7 @@ expect sc_shots 0
 midi B9 67 7F
 wait 30
 expect sc_clash 3
-wait 600
+wait 2600
 expect sc_clash 2
 midi B9 6A 7F
 wait 30

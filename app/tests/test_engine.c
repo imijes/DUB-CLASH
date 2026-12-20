@@ -1772,6 +1772,189 @@ static void test_asrc(void)
     }
 }
 
+
+#define CC10X(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+// ---- Clash mode v1: the clock's source, chained volleys, the crate, the Bluetooth tune's fallback ----
+static uint32_t last_go(const sc_clash *c) { return c->log[(c->nlog - 1u) % SC_CLASH_LOG].tick; }   // last entry tick
+
+static void test_clocksrc(void)
+{
+    sc_clock k; sc_clocksrc s;
+    sc_clock_init(&k, 44100, 12000); sc_clocksrc_init(&s);
+    CHECK("clocksrc: INT by default, the sample clock runs", s.src == SC_CLK_INT && sc_clocksrc_block(&s, &k, 22050) == 24 && k.tick == 24);
+    CHECK("clocksrc: INT ignores MIDI clock (counted)", !sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_USB) && k.tick == 24 && s.ignored == 1);
+    sc_clocksrc_tempo(&s, &k, 50); CHECK("clocksrc: the tempo seam clamps (INT)", k.bpm_x100 == 2000);
+    sc_clocksrc_tempo(&s, &k, 12000);
+    sc_clocksrc_set(&s, sc_clocksrc_cc(40));   // CC 117 = 40: USB
+    CHECK("clocksrc: CC 117 picks USB; samples no longer tick", s.src == SC_CLK_USB && !sc_clocksrc_block(&s, &k, 44100) && k.tick == 24);
+    CHECK("clocksrc: a sender with no transport: its ticks alone run it", sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_USB) && k.tick == 25);
+    uint32_t ig = s.ignored;
+    CHECK("clocksrc: TRS / BLE clock and Start ignored (source-port filter)", !sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_UART)
+          && !sc_clocksrc_rt(&s, &k, 0xFA, SC_PORT_BLE) && k.tick == 25 && s.ignored == ig + 2);
+    sc_clocksrc_rt(&s, &k, 0xFA, SC_PORT_USB);
+    CHECK("clocksrc: Start lands on the next bar line", k.tick == 96 && s.running);
+    sc_clocksrc_rt(&s, &k, 0xFC, SC_PORT_USB);
+    for (int i = 0; i < 10; i++) sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_USB);
+    CHECK("clocksrc: Stop holds the clock (ticks after it do not count)", k.tick == 96 && !s.running);
+    sc_clocksrc_rt(&s, &k, 0xFB, SC_PORT_USB);
+    uint32_t acc = 0;   // 120 BPM: a tick every 918.75 samples, in whole-sample blocks
+    for (int i = 0; i < 24 * 4; i++) { uint32_t n = (uint32_t)((i + 1) * 91875 / 100) - acc; acc += n; sc_clocksrc_block(&s, &k, n); sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_USB); }
+    CHECK("clocksrc: Continue runs on; 96 ticks a bar", k.tick == 192 && !s.quiet);
+    CHECK("clocksrc: tempo measured within 1 % (display)", s.bpm_x100 >= 11880 && s.bpm_x100 <= 12120);
+    sc_clocksrc_tempo(&s, &k, 9000);
+    CHECK("clocksrc: the tempo seam leaves an external source alone", k.bpm_x100 == 12000);
+    const uint32_t lost = s.lost;   // (the 1 s with no ticks after CC 117 already counted one)
+    sc_clocksrc_block(&s, &k, 22050);
+    CHECK("clocksrc: the source going quiet holds the clock, counted once", s.quiet && s.lost == lost + 1u && k.tick == 192);
+    sc_clocksrc_block(&s, &k, 44100); CHECK("clocksrc: ...once", s.lost == lost + 1u);
+    sc_clocksrc_set(&s, SC_CLK_INT);
+    CHECK("clocksrc: back to INT: the sample clock from where it was", s.running && sc_clocksrc_block(&s, &k, 22050) == 24 && k.tick == 216);
+    sc_clocksrc_set(&s, 200); CHECK("clocksrc: out of range clamps to the last port", s.src == SC_CLK_BLE);
+}
+
+static void test_clash_mode(void)
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    CC10X(SC_CC_CLASH_MODE, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: CC 118 turns it on while idle", e.clash.cfg.chain == 1);
+    for (int b = 0; b < 1000; b++) sc_engine_render(&e, out, SC_BLOCK);   // off the bar line: tick 21
+    const uint32_t go = e.clock.tick;
+    CC10X(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    const uint32_t v0 = last_go(&e.clash);
+    CHECK("clash mode: GO arms, the first volley starts on a bar line a bar or more on", go % SC_CLASH_BAR && v0 % SC_CLASH_BAR == 0
+          && v0 >= go + e.clash.cfg.arm_ticks && v0 < go + e.clash.cfg.arm_ticks + SC_CLASH_BAR && e.clash.side == 0 && e.clash.round == 0);
+    CC10X(SC_CC_CLASH_MODE, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: CC 118 refused mid-clash (counted)", e.clash.cfg.chain == 1 && e.clash.rejected == 1);
+    uint32_t starts = e.groove.starts;
+    for (int b = 0; b < 100000 && e.clash.round == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: 16 bars on, side B's volley, no JUDGE between", e.clash.state == SC_CLASH_PLAYING && e.clash.side == 1
+          && e.clash.round == 1 && last_go(&e.clash) == v0 + 16u * SC_CLASH_BAR && e.groove.starts == starts + 1);
+    for (int b = 0; b < 400; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CC10X(SC_CC_CLASH_RELOAD, 127); play_until(&e, SC_CLASH_RELOAD, out); play_until(&e, SC_CLASH_PLAYING, out);
+    const uint32_t pu = last_go(&e.clash);
+    CHECK("clash mode: a pull-up restarts the volley on a bar line", pu % SC_CLASH_BAR == 0 && e.clash.side == 1 && e.clash.round == 1);
+    for (int b = 0; b < 400000 && e.clash.state != SC_CLASH_JUDGE; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: 4 volleys, sides alternating, judged once at the end", e.clash.round == 3 && e.clash.side == 1 && last_go(&e.clash) % SC_CLASH_BAR == 0);
+    CC10X(SC_CC_CLASH_VERDICT, 1); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: the one verdict ends the clash", e.clash.state == SC_CLASH_DONE && e.clash.wins[1] == 1);
+    // external clock: volleys follow USB's ticks, not samples
+    CC10X(SC_CC_CLOCK_SRC, 32); sc_engine_render(&e, out, SC_BLOCK);
+    #define RT(st, port) sc_midi_ingress(&r, (port), e.clock.tick, (st), 0, 0)
+    RT(0xFA, SC_PORT_USB); sc_engine_render(&e, out, SC_BLOCK);
+    CC10X(SC_CC_CLASH_START, 127);
+    for (int b = 0; b < 20000; b++) sc_engine_render(&e, out, SC_BLOCK);   // ~14 s with no ticks
+    CHECK("clash mode: an external source with no ticks holds the clash armed", e.clash.state == SC_CLASH_ARMED && e.csrc.src == SC_CLK_USB);
+    for (int t = 0; t < 2 * 96 && e.clash.state == SC_CLASH_ARMED; t++) { RT(0xF8, SC_PORT_USB); RT(0xF8, SC_PORT_BLE); sc_engine_render(&e, out, SC_BLOCK); }
+    const uint32_t x0 = last_go(&e.clash);
+    CHECK("clash mode: USB ticks start the volley on a bar line, BLE's ignored", e.clash.state == SC_CLASH_PLAYING && x0 % SC_CLASH_BAR == 0 && e.csrc.ignored >= 96);
+    for (uint32_t t = 0; t < 16u * SC_CLASH_BAR - 1u; t++) { RT(0xF8, SC_PORT_USB); sc_engine_render(&e, out, SC_BLOCK); }
+    CHECK("clash mode: a tick short of 16 bars, still side A", e.clash.round == 0 && e.clash.side == 0);
+    RT(0xF8, SC_PORT_USB); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: the 1,536th tick hands the volley to side B", e.clash.round == 1 && e.clash.side == 1 && last_go(&e.clash) == x0 + 16u * SC_CLASH_BAR);
+    RT(0xFC, SC_PORT_USB);
+    for (int b = 0; b < 3000; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: Stop holds the volley where it is", e.clash.round == 1 && e.clock.tick == x0 + 16u * SC_CLASH_BAR);
+    sc_engine_panic(&e);
+    CHECK("clash mode: a panic ends it, Clash mode and the source kept", e.clash.state == SC_CLASH_IDLE && e.clash.cfg.chain && e.csrc.src == SC_CLK_USB);
+    #undef RT
+}
+
+static void test_crate(void)
+{
+    static sc_crate c, d;
+    sc_crate_fill(&c, 0, 1);
+    CHECK("crate: no bank, empty: NONE", c.n == 0 && sc_crate_pull(&c) == SC_CRATE_NONE);
+    c.n = 5; for (uint8_t i = 0; i < 5; i++) c.idx[i] = (uint8_t)(10 + i);
+    c.last = SC_CRATE_NONE; sc_crate_seed(&c, 1234);
+    d = c; const uint32_t deals = c.deals;
+    uint32_t seen = 0; uint8_t first[5]; int ok = 1;
+    for (int i = 0; i < 5; i++) { uint8_t x = sc_crate_pull(&c); first[i] = x; ok &= x >= 10 && x < 15 && !(seen >> (x - 10) & 1u); seen |= 1u << (x - 10); }
+    CHECK("crate: a deal pulls every riddim once, none repeated", ok && seen == 0x1Fu && sc_crate_left(&c) == 0 && c.deals == deals);
+    int same = 1; for (int i = 0; i < 5; i++) same &= sc_crate_pull(&d) == first[i];
+    CHECK("crate: the same seed deals the same order (deterministic)", same);
+    int back2back = 0, full = 1; uint8_t prev = first[4];
+    for (int deal = 0; deal < 50; deal++) {
+        seen = 0;
+        for (int i = 0; i < 5; i++) { uint8_t x = sc_crate_pull(&c); if (i == 0 && x == prev) back2back++; seen |= 1u << (x - 10); prev = x; }
+        full &= seen == 0x1Fu;
+    }
+    CHECK("crate: exhausted, it reshuffles: 50 deals, each complete, never a repeat across the seam", full && !back2back && c.deals == deals + 50u);
+    sc_crate_seed(&d, 99); int diff = 0; sc_crate e2 = d; sc_crate_seed(&e2, 1234);
+    for (int i = 0; i < 5; i++) diff |= sc_crate_pull(&d) != sc_crate_pull(&e2);
+    CHECK("crate: another seed, another order", diff);
+    c.n = 1; c.idx[0] = 7; c.last = 7; sc_crate_seed(&c, 5);
+    CHECK("crate: a crate of one plays it every time", sc_crate_pull(&c) == 7 && sc_crate_pull(&c) == 7);
+    sc_bank ok2; sc_bank_load(&ok2, bank_raw, SC_RIDDIM_BYTES); sc_crate_fill(&c, &ok2, 3);
+    unsigned loops = 0; sc_sample x;
+    for (uint32_t i = 0; i < ok2.count; i++) loops += sc_bank_get(&ok2, i, &x) && (x.flags & SC_BANK_LOOP);
+    CHECK("crate: filled with the bank's loops only", c.n == loops && loops >= 1 && !c.skipped);
+    // the engine: a pull before each volley's start, so the start plays and tracks it
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok2); e.clash.cfg.chain = 1;
+    CC10X(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    CHECK("crate: the engine pulls the volley's riddim off the crate", e.crate.pos == 1 && e.riddim.idx == e.crate.last && e.clash.cfg.riddim == e.crate.last
+          && e.riddim.missing == 0);
+    for (int b = 0; b < 100000 && e.clash.round == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("crate: the next volley pulls the next (one loop: reshuffled, repeats counted)", e.crate.deals >= 2 || e.crate.pos == 2);
+}
+
+static void bt_feed(sc_btin *b, uint32_t n) { bt_fill(b, 8000, 8000, n); }
+static void tune_run(sc_engine *e, int16_t *out, uint32_t blocks, int feed)
+{
+    for (uint32_t i = 0; i < blocks; i++) { if (feed) bt_feed(e->bt, SC_BLOCK); sc_engine_render(e, out, SC_BLOCK); }
+}
+
+static void test_tune(void)   // Clash mode: the Bluetooth stream as the volley's tune, the synth groove's fallback
+{
+    static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);   // ~0.7 s clean
+    CC10X(SC_CC_CLASH_START, 127); tune_run(&e, out, 1, 1);
+    CHECK("tune: GO with the stream running clean: it is the tune", e.tune == SC_TUNE_BT);
+    while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 100, 1);
+    CHECK("tune: the volley starts with no groove (the stream plays it)", !e.groove.playing && !e.groove.starts && !b.starved);
+    tune_run(&e, out, 64, 0);         // the ring drains (~46 ms) ...
+    for (int i = 0; i < 2000 && e.tune == SC_TUNE_BT; i++) tune_run(&e, out, 1, 0);
+    CHECK("tune: the fallback waits out the grace (250 ms starved)", e.bt_dry >= SC_TUNE_GRACE(44100u) && e.bt_dry < SC_TUNE_GRACE(44100u) + SC_BLOCK);
+    const uint32_t at = e.tune_at;
+    CHECK("tune: starved past the grace: the synth falls back, on the next beat", e.tune == SC_TUNE_SYNTH && e.tune_falls == 1
+          && e.tune_pending == 1 && at % SC_PPQN == 0);
+    tune_run(&e, out, 1400, 0);       // a beat at 120 BPM
+    CHECK("tune: the groove comes in on the beat, the stream held silent", e.groove.playing && e.groove.t0 == at && b.duck.target == 0 && !e.tune_pending);
+    int max = 0; for (int i = 0; i < 2000; i++) { tune_run(&e, out, 1, 0); for (unsigned j = 0; j < SC_BLOCK; j++) { int a = out[j] < 0 ? -out[j] : out[j]; if (a > max) max = a; } }
+    CHECK("tune: the fallback is audible and clean", max > 4000 && !e.dry_clips && !e.bus.clips);
+    bt_feed(&b, 2048); tune_run(&e, out, 700, 1);   // back: ~0.5 s clean
+    CHECK("tune: the stream back clean: a hand-back pending on the next bar", e.tune == SC_TUNE_SYNTH && e.tune_pending == 2 && e.tune_at % SC_CLASH_BAR == 0);
+    tune_run(&e, out, 30, 0); tune_run(&e, out, 2756 / 8 + 30, 0);
+    CHECK("tune: it drops again before the bar: the synth carries on", e.tune == SC_TUNE_SYNTH && !e.tune_pending && e.groove.playing);
+    bt_feed(&b, 2048);
+    for (int i = 0; i < 6000 && e.tune != SC_TUNE_BT; i++) tune_run(&e, out, 1, 1);
+    CHECK("tune: on the bar line the stream takes the tune back, the groove fades", e.tune == SC_TUNE_BT && e.tune_backs == 1 && !e.groove.playing
+          && e.clock.tick % SC_CLASH_BAR < 2u);
+    tune_run(&e, out, 200, 1);
+    CHECK("tune: the stream fades back in (unducked)", b.duck.target == SC_Q15_ONE && !b.starved);
+    const uint32_t r0 = e.clash.round;
+    for (int i = 0; i < 100000 && e.clash.round == r0; i++) tune_run(&e, out, 1, 1);
+    CHECK("tune: the next volley keeps the stream as its tune", e.tune == SC_TUNE_BT && !e.groove.playing && e.tune_falls == 1);
+    for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 2, 0);
+    CHECK("tune: the clash over: back to BANK, the stream released", e.tune == SC_TUNE_BANK && b.duck.target != 0);
+    // with the stream absent from GO: v0.2's riddim / groove, no fallback counted
+    CC10X(SC_CC_CLASH_VERDICT, 2); tune_run(&e, out, 1, 0);
+    tune_run(&e, out, 3000, 0); CC10X(SC_CC_CLASH_START, 127); tune_run(&e, out, 1, 0);
+    while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 0);
+    tune_run(&e, out, 1, 0);
+    CHECK("tune: no stream at GO: BANK, the groove plays (empty bank)", e.tune == SC_TUNE_BANK && e.groove.playing && e.tune_falls == 1);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -1790,5 +1973,6 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
+    test_clocksrc(); test_clash_mode(); test_crate(); test_tune();
     return fails ? 1 : 0;
 }

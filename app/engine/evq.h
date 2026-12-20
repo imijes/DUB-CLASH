@@ -13,7 +13,9 @@ enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK
        SC_EV_TRIG = 0x01,     // internal (never a MIDI status): one-shot, d1 bank index, d2 velocity
        SC_EV_WAVE = 0x02,     // internal: SC_TRACK_SYNTH waveform, d1 = SC_WAVE_* (clamped)
        SC_EV_CLASH = 0x03,    // internal: clash command, d1 = SC_CLASH_* command, d2 its argument (clash.h)
-       SC_EV_ROUTE = 0x04 };  // internal: channel-table command, applied by midi_route.c, never reaches the engine
+       SC_EV_ROUTE = 0x04,    // internal: channel-table command, applied by midi_route.c, never reaches the engine
+       SC_EV_TEMPO = 0x05,    // internal: the tempo seam (clocksrc.h), bpm_x100 = d1 << 8 | d2; INT clock only
+       SC_EV_START = 0xFA, SC_EV_CONTINUE = 0xFB, SC_EV_STOP = 0xFC };   // MIDI transport (clocksrc.h)
 
 // One ring core for every depth (a power of two); each queue type pairs a header with its own storage.
 typedef struct {

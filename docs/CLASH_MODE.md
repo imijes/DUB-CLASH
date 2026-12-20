@@ -1,0 +1,95 @@
+# Clash mode v1
+
+Branch `clash-mode-v1` (from `a2dp-sink-sbc` bf1f298). Local only, not pushed.
+
+## Clock audit (before v1)
+
+| Path | What reached the engine |
+|---|---|
+| INT | `sc_clock_advance` by samples, at a fixed 120 BPM set at boot. This was the only thing that moved `clock.tick`. |
+| USB / TRS / BLE `F8` | `midi_in` → `sc_midi_ingress` → the engine queue, where `dispatch` dropped it (GLOBAL, not a CC). |
+| `FA` / `FB` / `FC` | Filtered out in `app.c midi_in`. |
+| `plat_midi_in_t24` stamps | Not used. Events are stamped with the engine tick at ingress. |
+
+The clash, the groove, the section cues and the event queue all run on `e->clock.tick`. A volley boundary is a
+tick count, so it follows whatever drives the tick. The only missing piece was a source other than samples.
+
+## What v1 adds
+
+- **`engine/clocksrc.[ch]`: the clock-source seam.**
+  - INT is the default. You pick the source explicitly with CC 117 on the one-shot channel: 0–31 INT, 32–63 USB,
+    64–95 TRS, 96–127 BLE.
+  - **External source:** each `F8` from the chosen port is one tick (MIDI's 24 PPQN = `SC_PPQN`).
+    - Start lands on a bar line. Stop holds the clock. Continue runs it on.
+    - A sender with no transport runs the clock on its ticks alone.
+    - Clock and transport from other ports are counted (`ignored`) and dropped.
+    - If the source goes quiet for 0.5 s, the clock holds (counted once in `lost`). The engine never switches
+      source by itself.
+  - **The tempo seam:** `SC_EV_TEMPO` → `sc_clocksrc_tempo` sets the INT tempo, clamped to 20–300 BPM. A later spike
+    can post it from BPM detection on BT or USB audio in. Nothing posts it yet.
+- **`engine/clash.[ch]`: `cfg.chain` (Clash mode).**
+  - On by default on the device. CC 118 turns it off or on, between clashes only.
+  - Volleys of 16 bars run back to back with the sides alternating, 4 volleys by default.
+  - JUDGE comes once after the last volley, and that one verdict ends the clash.
+  - The arm and a pull-up's restart land on bar lines, so every boundary is a multiple of 96 ticks.
+  - The clash page's PLAY is still GO.
+- **`engine/crate.[ch]`: crate pulls.**
+  - The crate holds the bank's loop entries (64 at most) in a Fisher-Yates deal driven by xorshift32.
+  - No riddim repeats until the crate is exhausted. Then it reshuffles, and never opens a deal with the riddim that
+    closed the last one.
+  - The engine pulls before each fresh volley start, so the repeat tracking sees the pulled riddim.
+  - Each GO reseeds with `crate_seed + starts × φ`. Host tests set the seed with `sc_engine_crate_seed`.
+- **The Bluetooth tune (engine.c `tune_block`, once a block, counters and ramps only).**
+  - **BT:** at GO, a stream that has run clean for 0.5 s becomes the volley's tune. The riddim and the groove stay off.
+  - **Fallback to SYNTH:** if the stream is starved for 250 ms (a pause, a drop or an underrun), the synth groove
+    comes in on the next beat. The stream is held silent (`sc_btin_duck` 2, a 4096-sample fade).
+  - **Hand-back:** after the stream has run clean for 0.5 s, it takes the tune back on the next bar line. The groove
+    fades out and the stream fades in. A drop before that bar line cancels the hand-back.
+  - **BANK:** the v0.2 riddim and groove, used when there is no stream at GO and outside a clash.
+  - AVRCP is untouched. Neither the clash nor the fallback sends an op, and the main page's turn latch only follows
+    the phone.
+
+## Tests (`./tests/run_tests.sh`, green)
+
+| Test | What it covers |
+|---|---|
+| `test_engine`: `test_clocksrc` | INT, the port filter, Start on a bar line, Stop/Continue, quiet, tempo within 1 %, the seam. |
+| `test_engine`: `test_clash_mode` | Bar-line arm, 16-bar boundaries, alternation, pull-up, the one verdict, USB ticks driving the volleys and BLE's ignored, Stop holding. |
+| `test_engine`: `test_crate` | No repeats within a deal, exhaustion and reshuffle across 50 deals, determinism, the engine pull. |
+| `test_engine`: `test_tune` | The grace window, fallback on the beat, the hold, a clean audible fallback, a cancelled hand-back, the bar-line hand-back, BANK after the clash. |
+| `app/tests/clashmode.txt` | The same flow on the clash page with the paced tone, and CC 117 holding a volley. |
+| `app/tests/btrx.txt` (rx) | Clash page PLAY is GO with `bt_ops` unchanged, a fallback sends no AVRCP, and the main-page turn is intact afterwards. |
+| `clash.txt` / `basic.txt` | `clash.txt` turns Clash mode off (CC 118 0) to keep v0.2's per-round flow. `basic.txt` waits for the bar-line arm and restart. |
+| Render-path `nm` check | Now also covers `clocksrc.o` and `crate.o`. |
+
+## Size (pi32v2)
+
+| Build | Image | Δ | .data+.bss | Δ | Pool |
+|---|---|---|---|---|---|
+| rx (vs AVRCP baseline 225,184 B) | 227,100 B | +1,916 B | 49,548 B | +160 B | 220,952 B (unchanged) |
+| plain (vs 185,100 B) | 187,012 B | +1,912 B | 41,960 B | +144 B | 204,888 B (unchanged) |
+
+Pool caps are unchanged (160/160 KiB). The rx image is staged at `.staging/clash_v1_10ab8695c5fd.{fwsc,elf}`, build
+432E844A (uncommitted tree). The rollback image is `.staging/avrcp_baseline_c0866bf3607b.*`.
+
+## Hardware checks (owed)
+
+- **c1:** iPhone streaming → clash page → PLAY (GO). The volley plays the stream, and the phone's state doesn't change.
+- **c2:** Pause on the phone mid-volley. The synth comes in on a beat with no click. Resume on the phone: the stream
+  is back at the next bar line.
+- **c3:** Walk away until the link drops. The fallback carries the volley. The link comes back: the stream is handed
+  back at a bar line.
+- **c4:** CC 117 USB with a DAW sending clock. Volleys follow the DAW's Start, Stop and tempo. TRS and BLE clock are
+  ignored.
+- **c5:** Back on the main page, PLAY toggles the phone as before (r1–r3 behaviour).
+
+## Open items (carried, still open)
+
+- r4–r7 in BT_RX_CHECKLIST §3b. Android rows N/A.
+- The 25–43 ms main-loop pass.
+- `-fwrapv` scoping.
+- The CPU2 → ring barrier check.
+- New: external ticks are applied once per 32-sample block (≤ 0.73 ms). BLE clock rides `ble_midi_time` bunching,
+  and `plat_midi_in_t24` stamps are still unused.
+- New: no UI yet for CC 117 / CC 118, and the crate seed has no per-boot entropy, so each boot deals the same
+  sequence across GOs.

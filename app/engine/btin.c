@@ -27,7 +27,11 @@ uint32_t sc_btin_write(sc_btin *b, const int16_t *lr, uint32_t n)
     return n;
 }
 
-void sc_btin_duck(sc_btin *b, int on) { sc_duck_set(&b->duck, on); }
+void sc_btin_duck(sc_btin *b, int on)
+{
+    if (on < 2) sc_duck_set(&b->duck, on);
+    else if (b->duck.target) sc_ramp_to(&b->duck, 0, SC_BTIN_HOLD_LEN);
+}
 
 void sc_btin_panic(sc_btin *b)
 {

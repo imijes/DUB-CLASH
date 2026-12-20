@@ -11,6 +11,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
 {
     if (!in || !sc_dub_init(&e->dub, dub_buf, dub_len, SC_DUB_SEND_BYTES)) return 0;
     sc_clock_init(&e->clock, rate, bpm_x100);
+    sc_clocksrc_init(&e->csrc);
     sc_synth_init(&e->synth, rate);
     sc_bus_init(&e->bus);
     sc_bus_add(&e->bus, src_dry, e, SC_Q15_ONE);
@@ -25,6 +26,9 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
     e->in = in; e->cpu2 = cpu2; e->bt = 0; e->hold = e->fallback_blocks = e->dry_clips = 0;
+    e->crate_seed = 0x5C1A5Bu; e->starts = 0; sc_crate_fill(&e->crate, 0, e->crate_seed);
+    e->tune = SC_TUNE_BANK; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
+    e->tune_falls = e->tune_backs = 0;
     return 1;
 }
 
@@ -53,6 +57,7 @@ void sc_engine_panic(sc_engine *e)
     sc_groove_silence(&e->groove);
     sc_section_silence(&e->section);
     sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
+    e->tune = SC_TUNE_BANK; e->tune_pending = 0;
     if (e->bt) sc_btin_panic(e->bt);   // Bluetooth in: gain ramps to 0, buffered frames dropped; reopens with the master
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
     dub_shut(&e->dub);
@@ -74,7 +79,10 @@ void sc_engine_bank(sc_engine *e, const sc_bank *bank)
     sc_shot_silence(&e->shot); e->shot.bank = bank; sc_riddim_bank(&e->riddim, bank); sc_section_bank(&e->section, bank);
     e->bus.dc = (sc_lp1){0};                 // a hard stop already: no DC-blocker tail after it
     e->clash.cfg.riddim = e->riddim.idx;     // SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM: repeats untracked
+    sc_crate_fill(&e->crate, bank, e->crate_seed);
 }
+
+void sc_engine_crate_seed(sc_engine *e, uint32_t seed) { e->crate_seed = seed; sc_crate_seed(&e->crate, seed); }
 int  sc_engine_riddim(sc_engine *e, uint8_t idx)
 {
     int ok = sc_riddim_select(&e->riddim, idx);
@@ -107,8 +115,15 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
         if (!sc_engine_clash_stamp_slot(e, arg, e->clash.cfg.stamp_vel)) { e->clash.no_slot++; sc_clash_refuse(&e->clash); }
         return;
     }
-    if (cmd == SC_CLASH_STAMP) sc_clash_stamp(&e->clash, stamp_slot_ok(e), e->clock.tick);
-    else if (sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick) && cmd == SC_CLASH_ABORT) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }   // no cue: faded here
+    if (cmd == SC_CLASH_STAMP) { sc_clash_stamp(&e->clash, stamp_slot_ok(e), e->clock.tick); return; }
+    if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
+    if (cmd == SC_CLASH_ABORT) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }   // no cue: faded here
+    if (cmd == SC_CLASH_START) {             // GO: a fresh deal from the crate; the stream, if it runs clean, is the tune
+        e->starts++;
+        if (e->crate.n) sc_crate_seed(&e->crate, e->crate_seed + e->starts * 0x9E3779B9u);
+        e->tune = e->clash.cfg.chain && e->bt && e->bt_live >= SC_TUNE_RECOVER(e->clock.rate) ? SC_TUNE_BT : SC_TUNE_BANK;
+        e->tune_pending = 0;
+    }
 }
 
 static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
@@ -124,6 +139,12 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_GROOVE_GUITAR) { sc_guitar_set_level(&e->groove.guitar, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_SECTION_LEVEL) { sc_section_set_level(&e->section, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_MODE) { e->groove.mode = v >= 64u ? SC_GROOVE_ON : SC_GROOVE_AUTO; return; }
+    if (cc == SC_CC_CLOCK_SRC) { sc_clocksrc_set(&e->csrc, sc_clocksrc_cc(v)); return; }
+    if (cc == SC_CC_CLASH_MODE) {            // Clash mode on / off: between clashes only
+        if (e->clash.state == SC_CLASH_IDLE || e->clash.state == SC_CLASH_DONE) e->clash.cfg.chain = v >= 64u;
+        else sc_clash_refuse(&e->clash);
+        return;
+    }
     if (cc < SC_CC_CLASH_START || cc > SC_CC_CLASH_ABORT || v < 64u) return;   // releases and other CCs: nothing
     static const uint8_t cmd[] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, 0, SC_CLASH_ABORT };
     clash_cmd(e, cmd[cc - SC_CC_CLASH_START], 0);
@@ -134,6 +155,8 @@ static void dispatch(sc_engine *e, const sc_event *ev)
 {
     if (ev->type == SC_EV_TRIG) { sc_shot_trigger(&e->shot, ev->d1, ev->d2); return; }
     if (ev->type == SC_EV_CLASH) { clash_cmd(e, ev->d1, ev->d2); return; }
+    if (ev->type >= SC_EV_CLOCK && ev->type <= SC_EV_STOP) { sc_clocksrc_rt(&e->csrc, &e->clock, ev->type, ev->port); return; }
+    if (ev->type == SC_EV_TEMPO) { sc_clocksrc_tempo(&e->csrc, &e->clock, (uint32_t)ev->d1 << 8 | ev->d2); return; }
     switch (ev->track) {
     case SC_TRACK_GLOBAL:
         if (ev->type != SC_EV_CC) break;
@@ -157,25 +180,75 @@ static void dispatch(sc_engine *e, const sc_event *ev)
 // from the top (also after a pull-up), a reload pulls it (fade, filter closes), a round end fades it out. The
 // groove follows the same cues, from step 0 on the round start's tick (AUTO: only with no riddim in the bank); so
 // do the section cues (section.h): a callout on the round start, a stab each phrase, stopped by a reload.
+static int clash_live(const sc_clash *c)
+{
+    return c->state == SC_CLASH_ARMED || c->state == SC_CLASH_PLAYING || c->state == SC_CLASH_RELOAD;
+}
+
 static void clash_cues(sc_engine *e)
 {
+    if (e->clash.cfg.chain && e->crate.n && sc_clash_volley_due(&e->clash, e->clock.tick))
+        sc_engine_riddim(e, sc_crate_pull(&e->crate));   // Clash mode: the next riddim off the crate, before its start
     sc_clash_step(&e->clash, e->clock.tick);
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
     if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
     if (q & SC_CUE_ROUND_START) {
-        sc_riddim_start(&e->riddim);
-        if (e->groove.mode == SC_GROOVE_ON || e->riddim.idx == SC_RIDDIM_NONE) sc_groove_start(&e->groove, e->clock.tick);
+        if (e->tune == SC_TUNE_BANK) {       // v0.2: the riddim, the groove with none (or ON)
+            sc_riddim_start(&e->riddim);
+            if (e->groove.mode == SC_GROOVE_ON || e->riddim.idx == SC_RIDDIM_NONE) sc_groove_start(&e->groove, e->clock.tick);
+        } else if (e->tune == SC_TUNE_SYNTH) {   // fallen back: the synth plays the volley (a pending beat start is moot)
+            sc_groove_start(&e->groove, e->clock.tick);
+            if (e->tune_pending == 1u) e->tune_pending = 0;
+        }                                    // BT: the stream is the tune
         sc_section_start(&e->section, e->clock.tick);
     }
     if (q & SC_CUE_STAMP) sc_shot_trigger(&e->shot, e->clash.cfg.stamp_idx, e->clash.cfg.stamp_vel);
+}
+
+static uint32_t sat_add(uint32_t a, uint32_t b) { return a + b < a ? 0xFFFFFFFFu : a + b; }
+static int reached(uint32_t tick, uint32_t at) { return (int32_t)(tick - at) >= 0; }
+
+// Clash mode's tune, once a block after the stream has mixed (its starved flag is this block's): fall back to the
+// synth past the grace, hand back at a bar line once the stream runs clean. Counters and ramps only.
+static void tune_block(sc_engine *e, uint32_t k)
+{
+    if (!e->bt) return;
+    const int dry = e->bt->starved;
+    e->bt_dry = dry ? sat_add(e->bt_dry, k) : 0; e->bt_live = dry ? 0 : sat_add(e->bt_live, k);
+    if (!e->clash.cfg.chain || !clash_live(&e->clash)) { e->tune = SC_TUNE_BANK; e->tune_pending = 0; return; }
+    const uint32_t t = e->clock.tick, rate = e->clock.rate;
+    const int clean = e->bt_live >= SC_TUNE_RECOVER(rate), playing = e->clash.state == SC_CLASH_PLAYING;
+    switch (e->tune) {
+    case SC_TUNE_BT:
+        if (e->bt_dry < SC_TUNE_GRACE(rate)) break;
+        e->tune = SC_TUNE_SYNTH; e->tune_falls++;
+        e->tune_pending = 1; e->tune_at = (t / SC_PPQN + 1u) * SC_PPQN;   // the synth comes in on the next beat
+        break;
+    case SC_TUNE_BANK: case SC_TUNE_SYNTH:
+        if (e->tune_pending == 1u && reached(t, e->tune_at)) {
+            if (playing) sc_groove_start(&e->groove, e->tune_at);
+            e->tune_pending = 0;
+        }
+        if (e->tune_pending != 2u && clean) { e->tune_pending = 2; e->tune_at = (t / SC_CLASH_BAR + 1u) * SC_CLASH_BAR; }
+        else if (e->tune_pending == 2u && dry) {   // it dropped again before the bar: the synth carries on
+            e->tune_pending = 0;
+            if (e->tune == SC_TUNE_SYNTH && playing && !e->groove.playing) sc_groove_start(&e->groove, t);
+        } else if (e->tune_pending == 2u && reached(t, e->tune_at)) {   // the bar line: the stream takes the tune
+            if (e->tune == SC_TUNE_SYNTH) e->tune_backs++;
+            sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove);
+            e->tune = SC_TUNE_BT; e->tune_pending = 0;
+        }
+        break;
+    default: break;
+    }
 }
 
 void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
 {
     while (n) {
         uint32_t k = n < SC_BLOCK ? n : SC_BLOCK;
-        sc_clock_advance(&e->clock, k);
+        sc_clocksrc_block(&e->csrc, &e->clock, k);   // INT: the sample clock; external: its ticks come as events
         const sc_event *ev;
         while ((ev = sc_evq_peek(e->in)) && (int32_t)(ev->tick - e->clock.tick) <= 0) {   // due events only
             sc_event x = *ev;
@@ -192,8 +265,9 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_groove_mix(&e->groove, e->dry, k, &e->dry_clips);   // and the groove
         sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)
         if (e->bt) {                 // and the Bluetooth input: -6 dB nominal, under the same groove duck as the riddim
-            sc_btin_duck(e->bt, e->groove.playing);
+            sc_btin_duck(e->bt, e->tune == SC_TUNE_SYNTH ? 2 : e->groove.playing);   // fallen back: held silent
             sc_btin_mix(e->bt, e->dry, k, &e->dry_clips);
+            tune_block(e, k);
         }
         sc_bus_render(&e->bus, out, k);
         sc_ramp_apply(&e->master, out, k);

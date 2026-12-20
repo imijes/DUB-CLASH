@@ -25,14 +25,14 @@ if cmp -s "$bk/riddims.bin" "$bk/fade/riddims.bin"; then echo "FAIL bake_riddims
 echo "ok   bake_riddims loop seams: warned, strict fails, fade fixes, non-loops untouched"
 ./build.sh --host
 host=app/build/host/soundclash_host
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/btin.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done
-echo "== render path: btin + asrc call nothing outside themselves (no heap, logging, waits, locks or store writes)"
+echo "== render path: btin + asrc + clocksrc + crate call nothing outside the engine (no heap, logging, waits, locks or store writes)"
 mkdir -p app/build/host
-for f in asrc btin; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
-ext=$(nm -u app/build/host/rp_asrc.o app/build/host/rp_btin.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^sc_asrc_' | grep -v '^$' || true)
+for f in asrc btin clocksrc crate; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+ext=$(nm -u app/build/host/rp_asrc.o app/build/host/rp_btin.o app/build/host/rp_clocksrc.o app/build/host/rp_crate.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^sc_asrc_\|^sc_clock_\|^sc_bank_get$' | grep -v '^$' || true)
 if [ -n "$ext" ]; then echo "FAIL render path calls out: $ext"; exit 1; fi
 echo "ok   render path: no external calls"
 echo "== app/tests/test_engine.c"
