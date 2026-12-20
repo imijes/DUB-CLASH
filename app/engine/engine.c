@@ -24,7 +24,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->master, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
-    e->in = in; e->cpu2 = cpu2; e->hold = e->fallback_blocks = e->dry_clips = 0;
+    e->in = in; e->cpu2 = cpu2; e->bt = 0; e->hold = e->fallback_blocks = e->dry_clips = 0;
     return 1;
 }
 
@@ -53,6 +53,7 @@ void sc_engine_panic(sc_engine *e)
     sc_groove_silence(&e->groove);
     sc_section_silence(&e->section);
     sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
+    if (e->bt) sc_btin_panic(e->bt);   // Bluetooth in: gain ramps to 0, buffered frames dropped; reopens with the master
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
     dub_shut(&e->dub);
     e->hold = e->dub.line.mask + 1u;
@@ -66,7 +67,7 @@ void sc_engine_panic(sc_engine *e)
 }
 
 int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth) && sc_shot_quiet(&e->shot) && sc_riddim_quiet(&e->riddim)
-                                         && sc_groove_quiet(&e->groove) && sc_section_quiet(&e->section); }
+                                         && sc_groove_quiet(&e->groove) && sc_section_quiet(&e->section) && (!e->bt || sc_btin_quiet(e->bt)); }
 
 void sc_engine_bank(sc_engine *e, const sc_bank *bank)
 {
@@ -81,6 +82,7 @@ int  sc_engine_riddim(sc_engine *e, uint8_t idx)
     return ok;
 }
 
+void sc_engine_attach_btin(sc_engine *e, sc_btin *bt) { e->bt = bt; }
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
 void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q15); }
 
@@ -189,13 +191,20 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_riddim_mix(&e->riddim, e->dry, k, &e->dry_clips);   // the riddim joins the dry block: the dub send hears it
         sc_groove_mix(&e->groove, e->dry, k, &e->dry_clips);   // and the groove
         sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)
+        if (e->bt) {                 // and the Bluetooth input: -6 dB nominal, under the same groove duck as the riddim
+            sc_btin_duck(e->bt, e->groove.playing);
+            sc_btin_mix(e->bt, e->dry, k, &e->dry_clips);
+        }
         sc_bus_render(&e->bus, out, k);
         sc_ramp_apply(&e->master, out, k);
         for (uint32_t i = 0; i < k && !sc_ramp_done(&e->tail); i++) out[i] = sc_sat16((int32_t)out[i] + sc_ramp_next(&e->tail));
         e->last = out[k - 1];
         if (e->hold) {               // lines emptying (send and feedback 0): reopen only after the last old tap
             e->hold = e->hold > k ? e->hold - k : 0;
-            if (!e->hold) { e->bus.dc = (sc_lp1){0}; sc_ramp_to(&e->master, SC_Q15_ONE, SC_RAMP_LEN); }   // lines empty: no tail
+            if (!e->hold) {          // lines empty: no tail
+                e->bus.dc = (sc_lp1){0}; sc_ramp_to(&e->master, SC_Q15_ONE, SC_RAMP_LEN);
+                if (e->bt) sc_btin_open(e->bt);
+            }
         }
         out += k; n -= k;
     }

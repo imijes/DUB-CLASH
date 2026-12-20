@@ -1558,6 +1558,97 @@ static void test_section(void)   // after test_bank: round-section callouts / st
     #undef CC10
 }
 
+// Bluetooth audio in (btin.h): a writer fills the ring, the reader mixes into a dry block
+static void bt_fill(sc_btin *b, int16_t l, int16_t r, uint32_t n) { int16_t f[2] = {l, r}; while (n--) sc_btin_write(b, f, 1); }
+static int bt_mix0(sc_btin *b, int16_t *d, uint32_t n, uint32_t *clips) { memset(d, 0, n * 2u); sc_btin_mix(b, d, n, clips); return d[n - 1]; }
+static void bt_square(sc_btin *b, uint32_t n, uint32_t *ph) { for (; n; n--, (*ph)++) { int16_t v = (*ph & 32u) ? 8000 : -8000; int16_t f[2] = {v, v}; sc_btin_write(b, f, 1); } }
+static int bt_peak(const int16_t *x, uint32_t n) { int p = 0; for (uint32_t i = 0; i < n; i++) { int a = x[i] < 0 ? -x[i] : x[i]; if (a > p) p = a; } return p; }
+
+static void test_btin(void)
+{
+    static int16_t ring[2 * 256]; static sc_btin b; int16_t d[256]; uint32_t clips = 0;
+    CHECK("btin: bad buffers refused", !sc_btin_init(&b, 0, 256) && !sc_btin_init(&b, ring, 100) && !sc_btin_init(&b, ring, 1));
+    CHECK("btin: init", sc_btin_init(&b, ring, 256) && sc_btin_quiet(&b) && !sc_btin_avail(&b));
+    memset(d, 0, sizeof d); sc_btin_mix(&b, d, 64, &clips);
+    CHECK("btin: empty ring adds nothing", !bt_peak(d, 64) && !b.underruns);
+    // fold + headroom: L 20000 / R 0 folds to 10000, -6 dB nominal -> ~5000; fades in over SC_BTIN_FADE
+    bt_fill(&b, 20000, 0, 256);
+    CHECK("btin: overrun counted, full ring", sc_btin_write(&b, d, 1) == 0 && b.overruns == 1 && sc_btin_avail(&b) == 256);
+    bt_mix0(&b, d, 128, &clips);
+    int step = 0; for (unsigned i = 1; i < SC_BTIN_FADE; i++) { int s2 = d[i] - d[i - 1]; if (s2 > step) step = s2; }
+    int nom = sc_mul_q15(10000, SC_BTIN_Q15);
+    CHECK("btin: fade-in from 0, bounded steps", d[0] < nom / 32 && step <= nom / (int)SC_BTIN_FADE + 2);
+    CHECK("btin: mono fold at -6 dB nominal", d[SC_BTIN_FADE] == nom && d[127] == nom && nom >= 4999 && nom <= 5001);
+    // underrun: 128 left, a 256 read starves mid-block; the held sample fades to exact 0 over SC_BTIN_FADE
+    bt_mix0(&b, d, 256, &clips);
+    int mono = 1; for (unsigned i = 128; i < 128 + SC_BTIN_FADE; i++) mono &= d[i] <= d[i - 1] && d[i - 1] - d[i] <= nom / (int)SC_BTIN_FADE + 2;
+    int zero = 1; for (unsigned i = 128 + SC_BTIN_FADE; i < 256; i++) zero &= d[i] == 0;
+    CHECK("btin underrun: counted once, held sample fades out, no click", b.underruns == 1 && d[127] == nom && mono && zero && sc_btin_quiet(&b));
+    bt_mix0(&b, d, 256, &clips);
+    CHECK("btin underrun: stays silent, one event", !bt_peak(d, 256) && b.underruns == 1);
+    // recovery: frames return, fade back in
+    bt_fill(&b, 20000, 0, 200); bt_mix0(&b, d, 200, &clips);
+    CHECK("btin recovery: fades in, back to nominal", d[0] < nom / 32 && d[199] == nom && !b.starved && b.underruns == 1);
+    // clipping: full-scale folds without wrap; -6 dB nominal leaves full scale unclipped
+    bt_fill(&b, 32767, 32767, 100); bt_mix0(&b, d, 100, &clips);
+    CHECK("btin headroom: full-scale in -> ~-6 dBFS, no clip", d[99] == sc_mul_q15(sc_mul_q15(32767, SC_Q15_ONE), SC_BTIN_Q15) && d[99] >= 16383 && clips == 0);
+    bt_fill(&b, -32768, -32768, 100); bt_mix0(&b, d, 100, &clips);
+    CHECK("btin fold: negative full scale, no wrap", d[99] == sc_mul_q15(sc_mul_q15(-32768, SC_Q15_ONE), SC_BTIN_Q15) && d[99] <= -16383 && clips == 0);
+    bt_fill(&b, 32767, 32767, 32); for (unsigned i = 0; i < 32; i++) d[i] = 30000; sc_btin_mix(&b, d, 32, &clips);
+    CHECK("btin saturation: hot dry block clips at full scale, counted", d[31] == 32767 && clips > 0);
+    // CC 107 ceiling: the groove duck caps -6 dB nominal at the CC 107 = 32 level (-12 dB)
+    sc_btin_duck(&b, 1); bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips);
+    CHECK("btin duck: capped at the CC 107 = 32 ceiling", sc_ramp_gain(&b.duck) == SC_RIDDIM_DUCK_Q15 && d[255] == sc_mul_q15(20000, SC_RIDDIM_DUCK_Q15));
+    sc_btin_duck(&b, 0); for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    CHECK("btin duck: reopens to nominal", d[255] == sc_mul_q15(20000, SC_BTIN_Q15));
+    // panic: buffered frames dropped, gain to 0 over SC_RAMP_LEN even with new frames coming
+    bt_fill(&b, 20000, 20000, 200); sc_btin_panic(&b);
+    CHECK("btin panic: read position reset", !sc_btin_avail(&b) && b.rd == b.wr && b.gain.target == 0);
+    bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips);
+    int pz = 1; for (unsigned i = SC_RAMP_LEN; i < 256; i++) pz &= d[i] == 0;
+    CHECK("btin panic: gain ramps to 0, stays shut", pz && d[0] != 0);
+    sc_btin_open(&b); bt_fill(&b, 20000, 20000, 128); bt_mix0(&b, d, 128, &clips);
+    CHECK("btin open: back to nominal", d[127] == sc_mul_q15(20000, SC_BTIN_Q15));
+
+    // engine: mixed into dry after the section; MASTER, mute, CC 120 and the groove duck all reach it
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK]; uint32_t ph = 0; int pk = 0;
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    sc_btin_init(&b, ring, 256); sc_engine_attach_btin(&e, &b);
+    for (int k = 0; k < 64; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    pk = bt_peak(out, SC_BLOCK);
+    CHECK("btin engine: square at -6 dB through the bus", pk >= 3900 && pk <= 4100 && !sc_engine_quiet(&e) && !e.dry_clips);
+    static sc_ramp m; int16_t x[SC_BLOCK];
+    sc_ramp_set(&m, SC_Q15_ONE); bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 2048);
+    bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 2048);
+    int half = bt_peak(x, SC_BLOCK);
+    bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 0);
+    bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 0);
+    CHECK("btin MASTER: half knob halves it, 0 silences", half >= pk / 2 - 40 && half <= pk / 2 + 40 && !bt_peak(x, SC_BLOCK));
+    sc_engine_mute(&e, 1);
+    for (int k = 0; k < 4; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    CHECK("btin engine mute: master ramp shuts it", !bt_peak(out, SC_BLOCK));
+    sc_engine_mute(&e, 0);
+    for (int k = 0; k < 4; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    bt_square(&b, 100, &ph);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("btin CC 120: gain to 0, ring dropped", b.gain.target == 0 && !sc_btin_avail(&b));
+    int shut = 1;
+    for (uint32_t t = 0; e.hold && t < 8192; t += SC_BLOCK) {   // while the lines empty: the master stays shut
+        bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK);
+        if (t >= SC_RAMP_LEN + SC_BLOCK && e.hold) shut &= !bt_peak(out, SC_BLOCK) && !sc_ramp_gain(&b.gain);
+    }
+    CHECK("btin CC 120: silent, BT gain 0 through the hold", shut && !e.hold && sc_ramp_done(&e.tail));
+    for (int k = 0; k < 16; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    CHECK("btin CC 120: reopens with the master", !e.hold && b.gain.target == SC_BTIN_Q15 && bt_peak(out, SC_BLOCK) >= 3900);
+    sc_groove_start(&e.groove, e.clock.tick);
+    for (int k = 0; k < 16; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    CHECK("btin engine: groove ducks it with the riddim", e.groove.playing && sc_ramp_gain(&b.duck) == SC_RIDDIM_DUCK_Q15
+          && b.duck.target == e.riddim.duck.target);
+    sc_engine_panic(&e); sc_engine_attach_btin(&e, 0);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -1571,7 +1662,7 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
-    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove(); test_guitar(); test_section();
+    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove(); test_guitar(); test_section(); test_btin();
     test_clash_rules();
     test_clash_select();
     test_route_cmds();

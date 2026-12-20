@@ -28,4 +28,10 @@ static inline int16_t sc_ramp_gain(const sc_ramp *r) { return (int16_t)(r->cur >
 static inline int     sc_ramp_done(const sc_ramp *r) { return !r->left; }
 // x[i] *= ramp, in place (the one shared gain loop)
 static inline void sc_ramp_apply(sc_ramp *r, int16_t *x, uint32_t n) { for (uint32_t i = 0; i < n; i++) x[i] = sc_mul_q15(x[i], sc_ramp_next(r)); }
+// The app's MASTER knob (Q12, 0..4096) glided across one block of n samples, in place (app_render)
+static inline void sc_ramp_master(sc_ramp *r, int16_t *x, uint32_t n, uint32_t master_q12)
+{
+    sc_ramp_to(r, (int16_t)sc_clamp32((int32_t)master_q12 * 8, 0, SC_Q15_ONE), (uint16_t)n);
+    sc_ramp_apply(r, x, n);
+}
 #endif

@@ -42,6 +42,12 @@ void sc_riddim_stop(sc_riddim *r);                   // fade out to STOP
 void sc_riddim_silence(sc_riddim *r);                // panic: hard stop, filter state cleared, duck open, settings kept
 void sc_riddim_set_pre(sc_riddim *r, int16_t q15);   // ramped
 void sc_riddim_duck(sc_riddim *r, int on);         // per block: ceiling ramps to DUCK (on) or open; idempotent
+// the shared auto-duck ceiling step (the riddim's and the Bluetooth input's, btin.h): idempotent
+static inline void sc_duck_set(sc_ramp *d, int on)
+{
+    int16_t g = on ? SC_RIDDIM_DUCK_Q15 : SC_Q15_ONE;
+    if (d->target != g) sc_ramp_to(d, g, on ? SC_RIDDIM_DUCK_IN : SC_RIDDIM_DUCK_OUT);
+}
 void sc_riddim_set_cut(sc_riddim *r, int16_t q15);   // clamped to [SC_RIDDIM_LP_MIN, open], swept unless pulled
 #define SC_RIDDIM_CC_Q15(v) ((v) >= 127u ? 32767 : (int16_t)((v) << 8))   // CC value -> Q15 level; 127 = unity
 static inline int16_t sc_riddim_cc_q15(uint8_t v) { return SC_RIDDIM_CC_Q15(v); }

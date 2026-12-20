@@ -160,8 +160,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     midi_in();
     sc_midi_merge(&sc_router, &sc_keys_q, sc_eng.clock.tick);   /* keys after MIDI: both due now */
     sc_engine_render(&sc_eng, sc_out, n);
-    sc_ramp_to(&sc_master, (int16_t)sc_clamp32((int32_t)master_q12 * 8, 0, SC_Q15_ONE), (uint16_t)n);
-    sc_ramp_apply(&sc_master, sc_out, n);
+    sc_ramp_master(&sc_master, sc_out, n, master_q12);
     for (i = 0; i < n; i++)                  /* int16 -> the platform's 24 bits */
         lr[2 * i] = lr[2 * i + 1] = (int32_t)sc_out[i] * 256;
 }
