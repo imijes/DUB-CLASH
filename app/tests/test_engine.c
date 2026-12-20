@@ -717,6 +717,16 @@ static void test_riddim(void)   // after test_bank: bank_raw holds the baked fix
     CHECK("riddim: low-pass settles exactly (no DC offset)", open > 400 && closed == open && d.cut == SC_RIDDIM_LP_MIN);
     sc_riddim_set_pre(&d, 0); rid_run(&d, 44100, &last);
     CHECK("riddim: preamp to 0 is silent", !last);
+    int16_t cap, ref, low, lowd;   // auto-duck: a ceiling at the CC 107 = 32 level, not a cut
+    sc_riddim_set_pre(&d, 32767); sc_riddim_duck(&d, 1); rid_run(&d, 44100, &cap);
+    sc_riddim_duck(&d, 0); sc_riddim_set_pre(&d, SC_RIDDIM_DUCK_Q15); rid_run(&d, 44100, &ref);
+    CHECK("riddim duck: caps CC107 127 at the CC107 32 level", cap == ref && cap && d.duck.target == SC_Q15_ONE
+          && sc_ramp_gain(&d.duck) == SC_Q15_ONE && SC_RIDDIM_DUCK_Q15 == sc_riddim_cc_q15(32));
+    sc_riddim_set_pre(&d, sc_riddim_cc_q15(16)); rid_run(&d, 44100, &low);
+    sc_riddim_duck(&d, 1); rid_run(&d, 44100, &lowd);
+    CHECK("riddim duck: CC107 below 32 untouched", low == lowd && low && low < ref && d.pre.target == sc_riddim_cc_q15(16));
+    sc_riddim_silence(&d);
+    CHECK("riddim duck: silence reopens it at once", d.duck.target == SC_Q15_ONE && sc_ramp_gain(&d.duck) == SC_Q15_ONE);
     // the engine: clash cues drive it, CCs 107/108 set its FX, abort and CC 120 stop it
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
@@ -1377,13 +1387,27 @@ static void test_groove(void)   // after test_bank: the engine groove, driven by
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
     CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: AUTO yields to the bank's riddim", !e.groove.starts && e.riddim.state == SC_RID_PLAY);
+    CHECK("groove duck: off while AUTO yields", e.riddim.duck.target == SC_Q15_ONE && sc_ramp_gain(&e.riddim.duck) == SC_Q15_ONE);
     CC10(SC_CC_GROOVE_MODE, 127); CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: CC111 ON, abort fades the riddim", e.groove.mode == SC_GROOVE_ON && e.clash.state == SC_CLASH_IDLE);
     CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: ON plays with the riddim", e.groove.playing && e.groove.starts == 1 && e.riddim.state == SC_RID_PLAY);
+    for (int b = 0; b < 16; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove duck: ON over the riddim caps it, CC107 kept", sc_ramp_gain(&e.riddim.duck) == SC_RIDDIM_DUCK_Q15
+          && e.riddim.pre.target == SC_RIDDIM_PRE_Q15);
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_NOTES_OFF, 0);
     for (int b = 0; b < 1000; b++) sc_engine_render(&e, out, SC_BLOCK);
     CHECK("groove: all-notes-off fades it, quiet", sc_groove_quiet(&e.groove) && !e.groove.playing);
+    CHECK("groove duck: released after the groove stops", e.riddim.duck.target == SC_Q15_ONE && sc_ramp_gain(&e.riddim.duck) == SC_Q15_ONE);
+    CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    for (int b = 0; b < 16; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove duck: back on with the next round", e.groove.playing && sc_ramp_gain(&e.riddim.duck) == SC_RIDDIM_DUCK_Q15);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("groove duck: panic reopens it at once", !e.groove.playing && sc_ramp_gain(&e.riddim.duck) == SC_Q15_ONE
+          && e.riddim.duck.target == SC_Q15_ONE && panic_settled(&e, out));
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
+    CHECK("groove duck: init open", e.riddim.duck.target == SC_Q15_ONE && sc_ramp_gain(&e.riddim.duck) == SC_Q15_ONE);
     #undef CC10
 }
 

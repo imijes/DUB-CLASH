@@ -185,6 +185,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_synth_render(&e->synth, e->dry, k);   // CPU2 offload not wired yet: always rendered here
         sc_groove_tick(&e->groove, e->clock.tick);
         sc_section_tick(&e->section, e->clock.tick);
+        sc_riddim_duck(&e->riddim, e->groove.playing);          // groove over the riddim: cap its preamp (headroom)
         sc_riddim_mix(&e->riddim, e->dry, k, &e->dry_clips);   // the riddim joins the dry block: the dub send hears it
         sc_groove_mix(&e->groove, e->dry, k, &e->dry_clips);   // and the groove
         sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)

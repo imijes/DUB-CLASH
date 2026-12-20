@@ -7,13 +7,14 @@ void sc_riddim_init(sc_riddim *r, uint32_t rate)
 {
     sc_shot_init(&r->deck, rate, 0);
     sc_ramp_set(&r->pre, SC_RIDDIM_PRE_Q15); sc_ramp_set(&r->fader, 0); sc_ramp_set(&r->lp, SC_RIDDIM_LP_OPEN);
+    sc_ramp_set(&r->duck, SC_Q15_ONE);
     r->cut = SC_RIDDIM_LP_OPEN; r->f = (sc_lp1){0};
     r->idx = SC_RIDDIM_NONE; r->state = SC_RID_STOP; r->starts = r->pulls = r->missing = 0;
 }
 
 void sc_riddim_silence(sc_riddim *r)
 {
-    sc_shot_silence(&r->deck); sc_ramp_set(&r->fader, 0); sc_ramp_set(&r->lp, r->cut);
+    sc_shot_silence(&r->deck); sc_ramp_set(&r->fader, 0); sc_ramp_set(&r->lp, r->cut); sc_ramp_set(&r->duck, SC_Q15_ONE);
     r->f = (sc_lp1){0}; r->state = SC_RID_STOP;
 }
 
@@ -62,6 +63,12 @@ void sc_riddim_stop(sc_riddim *r) { fade(r, SC_RID_FADE); }
 
 void sc_riddim_set_pre(sc_riddim *r, int16_t q15) { sc_ramp_to(&r->pre, q15 < 0 ? 0 : q15, SC_RAMP_LEN); }
 
+void sc_riddim_duck(sc_riddim *r, int on)
+{
+    int16_t g = on ? SC_RIDDIM_DUCK_Q15 : SC_Q15_ONE;
+    if (r->duck.target != g) sc_ramp_to(&r->duck, g, on ? SC_RIDDIM_DUCK_IN : SC_RIDDIM_DUCK_OUT);
+}
+
 void sc_riddim_set_cut(sc_riddim *r, int16_t q15)
 {
     r->cut = clamp_cut(q15);
@@ -76,7 +83,8 @@ void sc_riddim_mix(sc_riddim *r, int16_t *dry, uint32_t n, uint32_t *clips)
     }
     sc_shot_render(&r->deck, r->buf, n);                // an idle deck renders zeros: the filter rings down
     for (uint32_t i = 0; i < n; i++) {
-        int32_t x = sc_mul_q15(sc_mul_q15(r->buf[i], sc_ramp_next(&r->pre)), sc_ramp_next(&r->fader));
+        int16_t g = sc_ramp_next(&r->pre), c = sc_ramp_next(&r->duck);   // two continuous ramps: their min is too
+        int32_t x = sc_mul_q15(sc_mul_q15(r->buf[i], g < c ? g : c), sc_ramp_next(&r->fader));
         sc_add_sat(&dry[i], sc_lp1_step(&r->f, x, sc_ramp_next(&r->lp)), clips);   // |x - y| <= 65535: fits
     }
     if (r->state != SC_RID_PLAY && sc_ramp_done(&r->fader) && !sc_shot_quiet(&r->deck))

@@ -15,12 +15,17 @@
 #define SC_RIDDIM_LP_OPEN 32767      // low-pass coefficient (Q15): 32767 open, smaller darker
 #define SC_RIDDIM_LP_PULL 1024       // where a pull-up closes it to (~220 Hz at 44.1 kHz)
 #define SC_RIDDIM_LP_MIN  256
+// auto-duck: while the synth groove plays (CC 111 ON over a bank riddim) the preamp is capped at the CC 107 = 32
+// level (-12 dBFS gain): the groove + normalized-bank headroom. A ceiling, not a cut: CC 107 <= 32 is untouched
+#define SC_RIDDIM_DUCK_Q15  8192     // == sc_riddim_cc_q15(32)
+#define SC_RIDDIM_DUCK_IN   (SC_RAMP_LEN * 4u)   // ~6 ms: down before the groove's first hit is loud
+#define SC_RIDDIM_DUCK_OUT  SC_RIDDIM_FADE      // ~93 ms: back up as the groove fades out
 // MIDI: CCs on the one-shot track's channel, after the clash's 102..106 (clash.h): preamp level, filter cutoff
 enum { SC_CC_RIDDIM_PRE = 107, SC_CC_RIDDIM_CUT = 108 };
 enum { SC_RID_STOP, SC_RID_PLAY, SC_RID_PULL, SC_RID_FADE };   // PULL: faded by a reload, restarts on the cue
 typedef struct {
     sc_shot  deck;
-    sc_ramp  pre, fader, lp;         // preamp level, transport fader, low-pass coefficient
+    sc_ramp  pre, fader, lp, duck;   // preamp level, transport fader, low-pass coefficient, preamp ceiling
     sc_lp1   f;                      // low-pass state (fx.h: no dead band, no DC offset)
     int16_t  cut;                    // the low-pass coefficient set by the user (CC 108), reopened to after a pull
     uint8_t  idx, state;
@@ -34,8 +39,9 @@ int  sc_riddim_select(sc_riddim *r, uint8_t idx);   // 0, nothing changed, if id
 void sc_riddim_start(sc_riddim *r);                  // from the top (declicked; a playing deck is stolen)
 void sc_riddim_pull(sc_riddim *r);                   // reload: fade out, low-pass closes; waits for a start
 void sc_riddim_stop(sc_riddim *r);                   // fade out to STOP
-void sc_riddim_silence(sc_riddim *r);                // panic: hard stop, filter state cleared, settings kept
+void sc_riddim_silence(sc_riddim *r);                // panic: hard stop, filter state cleared, duck open, settings kept
 void sc_riddim_set_pre(sc_riddim *r, int16_t q15);   // ramped
+void sc_riddim_duck(sc_riddim *r, int on);         // per block: ceiling ramps to DUCK (on) or open; idempotent
 void sc_riddim_set_cut(sc_riddim *r, int16_t q15);   // clamped to [SC_RIDDIM_LP_MIN, open], swept unless pulled
 static inline int16_t sc_riddim_cc_q15(uint8_t v) { return v >= 127u ? 32767 : (int16_t)(v << 8); }
 void sc_riddim_mix(sc_riddim *r, int16_t *dry, uint32_t n, uint32_t *clips);   // n <= SC_BLOCK: adds into dry, clips counted
