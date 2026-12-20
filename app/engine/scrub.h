@@ -10,8 +10,11 @@
 //   press, a refresh each SC_SCRUB_REFRESH_MS (not per tick: no queue flood), and exactly one release on the target
 //   tick count, a cancel, the link or the source leaving Bluetooth, or a wall-clock cap (a stopped or quiet external
 //   clock freezes the ticks). After the release, the duck window runs 1 beat more (ticks, or its wall time if frozen).
-// Hooks only, no audio yet: sc_scrub.sfx counts the record-rewind SFX cue; sc_scrub.duck is the A2DP duck window
-// (published by the main loop, not read by the render: v1's 250 ms fallback grace and the btin ramps are untouched).
+// Slice 4: sc_scrub.duck is the A2DP duck window, published by the main loop and read by the render each block
+// (btin.h SC_BTIN_SCRUB: the stream ramped to SC_SCRUB_DUCK_Q15). It covers the hold and, after a release on the
+// tick count or the cap, 1 beat more; a cancel or the link / source gone clears it at once (ramped, no tail).
+// An accepted REWIND plays the record-rewind SFX: a bank one-shot at sfx_idx (SC_SCRUB_SFX_NONE: none; a slot not
+// in the bank: counted in sfx_miss). v1's 250 ms fallback grace is untouched (it reads the ring, not the duck).
 // Plain integer math: no heap, logging, waits or store writes.
 #ifndef SC_SCRUB_H
 #define SC_SCRUB_H
@@ -24,12 +27,17 @@ enum { SC_SCRUB_NONE, SC_SCRUB_BACK, SC_SCRUB_REWIND };
 #define SC_SCRUB_REFRESH_MS 1000u   // the held press repeated well inside the TG's ~2 s hold timeout (AVRCP 1.6 4.6.1)
 #define SC_SCRUB_CAP_MS     6000u   // a hold's wall-clock ceiling...
 #define SC_SCRUB_CAP_PAD_MS 250u    // ...else twice its length at the clock's tempo, plus this
+#define SC_SCRUB_DUCK_Q15   4096    // -18 dB: the stream while scrubbed, under the groove ceiling (CC 107 = 32)
+#define SC_SCRUB_SFX_NONE   0xFFu   // sfx_idx: no record-rewind SFX
+#define SC_SCRUB_SFX_VEL    110u
 typedef struct {
     volatile uint32_t req;          // seq << 24 | kind << 16 | ticks (audio thread writes, main loop reads)
     volatile uint32_t cancel;       // hold-ending events (free running)
     uint32_t held[SC_HO_NREASONS];  // requests held back, by verdict ([SC_HO_OK] unused)
-    uint32_t backs, rewinds, sfx;   // accepted; sfx: the record-rewind SFX hook (stub, a later slice plays it)
-    volatile uint8_t duck;          // the A2DP duck window (main loop writes; the render does not read it yet)
+    uint32_t backs, rewinds, sfx;   // accepted; sfx: record-rewind SFX cues (one per REWIND accepted)
+    uint32_t sfx_miss;              // of those, not played: no slot set, or the slot not in the bank
+    uint8_t  sfx_idx, sfx_vel;      // the SFX's bank slot (SC_SCRUB_SFX_NONE: none) and velocity
+    volatile uint8_t duck;          // the A2DP duck window (main loop writes; the render reads it each block)
     uint8_t  why;                   // the last verdict
 } sc_scrub;
 static inline uint32_t sc_scrub_ticks(uint32_t beats)
@@ -99,5 +107,9 @@ static inline uint8_t sc_hold_step(sc_hold *h, uint32_t req, uint32_t cancel, co
     return SC_ACT_PRESS;
 }
 static inline void sc_hold_refused(sc_hold *h) { h->st = SC_HOLD_IDLE; h->presses--; }   // nothing pressed: nothing to release
-static inline int sc_hold_duck(const sc_hold *h) { return h->st != SC_HOLD_IDLE; }      // the hold + 1 beat
+// the hold, + 1 beat after a release on its count or the cap; none after a cancel or the link / source gone
+static inline int sc_hold_duck(const sc_hold *h)
+{
+    return h->st == SC_HOLD_ON || (h->st == SC_HOLD_TAIL && (h->why == SC_REL_TICKS || h->why == SC_REL_CAP));
+}
 #endif

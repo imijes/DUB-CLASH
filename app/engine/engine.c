@@ -29,7 +29,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     e->crate_seed = 0x5C1A5Bu; e->starts = 0; sc_crate_fill(&e->crate, 0, e->crate_seed);
     e->tune = SC_TUNE_BANK; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
     e->tune_falls = e->tune_backs = 0;
-    { static const sc_handoff ho0; e->handoff = ho0; } { static const sc_scrub sc0; e->scrub = sc0; } e->usb_live = 0;   // v2: no handoff yet, no USB audio in
+    { static const sc_handoff ho0; e->handoff = ho0; } { static const sc_scrub sc0; e->scrub = sc0; e->scrub.sfx_idx = SC_SCRUB_SFX_NONE; e->scrub.sfx_vel = SC_SCRUB_SFX_VEL; } e->usb_live = 0;   // v2: no handoff yet, no USB audio in
     return 1;
 }
 
@@ -128,7 +128,26 @@ static uint8_t gate(const sc_engine *e, int boundary)
 }
 static int handoff(sc_engine *e, int boundary) { return sc_handoff_try(&e->handoff, gate(e, boundary), !boundary); }
 // v2 slice 3 (scrub.h): BACK / REWIND between volleys only (no boundary of their own), on their own counters
-static int scrub(sc_engine *e, uint8_t kind, uint8_t beats) { return sc_scrub_try(&e->scrub, gate(e, 0), kind, beats); }
+// slice 4: an accepted REWIND plays the record-rewind SFX (a bank one-shot on the voice bus, not ducked)
+static int scrub(sc_engine *e, uint8_t kind, uint8_t beats)
+{
+    if (!sc_scrub_try(&e->scrub, gate(e, 0), kind, beats)) return 0;
+    if (kind == SC_SCRUB_REWIND) {
+        sc_sample x;
+        if (e->scrub.sfx_idx != SC_SCRUB_SFX_NONE && sc_bank_get(e->shot.bank, e->scrub.sfx_idx, &x))
+            sc_shot_trigger(&e->shot, e->scrub.sfx_idx, e->scrub.sfx_vel);
+        else
+            e->scrub.sfx_miss++;
+    }
+    return 1;
+}
+int sc_engine_scrub_sfx_slot(sc_engine *e, uint8_t idx, uint8_t vel)
+{
+    sc_sample x;
+    if (idx != SC_SCRUB_SFX_NONE && !sc_bank_get(e->shot.bank, idx, &x)) return 0;
+    e->scrub.sfx_idx = idx; e->scrub.sfx_vel = vel < 1u ? 1u : vel > 127u ? 127u : vel;
+    return 1;
+}
 
 static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
 {
@@ -302,7 +321,8 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_groove_mix(&e->groove, e->dry, k, &e->dry_clips);   // and the groove
         sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)
         if (e->bt) {                 // and the Bluetooth input: -6 dB nominal, under the same groove duck as the riddim
-            sc_btin_duck(e->bt, e->tune == SC_TUNE_SYNTH ? 2 : e->groove.playing);   // fallen back: held silent
+            sc_btin_duck(e->bt, e->tune == SC_TUNE_SYNTH ? SC_BTIN_HOLD                // fallen back: held silent
+                              : e->scrub.duck && !e->usb_live ? SC_BTIN_SCRUB : e->groove.playing);   // scrubbed: -18 dB
             sc_btin_mix(e->bt, e->dry, k, &e->dry_clips);
             tune_block(e, k);
         }

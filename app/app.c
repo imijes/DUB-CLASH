@@ -527,7 +527,7 @@ static void bt_handoff_sync(void)
  * with no link or no room). REWIND is held: one press, a refresh each second, one release on its tick count, a cancel
  * (ABORT, START, MIDI Stop), the link or USB audio taking over, or the wall-clock cap. The release takes the CT's
  * latched path, never NEXT's drop-on-full queue. A stream that suspends while scrubbed does not end the hold (some
- * sources do). The duck window (hold + 1 beat) is published to the engine; nothing reads it yet. Main loop only */
+ * sources do). The duck window (hold + 1 beat; none after a cancel / link loss) is published to the render. Main loop only */
 static sc_hold bt_hold;
 static uint32_t bt_back_sent, bt_back_drop, bt_rew_drop;
 static void bt_scrub_sync(void)
@@ -1149,6 +1149,10 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.scrub.sfx;
     else if (!strcmp(what, "sc_scrub_duck"))
         *got = sc_eng.scrub.duck;
+    else if (!strcmp(what, "sc_scrub_sfx_miss"))   /* slice 4: SFX cues not played (no slot / not in the bank) */
+        *got = (int)sc_eng.scrub.sfx_miss;
+    else if (!strcmp(what, "sc_btin_duck"))   /* slice 4: the stream's duck ramp target, Q15 */
+        *got = sc_bt.duck.target;
     else if (!strcmp(what, "sc_groove_on"))  /* the synth groove is playing now */
         *got = sc_eng.groove.playing;
     else if (!strcmp(what, "sc_clk_src"))    /* the clock's source (clocksrc.h SC_CLK_*), ticks from other ports */

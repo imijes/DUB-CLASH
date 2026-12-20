@@ -78,6 +78,8 @@ void sc_engine_bank(sc_engine *e, const sc_bank *bank);
 // The clash stamp's bank slot and velocity (vel clamped 1..127): 0, nothing changed, if the slot is not in the
 // bank loaded now. Stamps check the slot again when they fire (the bank may change), refusing silently.
 int  sc_engine_clash_stamp_slot(sc_engine *e, uint8_t idx, uint8_t vel);
+// v2 slice 4: the record-rewind SFX's bank slot (SC_SCRUB_SFX_NONE: off); 0, unchanged, if not in the bank. As above.
+int  sc_engine_scrub_sfx_slot(sc_engine *e, uint8_t idx, uint8_t vel);
 // the riddim: a bank index (0, nothing changed, if not in the bank loaded now). Before start or audio thread.
 int  sc_engine_riddim(sc_engine *e, uint8_t idx);
 // Bluetooth audio in (A2DP sink): a ring set up by sc_btin_init, or NULL to detach. Before start or audio thread.

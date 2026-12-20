@@ -37,8 +37,10 @@ uint32_t sc_btin_write(sc_btin *b, const int16_t *lr, uint32_t n); // writer: n 
 uint32_t sc_btin_avail(const sc_btin *b);                          // frames buffered (either side; a snapshot)
 // reader (the audio thread):
 void sc_btin_mix(sc_btin *b, int16_t *dry, uint32_t n, uint32_t *clips);   // adds n mono samples into dry
-void sc_btin_duck(sc_btin *b, int on);      // per block, with the riddim's: the CC 107 = 32 ceiling; 2: held
-                                            // silent (Clash mode's synth fallback), faded over SC_BTIN_HOLD_LEN
+enum { SC_BTIN_OPEN, SC_BTIN_CEIL, SC_BTIN_HOLD, SC_BTIN_SCRUB };
+void sc_btin_duck(sc_btin *b, int on);      // per block, with the riddim's: 1 the CC 107 = 32 ceiling; 2 held
+                                            // silent (Clash mode's synth fallback), faded over SC_BTIN_HOLD_LEN;
+                                            // 3 scrubbed (a REWIND hold, scrub.h SC_SCRUB_DUCK_Q15)
 void sc_btin_panic(sc_btin *b);             // gain ramps to 0, the read position jumps to the write position
 void sc_btin_open(sc_btin *b);              // the engine's hold is over: gain ramps back to nominal
 static inline int sc_btin_quiet(const sc_btin *b) { return sc_ramp_done(&b->fade) && !sc_ramp_gain(&b->fade); }

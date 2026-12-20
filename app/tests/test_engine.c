@@ -2078,10 +2078,12 @@ static void test_scrub(void)
     sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_BACK, 0);
     CHECK("scrub: a request mid-hold is ignored (busy), the hold runs on", hstep(&h, &s, 9010, 3001, 1) == SC_ACT_NONE && h.busy == 1 && h.st == SC_HOLD_ON);
     sc_scrub_cancel(&s);
-    CHECK("scrub: a cancel releases at once (CANCEL)", hstep(&h, &s, 9020, 3002, 1) == SC_ACT_RELEASE && h.why == SC_REL_CANCEL);
+    CHECK("scrub: a cancel releases at once (CANCEL), the duck cleared with no tail", hstep(&h, &s, 9020, 3002, 1) == SC_ACT_RELEASE && h.why == SC_REL_CANCEL
+          && h.st == SC_HOLD_TAIL && !sc_hold_duck(&h));
     sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 2);
     CHECK("scrub: a new hold may start in the tail", hstep(&h, &s, 9030, 3003, 1) == SC_ACT_PRESS);
-    CHECK("scrub: the link or the source gone releases (LINK)", hstep(&h, &s, 9040, 3004, 0) == SC_ACT_RELEASE && h.why == SC_REL_LINK);
+    CHECK("scrub: the link or the source gone releases (LINK), the duck cleared with no tail", hstep(&h, &s, 9040, 3004, 0) == SC_ACT_RELEASE
+          && h.why == SC_REL_LINK && !sc_hold_duck(&h));
     hstep(&h, &s, 10000, 4000, 1);
     sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 2); sc_scrub_cancel(&s);
     CHECK("scrub: a request and a cancel in one pass: no stale press", hstep(&h, &s, 10010, 4001, 1) == SC_ACT_NONE && h.st == SC_HOLD_IDLE && h.busy == 2);
@@ -2089,6 +2091,7 @@ static void test_scrub(void)
     ok = 1; for (uint32_t t = 0; t < 400; t++) ok &= hstep(&h, &s, 10030 + t * 21u, 4003 + t, 1) == SC_ACT_NONE;
     CHECK("scrub: a refused press: idle, no refresh, no release ever", ok && h.st == SC_HOLD_IDLE && h.rel[SC_REL_TICKS] == 1 && h.rel[SC_REL_CAP] == 1
           && h.rel[SC_REL_CANCEL] == 1 && h.rel[SC_REL_LINK] == 1 && !sc_hold_duck(&h));
+    CHECK("scrub: every press taken has exactly one release (none lost)", h.presses == h.rel[SC_REL_TICKS] + h.rel[SC_REL_CAP] + h.rel[SC_REL_CANCEL] + h.rel[SC_REL_LINK]);
     // the engine's gate: between volleys only, never in a reload, the source BT; its own counters, not NEXT's
     static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
     sc_bank none; sc_bank_load(&none, 0, 0);
@@ -2132,6 +2135,70 @@ static void test_scrub(void)
     CHECK("scrub: ... a second Stop is no new cancel", e.scrub.cancel == c0 + 3u);
     #undef RT
 }
+// ---- Clash mode v2 slice 4: the A2DP duck while scrubbed, the record-rewind SFX ----
+static void test_scrub_duck(void)   // after test_bank: bank_raw holds the baked fixture (index 0: KICK, a one-shot)
+{
+    // btin alone: down to -18 dB and back up, ramped (no step bigger than the DC's own ramp slope), the groove ceiling kept
+    static int16_t ring[2 * 4096]; static sc_btin b; int16_t d[256], prev = 0; uint32_t clips = 0; int st = 0;
+    sc_btin_init(&b, ring, 4096);
+    for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    const int open = d[255]; prev = d[255];
+    for (int k = 0; k < 20; k++) { sc_btin_duck(&b, SC_BTIN_SCRUB); bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); int m = max_step(d, 256, prev); prev = d[255]; st = m > st ? m : st; }
+    CHECK("scrub duck: onset ramps the stream to -18 dB", sc_ramp_gain(&b.duck) == SC_SCRUB_DUCK_Q15 && d[255] == sc_mul_q15(20000, SC_SCRUB_DUCK_Q15)
+          && open == sc_mul_q15(20000, SC_BTIN_Q15) && !clips);
+    for (int k = 0; k < 20; k++) { sc_btin_duck(&b, SC_BTIN_OPEN); bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); int m = max_step(d, 256, prev); prev = d[255]; st = m > st ? m : st; }
+    CHECK("scrub duck: release ramps back to nominal", sc_ramp_gain(&b.duck) == SC_Q15_ONE && d[255] == open);
+    CHECK("scrub duck: no click either way (each step under 1/16 of the level)", st > 0 && st < open / 16);
+    sc_btin_duck(&b, SC_BTIN_SCRUB); for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    sc_btin_duck(&b, SC_BTIN_CEIL);  for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    CHECK("scrub duck: released under a groove: up to the CC 107 = 32 ceiling, no further", sc_ramp_gain(&b.duck) == SC_RIDDIM_DUCK_Q15);
+    sc_btin_duck(&b, SC_BTIN_HOLD);  for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    sc_btin_duck(&b, SC_BTIN_SCRUB); for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    CHECK("scrub duck: from held silent, up to -18 dB (ramped)", sc_ramp_gain(&b.duck) == SC_SCRUB_DUCK_Q15 && b.duck.target == SC_SCRUB_DUCK_Q15);
+
+    // the engine reads scrub.duck each block: onset, release, USB in, the synth fallback's hold wins
+    static sc_midi_router r; static sc_engine e; static sc_btin eb; static int16_t ering[2 * 4096]; int16_t out[SC_BLOCK];
+    sc_bank ok; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok); e.clash.cfg.chain = 1;
+    sc_btin_init(&eb, ering, 4096); sc_engine_attach_btin(&e, &eb);
+    bt_feed(&eb, 2048); tune_run(&e, out, 1000, 1);
+    CHECK("scrub duck: engine: open with no window", eb.duck.target == SC_Q15_ONE && e.scrub.sfx_idx == SC_SCRUB_SFX_NONE);
+    e.scrub.duck = 1; tune_run(&e, out, 1, 1);
+    CHECK("scrub duck: engine: the window opens the duck on the next block", eb.duck.target == SC_SCRUB_DUCK_Q15);
+    tune_run(&e, out, 50, 1);
+    CHECK("scrub duck: engine: held at -18 dB through the window", sc_ramp_gain(&eb.duck) == SC_SCRUB_DUCK_Q15 && e.tune_falls == 0);
+    sc_engine_usb_in(&e, 1); tune_run(&e, out, 1, 1);
+    CHECK("scrub duck: engine: USB audio in: not ducked by a stale window", eb.duck.target == SC_Q15_ONE);
+    sc_engine_usb_in(&e, 0); tune_run(&e, out, 1, 1);
+    e.scrub.duck = 0; tune_run(&e, out, 1, 1);
+    CHECK("scrub duck: engine: the window cleared: released at once (ramped)", eb.duck.target == SC_Q15_ONE);
+    tune_run(&e, out, 200, 1);   // SC_RIDDIM_DUCK_OUT: 4096 samples
+    CHECK("scrub duck: engine: back to nominal", sc_ramp_gain(&eb.duck) == SC_Q15_ONE);
+    e.scrub.duck = 1; e.tune = SC_TUNE_SYNTH; sc_engine_render(&e, out, SC_BLOCK);   // tune_block resets it after the duck
+    CHECK("scrub duck: engine: the synth fallback's hold wins over the window", eb.duck.target == 0);
+    e.tune = SC_TUNE_BANK; e.scrub.duck = 0; tune_run(&e, out, 200, 1);   // out of the hold's fade
+
+    // the SFX: one per REWIND accepted, none for BACK or a refusal; no slot / not in the bank: counted, silent
+    sc_event ev = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_REWIND, 2, SC_TRACK_GLOBAL };
+    uint32_t p0 = e.shot.played;
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub sfx: no slot set: the cue counted missed, nothing played", e.scrub.sfx == 1 && e.scrub.sfx_miss == 1 && e.shot.played == p0);
+    CHECK("scrub sfx: a slot not in the bank refused, NONE taken", !sc_engine_scrub_sfx_slot(&e, 200, 100) && e.scrub.sfx_idx == SC_SCRUB_SFX_NONE
+          && sc_engine_scrub_sfx_slot(&e, SC_SCRUB_SFX_NONE, 0) && e.scrub.sfx_vel == 1);
+    CHECK("scrub sfx: slot 0 (KICK) set", sc_engine_scrub_sfx_slot(&e, 0, 200) && e.scrub.sfx_idx == 0 && e.scrub.sfx_vel == 127);
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub sfx: an accepted REWIND fires it once", e.scrub.sfx == 2 && e.scrub.sfx_miss == 1 && e.shot.played == p0 + 1u && e.shot.idx == 0);
+    ev.d1 = SC_CLASH_BACK; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub sfx: BACK fires none", e.scrub.backs == 1 && e.scrub.sfx == 2 && e.shot.played == p0 + 1u);
+    CC10X(SC_CC_CLASH_START, 127); while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 50, 1); uint32_t p1 = e.shot.played;
+    ev.d1 = SC_CLASH_REWIND; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub sfx: a mid-volley REWIND refused: no SFX", e.scrub.sfx == 2 && e.shot.played == p1 && e.scrub.held[SC_HO_MIDVOLLEY] == 1);
+    sc_bank none; sc_bank_load(&none, 0, 0); sc_engine_bank(&e, &none);
+    CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 600, 1); sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub sfx: the slot gone with the bank: counted missed, nothing played", e.scrub.sfx == 3 && e.scrub.sfx_miss == 2 && e.shot.played == p1);
+}
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2150,6 +2217,6 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub();
+    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck();
     return fails ? 1 : 0;
 }

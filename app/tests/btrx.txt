@@ -211,14 +211,17 @@ expect sc_scrub_backs 2
 expect bt_back_drop 1
 expect bt_back_sent 1
 btrx 1 1
-# REWIND 6 beats (144 ticks, 3 s): one press, the duck window and the SFX hook; a refresh a second, not a tick
+# REWIND 6 beats (144 ticks, 3 s): one press, the duck window (slice 4: the render ducks the stream to -18 dB) and
+# the SFX cue (no slot set here: counted missed); a refresh a second, not a tick
 clash 10 6
 wait 30
 expect bt_rew_press 1
 expect bt_hold 1
 expect bt_last_op 72
 expect sc_scrub_sfx 1
+expect sc_scrub_sfx_miss 1
 expect sc_scrub_duck 1
+expect sc_btin_duck 4096
 wait 1500
 expect bt_hold_refresh 1
 expect bt_rew_press 2
@@ -232,9 +235,11 @@ expect bt_hold_why 0
 expect bt_rew_rel 1
 expect bt_last_op 200
 expect sc_scrub_duck 1
+expect sc_btin_duck 4096
 wait 600
 expect bt_hold 0
 expect sc_scrub_duck 0
+expect sc_btin_duck 32767
 # a press with the queue full: refused, nothing held, nothing to release
 clash 10 2
 wait 30
@@ -256,6 +261,10 @@ wait 30
 expect bt_hold 2
 expect bt_hold_why 2
 expect bt_rew_rel 1
+# slice 4: the link gone clears the duck at once (no tail beat); the hold's release counted, none lost
+expect sc_scrub_duck 0
+expect sc_btin_duck 32767
+expect bt_hold_rels 2
 wait 600
 # GO cancels a hold at once
 btrx 1 1
@@ -271,6 +280,8 @@ expect sc_clash 1
 expect bt_hold 2
 expect bt_hold_why 1
 expect bt_rew_rel 2
+expect sc_scrub_duck 0
+expect bt_hold_rels 3
 # mid-volley and in a pull-up: refused, nothing pressed
 wait 4200
 expect sc_clash 2
@@ -308,6 +319,10 @@ wait 300
 expect bt_hold 2
 expect bt_hold_why 3
 expect bt_rew_rel 3
+expect sc_scrub_duck 1
+expect bt_hold_rels 4
+expect sc_scrub_sfx 5
+expect sc_scrub_sfx_miss 5
 midi B9 75 00
 wait 30
 expect sc_clk_src 0
