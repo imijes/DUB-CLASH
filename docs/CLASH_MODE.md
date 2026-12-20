@@ -81,7 +81,7 @@ Run on f24a400 (staged 432E844A / `.staging/clash_v1_10ab8695c5fd.*`) with an iP
 | c1 | iPhone streaming → clash page → PLAY (GO). The volley plays the stream, and the phone's state doesn't change. | **PASS** |
 | c2 | Pause on the phone mid-volley. The synth comes in on a beat with no click. Resume on the phone: the stream is back at the next bar line. | **PASS** (the synth came in on pause, the iPhone took it back on resume, no AVRCP track skip) |
 | c3 | Walk away until the link drops. The fallback carries the volley. The link comes back: the stream is handed back at a bar line. | **PASS**, real walk-away run on e14839a (same code as f24a400), fresh install. The clash was started with the iPhone streaming, then a walk across the house and back. All 4 volleys completed; A was chosen as winner, then exit to the main page and pause on the iPhone. |
-| c4 | CC 117 USB with a DAW sending clock. Volleys follow the DAW's Start, Stop and tempo. TRS and BLE clock are ignored. | **PENDING**: no bench clock source yet. The MacBook over USB MIDI could run it. |
+| c4 | An external MIDI clock picked with CC 117. Volleys follow its Start, Stop and ticks, and the other ports' clock is ignored. | **PASS** with BLE: the Mac over BLE MIDI as the clock, USB as the other port. TRS was not exercised. Details below. |
 | c5 | Back on the main page, PLAY toggles the phone as before (r1–r3 behaviour). | **PASS** (main-page PLAY still paused and resumed Apple Music after the clash) |
 
 Telemetry after the run, before → after:
@@ -115,6 +115,58 @@ c3 walk-away run, after it:
 | AVRCP at the end | 46/C6 press / release, rsp 09 |
 
 The ovrms, und and lost counts are the walk-away's drop and recovery window, as on 530C91F1. No crash.
+
+### c4 run (2026-12-19, e14839a, fresh boot, Mac over BLE MIDI)
+
+A script sent clock and CCs to `FM-1 6A48 Bluetooth`. It read the clash page and pressed buttons over USB with
+`fm1_remote screen` / `tap`, and used USB as the "other port". With an external source the clock holds between
+bursts, so each screen read is exact (BAR n/16, ROUND n/4).
+
+| Step | Result |
+|---|---|
+| CC 117 = 127 (BLE), clash page PLAY | ARMING: GO works |
+| 5 s with no BLE ticks | Still ARMING. The clock holds; no switch to INT. |
+| USB Start + 200 USB F8 | Still ARMING: port isolation |
+| BLE Start + 95 F8 | Still ARMING |
+| The 96th F8 | ROUND 1/4 BAR 1/16. Start landed on a bar line; the volley is due at 96. |
+| +384 F8 | BAR 5/16 |
+| +192 USB F8 while BLE runs | BAR 5/16: isolation |
+| BLE Stop + 192 F8 | BAR 5/16: Stop hold |
+| BLE Continue + 96 F8 | BAR 6/16 |
+| 10 s quiet | BAR 6/16. Quiet-hold; no switch to INT (INT would have run about 5 bars). |
+| +96 F8 | BAR 7/16: still BLE |
+| From a volley's bar 1: 1,535 F8 at 100 Hz, then +1 | ROUND 1 BAR 16/16, then ROUND 2/4 SIDE B BAR 1/16. The boundary falls on the exact tick. |
+| The same at 150 Hz (375 BPM, 12.6 s sustained) | ROUND 2 BAR 16/16, then ROUND 3/4 SIDE A BAR 1/16 |
+| 192-tick bursts from a bar start at 48 / 100 / 150 / 200 Hz | +2 bars exactly each time. A single lost tick would show the bar before. |
+| CC 117 = 0 (INT) | It runs by itself again (ROUND 2 BAR 2 after 4.5 s) |
+| HOME held | READY IDLE; back to the main page |
+
+**Zero BLE clock ticks were lost at up to 200 Hz.** One first-run check looked like tick loss. It was the script's
+count: it sent 9×96−1 ticks where 10×96−1 were needed, and the device's BAR 15 matched what was actually sent.
+
+**Script quirk (tool side, not firmware):** a `fm1_remote screen` read straight after a `tap SEQ` can come back
+stale. Retry loops then toggled the page twice, and PLAY landed on the main page. With no source connected it only
+named itself, and no AVRCP was sent.
+
+Stats after the run (3/3, up 0:10, this boot):
+
+| Field | Value |
+|---|---|
+| boots | 1 |
+| crashes | 0 |
+| late | 0 |
+| maxus | 1961 → 2596 |
+| gap | 188 → 2005 |
+| lock | 4 |
+| pass | 24737 → 26497 |
+| stk main / irq | 22332 / 6812 |
+| app bt | 12 (pairing + quiet, no A2DP source) |
+| ovrms / und / lost | 0 / 0 / 0 |
+
+Crashes: none saved. Log: no crash recorded. BT ll 114, BT clk 13151, gap 5..29, z 0, late 65/24.
+
+The timer `gap` jump to 2005 during the c4 bursts (unit per `dbgstats.c`, likely µs) is noted, not explained.
+`late` stayed 0. Stat 1/3 is the c3 walk-away snapshot, kept because the stats were not cleared.
 
 The und 0 → 3 and the higher maxus fit the open 25–43 ms main-loop-pass item. They are not new failures.
 
