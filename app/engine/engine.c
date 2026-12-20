@@ -22,6 +22,8 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_groove_init(&e->groove, e->synth.inc_tab, rate);
     sc_section_init(&e->section, rate);
     sc_bus_add(&e->bus, sc_shot_render, &e->shot, SC_SHOT_BUS_Q15);
+    sc_preamp_init(&e->pre);
+    sc_bus_set_insert(&e->bus, sc_preamp_insert, &e->pre);
     sc_ramp_set(&e->master, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
@@ -58,6 +60,7 @@ void sc_engine_panic(sc_engine *e)
     sc_groove_silence(&e->groove);
     sc_section_silence(&e->section);
     sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
+    sc_preamp_reset(&e->pre, 1);  // bands open, HPF Flat (ramped; snapped at rest when the master reopens)
     e->tune = SC_TUNE_BANK; e->tune_pending = 0;
     if (e->bt) sc_btin_panic(e->bt);   // Bluetooth in: gain ramps to 0, buffered frames dropped; reopens with the master
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
@@ -171,7 +174,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     }
     if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
     if (cmd == SC_CLASH_ABORT || cmd == SC_CLASH_START) sc_scrub_cancel(&e->scrub);   // a held REWIND releases now
-    if (cmd == SC_CLASH_ABORT) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
+    if (cmd == SC_CLASH_ABORT) { sc_preamp_reset(&e->pre, 0); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
     if (cmd == SC_CLASH_START) {             // GO: a fresh deal from the crate; the stream, if it runs clean, is the tune
         e->starts++;
         if (e->crate.n) sc_crate_seed(&e->crate, e->crate_seed + e->starts * 0x9E3779B9u);
@@ -182,6 +185,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
 
 static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
 {
+    if (sc_preamp_cc(&e->pre, cc, v)) return;   // CC 20-25: isolator keys, key mode, HPF position (preamp.h)
     if (cc == SC_CC_CLASH_VERDICT) { clash_cmd(e, SC_CLASH_VERDICT, v); return; }
     if (cc == SC_CC_RIDDIM_PRE) { sc_riddim_set_pre(&e->riddim, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_RIDDIM_CUT) { sc_riddim_set_cut(&e->riddim, sc_riddim_cc_q15(v)); return; }
@@ -256,7 +260,7 @@ static void clash_cues(sc_engine *e)
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
     if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
-    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) sc_shot_stop(&e->shot);   // judging: nothing rings on
+    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_preamp_reset(&e->pre, 0); }   // judging: nothing rings on, bands open
     if (q & SC_CUE_ROUND_START) {
         if (e->tune == SC_TUNE_BANK) {       // v0.2: the riddim, the groove with none (or ON)
             sc_riddim_start(&e->riddim);
@@ -336,12 +340,13 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         }
         sc_bus_render(&e->bus, out, k);
         sc_ramp_apply(&e->master, out, k);
-        for (uint32_t i = 0; i < k && !sc_ramp_done(&e->tail); i++) out[i] = sc_sat16((int32_t)out[i] + sc_ramp_next(&e->tail));
+        for (uint32_t i = 0; i < k && !sc_ramp_done(&e->tail); i++) sc_add_sat(&out[i], sc_ramp_next(&e->tail), &e->bus.post_clips);
+        sc_bus_meter_out(&e->bus, out, k);
         e->last = out[k - 1];
         if (e->hold) {               // lines emptying (send and feedback 0): reopen only after the last old tap
             e->hold = e->hold > k ? e->hold - k : 0;
             if (!e->hold) {          // lines empty: no tail
-                e->bus.dc = (sc_lp1){0}; sc_ramp_to(&e->master, SC_Q15_ONE, SC_RAMP_LEN);
+                e->bus.dc = (sc_lp1){0}; sc_preamp_clear(&e->pre); sc_ramp_to(&e->master, SC_Q15_ONE, SC_RAMP_LEN);
                 if (e->bt) sc_btin_open(e->bt);
             }
         }

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MPL-2.0
+// Stage A preamp: the bus's insert before the soft clip (voice_bus.h sc_bus_insert). Order: the stepped high-pass
+// (an 11-position dub-studio HPF: Flat + 10 corners, 18 dB/oct), then the 4-band isolator (Linkwitz-Riley 4th-order
+// crossovers at 90 / 300 / 3000 Hz, all-pass compensated so the open bands sum flat). Every change is ramped over
+// ~10 ms (SC_PRE_RAMP); with the HPF Flat and every band open (ramps done) the insert returns untouched: bit-exact.
+// Coefficients are for 44.1 kHz. 32-bit fixed point (fx.h), no heap, no calls out. Original work (CREDITS.md).
+#ifndef SC_PREAMP_H
+#define SC_PREAMP_H
+#include <stdint.h>
+#include "fx.h"
+#include "ramp.h"
+
+enum { SC_ISO_SUB, SC_ISO_BASS, SC_ISO_MIDS, SC_ISO_TOPS, SC_ISO_BANDS };
+enum { SC_ISO_MOMENTARY, SC_ISO_LATCH, SC_ISO_SOLO };   // a band key: kill while held / toggle a kill / toggle a solo
+#define SC_HPF_STEPS 11u        // 0 = Flat, then 70, 100, 150, 250, 500, 1k, 2k, 3k, 5k, 7.5k Hz
+#define SC_PRE_RAMP  441u       // samples: 10 ms at 44.1 kHz (kills, solos, the HPF's wet mix)
+#define SC_HPF_GLIDE 14u        // blocks of 32 (~10 ms): a corner change glides g once per block
+#define SC_PRE_LIMIT ((1 << 17) - 1)   // insert input clamp (+12 dBFS; counted): keeps the Q8 states inside 2^31
+
+// One-shot channel CCs (engine.c clash_cc): 20-23 a band key (>= 64 press, < 64 release), 24 the key mode
+// (0-42 MOMENTARY, 43-85 LATCH, 86-127 SOLO; a change opens every band), 25 the HPF position (v * 11 / 128, 0 Flat).
+enum { SC_CC_ISO_SUB = 20, SC_CC_ISO_BASS, SC_CC_ISO_MIDS, SC_CC_ISO_TOPS, SC_CC_ISO_MODE, SC_CC_HPF };
+
+typedef struct {
+    sc_svf   iso[11];           // the crossover tree's states (preamp.c)
+    sc_ramp  band[SC_ISO_BANDS];   // per-band gain (Q15)
+    sc_ramp  iso_mix;           // dry -> isolated (engaged while any band is killed)
+    uint8_t  mode, held, latch, solo;   // solo: a band, or SC_ISO_BANDS for none
+    uint8_t  kill;              // bands killed now (bit per band)
+    uint8_t  iso_on, hpf_on;    // processing (else bypassed, states clear)
+    uint8_t  step;              // HPF position, 0 Flat
+    sc_svf_k hk;                // HPF 2-pole section (k = 1), at the glide's current g
+    sc_svf   hs;
+    int32_t  hz, hG;            // HPF 1-pole state and coefficient
+    int32_t  g, g_to, g_step;   // HPF corner glide (Q15 g)
+    uint16_t glide;             // blocks left
+    sc_ramp  hpf_mix;           // dry -> high-passed
+    uint32_t clamps;            // insert samples clamped at SC_PRE_LIMIT
+} sc_preamp;
+
+void sc_preamp_init(sc_preamp *p);
+void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n);   // sc_bus insert: n <= SC_BLOCK, in place
+void sc_preamp_band(sc_preamp *p, uint8_t band, int down);    // a band key, by the current mode
+void sc_preamp_mode(sc_preamp *p, uint8_t mode);
+void sc_preamp_hpf(sc_preamp *p, uint8_t step);               // 0 Flat .. SC_HPF_STEPS - 1
+void sc_preamp_reset(sc_preamp *p, int hpf);   // every band open (ramped); hpf: the HPF to Flat too (panic)
+void sc_preamp_clear(sc_preamp *p);            // the output is shut (a panic's hold): states and ramps snap to rest
+int  sc_preamp_cc(sc_preamp *p, uint8_t cc, uint8_t v);       // 1 when cc was the preamp's
+static inline int sc_preamp_idle(const sc_preamp *p) { return !p->iso_on && !p->hpf_on; }
+#endif

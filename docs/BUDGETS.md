@@ -5,6 +5,22 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: Stage A preamp (plain B2045950 vs 466E25AD, receiver 99BF67D4 vs 00A0CEBE; host only, not flashed)
+
+`app/engine/preamp.*`: the bus insert before the soft clip (11-step HPF, 4-band LR4 isolator), bus meters before
+and after the clip, the panic tail's saturating add counted (`bus.post_clips`). `SC_STATE_RAM_BYTES` 3 -> 4 KiB
+(`sc_engine` 2,744 B on the 64-bit host, `sc_preamp` 220 B). Checks pass (no 64-bit multiply beside a load, no
+soft-double).
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 188,532 -> 192,356 B | 229,344 -> 233,168 B | +3,824 B |
+| RAM (`.data` + `.bss`) | 42,040 -> 42,328 B | 49,756 -> 50,028 B | +288 / +272 B |
+| Pool | 204,888 B | 220,952 B | ±0 |
+| RAM code (`.ram_text`) | 3,752 B | 3,752 B | ±0 |
+
+CPU on hardware has not been measured yet. Watch `xruns` with the isolator engaged.
+
 ## Measured: A2DP sink on hardware, ring 16 -> 32 KiB (plain 9090FE1B, receiver 6A7FAA02)
 
 Hardware (2026-12-19, iPhone SBC 44.1 kHz into the receiver build, docs/BT_RX_CHECKLIST.md). Stats layout

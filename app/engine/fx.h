@@ -50,4 +50,77 @@ static inline int16_t sc_softclip(int32_t x, uint32_t *soft, uint32_t *clips)
     (*soft)++;
     return (int16_t)(x < 0 ? -y : y);
 }
+
+// 32 x Q15 -> 32, rounded, in two 32-bit multiplies (no 64-bit product): x = hi 2^15 + lo, x c / 2^15 =
+// hi c + lo c / 2^15. |x| < 2^31 and |c| < 2^15 keep both products inside 32 bits.
+static inline int32_t sc_mul32_q15(int32_t x, int32_t c) { return (x >> 15) * c + (((x & 0x7FFF) * c + (1 << 14)) >> 15); }
+
+// Topology-preserving (trapezoidal) state-variable filter, 32-bit fixed point. Coefficients from g = tan(pi f / fs)
+// and damping k = 1 / Q (both Q15); states and signals in whatever scale the caller keeps (the preamp: Q8 samples).
+// Stable under per-block coefficient changes (the HPF's glide). sc_svf_design divides: call it per block at most.
+typedef struct { int32_t g, a1, a2, km1; } sc_svf_k;    // km1 = k - 1 (Q15), so k v = v + km1 v
+typedef struct { int32_t s1, s2; } sc_svf;
+static inline void sc_svf_design(sc_svf_k *c, int32_t g_q15, int32_t k_q15)   // g < 2^15, 2^15 <= k < 2^16
+{
+    int32_t den = 32768 + ((g_q15 * (g_q15 + k_q15)) >> 15);
+    c->g = g_q15; c->a1 = (int32_t)((1u << 30) / (uint32_t)den); c->a2 = (g_q15 * c->a1) >> 15; c->km1 = k_q15 - 32768;
+}
+// One step: returns the low-pass, *bp the band-pass (the high-pass and all-pass follow from them below).
+static inline int32_t sc_svf_tick(const sc_svf_k *c, sc_svf *f, int32_t v0, int32_t *bp)
+{
+    int32_t v3 = v0 - f->s2;
+    int32_t v1 = sc_mul32_q15(f->s1, c->a1) + sc_mul32_q15(v3, c->a2);
+    int32_t v2 = f->s2 + sc_mul32_q15(v1, c->g);
+    f->s1 = 2 * v1 - f->s1; f->s2 = 2 * v2 - f->s2;
+    *bp = v1;
+    return v2;
+}
+static inline int32_t sc_svf_kv(const sc_svf_k *c, int32_t v) { return v + (c->km1 ? sc_mul32_q15(v, c->km1) : 0); }
+static inline int32_t sc_svf_hp(const sc_svf_k *c, int32_t v0, int32_t lp, int32_t bp) { return v0 - sc_svf_kv(c, bp) - lp; }
+static inline int32_t sc_svf_ap(const sc_svf_k *c, sc_svf *f, int32_t v0)   // x - 2 k bp: flat magnitude
+{
+    int32_t bp;
+    (void)sc_svf_tick(c, f, v0, &bp);
+    return v0 - 2 * sc_svf_kv(c, bp);
+}
+// One-pole TPT high-pass: G = g / (1 + g) (Q15), one state.
+static inline int32_t sc_tpt1_G(int32_t g_q15) { return (int32_t)(((uint32_t)g_q15 << 15) / (uint32_t)(32768 + g_q15)); }
+static inline int32_t sc_tpt1_hp(int32_t G, int32_t *z, int32_t x)
+{
+    int32_t v = sc_mul32_q15(x - *z, G), lp = v + *z;
+    *z = lp + v;
+    return x - lp;
+}
+
+// Level meter: peak (held SC_METER_HOLD blocks, then -20 dB in ~1.7 s) and RMS (~0.37 s), fed per sample and closed
+// per block; 32-bit only. Peaks up to 2^19 (the bus sum before the clip) are kept; RMS squares clamp at full scale.
+// The readouts (sc_meter_peak, sc_meter_rms) are for the main loop, not the render.
+#define SC_METER_HOLD 1378u     // blocks: ~1 s of 32 at 44.1 kHz
+#define SC_METER_MS_A 64        // sc_lp1 coefficient over block means (|mean| < 2^25, so * 64 fits)
+typedef struct { uint32_t pk, bpk, bsum; sc_lp1 ms; uint16_t hold; } sc_meter;   // pk: Q12 samples
+static inline void sc_meter_add(sc_meter *m, int32_t x)
+{
+    uint32_t a = (uint32_t)(x < 0 ? -x : x), c = a > 32767u ? 32767u : a;
+    if (a > m->bpk) m->bpk = a;
+    m->bsum += (c * c) >> 5;
+}
+static inline void sc_meter_end(sc_meter *m, uint32_t n)
+{
+    if (!n) return;
+    uint32_t p = (m->bpk > 0x7FFFFu ? 0x7FFFFu : m->bpk) << 12;
+    if (p >= m->pk) { m->pk = p; m->hold = SC_METER_HOLD; }
+    else if (m->hold) m->hold--;
+    else m->pk -= m->pk >> 10;
+    sc_lp1_step(&m->ms, (int32_t)(m->bsum / n), SC_METER_MS_A);
+    m->bpk = m->bsum = 0;
+}
+static inline uint32_t sc_isqrt32(uint32_t v)
+{
+    uint32_t r = 0, b = 1u << 30;
+    while (b > v) b >>= 2;
+    while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; }
+    return r;
+}
+static inline uint32_t sc_meter_peak(const sc_meter *m) { return m->pk >> 12; }
+static inline uint32_t sc_meter_rms(const sc_meter *m) { return sc_isqrt32((uint32_t)(m->ms.y < 0 ? 0 : m->ms.y) << 5); }
 #endif

@@ -2317,6 +2317,158 @@ static void test_guards(void)
     #undef SETTLE
     #undef CC10
 }
+// ---- Stage A preamp (preamp.h): HPF + 4-band isolator on the bus insert, meters, the tail's clip count
+static double pre_sine(sc_preamp *p, double f, double amp, int16_t *max_dy)   // RMS gain in dB after 0.5 s of settling
+{
+    int32_t blk[SC_BLOCK]; double si = 0, so = 0; int32_t prev = 0, dy = 0;
+    for (uint32_t t = 0; t < 44100u * 3u / 2u; t += SC_BLOCK) {
+        for (uint32_t i = 0; i < SC_BLOCK; i++) blk[i] = (int32_t)lrint(amp * sin(2.0 * 3.14159265358979323846 * f * (double)(t + i) / 44100.0));
+        int32_t in[SC_BLOCK]; memcpy(in, blk, sizeof blk);
+        sc_preamp_insert(p, blk, SC_BLOCK);
+        for (uint32_t i = 0; i < SC_BLOCK; i++) {
+            int32_t d = blk[i] - prev; d = d < 0 ? -d : d; if (t + i && d > dy) dy = d; prev = blk[i];
+            if (t >= 22050u) { si += (double)in[i] * in[i]; so += (double)blk[i] * blk[i]; }
+        }
+    }
+    if (max_dy) *max_dy = (int16_t)(dy > 32767 ? 32767 : dy);
+    return 10.0 * log10((so + 1e-9) / si);
+}
+static uint32_t pre_settle(sc_preamp *p)          // samples of silence until the insert rests (bounded)
+{
+    int32_t blk[SC_BLOCK] = {0}; uint32_t n = 0;
+    while (!sc_preamp_idle(p) && n < 44100u) { sc_preamp_insert(p, blk, SC_BLOCK); n += SC_BLOCK; }
+    return n;
+}
+
+static void test_preamp(void)
+{
+    static sc_preamp p; int16_t dy;
+    _Static_assert(sizeof(sc_preamp) <= 512u, "sc_preamp past its 512 B share of SC_STATE_RAM_BYTES");
+    sc_preamp_init(&p);
+    { int32_t a[SC_BLOCK], b[SC_BLOCK]; int same = 1;
+      for (uint32_t i = 0; i < SC_BLOCK; i++) a[i] = b[i] = (int32_t)(i * 2741u % 60001u) - 30000;
+      sc_preamp_insert(&p, b, SC_BLOCK); for (uint32_t i = 0; i < SC_BLOCK; i++) same &= a[i] == b[i];
+      CHECK("preamp: at rest (HPF Flat, bands open) the insert is bit-exact", same && sc_preamp_idle(&p)); }
+    // the open bands sum flat: engaged with no band killed (a bit past the bands keeps it engaged; test only)
+    p.iso_on = 1; p.kill = 0x10; sc_ramp_set(&p.iso_mix, SC_Q15_ONE);
+    { static const double f[] = { 30, 60, 90, 200, 300, 1000, 3000, 8000, 15000 }; double worst = 0;
+      for (uint32_t i = 0; i < sizeof f / sizeof f[0]; i++) { double g = fabs(pre_sine(&p, f[i], 16384, 0)); if (g > worst) worst = g; }
+      printf("     isolator open-band sum: worst %.3f dB\n", worst);
+      CHECK("isolator: open bands sum flat (LR4 + all-pass compensation, within 0.1 dB, 30 Hz-15 kHz)", worst < 0.1); }
+    sc_preamp_init(&p);
+    // kill depth, by band (LATCH), each band's own centre; the other bands pass
+    { static const double fc[SC_ISO_BANDS] = { 40, 165, 950, 10000 }, need[SC_ISO_BANDS] = { 24, 12, 30, 30 };
+      static const double other[SC_ISO_BANDS] = { 1000, 3000, 60, 300 };
+      int ok = 1;
+      sc_preamp_mode(&p, SC_ISO_LATCH);
+      for (uint8_t b = 0; b < SC_ISO_BANDS; b++) {
+          sc_preamp_band(&p, b, 1); sc_preamp_band(&p, b, 0);
+          double k = pre_sine(&p, fc[b], 16384, 0), o = pre_sine(&p, other[b], 16384, 0);
+          printf("     kill %u: %.1f dB at %.0f Hz, %.2f dB at %.0f Hz\n", b, k, fc[b], o, other[b]);
+          ok &= k < -need[b] && fabs(o) < 0.25;
+          sc_preamp_band(&p, b, 1); pre_settle(&p);
+      }
+      CHECK("isolator: each kill takes its band down (SUB 24, BASS 12, MIDS/TOPS 30 dB) and leaves the others", ok); }
+    // ramps: a kill lands in 441 samples (one block of slack) with no click; release returns to rest, bit-exact
+    { sc_preamp_init(&p); sc_preamp_band(&p, SC_ISO_MIDS, 1);
+      int32_t blk[SC_BLOCK] = {0}; uint32_t n = 0;
+      while (!sc_ramp_done(&p.band[SC_ISO_MIDS]) && n < 4096u) { sc_preamp_insert(&p, blk, SC_BLOCK); n += SC_BLOCK; }
+      CHECK("isolator: a kill ramps over ~10 ms (441 samples, block slack)", n >= SC_PRE_RAMP && n <= SC_PRE_RAMP + SC_BLOCK);
+      sc_preamp_band(&p, SC_ISO_MIDS, 0);
+      uint32_t s = pre_settle(&p);
+      CHECK("isolator: MOMENTARY release opens and rests (bypassed again)", p.kill == 0 && !p.iso_on && s <= SC_PRE_RAMP + SC_BLOCK);
+      int16_t ref; pre_sine(&p, 1000, 16384, &ref);
+      sc_preamp_band(&p, SC_ISO_MIDS, 1); pre_sine(&p, 1000, 16384, &dy);
+      CHECK("isolator: engaging a kill on a 1 kHz tone adds no click (max step within the tone's own)", dy <= ref + ref / 8); }
+    // key modes
+    { sc_preamp_init(&p); int ok = 1;
+      sc_preamp_band(&p, SC_ISO_SUB, 1); ok &= p.kill == 1; sc_preamp_band(&p, SC_ISO_SUB, 0); ok &= p.kill == 0;
+      sc_preamp_mode(&p, SC_ISO_LATCH);
+      sc_preamp_band(&p, SC_ISO_BASS, 1); sc_preamp_band(&p, SC_ISO_BASS, 0); ok &= p.kill == 2;
+      sc_preamp_band(&p, SC_ISO_TOPS, 1); ok &= p.kill == 10; sc_preamp_band(&p, SC_ISO_BASS, 1); ok &= p.kill == 8;
+      sc_preamp_mode(&p, SC_ISO_SOLO); ok &= p.kill == 0;
+      sc_preamp_band(&p, SC_ISO_BASS, 1); ok &= p.kill == 0xD; sc_preamp_band(&p, SC_ISO_MIDS, 1); ok &= p.kill == 0xB;
+      sc_preamp_band(&p, SC_ISO_MIDS, 0); ok &= p.kill == 0xB; sc_preamp_band(&p, SC_ISO_MIDS, 1); ok &= p.kill == 0;
+      sc_preamp_band(&p, SC_ISO_SUB, 1); sc_preamp_reset(&p, 0); ok &= p.kill == 0 && p.mode == SC_ISO_SOLO;
+      CHECK("isolator: MOMENTARY holds, LATCH toggles, SOLO moves/clears, a mode change and a reset open all", ok);
+      sc_preamp_init(&p); ok = !sc_preamp_cc(&p, 19, 127) && !sc_preamp_cc(&p, 26, 127);
+      ok &= sc_preamp_cc(&p, SC_CC_ISO_MODE, 64) && p.mode == SC_ISO_LATCH;
+      ok &= sc_preamp_cc(&p, SC_CC_ISO_MODE, 127) && p.mode == SC_ISO_SOLO && sc_preamp_cc(&p, SC_CC_ISO_MODE, 0) && p.mode == SC_ISO_MOMENTARY;
+      ok &= sc_preamp_cc(&p, SC_CC_ISO_TOPS, 127) && p.kill == 8 && sc_preamp_cc(&p, SC_CC_ISO_TOPS, 0) && p.kill == 0;
+      ok &= sc_preamp_cc(&p, SC_CC_HPF, 127) && p.step == 10 && sc_preamp_cc(&p, SC_CC_HPF, 12) && p.step == 1;
+      ok &= sc_preamp_cc(&p, SC_CC_HPF, 0) && p.step == 0;
+      CHECK("preamp CCs: 20-23 keys, 24 mode thirds, 25 HPF v*11/128; 19 and 26 not the preamp's", ok); }
+    // HPF: 18 dB/oct Butterworth: -3 dB at each corner, ~-18 dB an octave below, ~0 an octave above
+    { static const double hz[SC_HPF_STEPS] = { 0, 70, 100, 150, 250, 500, 1000, 2000, 3000, 5000, 7500 };
+      int ok = 1;
+      for (uint8_t s = 1; s < SC_HPF_STEPS; s++) {
+          sc_preamp_init(&p); sc_preamp_hpf(&p, s);
+          double c = pre_sine(&p, hz[s], 16384, 0), lo = pre_sine(&p, hz[s] / 2, 16384, 0);
+          double hi = hz[s] * 2 < 20000 ? pre_sine(&p, hz[s] * 2, 16384, 0) : 0;
+          if (c > -2.4 || c < -3.6 || lo > -15 || hi < -0.5) { ok = 0; printf("     HPF %u: %.2f / %.2f / %.2f dB\n", s, c, lo, hi); }
+      }
+      CHECK("HPF: 10 corners at -3 dB (+-0.6), -15 dB or more an octave below, flat an octave above", ok); }
+    { sc_preamp_init(&p); sc_preamp_hpf(&p, 3); pre_sine(&p, 1000, 16384, 0);
+      int16_t ref; pre_sine(&p, 1000, 16384, &ref);
+      sc_preamp_hpf(&p, 7);
+      int32_t blk[SC_BLOCK] = {0}; uint32_t b = 0;
+      while (p.g != p.g_to && b < 100u) { sc_preamp_insert(&p, blk, SC_BLOCK); b++; }
+      CHECK("HPF: a corner change glides g once a block, 14 blocks (~10 ms)", b == SC_HPF_GLIDE && p.g == 4700);
+      sc_preamp_hpf(&p, 3); pre_sine(&p, 1000, 16384, &dy);
+      CHECK("HPF: a gliding corner on a 1 kHz tone adds no click", dy <= ref + ref / 8);
+      sc_preamp_hpf(&p, 0); uint32_t s = pre_settle(&p);
+      CHECK("HPF: Flat fades the wet mix out and rests (bit-exact again)", !p.hpf_on && s <= SC_PRE_RAMP + SC_BLOCK); }
+    // worst case: 4x full scale through the HPF and a killed band does not wrap; past +12 dBFS clamps and counts
+    { sc_preamp_init(&p); sc_preamp_hpf(&p, 1); sc_preamp_band(&p, SC_ISO_SUB, 1);
+      double g = pre_sine(&p, 1000, 4.0 * 32767, 0);
+      CHECK("preamp: 4x full scale (the bus sum's reach) passes 1 kHz unwrapped (+-0.2 dB)", fabs(g) < 0.2 && !p.clamps);
+      int32_t blk[SC_BLOCK]; for (uint32_t i = 0; i < SC_BLOCK; i++) blk[i] = i & 1 ? 400000 : -400000;
+      sc_preamp_insert(&p, blk, SC_BLOCK);
+      int ok = p.clamps == SC_BLOCK; for (uint32_t i = 0; i < SC_BLOCK; i++) ok &= blk[i] < (1 << 19) && blk[i] > -(1 << 19);
+      CHECK("preamp: input past +12 dBFS clamps, counted, bounded", ok); }
+    // meters: peak exact, held ~1 s, then -20 dB in ~1.7 s; RMS of a square = its level
+    { sc_meter m = {0}; uint32_t b;
+      for (b = 0; b < 4000u; b++) { for (uint32_t i = 0; i < SC_BLOCK; i++) sc_meter_add(&m, i & 1 ? 16384 : -16384); sc_meter_end(&m, SC_BLOCK); }
+      uint32_t pk = sc_meter_peak(&m), rms = sc_meter_rms(&m);
+      CHECK("meter: peak exact and RMS of a square within 1%", pk == 16384 && rms > 16220 && rms < 16548);
+      for (b = 0; b < SC_METER_HOLD; b++) { sc_meter_end(&m, SC_BLOCK); }
+      int held = sc_meter_peak(&m) == 16384;
+      for (b = 0; b < 2358u; b++) sc_meter_end(&m, SC_BLOCK);
+      pk = sc_meter_peak(&m);
+      CHECK("meter: peak held ~1 s, then about -20 dB after ~1.7 s", held && pk > 1474 && pk < 1802);
+      CHECK("meter: RMS falls 30 dB or more in ~2.7 s of silence (0.37 s time constant)", sc_meter_rms(&m) < 518);
+      sc_meter_add(&m, 300000); sc_meter_end(&m, 1);
+      CHECK("meter: a pre-clip peak past full scale is kept", sc_meter_peak(&m) == 300000); }
+    // engine: the one-shot channel's CCs reach the preamp; panic, ABORT and JUDGE open the bands; meters fill
+    { static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+      sc_midi_init(&r, 0x07, 0, 0xFFFF);
+      sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
+      #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+      CHECK("engine: the preamp is the bus insert, at rest", e.bus.insert == sc_preamp_insert && sc_preamp_idle(&e.pre));
+      CC10(SC_CC_ISO_MODE, 64); CC10(SC_CC_ISO_BASS, 127); CC10(SC_CC_HPF, 60); sc_engine_render(&e, out, SC_BLOCK);
+      CHECK("engine: CC 24/21/25 on ch 10 latch BASS and set the HPF", e.pre.mode == SC_ISO_LATCH && e.pre.kill == 2 && e.pre.step == 5);
+      CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
+      CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
+      CHECK("engine: ABORT opens the bands, the HPF stays", e.pre.kill == 0 && e.pre.step == 5);
+      CC10(SC_CC_ISO_TOPS, 127); CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
+      play_until(&e, SC_CLASH_JUDGE, out); sc_engine_render(&e, out, SC_BLOCK);
+      CHECK("engine: JUDGE opens the bands", e.clash.state == SC_CLASH_JUDGE && e.pre.kill == 0);
+      CC10(SC_CC_ISO_SUB, 127); sc_engine_render(&e, out, SC_BLOCK);
+      sc_engine_panic(&e);
+      CHECK("engine: panic opens the bands and sets the HPF Flat", e.pre.kill == 0 && e.pre.step == 0);
+      for (int b = 0; b < 4000 && e.hold; b++) sc_engine_render(&e, out, SC_BLOCK);
+      sc_engine_render(&e, out, SC_BLOCK);
+      CHECK("engine: the master reopens with the preamp at rest", sc_preamp_idle(&e.pre) && e.bus.post_clips == 0);
+      #undef CC10
+    }
+    { static sc_bus b; int16_t lvl = 20000, out[SC_BLOCK];
+      sc_bus_init(&b); sc_bus_add(&b, loud, &lvl, SC_Q15_ONE);
+      sc_bus_render(&b, out, SC_BLOCK); sc_bus_meter_out(&b, out, SC_BLOCK);
+      CHECK("bus meters: pre sees the sum into the clip, post the block out", out[0] == 19999 && sc_meter_peak(&b.pre) == 19999 && sc_meter_peak(&b.post) == 19999);
+      int16_t d = 32000; uint32_t c = 0; sc_add_sat(&d, 2000, &c); sc_add_sat(&d, 100, &c);
+      CHECK("tail accounting: saturating adds after the clip are counted", c == 2 && d == 32767); }
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2336,5 +2488,6 @@ int main(int argc, char **argv)
     test_route_cmds();
     test_hud();
     test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
+    test_preamp();
     return fails ? 1 : 0;
 }

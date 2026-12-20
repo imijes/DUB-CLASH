@@ -20,6 +20,7 @@
 #include "crate.h"
 #include "handoff.h"
 #include "scrub.h"
+#include "preamp.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
 // Bluetooth stream is the volley's tune (riddim and groove held off); SYNTH the stream paused, dropped or starved
@@ -44,6 +45,7 @@ typedef struct {
     sc_section section;           // round-section callouts / stabs from the bank (section.h): into dry; empty bank: silent
     sc_btin *bt;                  // NULL, or the Bluetooth audio in (btin.h, sc_engine_attach_btin): into dry, after the section
     sc_bus   bus;
+    sc_preamp pre;                // Stage A preamp (preamp.h): the bus insert before the clip, HPF + isolator
     sc_ramp  master;              // mute/unmute is ramped
     sc_ramp  tail;                // panic declick: the last output sample, ramped to 0 over SC_RAMP_LEN (no step)
     int16_t  last;                // the last output sample rendered (the tail's start)

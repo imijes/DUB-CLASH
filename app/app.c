@@ -1112,6 +1112,28 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.fallback_blocks > 0;
     else if (!strcmp(what, "sc_clips"))      /* bus samples past the soft clip (hard full scale) */
         *got = (int)sc_eng.bus.clips;
+    else if (!strcmp(what, "sc_post_clips")) /* samples saturated after the clip (the panic declick tail) */
+        *got = (int)sc_eng.bus.post_clips;
+    else if (!strcmp(what, "sc_pre_peak"))   /* meters (fx.h sc_meter): the sum into the clip, held peak / RMS */
+        *got = (int)sc_meter_peak(&sc_eng.bus.pre);
+    else if (!strcmp(what, "sc_pre_rms"))
+        *got = (int)sc_meter_rms(&sc_eng.bus.pre);
+    else if (!strcmp(what, "sc_post_peak"))  /* the engine's output */
+        *got = (int)sc_meter_peak(&sc_eng.bus.post);
+    else if (!strcmp(what, "sc_post_rms"))
+        *got = (int)sc_meter_rms(&sc_eng.bus.post);
+    else if (!strcmp(what, "sc_iso_kill"))   /* preamp.h: bands killed (bit per band: SUB 1, BASS 2, MIDS 4, TOPS 8) */
+        *got = sc_eng.pre.kill;
+    else if (!strcmp(what, "sc_iso_mode"))   /* 0 MOMENTARY, 1 LATCH, 2 SOLO */
+        *got = sc_eng.pre.mode;
+    else if (!strcmp(what, "sc_iso_on"))     /* the isolator processing (0: bypassed, bit-exact) */
+        *got = sc_eng.pre.iso_on;
+    else if (!strcmp(what, "sc_hpf"))        /* the HPF position, 0 Flat .. 10 (7.5 kHz) */
+        *got = sc_eng.pre.step;
+    else if (!strcmp(what, "sc_hpf_on"))
+        *got = sc_eng.pre.hpf_on;
+    else if (!strcmp(what, "sc_pre_clamps")) /* preamp input samples clamped at +12 dBFS */
+        *got = (int)sc_eng.pre.clamps;
     else if (!strcmp(what, "sc_dry_clips"))  /* dry-block samples saturated summing the riddim and the groove */
         *got = (int)sc_eng.dry_clips;
     else if (!strcmp(what, "sc_groove"))     /* groove starts (bass + drums; AUTO: rounds with no bank riddim) */

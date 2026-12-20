@@ -25,7 +25,7 @@ if cmp -s "$bk/riddims.bin" "$bk/fade/riddims.bin"; then echo "FAIL bake_riddims
 echo "ok   bake_riddims loop seams: warned, strict fails, fade fixes, non-loops untouched"
 ./build.sh --host
 host=app/build/host/soundclash_host
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done
@@ -35,6 +35,14 @@ for f in asrc btin clocksrc crate; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protec
 ext=$(nm -u app/build/host/rp_asrc.o app/build/host/rp_btin.o app/build/host/rp_clocksrc.o app/build/host/rp_crate.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^sc_asrc_\|^sc_clock_\|^sc_bank_get$' | grep -v '^$' || true)
 if [ -n "$ext" ]; then echo "FAIL render path calls out: $ext"; exit 1; fi
 echo "ok   render path: no external calls"
+echo "== render path: preamp + voice_bus call nothing outside the engine; preamp, voice_bus and fx.h hold no 64-bit type"
+for f in preamp voice_bus; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+ext=$(nm -u app/build/host/rp_preamp.o app/build/host/rp_voice_bus.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^$' || true)
+if [ -n "$ext" ]; then echo "FAIL preamp/bus render path calls out: $ext"; exit 1; fi
+if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/preamp.c app/engine/preamp.h app/engine/voice_bus.c app/engine/fx.h; then
+    echo "FAIL a 64-bit or floating type in the preamp / bus / fx.h hot path"; exit 1
+fi
+echo "ok   preamp + bus: no external calls, 32-bit only"
 echo "== app/tests/test_engine.c"
 mkdir -p app/build/host
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bk" -o app/build/host/test_engine \

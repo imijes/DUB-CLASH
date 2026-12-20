@@ -23,5 +23,8 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
   headers, README and `LICENSES/Apache-2.0.txt` are kept.
 - `platform/receiver/bt_receiver_pcm.c`, `app/engine/btin.*`, `asrc.*` and `btin_feed.*` are Soundclash's own
   (MPL-2.0).
+- `app/engine/preamp.*` (Stage A HPF + isolator) and its `fx.h` filter/meter helpers are Soundclash's own (MPL-2.0).
+  The 11-position stepped high-pass follows the corner layout of the passive studio high-pass filters used in 1970s
+  Kingston dub mixing (King Tubby's); no code, schematic or recording is taken from anyone.
 
 Nothing GPL-only is used. FM-Dub, Felucca GPL code and Ableton Link are not used.

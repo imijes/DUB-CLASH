@@ -1,0 +1,52 @@
+# Stage A preamp in the host simulator (preamp.h): the one-shot channel's CCs 20-25 drive the isolator and the HPF
+# on the bus insert, a CC 120 panic opens the bands and sets the HPF Flat, and the insert comes back to rest
+# (bypassed, bit-exact). Run by tests/run_tests.sh after btin.txt.
+wait 600
+expect sc_iso_on 0
+expect sc_hpf_on 0
+expect sc_iso_mode 0
+# MOMENTARY (the default): CC 22 MIDS kills while held, opens on release
+midi B9 16 7F
+wait 30
+expect sc_iso_kill 4
+expect sc_iso_on 1
+midi B9 16 00
+wait 30
+expect sc_iso_kill 0
+# rested 10 ms after the release ramps
+expect sc_iso_on 0
+# LATCH (CC 24 = 64): CC 21 BASS toggles on the press, the release does nothing
+midi B9 18 40
+wait 30
+expect sc_iso_mode 1
+midi B9 15 7F
+midi B9 15 00
+wait 30
+expect sc_iso_kill 2
+# SOLO (CC 24 = 127): the mode change opens every band; CC 23 TOPS solo kills the rest
+midi B9 18 7F
+wait 30
+expect sc_iso_mode 2
+expect sc_iso_kill 0
+midi B9 17 7F
+wait 30
+expect sc_iso_kill 7
+# HPF: CC 25 = 60 is position 5 (500 Hz), 127 is position 10 (7.5 kHz)
+midi B9 19 3C
+wait 30
+expect sc_hpf 5
+expect sc_hpf_on 1
+midi B9 19 7F
+wait 30
+expect sc_hpf 10
+# a panic: bands open, HPF Flat; after the hold the insert rests
+midi B9 78 00
+wait 30
+expect sc_iso_kill 0
+expect sc_hpf 0
+wait 1000
+expect sc_iso_on 0
+expect sc_hpf_on 0
+expect sc_iso_mode 2
+expect sc_post_clips 0
+expect sc_pre_clamps 0

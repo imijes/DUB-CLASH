@@ -18,7 +18,8 @@
 #define SC_EVENT_BYTES        12u             // sizeof(sc_event), checked in app/tests/test_engine.c
 #define SC_EVQ_RAM_BYTES      (SC_EVQ_COUNT * (SC_EVQ_LEN * SC_EVENT_BYTES + 16u) + \
                                SC_EVQ_OUT_COUNT * (SC_EVQ_OUT_LEN * SC_EVENT_BYTES + 16u))
-#define SC_STATE_RAM_BYTES    SC_KIB(3)       // placeholder: clock, bus, cpu2, router state, counters (2 -> 3 KiB: v0.2 slice 7)
+#define SC_STATE_RAM_BYTES    SC_KIB(4)       // placeholder: clock, bus, cpu2, router state, counters (2 -> 3 KiB: v0.2 slice 7;
+                                              // 3 -> 4 KiB: Stage A preamp + bus meters)
 #define SC_RAM_TOTAL          (SC_SCRATCH_BYTES + SC_EVQ_RAM_BYTES + SC_STATE_RAM_BYTES)
 
 /* Pool (big RAM buffers, fm1-base's pool): template leaves about 244 KB; Soundclash caps itself at 160 KiB. */
@@ -30,7 +31,7 @@
 /* The A2DP sink adds no Soundclash pool: its decoder writes straight into sc_btin_buf (no donor btr_pcm/btr_output),
    and drift is corrected on the reader side (asrc.h, 1,056 B table in flash). docs/BT_SBC_LIFT.md. */
 /* In use (app.c's power-of-two delay lines, a sub-usage of the caps above, not a ceiling):
-   32 KiB dub + 64 KiB overdub + 16 KiB Bluetooth in = 112 KiB; the overdub cap's other 32 KiB is headroom. */
+   32 KiB dub + 64 KiB overdub + 32 KiB Bluetooth in = 128 KiB; the overdub cap's other 32 KiB is headroom. */
 #define SC_POOL_IN_USE        SC_KIB(32 + 64 + 32)
 
 /* Flash/ROM (read-only at runtime): template leaves about 372 KB; code growth needs the rest. */
