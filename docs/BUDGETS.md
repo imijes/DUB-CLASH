@@ -57,6 +57,15 @@ run metadata beyond the 684D6378 metrics is not separately documented from d30b7
 samples. Guitar chop band lift +10.0 dB in 1-2.5 kHz and +5.7 dB in 2.5-5 kHz, measured as the CC 115 toggle A/B
 delta (guitar-on minus guitar-off windows, fill and siren bars excluded), not a whole-mix level change.
 
+3cc7a6b riddim auto-duck, scratch build F30EBFF5 (local `.staging/riddims_test` bank baked with `--normalize`,
+88,048 B, never committed; CC 116 = 48, CC 107 left at its default; CoreAudio, MASTER pinned to 4096 (unity), restored
+to the knob after; no flash / RAM row was recorded for F30EBFF5). One take, 0 clipped samples throughout:
+A groove ON (CC 111 = 127) + bank -3.64 dBFS peak / -20.67 dBFS RMS (vs -3.72 with CC 107 lowered to 32 by hand
+before the duck); B AUTO + bank + cues -5.95 / -22.25 (unducked baseline); C groove ON -3.63, CC 120 panic mid-round:
+linear ramp to digital silence, no click (2nd-difference max 0.67x the program's 99.9th percentile), duck ceiling
+reset; D AUTO after the panic -5.95, matching B within 0.0 dB in every band. Worst per-round click ratio 2.37x.
+Telemetry: no crashes, heap peak 11,352 / 24,576 B, BT late 0/0.
+
 ## Measured: v0.2 Slice 6d, build 686E10F1 (dub siren FX layer; not yet flashed)
 
 Same setup as C8E2E3F7 (no baked riddim bank). Checks passed (no 64-bit multiply beside a load, no soft-double).
