@@ -82,7 +82,7 @@ Run on f24a400 (staged 432E844A / `.staging/clash_v1_10ab8695c5fd.*`) with an iP
 | c2 | Pause on the phone mid-volley. The synth comes in on a beat with no click. Resume on the phone: the stream is back at the next bar line. | **PASS** (the synth came in on pause, the iPhone took it back on resume, no AVRCP track skip) |
 | c3 | Walk away until the link drops. The fallback carries the volley. The link comes back: the stream is handed back at a bar line. | **Inferred, not run**: only inferred from the c2 pause/resume test. No walk-away run was done, so a real link drop is still owed. |
 | c4 | CC 117 USB with a DAW sending clock. Volleys follow the DAW's Start, Stop and tempo. TRS and BLE clock are ignored. | **PENDING**: no bench clock source yet. The MacBook over USB MIDI could run it. |
-| c5 | Back on the main page, PLAY toggles the phone as before (r1–r3 behaviour). | **Not reported**: to confirm |
+| c5 | Back on the main page, PLAY toggles the phone as before (r1–r3 behaviour). | **PASS** (main-page PLAY still paused and resumed Apple Music after the clash) |
 
 Telemetry after the run, before → after:
 
