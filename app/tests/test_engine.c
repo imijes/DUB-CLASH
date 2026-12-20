@@ -2022,6 +2022,27 @@ static void test_handoff(void)
     CHECK("handoff: a re-pull between volleys asks NEXT", e.clash.state == SC_CLASH_JUDGE && e.handoff.req == 2 && e.handoff.repulls == 1);
     sc_engine_usb_in(&e, 1); ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
     CHECK("handoff: ... but not with USB the source", e.handoff.req == 2 && e.handoff.why == SC_HO_NOT_BT);
+    // v2 slice 2: the bindings. CC 119 (a press) and the clash page's ARP are SC_CLASH_REPULL, through the same gate
+    sc_engine_usb_in(&e, 0);
+    CC10X(SC_CC_CLASH_REPULL, 0); tune_run(&e, out, 1, 1);
+    CHECK("repull: CC 119 released asks nothing", e.handoff.req == 2 && e.handoff.repulls == 1);
+    CC10X(SC_CC_CLASH_REPULL, 127); tune_run(&e, out, 1, 1);
+    CHECK("repull: CC 119 pressed between volleys asks NEXT", e.handoff.req == 3 && e.handoff.repulls == 2 && e.handoff.why == SC_HO_OK);
+    sc_event hv = sc_hud_event(SC_HUD_REPULL);
+    CHECK("repull: the page's ARP is the re-pull, lit between volleys, not mid-volley",
+          hv.d1 == SC_CLASH_REPULL && hv.d2 == 0 && (sc_hud_allowed(&e.clash) >> SC_HUD_REPULL & 1u));
+    sc_evq_push(&r.in, &hv); tune_run(&e, out, 1, 1);
+    CHECK("repull: ... and asks NEXT through the queue", e.handoff.req == 4 && e.handoff.repulls == 3);
+    sc_clash lit = e.clash; lit.state = SC_CLASH_PLAYING;
+    CHECK("repull: not lit while a volley plays", !(sc_hud_allowed(&lit) >> SC_HUD_REPULL & 1u));
+    CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 600, 1);
+    CC10X(SC_CC_CLASH_START, 127);
+    for (int i = 0; i < 20000 && e.clash.state != SC_CLASH_PLAYING; i++) tune_run(&e, out, 1, 1);
+    CHECK("repull: a fresh clash playing", e.clash.state == SC_CLASH_PLAYING);
+    rej = e.clash.rejected; uint32_t mid = e.handoff.held[SC_HO_MIDVOLLEY];
+    CC10X(SC_CC_CLASH_REPULL, 127); tune_run(&e, out, 1, 1);
+    CHECK("repull: CC 119 mid-volley refused (counted), no NEXT", e.handoff.req == 4 && e.handoff.held[SC_HO_MIDVOLLEY] == mid + 1u
+          && e.clash.rejected == rej + 1u);
 }
 
 int main(int argc, char **argv)

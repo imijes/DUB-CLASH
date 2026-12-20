@@ -260,10 +260,11 @@ static struct {
 
 /* The clash page's buttons (status.h SC_HUD_*): the top row and PLAY, none of them used by the main page but to
  * name themselves. Nothing here is destructive: ABORT (HOME) needs a second's hold, a verdict only lands in JUDGE,
- * and the clash refuses the rest out of turn (counted, said). SEQ leaves the page; the keys play throughout. */
-static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, B_FX, B_SEL, B_ENV, B_LFO, B_EDIT, B_HOME};
+ * and the clash refuses the rest out of turn (counted, said). SEQ leaves the page; the keys play throughout. ARP (v2)
+ * re-pulls: the stream's next track, between volleys only (the engine's handoff gate, CC 119 the same). */
+static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, B_FX, B_SEL, B_ENV, B_LFO, B_EDIT, B_HOME, B_ARP};
 static const char *const HUD_LABEL[SC_HUD_ACTIONS] = {"PLAY GO", "FX RLD", "SEL STP", "ENV A", "LFO B", "EDIT DRW",
-                                                      "HOME ABT"};
+                                                      "HOME ABT", "ARP NXT"};
 static void text_cat(char *d, const char *s);
 static void int_text(int32_t v, char *b);
 static void clash_send(sc_event e)       /* main loop: a clash command to the engine, through the keys queue */
@@ -714,6 +715,8 @@ static void draw(void)
         uint32_t den, at = sc_hud_progress(c, sc_eng.clock.tick, &den), allowed = sc_hud_allowed(c);
         sc_hud_title(t, c);
         cv_text(10, 0, &FONT_B, t, C_WHITE);
+        if (10 + text_w(&FONT_B, t) + 8 + text_w(&FONT_XS, "SEQ EXIT") <= 230)   /* the grid is full (ARP NXT) */
+            cv_text(230 - text_w(&FONT_XS, "SEQ EXIT"), 4, &FONT_XS, "SEQ EXIT", C_GRAY);
         sc_hud_phase(t, c, sc_eng.clock.tick);
         cv_text(10, 22, &FONT_B, t, c->state == SC_CLASH_IDLE ? C_GRAY : C_HI);
         cv_rect(10, 46, 220, 6, C_LINE);
@@ -739,7 +742,6 @@ static void draw(void)
         for (i = 0; i < SC_HUD_ACTIONS; i++)
             cell(4 + (int32_t)(i % 4u) * 58, 102 + (int32_t)(i / 4u) * 21, 56, HUD_LABEL[i],
                  (allowed >> i & 1u) || (ui.btn >> HUD_BTN[i] & 1u));
-        cell(4 + 3 * 58, 123, 56, "SEQ EXIT", 0);
         cv_blit(0, 36);
     } else {
     /* the buttons, 4 to a row, lit while held; the encoders and their counts, lit for a moment after a turn */
@@ -859,7 +861,8 @@ static void btin_poll(void)              /* main loop (CPU0): the CPU2 state fir
 /* the receiver build's host simulator (tools/rx_build.sh --host): no radio. The sink stays off, so the main loop's
  * hook above retries once a second and the paced tone (app_host_cmd "btin") remains the ring's writer */
 static uint8_t rx_fake_conn, rx_fake_stream, rx_last_op;   /* app_host_cmd "btrx": a stand-in source */
-static uint32_t rx_ops;
+static uint8_t rx_fake_full;                 /* ...its AVRCP queue full: transport refused, as the CT's room check */
+static uint32_t rx_ops, rx_refused;
 int plat_bt_receiver_on(int on) { return on ? -1 : 0; }
 void plat_bt_receiver_pair(int on) { (void)on; }
 int plat_bt_receiver_pairing(void) { return 0; }
@@ -867,9 +870,13 @@ int plat_bt_receiver_connected(void) { return rx_fake_conn; }
 int plat_bt_receiver_codec(void) { return PLAT_BT_CODEC_NONE; }
 uint32_t plat_bt_receiver_lost(void) { return 0; }
 int plat_bt_receiver_streaming(void) { return rx_fake_conn && rx_fake_stream; }
-int plat_bt_receiver_transport(unsigned op) { rx_last_op = (uint8_t)op; rx_ops++; return 1; }
+int plat_bt_receiver_transport(unsigned op)
+{
+    if (!rx_fake_conn || rx_fake_full) { rx_refused++; return 0; }
+    rx_last_op = (uint8_t)op; rx_ops++; return 1;
+}
 uint32_t plat_bt_receiver_transport_sent(void) { return rx_ops; }
-uint32_t plat_bt_receiver_transport_dropped(void) { return 0; }
+uint32_t plat_bt_receiver_transport_dropped(void) { return rx_refused; }
 #endif
 #ifdef APP_BT_RECEIVER
 static void put16(uint8_t *o, uint32_t v) { o[0] = (uint8_t)v; o[1] = (uint8_t)(v >> 8); }
@@ -1140,9 +1147,10 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
 {
     (void)c; (void)d;
 #ifdef APP_BT_RECEIVER
-    if (!strcmp(cmd, "btrx")) {              /* btrx CONNECTED STREAMING: the stand-in source's state (0 / 1 each) */
+    if (!strcmp(cmd, "btrx")) {              /* btrx CONNECTED STREAMING [FULL]: the stand-in source's state (0 / 1 each) */
         rx_fake_conn = (uint8_t)(atoi(a) != 0);
         rx_fake_stream = (uint8_t)(atoi(b) != 0);
+        rx_fake_full = (uint8_t)(c && atoi(c) != 0);
         return 1;
     }
 #endif

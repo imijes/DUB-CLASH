@@ -165,6 +165,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
         else sc_clash_refuse(&e->clash);
         return;
     }
+    if (cc == SC_CC_CLASH_REPULL) { if (v >= 64u) clash_cmd(e, SC_CLASH_REPULL, 0); return; }   // a release: nothing
     if (cc < SC_CC_CLASH_START || cc > SC_CC_CLASH_ABORT || v < 64u) return;   // releases and other CCs: nothing
     static const uint8_t cmd[] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, 0, SC_CLASH_ABORT };
     clash_cmd(e, cmd[cc - SC_CC_CLASH_START], 0);

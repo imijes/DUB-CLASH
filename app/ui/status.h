@@ -63,12 +63,15 @@ static inline uint32_t sc_status_sig(const sc_midi_router *r, const sc_clash *c)
 /* ---- the clash page (SEQ): a HUD over the clash state, and the buttons' commands ---- */
 #define SC_HUD_BAR (4u * SC_PPQN)   // a 4/4 bar in engine ticks
 // the page's actions (app.c binds buttons to them); each one is an SC_EV_CLASH command for the keys queue
-enum { SC_HUD_START, SC_HUD_RELOAD, SC_HUD_STAMP, SC_HUD_WIN_A, SC_HUD_WIN_B, SC_HUD_DRAW, SC_HUD_ABORT, SC_HUD_ACTIONS };
+enum { SC_HUD_START, SC_HUD_RELOAD, SC_HUD_STAMP, SC_HUD_WIN_A, SC_HUD_WIN_B, SC_HUD_DRAW, SC_HUD_ABORT,
+       SC_HUD_REPULL,   // v2: the stream's next track (SC_CLASH_REPULL), between volleys; the engine gates it
+       SC_HUD_ACTIONS };
 static inline sc_event sc_hud_event(uint8_t act)
 {
     static const uint8_t CMD[SC_HUD_ACTIONS] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP,
-                                                 SC_CLASH_VERDICT, SC_CLASH_VERDICT, SC_CLASH_VERDICT, SC_CLASH_ABORT };
-    static const uint8_t ARG[SC_HUD_ACTIONS] = { 0, 0, 0, 0, 1, 2, 0 };
+                                                 SC_CLASH_VERDICT, SC_CLASH_VERDICT, SC_CLASH_VERDICT, SC_CLASH_ABORT,
+                                                 SC_CLASH_REPULL };
+    static const uint8_t ARG[SC_HUD_ACTIONS] = { 0, 0, 0, 0, 1, 2, 0, 0 };
     sc_event e = { 0, SC_EV_CLASH, 0, 0, 0, 0, SC_TRACK_SHOT };
     if (act < SC_HUD_ACTIONS) { e.d1 = CMD[act]; e.d2 = ARG[act]; }
     return e;   // an unknown action: d1 0, refused (and counted) by the clash
@@ -79,11 +82,11 @@ static inline uint32_t sc_hud_allowed(const sc_clash *c)
 {
     switch (c->state) {
     case SC_CLASH_IDLE: return 1u << SC_HUD_START;
-    case SC_CLASH_DONE: return 1u << SC_HUD_START | 1u << SC_HUD_ABORT;
+    case SC_CLASH_DONE: return 1u << SC_HUD_START | 1u << SC_HUD_ABORT | 1u << SC_HUD_REPULL;
     case SC_CLASH_PLAYING:
         return (c->reloads < c->cfg.max_reloads ? 1u << SC_HUD_RELOAD : 0u)
              | (c->stamps < c->cfg.max_stamps ? 1u << SC_HUD_STAMP : 0u) | 1u << SC_HUD_ABORT;
-    case SC_CLASH_JUDGE: return 1u << SC_HUD_WIN_A | 1u << SC_HUD_WIN_B | 1u << SC_HUD_DRAW | 1u << SC_HUD_ABORT;
+    case SC_CLASH_JUDGE: return 1u << SC_HUD_WIN_A | 1u << SC_HUD_WIN_B | 1u << SC_HUD_DRAW | 1u << SC_HUD_ABORT | 1u << SC_HUD_REPULL;
     default: return 1u << SC_HUD_ABORT;   // ARMED, RELOAD
     }
 }

@@ -22,6 +22,8 @@ enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_STAMP = 4u, SC_CUE_RO
 // MIDI: CCs on the one-shot track's channel (they follow its channel, midi_route.h); undefined CCs 102..106.
 // START/RELOAD/STAMP/ABORT fire on a value >= 64 (a press); VERDICT's value is the winner (0, 1, 2 a draw).
 enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_STAMP, SC_CC_CLASH_VERDICT, SC_CC_CLASH_ABORT };
+// v2: CC 119 (the last undefined CC), a press (>= 64) is SC_CLASH_REPULL; the engine's handoff gate decides (handoff.h)
+#define SC_CC_CLASH_REPULL 119
 #define SC_CLASH_SIDES 2u
 #define SC_CLASH_LOG   8u    // last transitions, a ring
 #define SC_CLASH_TAG   7u    // a sound's callsign: up to 6 chars + NUL ("A", "B" by default)

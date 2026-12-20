@@ -116,3 +116,77 @@ release PLAY
 wait 50
 said BUTTON PLAY
 expect bt_ops 8
+# v2 turn handoff, the main loop's NEXT send path (app.c bt_handoff_sync): the stream clean and idle (the source is
+# BT), CC 119 pressed is a re-pull: one AVRCP NEXT (0x4B) queued. A full AVRCP queue or no link: the request is
+# dropped and counted, and never retried when room or the link comes back (a late skip would land mid-volley)
+btin tone 16000
+btrx 1 1
+wait 1000
+expect sc_clash 0
+expect sc_source 1
+expect sc_handoff_req 0
+midi B9 77 7F
+wait 30
+expect sc_handoff_req 1
+expect bt_next_sent 1
+expect bt_next_drop 0
+expect bt_ops 9
+expect bt_last_op 75
+midi B9 77 00
+wait 30
+expect sc_handoff_req 1
+expect bt_ops 9
+# the queue full: dropped, not queued
+btrx 1 1 1
+midi B9 77 7F
+wait 30
+expect sc_handoff_req 2
+expect bt_next_sent 1
+expect bt_next_drop 1
+expect bt_ops 9
+# room again: no late retry
+btrx 1 1
+wait 200
+expect bt_next_drop 1
+expect bt_ops 9
+# the link gone: dropped as well; back, still no retry
+btrx 0 0
+midi B9 77 7F
+wait 30
+expect sc_handoff_req 3
+expect bt_next_drop 2
+expect bt_ops 9
+btrx 1 1
+wait 200
+expect bt_next_sent 1
+expect bt_ops 9
+# the clash page's ARP: the same re-pull, sent with the link up
+tap SEQ
+wait 30
+expect sc_page 1
+tap ARP
+wait 30
+expect sc_handoff_req 4
+expect bt_next_sent 2
+expect bt_ops 10
+expect bt_last_op 75
+# mid-volley: GO, then ARP and CC 119 refused by the gate, nothing sent
+tap PLAY
+wait 4200
+expect sc_clash 2
+tap ARP
+wait 30
+midi B9 77 7F
+wait 30
+expect sc_handoff_req 4
+expect bt_next_sent 2
+expect bt_ops 10
+press HOME
+wait 1100
+release HOME
+wait 30
+expect sc_clash 0
+tap SEQ
+wait 30
+expect sc_page 0
+btin off

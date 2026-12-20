@@ -207,3 +207,65 @@ The und 0 → 3 and the higher maxus fit the open 25–43 ms main-loop-pass item
   and `plat_midi_in_t24` stamps are still unused.
 - New: no UI yet for CC 117 / CC 118, and the crate seed has no per-boot entropy, so each boot deals the same
   sequence across GOs.
+
+# Clash mode v2 (branch clash-mode-v2)
+
+## Slice 2: re-pull bindings, receiver-sim NEXT path, AVRCP CT audit
+
+**Bindings.** `SC_CLASH_REPULL` gets two inputs. Both go through `clash_cmd` and the slice-1 handoff gate. The
+reload, fade, mid-volley and source guards are unchanged.
+- MIDI: **CC 119** on the one-shot track's channel (the last undefined CC). A press (>= 64) is a re-pull; a release
+  does nothing.
+- Clash page: **ARP** (`SC_HUD_REPULL`, label `ARP NXT`). It is lit in JUDGE and DONE, the between-volley states.
+  Pressing it in any other state is refused by the gate and counted. That takes the grid's last cell, so the
+  `SEQ EXIT` hint moves to the right of the title, drawn only when it fits.
+
+**Tests.** `test_engine.c` adds 7 checks: CC 119 press and release, the HUD event and when ARP is lit, and a
+mid-volley CC 119 refused. `btrx.txt` (receiver host sim) covers `bt_handoff_sync`, the main loop's NEXT send:
+- a send with the link up (0x4B queued);
+- a drop with the AVRCP queue full (`btrx 1 1 1`, the stand-in now honours the CT room check);
+- a drop with no link;
+- no late retry once room or the link comes back;
+- the ARP send;
+- ARP and CC 119 refused mid-volley.
+
+**Size** (receiver build vs `clash_v1_10ab8695c5fd.elf`): .text +772 B (slice 1 was +648 B, so this slice adds
++124 B) and .bss +64 B (all from slice 1). .data, .ram_text and .pool are unchanged.
+
+### Audit: outgoing AVRCP CT, BACK / REWIND / FAST FORWARD (nothing implemented)
+
+Current CT (`platform/receiver/bt_receiver_avrcp.c`):
+- The allowlist is 0x44 PLAY, 0x45 STOP, 0x46 PAUSE and 0x4B FORWARD. **BACKWARD 0x4C, REWIND 0x48 and FAST FORWARD
+  0x49 are refused** (transport returns 0).
+- Each op goes out as press then release in the same `bra_poll` pass. There is **no hold**.
+- A repeat of the newest queued op is coalesced. The ring holds 4 entries. An op not sent within 1 s is dropped as
+  stale.
+
+What each would need:
+- **BACK (0x4C):** the same shape as NEXT. Add it to the allowlist and use the same gate (between volleys,
+  source BT). Note that on most sources BACK restarts the current track if it is a few seconds in, and only skips
+  back after that. A crate "previous" needs either two BACKs or tolerance of the restart. This is a one-line CT
+  change plus a gate; it is low risk.
+- **REWIND / FF (0x48 / 0x49) as holds:** these need a press/release state machine, not a queued tap. The open
+  points:
+  - *Repeat while held.* A TG ends a held op if no repeat press arrives within its hold timeout. The AVRCP spec
+    puts this at about 2 s; check the exact figure in AVRCP 1.6 §4.6.1 before implementing. The CT has to resend
+    the press (state 0) well inside that window, and send exactly one release.
+  - *Releases are never dropped or coalesced.* They bypass the 1 s stale drop. On link loss, the TG times out on
+    its own.
+  - *Hold length in ticks.* The engine publishes a hold request (op plus start tick, one 32-bit store, as with
+    `handoff.req`). The main loop releases after N engine ticks of the active clock (INT, or the external MIDI
+    clock via `clocksrc`), so the scrub stays tied to bars and beats.
+  - *Freewheel and stop fallback.* An external clock that stops (`running` = 0) or goes quiet (`quiet`) holds the
+    engine clock (clocksrc.h), so the tick count stops. The main loop needs a wall-clock cap, for example 2 bars at
+    the last measured tempo or a fixed ms ceiling, that forces the release. A MIDI Stop, a clash ABORT, or the
+    source leaving BT also release at once.
+  - *Gating.* Only between volleys or in DONE, never in a RELOAD (the clash's own pull-up owns "rewind"
+    musically).
+- **A2DP while scrubbing (notes only, no routing yet):**
+  - Sources differ. iOS usually keeps streaming scrubbed audio; others suspend. Either way the existing 250 ms grace
+    and fallback must not be retimed by this.
+  - The scrubbed audio should sit under `btin` duck (the existing `sc_btin_duck` ceiling or a deeper ramp) for the
+    hold plus about 1 beat.
+  - After the release, the hand-back follows the v1 rules: clean for 0.5 s, then the next bar line.
+  - SFX and routing are left to a later slice.
