@@ -324,3 +324,68 @@ What each would need:
 - Baking the SFX and playing it.
 - The render reading `scrub.duck`.
 - Hardware checks: the TG's hold timeout on iOS, and BACK's restart-vs-previous behaviour.
+
+### Slice 3 hardware log (template, to fill in)
+
+**Image.** Receiver build `tools/rx_build.sh` at 6b30a84: `build/rx/app/build/soundclash.fwsc` (616,895 B, sha256
+c73aa93a7866b3df…), build id **2C7DA461**, identity FM-1_2400. Source: iOS phone `____`, iOS `____`. Date `____`.
+
+**Before each check:** `stats --clear`, then `log`. Note `maxus`, `late`, `gap`, and app bt / ovrms / und / lost / ppm.
+
+**Precondition for checks 2 and 3:** BACK (9) and REWIND (10) have no MIDI or page binding on the device yet. The
+`clash CMD ARG` command exists in the host simulator only. A temporary test binding is needed before they can be
+driven on hardware.
+
+| # | Check | Steps | Expect | Result / notes |
+|---|---|---|---|---|
+| 1 | NEXT handoff skip-gap vs 250 ms grace | Clash mode, stream as the tune, chained volleys. At each boundary watch the NEXT (`BT AVRCP tx press 4B`) and the stream's resume. Also ARP NXT in JUDGE. | The skip gap is under 250 ms, so no synth fallback at the boundary (`tune_falls` unchanged). If it falls back, note the gap and whether the hand-back lands on the next bar. | gap ms: `__` / falls: `__` |
+| 2 | BACK (9): restart or previous | Between volleys: BACK under 3 s into a track, then again more than 3 s in. Then twice in a row. | A `tx press 4C` + release each time. Record what iOS does: restart vs previous; whether two BACKs reach the previous track. | <3 s: `__` / >3 s: `__` / x2: `__` |
+| 3a | REWIND (10) tick-hold | Between volleys, 120 BPM INT: REWIND 4 beats (2 s). Repeat on an external clock (CC 117). | `tx press 48`, a press again about every 1 s, then one `tx hold release C8` at about 2 s. The phone scrubs and then stops. | scrub ms: `__` / presses: `__` |
+| 3b | REWIND, quiet clock / Stop | An external clock with no ticks: REWIND 2 beats. Again with a MIDI Stop mid-hold. | A quiet clock releases at the cap, about 2.25 s. A Stop releases at once. Either way the phone stops scrubbing. | cap ms: `__` / Stop: `__` |
+| 3c | REWIND, disconnect mid-hold | REWIND 8 beats, then turn the phone's BT off at about 1 s. Reconnect. | `rel lost` in the log, and no release sent on the new link. The duck flag clears 1 beat later. After reconnecting, the phone does not scrub. | iOS state after: `__` |
+| 4 | ARP NXT, SEQ EXIT | The clash page in IDLE, ARMED, PLAYING, RELOAD, JUDGE, DONE. | ARP NXT is lit only in JUDGE and DONE. SEQ EXIT sits right of the title and is not drawn when it would not fit. | `__` |
+
+**Debug-stats and flash-write gaps seen during the run** (the 5-minute stats record's own `fl_write` is about 2 ms,
+known):
+
+| When | Record `gap` | `log` after the record | pc | `late` | Notes |
+|---|---|---|---|---|---|
+| `__` | `__` | `__` | `__` | `__` | `__` |
+
+#### Slice 3 hardware run, 2026-12-20 (results)
+
+**Setup.**
+- Image: build **AF5E25C5**, sha256 `9c5ba0b50bcea38b0ce1807856df15bb0fc919c8257c4daae93af7e8869ba291`. This is
+  6b30a84 plus the temporary CC 119 test binding, uncommitted.
+- Drive: iPhone source over A2DP/AVRCP. Driven from the Mac with `fm1_remote.py` over USB. CCs and clock went over
+  BLE MIDI on channel 10. MASTER was pinned at 4096 for the captures, then given back to the pot.
+- Audio: the FM-1's USB audio, recorded through CoreAudio (`carec`). Gaps were measured on that recording.
+- A first pass was thrown out because the device was being handled during it. The run below starts from a clean
+  IDLE, with stats and crashes cleared at 11:01:20.
+
+**Log limit.** The radio log stops printing AVRCP lines after 48 per link (`bra_note`). It stopped partway through
+the run, so the 0x4C and 0x48 sends are timed from the audio capture, not the log.
+
+| # | Result |
+|---|---|
+| 1 | **Fails the 250 ms budget.** Chained-boundary NEXTs were accepted (`rsp 09 7C4B`). The iOS skip gap was digital silence of **451, 1237 and 464 ms** at three boundaries. A JUDGE re-pull gave 232 + 100 ms; a DONE re-pull gave about 350 ms near-silent. No synth fallback was heard inside even the 1237 ms gap, although grace plus the next beat is at most 750 ms. `und` rose by 5 over the run. **Open:** does iOS send silent frames (no starvation, so no fallback), or did the fallback not fire? Read `tune_falls` on the device next time. |
+| 2 | BACK at about 9.2 s into a track **restarts it**: after the BACK, the audio matches that track's start (corr 0.99, start offset 0.03 s). A second BACK about 1.6 s later **moves to another track**, the previous one (corr under 0.2 against the restarted track and against the earlier track's middle). Each BACK left about 70–500 ms of silence. |
+| 3a | REWIND 4 beats, INT clock at 120 BPM: silence marks at press +0, **+0.99 s (the refresh)** and **+1.98 s (the release)**, so 4 beats = 2.0 s. iOS scrubbed audibly: the audio during the hold matched earlier material. After the release, playback picked up at **about 4.7 s of track earlier** than straight play would have reached (corr 1.00). |
+| 3b | External BLE clock at 120 BPM (CC 117 = 0x60, FA + F8 at 48 Hz): REWIND 2 beats with a MIDI Stop at +0.40 s. The release came at **+0.41 s**, so Stop releases at once (the tick target was 1.0 s). Chosen clock with no ticks: refreshes at +0.96 and +1.98 s, released by the **wall-clock cap at +2.24 s** (2 × 1 s + 250 ms). The clock was put back to INT afterwards. |
+| 3c | **Passes** (run 11:10:39, DONE). Press at +0; refreshes at +0.96 and +1.96 s (1 s cadence). The iPhone's Bluetooth went off at about +2.35 s, mid-hold. Log: `BT remote detached, reason 19`, then **`0 AVRCP rel lost C8 0001`**: the latched release was dropped with no link, not sent late. On reconnect (`AVRCP ready`) there was **no AVRCP tx at all**: no stale release and no refresh press, so the hold ended at the link loss. iOS paused playback on the disconnect, so the FM-1 input stayed digitally silent after the reconnect; nothing was scrubbing. The duck is a stub and is not visible on hardware; the hold leaves its LINK tail after 1 beat (covered by the host sim). |
+| 4 | **Passes** (checked by eye on the device by the user; the screen reader cannot see it). ARP NXT is lit and acts as expected in JUDGE and DONE. SEQ EXIT sits next to the title with no clipping or overlap. The DONE re-pull (CC 119 = 127) skipped the track. |
+
+**Stats** (cleared 11:01:20; crashes: none):
+
+| Record | up | gap µs | late | maxus | pass | bt / ovrms / und / lost / ppm |
+|---|---|---|---|---|---|---|
+| 1 | 0:10 | **17201** | 2 | 1411 | 37032 | 19 / 0 / 9 / 2 / 457 |
+| 2 | 0:15 | 137 | 2 | 1411 | 26947 | 19 / 0 / 14 / 2 / 383 |
+
+- Record 1's 17.2 ms gap follows **Bluetooth link setup**, not `stats --clear`. The log line right after each
+  reconnect read gap 0x42F5 (17,141 µs) before the run and 0x4310 (17,168 µs) after the 3c reconnect. The
+  device was being handled, with reconnects, inside record 1's window. Probably the link-key store write: check.
+- Record 2 covers this run and shows no spike (137).
+- ppm of 383–457 is high next to the earlier 0–12. Worth watching.
+- The final log: gap 0x7EC (2028 µs, the known stats-record `fl_write`), late 2, `BT clk 308 gap 20..22 late 85/85`
+  (the 3b BLE ticks).
