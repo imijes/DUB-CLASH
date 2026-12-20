@@ -18,6 +18,8 @@ int template_ble_off(void);
  * them, and their flash offsets */
 enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
+#define APP_STORE_BOUNCE 1   /* the store's driver buffer one 256 B page, not a whole payload (base storage.c: -3,584 B
+                              * RAM, same flash and results; not with backup = true). Remove to revert */
 
 /* the objects a computer may keep as files (fm1.toml companion = true: web/companion, tools/fm1_companion.py): object,
  * kind, what it may do, the file's name. Never OBJ_PANEL (the unit's own) or OBJ_BLE (this FM-1's pairings) */

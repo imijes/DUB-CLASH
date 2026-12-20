@@ -5,6 +5,40 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: RAM headroom audit for Bluetooth audio (build AE990DFB)
+
+Same setup as 4F1B5E0F (no baked riddim bank). Applied: `APP_STORE_BOUNCE 1` (app.h). fm1-base's store now keeps
+one 256 B page as its driver buffer (`st_buf` 3,840 -> 256 B) instead of a whole payload. The flash format and
+results stay the same, and base's storage_test runs it both ways. Saves happen off the audio path, so render is
+unchanged. Revert by removing the define. Needs `backup` off, which it is. Hardware check still owed: one settings
+save/load and one companion file read.
+
+| Store | Device total | 4F1B5E0F | Free | AE990DFB | Free | Δ |
+|---|---|---|---|---|---|---|
+| Flash: app image | 594,944 B | 260,988 B | 333,956 B (56.1%) | 261,132 B | 333,812 B (56.1%) | +144 B (paged CRC) |
+| RAM (`.data` + `.bss`) | 98,304 B | 81,380 B | 16,924 B (17.2%) | 77,796 B | 20,508 B (20.9%) | −3,584 B |
+| Pool | 344,064 B | 196,696 B | 147,368 B (42.8%) | 196,696 B | 147,368 B (42.8%) | ±0 |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B (76.8%) | 7,604 B | 25,164 B (76.8%) | ±0 |
+
+Trial builds, not committed:
+- `ram_layout = "packed"`: builds and passes base's checks. One SRAM budget: 285,696 of 475,136 B used, 189,440 B
+  free (39.9%, 8,192 B spare kept). Flash, RAM and pool bytes are unchanged; it adds no bytes. It lets `.bss` grow
+  past 96 KiB into the pool's free space. Not enabled until a hardware audio and Bluetooth check passes.
+- `boot_pack = true` (LZMA): `.ram_text` + `.data` take 4,600 B of flash instead of 9,472 B (−4,872 B); no static
+  RAM or pool change. `boot_pack = "upkr"` was not measured: `upkr` is not installed (cargo install needed).
+
+Candidates still to measure on hardware:
+- `ble_heap_kb = 20` (−4,096 B) or `16` (−8,192 B). The heap peaked at 11,352–11,488 of 24,576 B, measured with
+  peripheral links only. Measure again with a central link to a Bluetooth MIDI device up before trimming.
+- `usb_audio_mem = "app"`: lend `uo_ring` + `ua_ring` (10,240 B) from a `PLAT_POOL` block. This moves them from RAM
+  to the pool and needs an app hook plus a hardware USB audio in/out check.
+- Bluetooth audio: fm1-base offers an A2DP **source** only (`bt_audio`, needs `ble_stack = "own"`). It has no
+  sink. The own stack would also drop JieLi's heap (24,576 B), `tasks` (8,464 B) and `bd_base` (4,196 B) from RAM.
+  `ble_diag = false` (~2.4 KB) applies to the own stack only.
+- App statics are already small: `sc_eng` 2,060 B (2.1% of RAM), `sc_router` 1,408 B (1.4%), `sc_keys_q` 780 B (0.8%),
+  `sc_out` 512 B (0.5%). Pool: `sc_overdub_buf` 65,536 B (19.0% of pool), `sc_dub_buf` 32,768 B (9.5%). The engine
+  attaches both, and neither is zero-length.
+
 ## Measured: 3cc7a6b (build 2433B30F) and the out-queue trim (build 4F1B5E0F)
 
 Same setup as 30BF34C1 (no baked riddim bank; `app/engine/riddims.*` absent). Checks passed (no 64-bit multiply beside
