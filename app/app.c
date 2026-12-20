@@ -523,6 +523,33 @@ static void bt_handoff_sync(void)
     else
         bt_next_drop++;
 }
+/* v2 slice 3 (engine/scrub.h): the engine's gated BACK / REWIND requests. BACK is a tap like NEXT (dropped and counted
+ * with no link or no room). REWIND is held: one press, a refresh each second, one release on its tick count, a cancel
+ * (ABORT, START, MIDI Stop), the link or USB audio taking over, or the wall-clock cap. The release takes the CT's
+ * latched path, never NEXT's drop-on-full queue. A stream that suspends while scrubbed does not end the hold (some
+ * sources do). The duck window (hold + 1 beat) is published to the engine; nothing reads it yet. Main loop only */
+static sc_hold bt_hold;
+static uint32_t bt_back_sent, bt_back_drop, bt_rew_drop;
+static void bt_scrub_sync(void)
+{
+    sc_hold_in in = { plat_ms(), sc_eng.clock.tick, sc_eng.clock.bpm_x100,
+                      (uint8_t)(plat_bt_receiver_connected() && !sc_eng.usb_live) };
+    switch (sc_hold_step(&bt_hold, sc_eng.scrub.req, sc_eng.scrub.cancel, &in)) {
+    case SC_ACT_BACK:
+        if (in.bt && plat_bt_receiver_transport(PLAT_BT_BACK)) bt_back_sent++; else bt_back_drop++;
+        break;
+    case SC_ACT_PRESS:
+        if (!in.bt || !plat_bt_receiver_hold(PLAT_BT_REWIND, 1)) { sc_hold_refused(&bt_hold); bt_rew_drop++; }
+        break;
+    case SC_ACT_REFRESH:                     /* refused (queue full): the next refresh, or the release, follows */
+        (void)plat_bt_receiver_hold(PLAT_BT_REWIND, 1);
+        break;
+    case SC_ACT_RELEASE:
+        (void)plat_bt_receiver_hold(PLAT_BT_REWIND, 0);
+        break;
+    }
+    sc_eng.scrub.duck = (uint8_t)sc_hold_duck(&bt_hold);
+}
 #endif
 static void input(void)
 {
@@ -847,6 +874,7 @@ static void btin_poll(void)              /* main loop (CPU0): the CPU2 state fir
         }
         bt_transport_sync();                 /* (also the host simulator's stand-in source) */
         bt_handoff_sync();                   /* v2: a gated turn-handoff NEXT, if the engine asked */
+        bt_scrub_sync();                     /* v2 slice 3: BACK, or the REWIND hold's press / refresh / release */
         if (rx_on) {
             int conn = plat_bt_receiver_connected(), pairing = plat_bt_receiver_pairing();
             if (!conn && !pairing)
@@ -874,6 +902,14 @@ int plat_bt_receiver_transport(unsigned op)
 {
     if (!rx_fake_conn || rx_fake_full) { rx_refused++; return 0; }
     rx_last_op = (uint8_t)op; rx_ops++; return 1;
+}
+static uint32_t rx_hold_press, rx_hold_rel;   /* REWIND presses taken; releases sent (FULL ignored: the CT's latch) */
+int plat_bt_receiver_hold(unsigned op, int press)
+{
+    if (op != PLAT_BT_REWIND) return 0;
+    if (!press) { if (rx_fake_conn) { rx_last_op = (uint8_t)(op | 0x80u); rx_hold_rel++; } return 1; }
+    if (!rx_fake_conn || rx_fake_full) { rx_refused++; return 0; }
+    rx_last_op = (uint8_t)op; rx_hold_press++; return 1;
 }
 uint32_t plat_bt_receiver_transport_sent(void) { return rx_ops; }
 uint32_t plat_bt_receiver_transport_dropped(void) { return rx_refused; }
@@ -1032,6 +1068,26 @@ int app_expect(const char *what, int *got)
         *got = (int)bt_next_sent;
     else if (!strcmp(what, "bt_next_drop"))
         *got = (int)bt_next_drop;
+    else if (!strcmp(what, "bt_back_sent"))   /* v2 slice 3: BACKs queued / dropped; REWIND presses refused */
+        *got = (int)bt_back_sent;
+    else if (!strcmp(what, "bt_back_drop"))
+        *got = (int)bt_back_drop;
+    else if (!strcmp(what, "bt_rew_drop"))
+        *got = (int)bt_rew_drop;
+    else if (!strcmp(what, "bt_hold"))        /* the hold (scrub.h SC_HOLD_*), its refreshes, busy, the last release */
+        *got = bt_hold.st;
+    else if (!strcmp(what, "bt_hold_refresh"))
+        *got = (int)bt_hold.refreshes;
+    else if (!strcmp(what, "bt_hold_busy"))
+        *got = (int)bt_hold.busy;
+    else if (!strcmp(what, "bt_hold_why"))    /* SC_REL_*: 0 ticks, 1 cancel, 2 link / source, 3 wall cap */
+        *got = bt_hold.why;
+    else if (!strcmp(what, "bt_hold_rels"))   /* releases the main loop made, all reasons */
+        *got = (int)(bt_hold.rel[0] + bt_hold.rel[1] + bt_hold.rel[2] + bt_hold.rel[3]);
+    else if (!strcmp(what, "bt_rew_press"))   /* the stand-in CT: presses taken, releases sent */
+        *got = (int)rx_hold_press;
+    else if (!strcmp(what, "bt_rew_rel"))
+        *got = (int)rx_hold_rel;
 #endif
     else if (!strcmp(what, "sc_btin_quiet"))
         *got = sc_btin_quiet(&sc_bt);
@@ -1083,6 +1139,16 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.handoff.req;
     else if (!strcmp(what, "sc_source"))
         *got = sc_engine_source(&sc_eng);
+    else if (!strcmp(what, "sc_scrub_backs"))   /* v2 slice 3: BACK / REWIND accepted, held back, SFX cues, duck */
+        *got = (int)sc_eng.scrub.backs;
+    else if (!strcmp(what, "sc_scrub_rews"))
+        *got = (int)sc_eng.scrub.rewinds;
+    else if (!strcmp(what, "sc_scrub_why"))
+        *got = sc_eng.scrub.why;
+    else if (!strcmp(what, "sc_scrub_sfx"))
+        *got = (int)sc_eng.scrub.sfx;
+    else if (!strcmp(what, "sc_scrub_duck"))
+        *got = sc_eng.scrub.duck;
     else if (!strcmp(what, "sc_groove_on"))  /* the synth groove is playing now */
         *got = sc_eng.groove.playing;
     else if (!strcmp(what, "sc_clk_src"))    /* the clock's source (clocksrc.h SC_CLK_*), ticks from other ports */
@@ -1154,6 +1220,12 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
 #endif
+    if (!strcmp(cmd, "clash")) {             /* clash CMD [ARG]: a clash command (clash.h SC_CLASH_*) as the page sends it */
+        sc_event e = sc_hud_event(0xFFu);
+        e.d1 = (uint8_t)atoi(a); e.d2 = (uint8_t)(b ? atoi(b) : 0);
+        clash_send(e);
+        return 1;
+    }
     if (strcmp(cmd, "btin")) return 0;
     if (!strcmp(a, "tone")) {
         int amp = atoi(b);

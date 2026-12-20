@@ -19,6 +19,7 @@
 #include "clocksrc.h"
 #include "crate.h"
 #include "handoff.h"
+#include "scrub.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
 // Bluetooth stream is the volley's tune (riddim and groove held off); SYNTH the stream paused, dropped or starved
@@ -58,6 +59,7 @@ typedef struct {
     uint32_t bt_dry, bt_live;     // samples the stream has been starved / clean in a row (saturating)
     uint32_t tune_falls, tune_backs;   // fallbacks to the synth; hand-backs to the stream
     sc_handoff handoff;           // v2 turn handoff (handoff.h): AVRCP NEXT requests at volley boundaries / re-pulls
+    sc_scrub scrub;               // v2 slice 3: BACK / clock-gated REWIND requests (scrub.h), between volleys
     volatile uint8_t usb_live;    // USB audio in present and clean (main loop: sc_engine_usb_in; no UAC path yet)
 } sc_engine;
 

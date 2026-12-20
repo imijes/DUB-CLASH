@@ -2045,6 +2045,93 @@ static void test_handoff(void)
           && e.clash.rejected == rej + 1u);
 }
 
+// ---- Clash mode v2 slice 3: BACK and the clock-gated REWIND hold (scrub.h) ----
+static uint8_t hstep(sc_hold *h, const sc_scrub *s, uint32_t ms, uint32_t tick, uint8_t bt)
+{
+    sc_hold_in in = { ms, tick, 12000u, bt }; return sc_hold_step(h, s->req, s->cancel, &in);   // 120 BPM: a tick 20.8 ms
+}
+static void test_scrub(void)
+{
+    // the main loop's hold, alone: 120 BPM, REWIND 4 beats = 96 ticks (2 s), cap 2 x 2 s + 250 ms
+    sc_scrub s = { 0 }; sc_hold h = { 0 }; int ok = 1, n = 0;
+    CHECK("scrub: beats clamp (0: 2, max 8)", sc_scrub_ticks(0) == 48 && sc_scrub_ticks(3) == 72 && sc_scrub_ticks(50) == 192);
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_BACK, 0);
+    CHECK("scrub: BACK is one tap, once", hstep(&h, &s, 0, 0, 1) == SC_ACT_BACK && hstep(&h, &s, 5, 0, 1) == SC_ACT_NONE && h.st == SC_HOLD_IDLE);
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 4);
+    CHECK("scrub: REWIND presses, the duck window opens, the SFX hook counted",
+          hstep(&h, &s, 100, 1000, 1) == SC_ACT_PRESS && h.ticks == 96 && h.cap_ms == 4250 && sc_hold_duck(&h) && s.sfx == 1);
+    for (uint32_t t = 1; t < 96; t++) { uint8_t a = hstep(&h, &s, 100 + t * 21u, 1000 + t, 1); n += a == SC_ACT_REFRESH; ok &= a == SC_ACT_NONE || a == SC_ACT_REFRESH; }
+    CHECK("scrub: 95 ticks held: one refresh at 1 s, no per-tick presses, no release", ok && n == 1 && h.refreshes == 1 && h.st == SC_HOLD_ON);
+    CHECK("scrub: the 96th tick releases (TICKS)", hstep(&h, &s, 2116, 1096, 1) == SC_ACT_RELEASE && h.why == SC_REL_TICKS && sc_hold_duck(&h));
+    CHECK("scrub: the duck holds a beat after the release", hstep(&h, &s, 2300, 1119, 1) == SC_ACT_NONE && sc_hold_duck(&h)
+          && hstep(&h, &s, 2310, 1120, 1) == SC_ACT_NONE && !sc_hold_duck(&h));
+    // a frozen clock (external, quiet or stopped mid-hold): refreshes on wall time, then the cap releases
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 2); hstep(&h, &s, 5000, 2000, 1); n = 0; ok = 1;
+    for (uint32_t ms = 5000; ms < 7250; ms += 10) { uint8_t a = hstep(&h, &s, ms, 2000, 1); n += a == SC_ACT_REFRESH; ok &= a != SC_ACT_RELEASE; }
+    CHECK("scrub: ticks frozen: a refresh each second, held to the cap", ok && n == 2 && h.st == SC_HOLD_ON);
+    CHECK("scrub: ... the wall-clock cap releases (CAP)", hstep(&h, &s, 7250, 2000, 1) == SC_ACT_RELEASE && h.why == SC_REL_CAP);
+    CHECK("scrub: ... the tail ends on its wall beat (500 ms) with the clock frozen", hstep(&h, &s, 7749, 2000, 1) == SC_ACT_NONE && sc_hold_duck(&h)
+          && hstep(&h, &s, 7750, 2000, 1) == SC_ACT_NONE && !sc_hold_duck(&h));
+    // a cancel (ABORT, START, MIDI Stop); the source leaving Bluetooth; a second request mid-hold
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 8); hstep(&h, &s, 9000, 3000, 1);
+    CHECK("scrub: 8 beats at 120 BPM: the cap 2 x 4 s + 250 ms, over the 6 s ceiling", h.ticks == 192 && h.cap_ms == SC_SCRUB_CAP_MS);
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_BACK, 0);
+    CHECK("scrub: a request mid-hold is ignored (busy), the hold runs on", hstep(&h, &s, 9010, 3001, 1) == SC_ACT_NONE && h.busy == 1 && h.st == SC_HOLD_ON);
+    sc_scrub_cancel(&s);
+    CHECK("scrub: a cancel releases at once (CANCEL)", hstep(&h, &s, 9020, 3002, 1) == SC_ACT_RELEASE && h.why == SC_REL_CANCEL);
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 2);
+    CHECK("scrub: a new hold may start in the tail", hstep(&h, &s, 9030, 3003, 1) == SC_ACT_PRESS);
+    CHECK("scrub: the link or the source gone releases (LINK)", hstep(&h, &s, 9040, 3004, 0) == SC_ACT_RELEASE && h.why == SC_REL_LINK);
+    hstep(&h, &s, 10000, 4000, 1);
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 2); sc_scrub_cancel(&s);
+    CHECK("scrub: a request and a cancel in one pass: no stale press", hstep(&h, &s, 10010, 4001, 1) == SC_ACT_NONE && h.st == SC_HOLD_IDLE && h.busy == 2);
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 2); hstep(&h, &s, 10020, 4002, 1); sc_hold_refused(&h);
+    ok = 1; for (uint32_t t = 0; t < 400; t++) ok &= hstep(&h, &s, 10030 + t * 21u, 4003 + t, 1) == SC_ACT_NONE;
+    CHECK("scrub: a refused press: idle, no refresh, no release ever", ok && h.st == SC_HOLD_IDLE && h.rel[SC_REL_TICKS] == 1 && h.rel[SC_REL_CAP] == 1
+          && h.rel[SC_REL_CANCEL] == 1 && h.rel[SC_REL_LINK] == 1 && !sc_hold_duck(&h));
+    // the engine's gate: between volleys only, never in a reload, the source BT; its own counters, not NEXT's
+    static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    sc_event ev = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_BACK, 0, SC_TRACK_GLOBAL };
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 0);
+    CHECK("scrub: BACK with no stream refused (NOT_BT)", e.scrub.req == 0 && e.scrub.held[SC_HO_NOT_BT] == 1);
+    bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub: BACK idle, the stream clean: asked (seq 1, kind BACK), no NEXT", e.scrub.req >> 16 == (1u << 8 | SC_SCRUB_BACK)
+          && e.scrub.backs == 1 && e.handoff.req == 0);
+    ev.d1 = SC_CLASH_REWIND; ev.d2 = 4; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub: REWIND idle: 4 beats = 96 ticks, the SFX hook", (e.scrub.req & 0xFFFFFFu) == ((uint32_t)SC_SCRUB_REWIND << 16 | 96u)
+          && e.scrub.rewinds == 1 && e.scrub.sfx == 1);
+    uint32_t c0 = e.scrub.cancel, rq = e.scrub.req, rej = e.clash.rejected, tf = e.tune_falls;
+    CC10X(SC_CC_CLASH_START, 127); tune_run(&e, out, 1, 1);
+    CHECK("scrub: GO cancels a hold (START)", e.scrub.cancel == c0 + 1u);
+    while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 50, 1);
+    sc_evq_push(&r.in, &ev); ev.d1 = SC_CLASH_BACK; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub: mid-volley REWIND and BACK refused (counted), nothing asked", e.scrub.req == rq && e.scrub.held[SC_HO_MIDVOLLEY] == 2
+          && e.clash.rejected == rej + 2u && e.tune_falls == tf);
+    CC10X(SC_CC_CLASH_RELOAD, 127); tune_run(&e, out, 1, 1);
+    ev.d1 = SC_CLASH_REWIND; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub: in a reload REWIND is held back as RELOAD", e.clash.state == SC_CLASH_RELOAD && e.scrub.req == rq && e.scrub.held[SC_HO_RELOAD] == 1);
+    CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 600, 1);
+    CHECK("scrub: ABORT cancels a hold", e.scrub.cancel == c0 + 2u);
+    sc_engine_usb_in(&e, 1); sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub: USB audio in the source: refused (NOT_BT)", e.scrub.req == rq && e.scrub.held[SC_HO_NOT_BT] == 2);
+    sc_engine_usb_in(&e, 0);
+    // MIDI Stop from the chosen external port cancels; a Stop from another port does not
+    #define RT(st, port) sc_midi_ingress(&r, (port), e.clock.tick, (st), 0, 0)
+    CC10X(SC_CC_CLOCK_SRC, 32); RT(0xFA, SC_PORT_USB); tune_run(&e, out, 1, 1);
+    RT(0xFC, SC_PORT_BLE); tune_run(&e, out, 1, 1);
+    CHECK("scrub: a Stop from another port: no cancel", e.csrc.running && e.scrub.cancel == c0 + 2u);
+    RT(0xFC, SC_PORT_USB); tune_run(&e, out, 1, 1);
+    CHECK("scrub: MIDI Stop on the chosen port cancels a hold", !e.csrc.running && e.scrub.cancel == c0 + 3u);
+    RT(0xFC, SC_PORT_USB); tune_run(&e, out, 1, 1);
+    CHECK("scrub: ... a second Stop is no new cancel", e.scrub.cancel == c0 + 3u);
+    #undef RT
+}
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2063,6 +2150,6 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff();
+    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub();
     return fails ? 1 : 0;
 }

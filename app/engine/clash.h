@@ -14,7 +14,10 @@ enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, SC_CLASH_VERDICT
        SC_CLASH_SEL_RIDDIM, SC_CLASH_SEL_SLOT,
        // v2: ask the Bluetooth source for its next track now (handoff.h): between volleys only, never mid-volley,
        // in a reload or a fade (refused, counted); the engine handles it, sc_clash_cmd refuses it
-       SC_CLASH_REPULL };
+       SC_CLASH_REPULL,
+       // v2 slice 3 (scrub.h): the source's previous track (a tap), and a REWIND hold of d2 beats (0: 2, max 8),
+       // counted on the active clock; between volleys only, never in a reload; the engine handles them
+       SC_CLASH_BACK, SC_CLASH_REWIND };
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_STAMP = 4u, SC_CUE_ROUND_END = 8u };
 #define SC_CLASH_BAR 96u           // a 4/4 bar in ticks (SC_PPQN 24): chained volleys start on multiples of it

@@ -269,3 +269,58 @@ What each would need:
     hold plus about 1 beat.
   - After the release, the hand-back follows the v1 rules: clean for 0.5 s, then the next bar line.
   - SFX and routing are left to a later slice.
+
+## Slice 3 (Path A): BACK and the clock-gated REWIND hold
+
+**What.** Two clash commands, gated in the engine (`engine/scrub.h`, sc_scrub). They reuse handoff.h's gate with
+"between volleys" as the boundary, but keep their own counters, so NEXT's turn-handoff gating is unchanged:
+- `SC_CLASH_BACK` (9): a tap, AVRCP BACKWARD 0x4C. Like NEXT, it is dropped and counted when there is no link or the
+  queue is full.
+- `SC_CLASH_REWIND` (10, d2 beats: 0 means 2, max 8): a hold, AVRCP REWIND 0x48.
+- Both are refused mid-volley, in a reload (pull-up), during a fade, or when the source is not BT.
+- A clash ABORT, a volley START, and a MIDI Stop on the chosen clock port each bump `scrub.cancel`.
+- There are no MIDI/UI bindings yet (all CCs 102..119 are taken). The host sim posts them with `clash CMD ARG`.
+
+**The hold** (main loop, `sc_hold` in app.c `bt_scrub_sync`):
+- One press. A refresh each 1 s (`SC_SCRUB_REFRESH_MS`), never one per tick.
+- Exactly one release, on the first of: the tick count on the engine clock (INT or external), a cancel, the link
+  going down or USB audio in taking over, or a wall-clock cap. The cap is twice the hold at the current tempo plus
+  250 ms, at most 6 s; it covers an external clock that stopped or went quiet.
+- A stream that suspends while scrubbed does not end the hold, because some sources suspend during REWIND.
+- A second request while a hold runs, or a request in the same pass as a cancel, is ignored and counted (`busy`).
+
+**CT** (`bt_receiver_avrcp.c`, 0001 patch):
+- 0x4C joins the tap allowlist.
+- New `plat_bt_receiver_hold(op, press)`, REWIND only:
+  - A press goes through the 4-entry ring alone (0x48 in the ring is always a press with no release), and the
+    ring's drops apply to it.
+  - The release is latched in `bra.rel`, apart from the ring. It is never dropped for room or age. It is sent after
+    the ring's presses ahead of it, and forgotten with no link, in which case the phone times the hold out.
+  - A press while a release waits is refused.
+
+**Hooks (stubs, no audio change):**
+- `scrub.sfx` counts the record-rewind SFX cue.
+- `scrub.duck` is the A2DP duck window: from the press through 1 beat after the release, counted in ticks, or in
+  wall time if the clock is frozen. The main loop publishes it; the render does not read it yet. The v1 250 ms
+  grace, the fallback and the btin ramps are untouched.
+
+**Tests.**
+- `test_engine.c` adds 27 scrub checks: the hold state machine, the gate, the cancels, and a Stop from another port.
+- `btrx.txt` adds: BACK sent and dropped; REWIND press, refresh and tick release, with the release still sent while
+  the queue is full; a refused press; busy; link loss; GO cancels; mid-volley and reload refusals; and the
+  wall-clock cap on a frozen external clock.
+
+**Size** (receiver build vs `clash_v1_10ab8695c5fd.elf`):
+
+| Section | vs v1 | This slice |
+| --- | --- | --- |
+| .text | +1792 B | +1020 B |
+| .bss | +208 B | +144 B |
+| .data, .ram_text, .pool | unchanged | unchanged |
+
+**Deferred:**
+- Bindings and HUD.
+- FAST FORWARD 0x49.
+- Baking the SFX and playing it.
+- The render reading `scrub.duck`.
+- Hardware checks: the TG's hold timeout on iOS, and BACK's restart-vs-previous behaviour.

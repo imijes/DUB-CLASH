@@ -29,7 +29,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     e->crate_seed = 0x5C1A5Bu; e->starts = 0; sc_crate_fill(&e->crate, 0, e->crate_seed);
     e->tune = SC_TUNE_BANK; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
     e->tune_falls = e->tune_backs = 0;
-    { static const sc_handoff ho0; e->handoff = ho0; } e->usb_live = 0;   // v2: no handoff yet, no USB audio in
+    { static const sc_handoff ho0; e->handoff = ho0; } { static const sc_scrub sc0; e->scrub = sc0; } e->usb_live = 0;   // v2: no handoff yet, no USB audio in
     return 1;
 }
 
@@ -118,14 +118,17 @@ uint8_t sc_engine_source(const sc_engine *e)
 // v2 turn handoff (handoff.h): boundary 1, a chained volley boundary (Clash mode, PLAYING); 0, an explicit re-pull,
 // which counts as a boundary only between volleys. Reads the clash and the stream's ramps; changes neither (the
 // v1 fallback timing and the main page's PLAY / PAUSE turn are untouched).
-static int handoff(sc_engine *e, int boundary)
+static uint8_t gate(const sc_engine *e, int boundary)
 {
     const uint8_t st = e->clash.state;
     const int between = st != SC_CLASH_PLAYING && st != SC_CLASH_RELOAD;
     const int fading = e->tune_pending || (e->bt && (!sc_ramp_done(&e->bt->fade) || !sc_ramp_done(&e->bt->duck) || !sc_ramp_done(&e->bt->gain)));
     const int reload = st == SC_CLASH_RELOAD || (e->clash.cues & SC_CUE_RELOAD);
-    return sc_handoff_try(&e->handoff, sc_handoff_gate(reload, fading, boundary || between, sc_engine_source(e)), !boundary);
+    return sc_handoff_gate(reload, fading, boundary || between, sc_engine_source(e));
 }
+static int handoff(sc_engine *e, int boundary) { return sc_handoff_try(&e->handoff, gate(e, boundary), !boundary); }
+// v2 slice 3 (scrub.h): BACK / REWIND between volleys only (no boundary of their own), on their own counters
+static int scrub(sc_engine *e, uint8_t kind, uint8_t beats) { return sc_scrub_try(&e->scrub, gate(e, 0), kind, beats); }
 
 static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
 {
@@ -136,7 +139,12 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     }
     if (cmd == SC_CLASH_STAMP) { sc_clash_stamp(&e->clash, stamp_slot_ok(e), e->clock.tick); return; }
     if (cmd == SC_CLASH_REPULL) { if (!handoff(e, 0)) sc_clash_refuse(&e->clash); return; }
+    if (cmd == SC_CLASH_BACK || cmd == SC_CLASH_REWIND) {
+        if (!scrub(e, cmd == SC_CLASH_BACK ? SC_SCRUB_BACK : SC_SCRUB_REWIND, arg)) sc_clash_refuse(&e->clash);
+        return;
+    }
     if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
+    if (cmd == SC_CLASH_ABORT || cmd == SC_CLASH_START) sc_scrub_cancel(&e->scrub);   // a held REWIND releases now
     if (cmd == SC_CLASH_ABORT) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }   // no cue: faded here
     if (cmd == SC_CLASH_START) {             // GO: a fresh deal from the crate; the stream, if it runs clean, is the tune
         e->starts++;
@@ -176,7 +184,12 @@ static void dispatch(sc_engine *e, const sc_event *ev)
 {
     if (ev->type == SC_EV_TRIG) { sc_shot_trigger(&e->shot, ev->d1, ev->d2); return; }
     if (ev->type == SC_EV_CLASH) { clash_cmd(e, ev->d1, ev->d2); return; }
-    if (ev->type >= SC_EV_CLOCK && ev->type <= SC_EV_STOP) { sc_clocksrc_rt(&e->csrc, &e->clock, ev->type, ev->port); return; }
+    if (ev->type >= SC_EV_CLOCK && ev->type <= SC_EV_STOP) {
+        const uint8_t run = e->csrc.running;
+        sc_clocksrc_rt(&e->csrc, &e->clock, ev->type, ev->port);
+        if (ev->type == SC_EV_STOP && run && !e->csrc.running) sc_scrub_cancel(&e->scrub);   // MIDI Stop: a hold releases
+        return;
+    }
     if (ev->type == SC_EV_TEMPO) { sc_clocksrc_tempo(&e->csrc, &e->clock, (uint32_t)ev->d1 << 8 | ev->d2); return; }
     switch (ev->track) {
     case SC_TRACK_GLOBAL:
