@@ -2199,6 +2199,73 @@ static void test_scrub_duck(void)   // after test_bank: bank_raw holds the baked
     CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 600, 1); sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
     CHECK("scrub sfx: the slot gone with the bank: counted missed, nothing played", e.scrub.sfx == 3 && e.scrub.sfx_miss == 2 && e.shot.played == p1);
 }
+// v2 slice 5: a bank shaped like the baked one (BASS, SKANK loops, HORN, then REWIND last: a 16 kHz one-shot), so the
+// boot rule and the SFX can be checked without .staging/ (the real rewind.wav is local only)
+static uint32_t sfx_raw[(12u + 12u * 4u + 4u * 2u * 3u + 2u * 1600u) / 4u + 4u];
+static uint32_t sfx_bank(uint16_t count)   // count 3: the bank without REWIND; 4: with it (index 3)
+{
+    static const uint32_t fr[4] = { 4, 4, 4, 1600 };   // REWIND: 0.1 s of a 400 Hz square at 17000 (-5.7 dBFS)
+    static const uint16_t fl[4] = { SC_BANK_LOOP, SC_BANK_LOOP, 0, 0 };
+    uint8_t *b = (uint8_t *)sfx_raw; uint32_t off = SC_BANK_HEAD + SC_BANK_ENTRY * count;
+    memset(sfx_raw, 0, sizeof sfx_raw); memcpy(b, "SCRB", 4); b[4] = 1; b[6] = (uint8_t)count;
+    for (uint16_t i = 0; i < count; i++) {
+        uint8_t *en = b + SC_BANK_HEAD + SC_BANK_ENTRY * i; uint32_t o = off;
+        en[0] = (uint8_t)o; en[1] = (uint8_t)(o >> 8); en[4] = (uint8_t)fr[i]; en[5] = (uint8_t)(fr[i] >> 8);
+        en[8] = 0x80; en[9] = 0x3E; en[10] = (uint8_t)fl[i];   // 16000 Hz
+        int16_t *pcm = (int16_t *)(b + o);
+        for (uint32_t k = 0; k < fr[i]; k++) pcm[k] = i == 3u ? ((k / 20u) & 1u ? -17000 : 17000) : 1000;
+        off += (fr[i] * 2u + 3u) & ~3u;
+    }
+    b[8] = (uint8_t)off; b[9] = (uint8_t)(off >> 8);
+    return off;
+}
+static void test_scrub_sfx(void)
+{
+    static sc_midi_router r; static sc_engine e; static sc_btin eb; static int16_t ering[2 * 4096]; int16_t out[SC_BLOCK];
+    sc_bank b3, b4; sc_sample x;
+    CHECK("sfx bank: without REWIND loads (3)", sc_bank_load(&b3, sfx_raw, sfx_bank(3)) == SC_BANK_OK && b3.count == 3);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &b3); e.clash.cfg.chain = 1;
+    // the boot rule (app.c): the baked REWIND index, taken only if the bank loaded holds it
+    CHECK("sfx boot: REWIND index absent from the bank: refused, stays NONE",
+          !sc_engine_scrub_sfx_slot(&e, 3, SC_SCRUB_SFX_VEL) && e.scrub.sfx_idx == SC_SCRUB_SFX_NONE);
+    CHECK("sfx boot: no REWIND baked (NONE): taken, off", sc_engine_scrub_sfx_slot(&e, SC_SCRUB_SFX_NONE, SC_SCRUB_SFX_VEL)
+          && e.scrub.sfx_idx == SC_SCRUB_SFX_NONE);
+    CHECK("sfx bank: with REWIND loads (4)", sc_bank_load(&b4, sfx_raw, sfx_bank(4)) == SC_BANK_OK && b4.count == 4
+          && sc_bank_get(&b4, 3, &x) && x.frames == 1600 && x.rate == 16000 && !(x.flags & SC_BANK_LOOP));
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &b4); e.clash.cfg.chain = 1;
+    sc_btin_init(&eb, ering, 4096); sc_engine_attach_btin(&e, &eb);
+    CHECK("sfx boot: REWIND in the bank: slot 3 at the default velocity",
+          sc_engine_scrub_sfx_slot(&e, 3, SC_SCRUB_SFX_VEL) && e.scrub.sfx_idx == 3 && e.scrub.sfx_vel == SC_SCRUB_SFX_VEL);
+    bt_feed(&eb, 2048); tune_run(&e, out, 1000, 1);
+    // an accepted REWIND: one one-shot of slot 3, under the bus's -6 dB shot gain, done once its frames run out
+    sc_event ev = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_REWIND, 2, SC_TRACK_GLOBAL };
+    uint32_t p0 = e.shot.played, rj = e.shot.rejected; int pk = 0;
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("sfx: an accepted REWIND plays slot 3 once, as a one-shot", e.scrub.sfx == 1 && !e.scrub.sfx_miss
+          && e.shot.played == p0 + 1u && e.shot.idx == 3 && !e.shot.loop && e.shot.rejected == rj);
+    for (uint32_t i = 0; i < 4410u / SC_BLOCK + 4u; i++) {   // 0.1 s at 16 kHz -> 4410 output samples, plus slack
+        bt_feed(&eb, SC_BLOCK); sc_engine_render(&e, out, SC_BLOCK);
+        for (uint32_t k = 0; k < SC_BLOCK; k++) { int a = out[k] < 0 ? -out[k] : out[k]; if (a > pk) pk = a; }
+    }
+    CHECK("sfx: heard, and under its -6 dB bus gain (headroom)", pk > 1000 && pk <= 17000 * SC_SHOT_BUS_Q15 / 32768 + 64);
+    CHECK("sfx: the one-shot ends on its own", !e.shot.active && sc_shot_quiet(&e.shot));
+    tune_run(&e, out, 1200, 1);   // well past the 2-beat hold and its tail
+    CHECK("sfx: the hold's release fires nothing more", e.scrub.sfx == 1 && e.shot.played == p0 + 1u && !e.scrub.duck);
+    // a second REWIND while the first still plays: one more cue, the voice stolen through its ramp (not stacked)
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 5, 1);
+    uint32_t p1 = e.shot.played;
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 4, 1);   // the steal's ramp, then the new start
+    CHECK("sfx: a REWIND over a playing SFX: the one voice retriggered",
+          e.scrub.sfx == 3 && e.shot.played == p1 + 1u && e.shot.idx == 3 && e.shot.active);
+    // BACK plays nothing; the bank swapped for one without REWIND: the slot is gone, cues counted missed, silent
+    ev.d1 = SC_CLASH_BACK; tune_run(&e, out, 1200, 1); p1 = e.shot.played;
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("sfx: BACK plays no SFX", e.shot.played == p1 && e.scrub.sfx == 3);
+    sc_engine_bank(&e, &b3); tune_run(&e, out, 1200, 1); ev.d1 = SC_CLASH_REWIND;
+    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("sfx: slot 3 gone with the bank: missed, nothing played", e.scrub.sfx_miss == 1 && e.shot.played == p1);
+}
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2217,6 +2284,6 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck();
+    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx();
     return fails ? 1 : 0;
 }

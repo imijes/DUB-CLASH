@@ -212,7 +212,8 @@ expect bt_back_drop 1
 expect bt_back_sent 1
 btrx 1 1
 # REWIND 6 beats (144 ticks, 3 s): one press, the duck window (slice 4: the render ducks the stream to -18 dB) and
-# the SFX cue (no slot set here: counted missed); a refresh a second, not a tick
+# the SFX cue (no bank here, so the boot left the slot at NONE: counted missed); a refresh a second, not a tick
+expect sc_scrub_sfx_slot 255
 clash 10 6
 wait 30
 expect bt_rew_press 1

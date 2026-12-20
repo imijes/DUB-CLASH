@@ -7,6 +7,12 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
 - **Optimist** Bluetooth stack by Henri David: base's `bt/`. Offered as `GPL-3.0-only OR MPL-2.0` and taken under
   MPL-2.0. Its dual SPDX lines are kept.
 
+## Samples
+
+- **Record-rewind SFX** (bank slot `REWIND`, v2 slice 5): Soundclash's own, synthesized procedurally by the local
+  staging script `.staging/gen_rewind_sfx.py` (stdlib Python, fixed seed, no source recordings). It is not
+  committed: like the rest of the MC/riddim bank it is baked locally by `tools/bake_riddims.py`.
+
 ## A2DP sink (receiver build only: `tools/rx_build.sh`, docs/BT_SBC_LIFT.md)
 
 - **FM-1 Audio Router** by MAX RAVE, `maxravedj/fm1-audio-router` v0.7.2 (`db71f370`), MPL-2.0. It is the source of

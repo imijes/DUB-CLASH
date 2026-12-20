@@ -84,6 +84,16 @@ _Static_assert(sizeof sc_bank_blob <= SC_MC_BANK_BYTES, "riddims.inc over SC_MC_
 #define SC_BANK_BLOB ((const uint8_t *)0)
 #define SC_BANK_LEN 0u
 #endif
+/* v2 slice 5: the record-rewind SFX's slot, the baked bank's REWIND index when its riddims.h names one; the boot
+ * sets it only if the bank loaded holds that index (sc_engine_scrub_sfx_slot refuses otherwise: NONE, off). RAM only. */
+#if defined(SC_HAVE_BANK) && __has_include("engine/riddims.h")
+#include "engine/riddims.h"
+#endif
+#ifdef SC_RIDDIM_REWIND
+#define SC_SCRUB_SFX_DEFAULT ((uint8_t)SC_RIDDIM_REWIND)
+#else
+#define SC_SCRUB_SFX_DEFAULT SC_SCRUB_SFX_NONE
+#endif
 static sc_bank sc_bank_rom;
 static uint8_t sc_bank_st;               /* sc_bank_load's result: 0 ok, 1 absent, ... (bank.h) */
 
@@ -99,6 +109,7 @@ static void engine_init(void)
     sc_btin_feed_init(&sc_bt_feed, &sc_bt, &sc_cpu2_st, 0, 0);
     sc_bank_st = (uint8_t)sc_bank_load(&sc_bank_rom, SC_BANK_BLOB, SC_BANK_LEN);   /* boot, not the audio path */
     sc_engine_bank(&sc_eng, &sc_bank_rom);   /* empty on error: deterministic silent fallback */
+    (void)sc_engine_scrub_sfx_slot(&sc_eng, SC_SCRUB_SFX_DEFAULT, SC_SCRUB_SFX_VEL);   /* not in the bank: stays NONE */
     sc_eng.clash.cfg.chain = 1;              /* Clash mode: 16-bar volleys back to back, judged at the end (CC 118 off) */
     sc_ramp_set(&sc_master, 0);
 }
@@ -1149,6 +1160,8 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.scrub.sfx;
     else if (!strcmp(what, "sc_scrub_duck"))
         *got = sc_eng.scrub.duck;
+    else if (!strcmp(what, "sc_scrub_sfx_slot"))   /* slice 5: the SFX's bank slot (255: none) */
+        *got = sc_eng.scrub.sfx_idx;
     else if (!strcmp(what, "sc_scrub_sfx_miss"))   /* slice 4: SFX cues not played (no slot / not in the bank) */
         *got = (int)sc_eng.scrub.sfx_miss;
     else if (!strcmp(what, "sc_btin_duck"))   /* slice 4: the stream's duck ramp target, Q15 */

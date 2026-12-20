@@ -389,3 +389,39 @@ the run, so the 0x4C and 0x48 sends are timed from the audio capture, not the lo
 - ppm of 383–457 is high next to the earlier 0–12. Worth watching.
 - The final log: gap 0x7EC (2028 µs, the known stats-record `fl_write`), late 2, `BT clk 308 gap 20..22 late 85/85`
   (the 3b BLE ticks).
+
+## Slice 5: the record-rewind SFX, baked and on at boot
+
+- **Sample.** The local script `.staging/gen_rewind_sfx.py` (stdlib only, fixed seed, original and procedural;
+  CREDITS.md) writes `rewind.wav`: 16 kHz mono 16-bit, 0.4 s (6400 frames), a one-shot. It is a harmonic tone
+  run through a speed curve (pulled back, whipped up to 5x, let go) plus needle noise that follows the speed. It
+  has a 30 Hz DC block, a 2 ms fade-in and a 20 ms fade-out, both raised-cosine, and both ends at 0. The peak is
+  16992 LSB (-5.7 dBFS, above bake_riddims' -6 dBFS warning), the residual DC is 0.31 LSB, and the PCM sha256
+  starts `e23eb9fd1dddf429`. The script checks length, peak, DC and zero ends, and exits 1 on any failure.
+- **Bake.** `.staging/riddims_rewind/` is a copy of `riddims_test/` (BASS, SKANK, HORN) with `rewind.wav` added
+  last in `manifest.json`, so the existing indices stay put. To bake it, run
+  `python3 tools/bake_riddims.py .staging/riddims_rewind --out .staging/baked_rewind`, without `--normalize`,
+  as `baked_2F08FD8A` was baked. The bank is **100,860 of 131,072 B** (`SC_MC_BANK_BYTES`), leaving 30,212 B,
+  and it has 4 samples with `SC_RIDDIM_REWIND 3u`. The first three samples' PCM, rates and flags are
+  byte-identical to `baked_2F08FD8A`. To flash it, copy `riddims.inc` and `riddims.h` into `app/engine/`
+  (gitignored).
+- **Boot (`app.c`).** When the bank's `riddims.h` defines `SC_RIDDIM_REWIND`, `SC_SCRUB_SFX_DEFAULT` takes that
+  value; otherwise it is `SC_SCRUB_SFX_NONE`. `engine_init` calls
+  `sc_engine_scrub_sfx_slot(SC_SCRUB_SFX_DEFAULT, SC_SCRUB_SFX_VEL)`, which refuses an index the loaded bank
+  does not hold. No bank, an older bank or a corrupt bank therefore leaves the slot at NONE, which is slice 4's
+  behaviour. The slot lives in RAM only. There is no MIDI binding: CCs 102–119 are all taken. A new host-sim
+  key, `sc_scrub_sfx_slot`, reads the slot (255 means none). `btrx.txt` expects 255, because CI has no bank.
+- **Tests (`test_engine.c` `test_scrub_sfx`, +12).** They use an in-memory bank laid out like the baked one, so
+  neither `.staging/` nor `tests/fixtures/riddims/*` is needed. The checks:
+  - The boot rule refuses an index missing from a 3-sample bank and takes index 3 from a 4-sample bank.
+  - An accepted REWIND plays slot 3 once, as a one-shot.
+  - The peak stays at or under the -6 dB shot bus gain, and the sample ends on its own.
+  - The hold's release fires nothing.
+  - A REWIND while the SFX still plays retriggers the one voice, through the steal ramp.
+  - BACK plays nothing.
+  - Swapping in a bank without slot 3 makes later cues count as missed, and they play silence.
+- **Verified.** `./tests/run_tests.sh` and `check_identity.py` pass. A host build with the baked bank
+  temporarily in `app/engine/` (removed afterwards) reads `sc_bank 0` and `sc_scrub_sfx_slot 3` in both the
+  main build and the receiver build.
+- **Owed on hardware.** Check the SFX level against the stream's -18 dB scrub duck, check for clicks when a
+  REWIND retriggers the SFX, and record the size delta of the receiver build with the baked bank.
