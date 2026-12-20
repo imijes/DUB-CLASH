@@ -80,7 +80,7 @@ Run on f24a400 (staged 432E844A / `.staging/clash_v1_10ab8695c5fd.*`) with an iP
 |---|---|---|
 | c1 | iPhone streaming → clash page → PLAY (GO). The volley plays the stream, and the phone's state doesn't change. | **PASS** |
 | c2 | Pause on the phone mid-volley. The synth comes in on a beat with no click. Resume on the phone: the stream is back at the next bar line. | **PASS** (the synth came in on pause, the iPhone took it back on resume, no AVRCP track skip) |
-| c3 | Walk away until the link drops. The fallback carries the volley. The link comes back: the stream is handed back at a bar line. | **Inferred, not run**: only inferred from the c2 pause/resume test. No walk-away run was done, so a real link drop is still owed. |
+| c3 | Walk away until the link drops. The fallback carries the volley. The link comes back: the stream is handed back at a bar line. | **PASS**, real walk-away run on e14839a (same code as f24a400), fresh install. The clash was started with the iPhone streaming, then a walk across the house and back. All 4 volleys completed; A was chosen as winner, then exit to the main page and pause on the iPhone. |
 | c4 | CC 117 USB with a DAW sending clock. Volleys follow the DAW's Start, Stop and tempo. TRS and BLE clock are ignored. | **PENDING**: no bench clock source yet. The MacBook over USB MIDI could run it. |
 | c5 | Back on the main page, PLAY toggles the phone as before (r1–r3 behaviour). | **PASS** (main-page PLAY still paused and resumed Apple Music after the clash) |
 
@@ -96,6 +96,25 @@ Telemetry after the run, before → after:
 | bt und | 0 → 3 |
 | bt ppm | 373 → 422 |
 | BT clk | 2974, gap 27..55, z 0, late 82/42 |
+
+c3 walk-away run, after it:
+
+| Field | Value |
+|---|---|
+| crashes | 0 |
+| boots | 8 |
+| late | 4 |
+| maxus | 2401 |
+| gap | 112 |
+| lock | 1 |
+| pass | 35916 |
+| bt | 27 (connected, SBC, quiet, trim negative → ppm −289) |
+| bt ovrms | 325 |
+| bt und | 26 |
+| bt lost | 68 |
+| AVRCP at the end | 46/C6 press / release, rsp 09 |
+
+The ovrms, und and lost counts are the walk-away's drop and recovery window, as on 530C91F1. No crash.
 
 The und 0 → 3 and the higher maxus fit the open 25–43 ms main-loop-pass item. They are not new failures.
 
