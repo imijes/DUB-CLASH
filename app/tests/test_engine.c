@@ -875,17 +875,18 @@ static void test_clash_select(void)   // riddim / slot selection, callsign edits
                              sc_evq_push(&r.in, &v); sc_engine_render(&e, out, SC_BLOCK); } while (0)
     SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_KICK);
     CHECK("engine select: idle riddim taken, the clash follows", e.riddim.idx == SC_RIDDIM_KICK && e.clash.cfg.riddim == SC_RIDDIM_KICK && !e.clash.rejected);
-    SEL(SC_CLASH_SEL_SLOT, 1);
-    CHECK("engine select: slot taken", e.clash.cfg.stamp_idx == 1 && !e.clash.rejected);
+    SEL(SC_CLASH_SEL_SLOT, SC_RIDDIM_SKANK);   // a loop: no stamp (it would run on past the round)
+    CHECK("engine select: a loop slot refused as NO SLOT, the one-shot kept", e.clash.cfg.stamp_idx == SC_RIDDIM_KICK
+          && e.clash.rejected == 1 && e.clash.no_slot == 1);
     SEL(SC_CLASH_SEL_SLOT, 200);
-    CHECK("engine select: slot out of the bank refused as NO SLOT", e.clash.cfg.stamp_idx == 1 && e.clash.rejected == 1 && e.clash.no_slot == 1);
+    CHECK("engine select: slot out of the bank refused as NO SLOT", e.clash.cfg.stamp_idx == SC_RIDDIM_KICK && e.clash.rejected == 2 && e.clash.no_slot == 2);
     SEL(SC_CLASH_SEL_RIDDIM, 200);
-    CHECK("engine select: riddim out of the bank refused", e.riddim.idx == SC_RIDDIM_KICK && e.clash.rejected == 2);
+    CHECK("engine select: riddim out of the bank refused", e.riddim.idx == SC_RIDDIM_KICK && e.clash.rejected == 3);
     SEL(SC_CLASH_START, 0); play_until(&e, SC_CLASH_PLAYING, out);
     SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_SKANK);
-    CHECK("engine select: riddim refused mid-round", e.riddim.idx == SC_RIDDIM_KICK && e.clash.rejected == 3);
+    CHECK("engine select: riddim refused mid-round", e.riddim.idx == SC_RIDDIM_KICK && e.clash.rejected == 4);
     SEL(SC_CLASH_SEL_SLOT, 0);
-    CHECK("engine select: slot taken mid-round", e.clash.cfg.stamp_idx == 0);
+    CHECK("engine select: slot taken mid-round", e.clash.cfg.stamp_idx == 0 && e.clash.rejected == 4);
     play_until(&e, SC_CLASH_JUDGE, out); SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_SKANK);
     CHECK("engine select: riddim taken between rounds", e.riddim.idx == SC_RIDDIM_SKANK && e.clash.cfg.riddim == SC_RIDDIM_SKANK);
     SEL(SC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out);
@@ -2266,6 +2267,56 @@ static void test_scrub_sfx(void)
     sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
     CHECK("sfx: slot 3 gone with the bank: missed, nothing played", e.scrub.sfx_miss == 1 && e.shot.played == p1);
 }
+// Guards (after the slice-5 bake): the record-rewind SFX is never the section's phrase stab; a stamp is a one-shot
+// (a loop slot refused, the default the first one-shot); the stamp player stops at judging and on an abort, so a
+// loop started on it (a ch-10 note-on with no note-off) cannot run on through JUDGE
+static void test_guards(void)
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_bank b3, b4;                              // both built in sfx_raw: one at a time
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    // the section stab: the second non-loop entry, unless it is the SFX's slot
+    CHECK("guard bank: 4 entries, loops at 0 and 1", sc_bank_load(&b4, sfx_raw, sfx_bank(4)) == SC_BANK_OK && b4.count == 4);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &b4);
+    CHECK("guard section: no SFX slot, callout 2 and stab 3", e.section.callout == 2 && e.section.stab == 3);
+    CHECK("guard section: the SFX slot 3 is no stab, it falls back to the callout",
+          sc_engine_scrub_sfx_slot(&e, 3, SC_SCRUB_SFX_VEL) && e.section.callout == 2 && e.section.stab == 2);
+    sc_engine_bank(&e, &b4);
+    CHECK("guard section: a bank reload keeps the SFX off the stab", e.scrub.sfx_idx == 3 && e.section.stab == 2);
+    CHECK("guard section: the SFX slot off (NONE), the stab is 3 again",
+          sc_engine_scrub_sfx_slot(&e, SC_SCRUB_SFX_NONE, SC_SCRUB_SFX_VEL) && e.section.stab == 3);
+    sc_section_avoid(&e.section, 2);
+    CHECK("guard section: avoiding the callout's slot leaves the stab alone", e.section.callout == 2 && e.section.stab == 3);
+    // the stamp slot: one-shots only, the default the first one-shot (index 0 is a loop here)
+    CHECK("guard stamp: the default slot is the first one-shot, not loop 0", e.clash.cfg.stamp_idx == 2);
+    CHECK("guard stamp: loop slots refused, the slot kept", !sc_engine_clash_stamp_slot(&e, 0, 127)
+          && !sc_engine_clash_stamp_slot(&e, 1, 127) && e.clash.cfg.stamp_idx == 2);
+    CHECK("guard stamp: a one-shot slot taken", sc_engine_clash_stamp_slot(&e, 3, 127) && e.clash.cfg.stamp_idx == 3);
+    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+    #define SETTLE() do { for (int k = 0; k < 16; k++) sc_engine_render(&e, out, SC_BLOCK); } while (0)   // > SC_RAMP_LEN
+    e.clash.cfg.stamp_idx = 0;                                   // a loop slot set behind the engine's back
+    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    uint32_t p0 = e.shot.played;
+    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("guard stamp: a loop slot at stamp time: NO SLOT, nothing played", e.clash.no_slot == 1 && !e.clash.stamps
+          && e.shot.played == p0 && sc_shot_quiet(&e.shot));
+    // a loop on the stamp player (ch-10 note 36 = index 0, no note-off) stops at judging
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x99, SC_SHOT_NOTE0, 100); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("guard judge: a ch-10 loop plays on the stamp player", e.shot.active && e.shot.loop && e.shot.idx == 0);
+    play_until(&e, SC_CLASH_JUDGE, out); SETTLE();
+    CHECK("guard judge: the round end into JUDGE stops it (ramped)", e.clash.state == SC_CLASH_JUDGE && sc_shot_quiet(&e.shot));
+    // ...and on an abort
+    CC10(SC_CC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x99, SC_SHOT_NOTE0, 100); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("guard abort: a loop plays in round 2", e.clash.round == 1 && e.shot.active && e.shot.loop);
+    CC10(SC_CC_CLASH_ABORT, 127); SETTLE();
+    CHECK("guard abort: the abort stops it (ramped)", e.clash.state == SC_CLASH_IDLE && sc_shot_quiet(&e.shot));
+    // only one non-loop, and it is the SFX's: no stab at all (never the SFX)
+    sc_bank_load(&b3, sfx_raw, sfx_bank(3)); sc_engine_bank(&e, &b3); sc_section_avoid(&e.section, 2);
+    CHECK("guard section: the only one-shot is the SFX's: callout 2, no stab", e.section.callout == 2 && e.section.stab == SC_SECTION_NONE);
+    #undef SETTLE
+    #undef CC10
+}
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2284,6 +2335,6 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx();
+    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     return fails ? 1 : 0;
 }

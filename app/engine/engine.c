@@ -75,9 +75,20 @@ void sc_engine_panic(sc_engine *e)
 int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth) && sc_shot_quiet(&e->shot) && sc_riddim_quiet(&e->riddim)
                                          && sc_groove_quiet(&e->groove) && sc_section_quiet(&e->section) && (!e->bt || sc_btin_quiet(e->bt)); }
 
+// A stamp's slot must be a one-shot: a loop on the stamp player would run on past the round, the clash, its judging
+static int one_shot_at(const sc_bank *b, uint8_t idx)
+{
+    sc_sample x;
+    return sc_bank_get(b, idx, &x) && !(x.flags & SC_BANK_LOOP);   // NULL or empty bank, out of range, a loop: 0
+}
+_Static_assert(SC_SCRUB_SFX_NONE == SC_SECTION_NONE, "no SFX slot is no slot for the section to avoid");
+
 void sc_engine_bank(sc_engine *e, const sc_bank *bank)
 {
     sc_shot_silence(&e->shot); e->shot.bank = bank; sc_riddim_bank(&e->riddim, bank); sc_section_bank(&e->section, bank);
+    sc_section_avoid(&e->section, e->scrub.sfx_idx);   // the record-rewind SFX is no phrase stab
+    for (uint32_t i = 0; bank && !one_shot_at(bank, e->clash.cfg.stamp_idx) && i < bank->count && i < 255u; i++)
+        if (one_shot_at(bank, (uint8_t)i)) e->clash.cfg.stamp_idx = (uint8_t)i;   // not a one-shot here: the first one
     e->bus.dc = (sc_lp1){0};                 // a hard stop already: no DC-blocker tail after it
     e->clash.cfg.riddim = e->riddim.idx;     // SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM: repeats untracked
     sc_crate_fill(&e->crate, bank, e->crate_seed);
@@ -95,16 +106,11 @@ void sc_engine_attach_btin(sc_engine *e, sc_btin *bt) { e->bt = bt; }
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
 void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q15); }
 
-static int stamp_slot_ok(const sc_engine *e)
-{
-    sc_sample x;
-    return sc_bank_get(e->shot.bank, e->clash.cfg.stamp_idx, &x);   // NULL or empty bank, or out of range: 0
-}
+static int stamp_slot_ok(const sc_engine *e) { return one_shot_at(e->shot.bank, e->clash.cfg.stamp_idx); }
 
 int sc_engine_clash_stamp_slot(sc_engine *e, uint8_t idx, uint8_t vel)
 {
-    sc_sample x;
-    if (!sc_bank_get(e->shot.bank, idx, &x)) return 0;
+    if (!one_shot_at(e->shot.bank, idx)) return 0;   // a loop is refused like a slot out of the bank (NO SLOT)
     e->clash.cfg.stamp_idx = idx; e->clash.cfg.stamp_vel = vel < 1u ? 1u : vel > 127u ? 127u : vel;
     return 1;
 }
@@ -146,6 +152,7 @@ int sc_engine_scrub_sfx_slot(sc_engine *e, uint8_t idx, uint8_t vel)
     sc_sample x;
     if (idx != SC_SCRUB_SFX_NONE && !sc_bank_get(e->shot.bank, idx, &x)) return 0;
     e->scrub.sfx_idx = idx; e->scrub.sfx_vel = vel < 1u ? 1u : vel > 127u ? 127u : vel;
+    sc_section_avoid(&e->section, idx);      // its slot is no phrase stab (NONE: the section's own slots again)
     return 1;
 }
 
@@ -164,7 +171,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     }
     if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
     if (cmd == SC_CLASH_ABORT || cmd == SC_CLASH_START) sc_scrub_cancel(&e->scrub);   // a held REWIND releases now
-    if (cmd == SC_CLASH_ABORT) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }   // no cue: faded here
+    if (cmd == SC_CLASH_ABORT) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
     if (cmd == SC_CLASH_START) {             // GO: a fresh deal from the crate; the stream, if it runs clean, is the tune
         e->starts++;
         if (e->crate.n) sc_crate_seed(&e->crate, e->crate_seed + e->starts * 0x9E3779B9u);
@@ -249,6 +256,7 @@ static void clash_cues(sc_engine *e)
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
     if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
+    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) sc_shot_stop(&e->shot);   // judging: nothing rings on
     if (q & SC_CUE_ROUND_START) {
         if (e->tune == SC_TUNE_BANK) {       // v0.2: the riddim, the groove with none (or ON)
             sc_riddim_start(&e->riddim);

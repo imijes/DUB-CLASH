@@ -299,8 +299,14 @@ static void clash_select(uint8_t cmd, uint8_t cur, int32_t step)
         return;
     }
     i = cur == SC_RIDDIM_NONE ? (step > 0 ? -1 : 0) : (int32_t)cur;
+    i = ((i + step) % n + n) % n;
+    if (cmd == SC_CLASH_SEL_SLOT) {          /* stamps are one-shots (the engine refuses a loop): K2 steps over loops */
+        sc_sample x;
+        for (int32_t k = 0; k < n && sc_bank_get(b, (uint32_t)i, &x) && (x.flags & SC_BANK_LOOP); k++)
+            i = ((i + (step > 0 ? 1 : -1)) % n + n) % n;
+    }
     e.d1 = cmd;
-    e.d2 = (uint8_t)(((i + step) % n + n) % n);
+    e.d2 = (uint8_t)i;
     clash_send(e);
 }
 /* K3 / K4 on the clash page: the callsign cursor, and the char under it (clash.h sc_clash_tag_edit). The engine

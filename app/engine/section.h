@@ -2,11 +2,11 @@
 // Round sections: bank-backed MC callouts and stabs cued by the clash. A round start (also a pull-up's restart)
 // fires the callout; inside the round each phrase downbeat (every SC_SECTION_PHRASE ticks from the round start,
 // the round's first excluded) fires the stab. Both are the bank's non-loop entries: the callout the first, the stab
-// the second (the first again when there is one). On their own one-shot player (never stealing a stamp), through a
-// ramped level (CC 116) and a fixed -9 dB trim, summed into the dry block (the dub send hears them). Absent bank,
-// no non-loop entry, a slot gone after a bank change, or level 0: cues counted in missing, silent. A reload or an
-// abort stops them (ramped), a round end lets the last ring out, a panic silences at once. No heap, logging or
-// waits; 32-bit only.
+// the second (the first again when there is one, or when the second is the record-rewind SFX: sc_section_avoid).
+// On their own one-shot player (never stealing a stamp), through a ramped level (CC 116) and a fixed -9 dB trim,
+// summed into the dry block (the dub send hears them). Absent bank, no non-loop entry, a slot gone after a bank
+// change, or level 0: cues counted in missing, silent. A reload or an abort stops them (ramped), a round end lets
+// the last ring out, a panic silences at once. No heap, logging or waits; 32-bit only.
 #ifndef SC_SECTION_H
 #define SC_SECTION_H
 #include <stdint.h>
@@ -28,6 +28,9 @@ typedef struct {
 } sc_section;
 void sc_section_init(sc_section *s, uint32_t rate);
 void sc_section_bank(sc_section *s, const sc_bank *bank);   // silences it, takes the callout / stab slots
+// the slots again with idx kept off the stab (the record-rewind SFX: no REWIND every phrase): the stab falls back
+// to the callout, or to none if that is idx too. SC_SECTION_NONE: no slot avoided. Not silenced; cold path.
+void sc_section_avoid(sc_section *s, uint8_t idx);
 void sc_section_start(sc_section *s, uint32_t tick);        // a round start: the callout, the timer from tick
 void sc_section_end(sc_section *s);                         // a round end: timer off, the last cue rings out
 void sc_section_stop(sc_section *s);                        // reload / abort / all-notes-off: ramped stop
