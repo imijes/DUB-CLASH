@@ -11,6 +11,14 @@
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 #define APP_TOUCH                        /* velocity and pressure from the keys (lib/touch.h) */
 #define APP_BTDEV                        /* Bluetooth MIDI devices (lib/btdev.h) */
+/* #define APP_BT_RECEIVER */                /* A2DP sink, SBC 44.1 kHz on CPU0: switched on only by tools/rx_build.sh,
+                                          * which builds from a patched export of base/ (docs/BT_SBC_LIFT.md) */
+#ifdef APP_BT_RECEIVER
+#define APP_STATS                        /* the sink's counters in the debug stats (fm1_remote.py stats): link bits */
+#define APP_STATS_LAYOUT "bt 1 ovrms 2 und 1 lost 1 ppm 2"   /* bt bits: 1 conn, 2 SBC, 4 pairing, 8 quiet, 16 trim
+                                          * negative; audio dropped on a full ring (ms); underruns; packets lost before
+                                          * the ring (gaps, bad, RX drops); |trim| ppm (all saturating) */
+#endif
 #define APP_BLE_AT_BOOT (!template_ble_off())   /* Bluetooth at power-on: as the player left it (REC held) */
 int template_ble_off(void);
 
@@ -39,3 +47,6 @@ void app_say(const char *a, const char *b);   /* a short message on the screen a
 /* the host simulator's checks (host/plat_host.c "expect"): octave, wave, note (-1 none), dirty, turnsN */
 #define APP_HOST_EXPECT
 int app_expect(const char *what, int *got);
+/* the host simulator's own commands (host/plat_host.c): btin tone AMP | btin off (app.c) */
+#define APP_HOST_CMD
+int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d);

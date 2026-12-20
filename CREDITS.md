@@ -1,0 +1,21 @@
+# Credits
+
+Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
+
+- **fm1-base** by Charles Vestal (MPL-2.0): the platform, in `base/` (submodule, never edited).
+- **felucca-bsp** by hugelton / Hügelton Instruments (MPL-2.0): the board support package, in `base/bsp/`.
+- **Optimist** Bluetooth stack by Henri David: base's `bt/`. Offered as `GPL-3.0-only OR MPL-2.0` and taken under
+  MPL-2.0. Its dual SPDX lines are kept.
+
+## A2DP sink (receiver build only: `tools/rx_build.sh`, docs/BT_SBC_LIFT.md)
+
+- **FM-1 Audio Router** by MAX RAVE, `maxravedj/fm1-audio-router` v0.7.2 (`db71f370`), MPL-2.0. It is the source of
+  `platform/receiver/bt_receiver_*` (SBC-only subset, Soundclash edits marked inline) and of the hunks in
+  `platform/0004..0008`.
+- **SBC decoder** by Open Interface North America / The Android Open Source Project (Apache-2.0). This is base's
+  reference copy at `tests/bt/ref/sbc_dec/`, with the donor's two marked changes (`platform/0003`). Its copyright
+  headers, README and `LICENSES/Apache-2.0.txt` are kept.
+- `platform/receiver/bt_receiver_pcm.c`, `app/engine/btin.*`, `asrc.*` and `btin_feed.*` are Soundclash's own
+  (MPL-2.0).
+
+Nothing GPL-only is used. FM-Dub, Felucca GPL code and Ableton Link are not used.

@@ -36,14 +36,28 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
  * their own queue from the main loop, moved over at the top of each render (one producer per queue). The big
  * delay lines live in the pool (docs/BUDGETS.md). voice_note is only what the screen and the checks show. */
 #include "engine/engine.h"
+#include "engine/btin_feed.h"
 #include "midi/midi_route.h"
 #include "ui/status.h"
 _Static_assert(sizeof(settings_t) == 12 && SC_TRACK_COUNT == 2, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 16384u                /* samples: SC_DUB_SEND_BYTES, the largest power of two in it */
 #define SC_OVERDUB_LEN 32768u            /* samples: 64 of SC_OVERDUB_RING_BYTES' 96 KiB (power of two) */
 _Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES && SC_OVERDUB_LEN * 2u <= SC_OVERDUB_RING_BYTES, "pool caps");
-_Static_assert((SC_DUB_LEN + SC_OVERDUB_LEN) * 2u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
+#define SC_BTIN_FRAMES 8192u             /* stereo frames: SC_BTIN_RING_BYTES (power of two) */
+_Static_assert(SC_BTIN_FRAMES * 4u == SC_BTIN_RING_BYTES, "btin ring fills its cap");
+_Static_assert((SC_DUB_LEN + SC_OVERDUB_LEN) * 2u + SC_BTIN_FRAMES * 4u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
 static int16_t sc_dub_buf[SC_DUB_LEN] PLAT_POOL, sc_overdub_buf[SC_OVERDUB_LEN] PLAT_POOL;
+static int16_t sc_btin_buf[2u * SC_BTIN_FRAMES] PLAT_POOL;
+/* Bluetooth audio in (A2DP sink seam): the ring (btin.h; the render reads it) and its one writer (btin_feed.h),
+ * polled in app_frame on CPU0 after sc_cpu2_poll, or by CPU2 when it runs. No source is bound on the device yet
+ * (the SBC lift: docs/BT_SBC_LIFT.md); the host simulator binds a paced tone (app_host_cmd "btin"). */
+static sc_btin sc_bt;
+static sc_btin_feed sc_bt_feed;
+#ifdef APP_BT_RECEIVER
+/* the A2DP sink's decoder output (plat.h, platform/0001): the Bluetooth foreground on CPU0 is then the ring's one
+ * writer, so the feeder stays detached (sc_bt_feed.pull 0) while the receiver is on */
+uint32_t app_bt_pcm(const int16_t *lr, uint32_t frames) { return sc_btin_write(&sc_bt, lr, frames); }
+#endif
 static sc_midi_router sc_router;         /* in: the engine's queue */
 static sc_evq sc_keys_q;                 /* keys -> engine */
 static sc_cpu2 sc_cpu2_st;               /* barred: no fm1_cpu1 ops bound yet, so CPU0 renders (counted) */
@@ -80,6 +94,9 @@ static void engine_init(void)
     sc_cpu2_init(&sc_cpu2_st, 0);
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
                       sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN));
+    if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
+        sc_engine_attach_btin(&sc_eng, &sc_bt);
+    sc_btin_feed_init(&sc_bt_feed, &sc_bt, &sc_cpu2_st, 0, 0);
     sc_bank_st = (uint8_t)sc_bank_load(&sc_bank_rom, SC_BANK_BLOB, SC_BANK_LEN);   /* boot, not the audio path */
     sc_engine_bank(&sc_eng, &sc_bank_rom);   /* empty on error: deterministic silent fallback */
     sc_ramp_set(&sc_master, 0);
@@ -463,6 +480,31 @@ static void ble_device_button(void)
     app_say(ev == BTDEV_CONNECTING ? btdev_word(ev) : "BLE", ev == BTDEV_CONNECTING ? btdev_name() : btdev_word(ev));
 }
 
+#ifdef APP_BT_RECEIVER
+/* PLAY on the main page, a source connected: PAUSE and PLAY in turn (AVRCP 0x46 / 0x44). The turn follows what was
+ * last sent, not the AVDTP state at the tap: iOS keeps STREAMING for a while after a PAUSE, so a second tap read by
+ * that state would send PAUSE again. bt_transport_sync (main loop) puts the turn back to the stream's state whenever
+ * that state changes or the link comes up, so a pause or play from the phone itself is followed too. No STOP: iOS
+ * treats PASS THROUGH STOP as the end of the session */
+static uint8_t bt_playing, bt_was_streaming, bt_was_conn;
+static void bt_transport_sync(void)
+{
+    int conn = plat_bt_receiver_connected(), st = plat_bt_receiver_streaming();
+    if (conn != bt_was_conn || st != bt_was_streaming)
+        bt_playing = (uint8_t)st;
+    bt_was_conn = (uint8_t)conn, bt_was_streaming = (uint8_t)st;
+}
+static void bt_transport_tap(void)
+{
+    unsigned op = bt_playing ? PLAT_BT_PAUSE : PLAT_BT_PLAY;
+    if (!plat_bt_receiver_transport(op)) {
+        app_say("BT", "BUSY");
+        return;
+    }
+    bt_playing = (uint8_t)!bt_playing;
+    app_say("BT", op == PLAT_BT_PAUSE ? "PAUSE" : "PLAY");
+}
+#endif
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
@@ -518,6 +560,10 @@ static void input(void)
             octave_step(1);
         else if (k == B_REC && FM1B_BLE)
             ui.rec_t = plat_ms();                /* a press: on release (a hold switches Bluetooth) */
+#ifdef APP_BT_RECEIVER
+        else if (k == B_PLAY && plat_bt_receiver_connected())
+            bt_transport_tap();                  /* the main page: the source's PLAY / PAUSE (AVRCP) */
+#endif
         else if (k == B_SAVE) {
             if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
                 set_dirty = 0;
@@ -738,10 +784,81 @@ void app_ui_init(void)
     ui.redraw = 1;
 }
 
+#ifdef PLAT_HOST
+static sc_btin_tone sc_bt_tone;          /* the host simulator's A2DP stand-in: a tone paced at 44.1 frames per ms */
+static uint8_t sc_bt_tone_on;
+static uint32_t sc_bt_tone_ms, sc_bt_tone_rem;
+#endif
+static void btin_poll(void)              /* main loop (CPU0): the CPU2 state first, then the feed if CPU0 owns it */
+{
+#ifdef PLAT_HOST
+    if (sc_bt_tone_on) {
+        uint32_t now = plat_ms(), ms = now - sc_bt_tone_ms;
+        sc_bt_tone_ms = now;
+        sc_bt_tone_rem += (ms > 1000u ? 1000u : ms) * 441u;
+        sc_btin_tone_pace(&sc_bt_tone, sc_bt_tone_rem / 10u);
+        sc_bt_tone_rem %= 10u;
+    }
+#endif
+    sc_cpu2_poll(&sc_cpu2_st);           /* the same thread as the CPU0 feed: no handoff inside a write */
+    sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);
+#ifdef APP_BT_RECEIVER
+    {   /* the A2DP sink (tools/rx_build.sh): on once the radio takes it, discoverable while no source is connected.
+         * Main loop only: pairing, signalling and link-key saves never touch the render */
+        static uint8_t rx_on;
+        static uint32_t rx_try_ms;
+        uint32_t now = plat_ms();
+        if (!rx_on && now - rx_try_ms >= 1000u) {
+            rx_try_ms = now;
+            rx_on = plat_bt_receiver_on(1) == 0;
+        }
+        bt_transport_sync();                 /* (also the host simulator's stand-in source) */
+        if (rx_on) {
+            int conn = plat_bt_receiver_connected(), pairing = plat_bt_receiver_pairing();
+            if (!conn && !pairing)
+                plat_bt_receiver_pair(1);
+            else if (conn && pairing)
+                plat_bt_receiver_pair(0);
+        }
+    }
+#endif
+}
+#if defined(APP_BT_RECEIVER) && defined(PLAT_HOST)
+/* the receiver build's host simulator (tools/rx_build.sh --host): no radio. The sink stays off, so the main loop's
+ * hook above retries once a second and the paced tone (app_host_cmd "btin") remains the ring's writer */
+static uint8_t rx_fake_conn, rx_fake_stream, rx_last_op;   /* app_host_cmd "btrx": a stand-in source */
+static uint32_t rx_ops;
+int plat_bt_receiver_on(int on) { return on ? -1 : 0; }
+void plat_bt_receiver_pair(int on) { (void)on; }
+int plat_bt_receiver_pairing(void) { return 0; }
+int plat_bt_receiver_connected(void) { return rx_fake_conn; }
+int plat_bt_receiver_codec(void) { return PLAT_BT_CODEC_NONE; }
+uint32_t plat_bt_receiver_lost(void) { return 0; }
+int plat_bt_receiver_streaming(void) { return rx_fake_conn && rx_fake_stream; }
+int plat_bt_receiver_transport(unsigned op) { rx_last_op = (uint8_t)op; rx_ops++; return 1; }
+uint32_t plat_bt_receiver_transport_sent(void) { return rx_ops; }
+uint32_t plat_bt_receiver_transport_dropped(void) { return 0; }
+#endif
+#ifdef APP_BT_RECEIVER
+static void put16(uint8_t *o, uint32_t v) { o[0] = (uint8_t)v; o[1] = (uint8_t)(v >> 8); }
+void app_stats(uint8_t out[PLAT_STATS_APP])   /* APP_STATS_LAYOUT (app.h): the sink's checks (docs/BT_RX_CHECKLIST.md) */
+{
+    int32_t ppm = sc_bt.src.trim / 4295;      /* Q32 per output sample -> ppm (2^32 / 1e6 = 4294.97) */
+    uint32_t mag = (uint32_t)(ppm < 0 ? -ppm : ppm), ovr_ms = sc_bt.overruns / 44u, lost = plat_bt_receiver_lost();
+    out[0] = (uint8_t)(plat_bt_receiver_connected() | (plat_bt_receiver_codec() == PLAT_BT_CODEC_SBC) << 1 |
+                       plat_bt_receiver_pairing() << 2 | sc_btin_quiet(&sc_bt) << 3 | (ppm < 0) << 4);
+    put16(out + 1, ovr_ms > 0xFFFFu ? 0xFFFFu : ovr_ms);   /* (the readout prints fields unsigned: no signed values) */
+    out[3] = (uint8_t)(sc_bt.underruns > 0xFFu ? 0xFFu : sc_bt.underruns);
+    out[4] = (uint8_t)(lost > 0xFFu ? 0xFFu : lost);
+    put16(out + 5, mag > 0xFFFFu ? 0xFFFFu : mag);
+}
+#endif
+
 void app_frame(void)
 {
     static uint32_t last_pct, lit_until, last_ble, last_midi;
     uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
+    btin_poll();
     input();
     speak();
     for (i = 0; i < NE; i++)                 /* an encoder's light goes out */
@@ -859,6 +976,22 @@ int app_expect(const char *what, int *got)
         *got = sc_ok;
     else if (!strcmp(what, "sc_cpu2"))       /* sc_cpu2_state: 4 barred */
         *got = (int)sc_cpu2_st.state;
+    else if (!strcmp(what, "sc_btin_frames"))  /* Bluetooth-in frames the feeder wrote */
+        *got = (int)sc_bt_feed.frames;
+    else if (!strcmp(what, "sc_btin_owner"))   /* the core feeding it: 0 CPU0 (fallback/barred), 1 CPU2 */
+        *got = (int)sc_bt_feed.owner;
+    else if (!strcmp(what, "sc_btin_overruns"))
+        *got = (int)sc_bt.overruns;
+    else if (!strcmp(what, "sc_btin_underruns"))
+        *got = (int)sc_bt.underruns;
+#if defined(APP_BT_RECEIVER) && defined(PLAT_HOST)
+    else if (!strcmp(what, "bt_ops"))         /* AVRCP ops the app queued (the receiver host sim's stand-in) */
+        *got = (int)rx_ops;
+    else if (!strcmp(what, "bt_last_op"))     /* the last: 0x44 PLAY, 0x45 STOP, 0x46 PAUSE */
+        *got = rx_last_op;
+#endif
+    else if (!strcmp(what, "sc_btin_quiet"))
+        *got = sc_btin_quiet(&sc_bt);
     else if (!strcmp(what, "sc_fallback"))   /* blocks CPU0 rendered: grows while CPU2 is not running */
         *got = sc_eng.fallback_blocks > 0;
     else if (!strcmp(what, "sc_clips"))      /* bus samples past the soft clip (hard full scale) */
@@ -942,6 +1075,30 @@ int app_expect(const char *what, int *got)
     else if (!strncmp(what, "turns", 5))    /* turnsN: encoder N's count (plat.h EN_*) */
         *got = ui.turns[atoi(what + 5) % NE];
     else
+        return 0;
+    return 1;
+}
+/* btin tone AMP: the paced tone feeds the Bluetooth input (AMP 1..32767, from now); btin off: the source stops
+ * (the ring drains and the input fades out, an underrun). */
+int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
+{
+    (void)c; (void)d;
+#ifdef APP_BT_RECEIVER
+    if (!strcmp(cmd, "btrx")) {              /* btrx CONNECTED STREAMING: the stand-in source's state (0 / 1 each) */
+        rx_fake_conn = (uint8_t)(atoi(a) != 0);
+        rx_fake_stream = (uint8_t)(atoi(b) != 0);
+        return 1;
+    }
+#endif
+    if (strcmp(cmd, "btin")) return 0;
+    if (!strcmp(a, "tone")) {
+        int amp = atoi(b);
+        sc_bt_tone.amp = (int16_t)(amp < 1 ? 1 : amp > 32767 ? 32767 : amp);
+        sc_bt_tone.budget = 0; sc_bt_tone_ms = plat_ms(); sc_bt_tone_rem = 0; sc_bt_tone_on = 1;
+        sc_bt_feed.pull = sc_btin_tone_pull; sc_bt_feed.ctx = &sc_bt_tone;   /* main loop: the feeder's own thread */
+    } else if (!strcmp(a, "off")) {
+        sc_bt_tone_on = 0; sc_bt_feed.pull = 0;
+    } else
         return 0;
     return 1;
 }

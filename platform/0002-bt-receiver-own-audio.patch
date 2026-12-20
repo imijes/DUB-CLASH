@@ -1,0 +1,27 @@
+SPDX-License-Identifier: MPL-2.0
+0002-bt-receiver-own-audio: base/device/bt_own_audio.c builds the sink backend instead of the source (fm1-base 0dfcbf5).
+What: under #ifdef APP_BT_RECEIVER, include bt_receiver_device.c (the donor's receiver glue, MPL-2.0, lifted with the
+  bt/br/bt_receiver_* set: docs/BT_SBC_LIFT.md) in place of the source backend; the whole source section is wrapped
+  to the end of the file, as the donor does. Builds without APP_BT_RECEIVER are byte-identical.
+Needs: fm1.toml bt_audio = true + ble_stack = "own" (bt_own.c includes this file only with FM1B_BT_AUDIO).
+Upstream PR: same as 0001.
+Remove when: as 0001.
+Status: DRAFT, not applied. Checked: git -C base apply --check (0dfcbf5).
+
+--- a/device/bt_own_audio.c	2026-12-19 19:32:20
++++ b/device/bt_own_audio.c	2026-12-19 19:32:20
+@@ -86,6 +86,9 @@
+ static void con_dec(uint32_t v) { (void)v; }
+ #endif
+ #define SY_TPS_Q8 (24000000u * 256u / 44100u)    /* TIMER4 ticks a sample, Q8 (bt_acl.c's latency figure) */
++#ifdef APP_BT_RECEIVER                            /* the A2DP sink instead of the source (plat.h; SBC, 44.1 kHz only) */
++#include "bt_receiver_device.c"
++#else
+ #include "bt_audio.h"
+ static int own_bt_trims(struct ble_rf_trims *t);
+ #define BTI_RADIO_TRIMS own_bt_trims              /* (bt_inq.c bti_radio_up: our constants, the 187 measured) */
+@@ -432,3 +435,4 @@
+     ota_wire_send(end, sizeof end);
+     return 1;
+ }
++#endif /* APP_BT_RECEIVER */

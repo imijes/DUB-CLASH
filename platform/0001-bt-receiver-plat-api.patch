@@ -1,0 +1,46 @@
+SPDX-License-Identifier: MPL-2.0
+0001-bt-receiver-plat-api: the A2DP sink's platform API in base/include/plat.h (fm1-base 0dfcbf5).
+What: plat_bt_receiver_on/pair/pairing/connected/codec and the app hook app_bt_pcm (declared unconditionally: plat.h is read before app.h).
+  SBC only (PLAT_BT_CODEC_NONE/SBC), 44.1 kHz only. Unlike the donor (FM-1 Audio Router v0.7.2) there is no
+  plat_bt_receiver_mix: decoded PCM goes straight to the app's ring (Soundclash engine/btin.h, drift corrected by
+  engine/asrc.h), so no btr_pcm / btr_output / FIR tables exist on the platform side. The AVRCP transport hunk
+  (plat_bt_receiver_transport) is a separate later patch (docs/BT_SBC_LIFT.md, AVRCP slice).
+Upstream PR (fm1-base): "A2DP sink role for the own BR/EDR stack, SBC-only, behind APP_BT_RECEIVER (off by default;
+  the source role is unchanged)."
+Remove when: base/ is pinned at an fm1-base that ships an equivalent sink API; then delete platform/000[1-3]*, re-run
+  ./tests/run_tests.sh and the device build.
+Status: DRAFT, not applied by any build yet. Checked: git -C base apply --check (0dfcbf5).
+
+--- a/include/plat.h	2026-12-19 19:41:28
++++ b/include/plat.h	2026-12-19 21:53:30
+@@ -358,6 +358,30 @@
+ #endif
+ uint32_t plat_bta_mem_bytes(void);
+ int plat_bta_mem(void *p);
++
++/* Bluetooth audio in: an A2DP sink on the own BR/EDR stack, SBC only, 44.1 kHz only (APP_BT_RECEIVER in app.h, with
++ * fm1.toml bt_audio and ble_stack = "own"; the source role above is then not built). Main loop: on / pair / state.
++ * The stream's decoded PCM goes to the app, not into a platform ring: the decoder calls app_bt_pcm with interleaved
++ * stereo int16 at 44.1 kHz, from the Bluetooth foreground (one writer, never the audio interrupt); the app keeps the
++ * ring, the clock-drift correction and the mix (no platform resampler, no 48 kHz path). It returns the frames taken;
++ * the rest are dropped and counted. Declared always: plat.h comes before app.h in the unity build. */
++enum { PLAT_BT_CODEC_NONE, PLAT_BT_CODEC_SBC };
++int plat_bt_receiver_on(int on);       /* 0, or -1: the radio did not start */
++void plat_bt_receiver_pair(int on);    /* discoverable for a new source; bonded ones reconnect either way */
++int plat_bt_receiver_pairing(void);
++int plat_bt_receiver_connected(void);  /* an encrypted, set-up link */
++int plat_bt_receiver_codec(void);      /* PLAT_BT_CODEC_*: SBC once a stream is configured */
++int plat_bt_receiver_streaming(void);  /* AVDTP STREAMING (the source plays), else 0: the UI's truth */
++/* AVRCP transport to the connected source (main loop only, never the audio interrupt): AV/C PASS THROUGH press +
++ * release, queued (4) and sent by the Bluetooth foreground once the AVRCP channel is up; a repeat coalesces, a full
++ * queue or an op unsent after 1 s is dropped and counted -> 1 queued */
++enum { PLAT_BT_PLAY = 0x44, PLAT_BT_STOP = 0x45, PLAT_BT_PAUSE = 0x46 };
++int plat_bt_receiver_transport(unsigned op);
++uint32_t plat_bt_receiver_transport_sent(void);
++uint32_t plat_bt_receiver_transport_dropped(void);
++uint32_t plat_bt_receiver_lost(void);   /* audio lost before the app: RTP sequence gaps, malformed packets, decoder
++                                         * errors and RX-ring drops, summed since start (main loop) */
++uint32_t app_bt_pcm(const int16_t *lr, uint32_t frames);   /* the app's: the decoder's output, 44.1 kHz stereo */
+ 
+ /* WiFi (fm1.toml wifi = true: FM1B_WIFI 1): a station on JieLi's WiFi libraries and the SDK's lwIP, on the same shim.
+  * Off until the app turns it on; then it joins the networks it joined before (kept in the app's store object OBJ_WIFI,

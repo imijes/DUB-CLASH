@@ -7,6 +7,9 @@
 #include "../engine/voice_bus.h"
 #include "../engine/cpu2.h"
 #include "../engine/engine.h"
+#include "../engine/btin_feed.h"
+#include "../engine/asrc_fir.h"
+#include <math.h>
 #include "../midi/midi_route.h"
 #include "../engine/bank.h"
 #include "../ui/status.h"
@@ -1617,8 +1620,10 @@ static void test_btin(void)
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
     sc_btin_init(&b, ring, 256); sc_engine_attach_btin(&e, &b);
     for (int k = 0; k < 64; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
-    pk = bt_peak(out, SC_BLOCK);
-    CHECK("btin engine: square at -6 dB through the bus", pk >= 3900 && pk <= 4100 && !sc_engine_quiet(&e) && !e.dry_clips);
+    pk = bt_peak(out, SC_BLOCK);   // 4000 nominal. Upper bound 4450 (was 4100, before the drift filter): asrc.h's 16-tap
+                                   // windowed-sinc lowpass (fc 0.9 Nyquist) rings on an ideal square's edges (Gibbs):
+                                   // measured 4408 (+10.2 %), not gain. A real stream is band-limited and does not ring so
+    CHECK("btin engine: square at -6 dB through the bus", pk >= 3900 && pk <= 4450 && !sc_engine_quiet(&e) && !e.dry_clips);
     static sc_ramp m; int16_t x[SC_BLOCK];
     sc_ramp_set(&m, SC_Q15_ONE); bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 2048);
     bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 2048);
@@ -1649,6 +1654,124 @@ static void test_btin(void)
     sc_engine_panic(&e); sc_engine_attach_btin(&e, 0);
 }
 
+// Bluetooth audio-in feeder (btin_feed.h): one writer, CPU2 while it runs, CPU0 otherwise; pulls only the room
+static uint32_t bt_overreach(void *ctx, int16_t *lr, uint32_t max) { (void)ctx; memset(lr, 0, max * 4u); return max + 5u; }
+static void test_btin_feed(void)
+{
+    static int16_t ring[2 * 512]; static sc_btin b; sc_btin_feed f; sc_btin_tone t = {8000, 0, 0};
+    sc_cpu2 barred, c; sc_cpu2_ops ops = { m_start, m_alive, 0 }; int16_t d[256]; uint32_t clips = 0, n;
+    sc_btin_init(&b, ring, 512); sc_cpu2_init(&barred, 0);
+    sc_btin_feed_init(&f, &b, &barred, 0, 0);
+    CHECK("btin feed: no source, nothing written", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 0);
+    f.pull = sc_btin_tone_pull; f.ctx = &t;
+    CHECK("btin feed: nothing paced, nothing written", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 0);
+    sc_btin_tone_pace(&t, 300);
+    CHECK("btin feed barred: CPU2 refused, CPU0 writes", sc_btin_feed_poll(&f, SC_BTIN_CPU2) == 0 &&
+          sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 300 && f.owner == SC_BTIN_CPU0 && !f.handoffs);
+    CHECK("btin tone: triangle L, R at half", ring[0] == -8000 && ring[1] == -4000 && ring[100] == 8000 && ring[101] == 4000);
+    sc_btin_tone_pace(&t, 1000); n = sc_btin_feed_poll(&f, SC_BTIN_CPU0);
+    CHECK("btin feed: pulls only the room, never overruns", n == 212 && sc_btin_avail(&b) == 512 && !b.overruns && t.budget == 788);
+    bt_mix0(&b, d, 256, &clips);
+    CHECK("btin feed: the tone reaches the dry block, no clip", bt_peak(d, 256) > 1000 && !clips);
+    up = beat = 1; sc_cpu2_init(&c, &ops); sc_cpu2_poll(&c); sc_cpu2_poll(&c); f.cpu2 = &c;
+    CHECK("btin feed CPU2 running: CPU0 refused, CPU2 writes, one handoff", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 0 &&
+          sc_btin_feed_poll(&f, SC_BTIN_CPU2) == 256 && f.owner == SC_BTIN_CPU2 && f.handoffs == 1);
+    bt_mix0(&b, d, 256, &clips); beat = 0;
+    for (unsigned i = 0; i < SC_CPU2_MISS_LIMIT; i++) sc_cpu2_poll(&c);
+    CHECK("btin feed CPU2 fallback: CPU0 takes over, same stream", c.state == SC_CPU2_FALLBACK && sc_btin_feed_poll(&f, SC_BTIN_CPU2) == 0 &&
+          sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 256 && f.owner == SC_BTIN_CPU0 && f.handoffs == 2 && t.budget == 276 && !b.overruns);
+    up = beat = 0;
+    bt_mix0(&b, d, 256, &clips); f.pull = bt_overreach; f.cpu2 = &barred;
+    CHECK("btin feed: an overreaching source is clamped to the room", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 256 && !b.overruns);
+    CHECK("btin feed: frames counted", f.frames == 300 + 212 + 256 + 256 + 256);
+    for (unsigned i = 0; i < 3; i++) bt_mix0(&b, d, 256, &clips);   // drained, then starved and faded out
+    bt_fill(&b, 8000, 8000, b.prefill - 1u); bt_mix0(&b, d, 64, &clips);
+    CHECK("btin prefill: a starved reader waits for half the ring (the servo target)", b.starved && !bt_peak(d, 64) && sc_btin_avail(&b) == b.prefill - 1u);
+    bt_fill(&b, 8000, 8000, 1); bt_mix0(&b, d, 64, &clips);
+    CHECK("btin prefill: resumes once it is buffered", !b.starved && bt_peak(d, 64) > 0 && b.prefill == 256u);
+}
+
+// Reader-side drift correction (asrc.h): the table, DC, the audio band and sub-bass on every phase, and the closed
+// loop through sc_btin at ±1000 ppm with SBC-sized bursts: no underrun, overrun or click; trim converges.
+static double asrc_gain_db(double hz, uint32_t frac)
+{
+    static sc_asrc a; double si = 0, so = 0; const double w = 2.0 * 3.14159265358979 * hz / 44100.0;
+    sc_asrc_init(&a, 0, 1); a.frac = frac;
+    for (uint32_t n = 0; n < 32u + 44100u; n++) {               // 1 s: a whole number of periods at integer Hz
+        int16_t x = (int16_t)lrint(16000.0 * sin(w * n)); sc_asrc_push(&a, x);
+        if (n < 32u) continue;
+        double y = sc_asrc_out(&a); si += (double)x * x; so += y * y;
+    }
+    return 10.0 * log10(so / si);
+}
+static int asrc_drift(double ppm, int32_t *trim, uint32_t *fill_lo, uint32_t *fill_hi, int *d2max, sc_btin *b)
+{
+    static int16_t ring[2 * 4096]; int16_t d[SC_BLOCK], f[2 * 128]; double acc = 0, ph = 0;
+    const double w = 2.0 * 3.14159265358979 * 1000.0 / 44100.0, rate = 1.0 + ppm * 1e-6;
+    int y1 = 0, y2 = 0, have = 0; uint32_t blocks = 120u * 44100u / SC_BLOCK;   // 120 s
+    sc_btin_init(b, ring, 4096); *fill_lo = 4096; *fill_hi = 0; *d2max = 0;
+    for (uint32_t k = 0; k < blocks; k++) {
+        for (acc += SC_BLOCK * rate; acc >= 128.0; acc -= 128.0) {               // the source: 128-frame SBC bursts
+            for (uint32_t i = 0; i < 128u; i++, ph += w) { f[2 * i] = f[2 * i + 1] = (int16_t)lrint(16000.0 * sin(ph)); }
+            sc_btin_write(b, f, 128);
+        }
+        memset(d, 0, sizeof d); uint32_t clips = 0; sc_btin_mix(b, d, SC_BLOCK, &clips);
+        if (k < blocks / 2u) continue;                                           // the last 60 s: settled
+        uint32_t fl = sc_btin_avail(b); if (fl < *fill_lo) *fill_lo = fl; if (fl > *fill_hi) *fill_hi = fl;
+        for (uint32_t i = 0; i < SC_BLOCK; i++) {
+            if (have >= 2) { int dd = d[i] - 2 * y1 + y2; if (dd < 0) dd = -dd; if (dd > *d2max) *d2max = dd; }
+            y2 = y1; y1 = d[i]; have++;
+        }
+    }
+    *trim = b->src.trim;
+    return !b->underruns && !b->overruns;
+}
+static void test_asrc(void)
+{
+    int rows = 1, shift = 1, bound = 1;
+    for (unsigned p = 0; p <= 32u; p++) {
+        int32_t sum = 0, abs = 0; for (unsigned k = 0; k < 16u; k++) { sum += sc_asrc_fir[p][k]; abs += sc_asrc_fir[p][k] < 0 ? -sc_asrc_fir[p][k] : sc_asrc_fir[p][k]; }
+        rows &= sum == 32768; bound &= abs < 65536 - 16;
+    }
+    for (unsigned k = 1; k < 16u; k++) shift &= sc_asrc_fir[32][k] == sc_asrc_fir[0][k - 1u];
+    CHECK("asrc table: every row sums to 32768, |row| < 2^16, end row = row 0 one tap on", rows && bound && shift && sizeof sc_asrc_fir == 1056u);
+    static sc_asrc a; int dc = 1;
+    static const uint32_t fr[] = { 0u, 0x08000000u, 0x40000000u, 0x80000000u, 0xC0000000u, 0x12345678u, 0xFFFFF000u };
+    static const int16_t lv[] = { 12345, 32767, -32768, -1, 0 };
+    for (unsigned i = 0; i < 7u; i++) for (unsigned j = 0; j < 5u; j++) { sc_asrc_init(&a, 0, 1); sc_asrc_prime(&a, lv[j]); a.frac = fr[i]; dc &= sc_asrc_out(&a) == lv[j]; }
+    CHECK("asrc DC: bit-exact on every phase, full scale both ways", dc);
+    double sub = 0, band = 0, hf = 0, top = 0;
+    for (unsigned i = 0; i < 7u; i++) {
+        static const double sb[] = { 30, 40, 60 }, ab[] = { 1000, 5000, 10000 };
+        for (unsigned j = 0; j < 3u; j++) { double g = fabs(asrc_gain_db(sb[j], fr[i])); if (g > sub) sub = g; g = fabs(asrc_gain_db(ab[j], fr[i])); if (g > band) band = g; }
+        double g = fabs(asrc_gain_db(15000, fr[i])); if (g > hf) hf = g;
+        g = asrc_gain_db(18000, fr[i]); if (-g > top) top = -g;
+    }
+    printf("   asrc response, worst over 7 phases: 30-60 Hz %.4f dB, 1-10 kHz %.4f dB, 15 kHz %.3f dB, 18 kHz -%.2f dB\n", sub, band, hf, top);
+    CHECK("asrc sub-bass: 30/40/60 Hz within 0.01 dB on every phase", sub < 0.01);
+    CHECK("asrc audio band: 1/5/10 kHz within 0.05 dB on every phase", band < 0.05);
+    CHECK("asrc top: 15 kHz within 0.25 dB, 18 kHz rolled off < 3 dB", hf < 0.25 && top < 3.0);
+    // servo: trim follows the fill, low-passed, clamped at 1200 ppm
+    sc_asrc_init(&a, 2048, 1024);
+    for (unsigned k = 0; k < 20000u; k++) sc_asrc_servo(&a, 4096);
+    int clamp = a.trim > 0 && a.trim <= SC_ASRC_TRIM_MAX && a.trim > SC_ASRC_TRIM_MAX - 8192;
+    for (unsigned k = 0; k < 20000u; k++) sc_asrc_servo(&a, 0);
+    CHECK("asrc servo: full fill -> +1200 ppm, empty -> -1200 ppm, clamped", clamp && a.trim < 0 && a.trim >= -SC_ASRC_TRIM_MAX && a.trim < -SC_ASRC_TRIM_MAX + 8192);
+    uint32_t need0, f0; a.trim = 0; a.frac = 0; need0 = sc_asrc_need(&a, &f0);
+    uint32_t f1; a.trim = 1000; a.frac = 0xFFFFFF00u; uint32_t need2 = sc_asrc_need(&a, &f1);
+    uint32_t f2; a.trim = -1000; a.frac = 100u; uint32_t needz = sc_asrc_need(&a, &f2);
+    CHECK("asrc need: 1 at trim 0, 2 on a carry, 0 on a borrow", need0 == 1u && f0 == 0u && need2 == 2u && f1 == 0xFFFFFF00u + 1000u && needz == 0u && f2 == (uint32_t)(100 - 1000));
+    // closed loop at the tolerance and at 0, through the real 4,096-frame ring
+    static const double ppm[] = { 1000, -1000, 250, 0 };
+    for (unsigned i = 0; i < 4u; i++) {
+        static sc_btin b; int32_t trim; uint32_t lo, hi; int d2;
+        int ok = asrc_drift(ppm[i], &trim, &lo, &hi, &d2, &b);
+        double got = (double)trim / 4294967296.0 * 1e6;
+        char name[96]; snprintf(name, sizeof name, "asrc drift %+g ppm: no underrun/overrun, trim %+.1f ppm, fill %u..%u, no click (d2 %d)", ppm[i], got, lo, hi, d2);
+        CHECK(name, ok && fabs(got - ppm[i]) < 20.0 && lo > 128u && hi < 4096u - 128u && d2 < 250);
+    }
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -1662,7 +1785,7 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
-    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove(); test_guitar(); test_section(); test_btin();
+    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove(); test_guitar(); test_section(); test_btin(); test_btin_feed(); test_asrc();
     test_clash_rules();
     test_clash_select();
     test_route_cmds();

@@ -1,0 +1,75 @@
+# The A2DP sink's AVRCP transport in the receiver build's host simulator (tools/rx_build.sh --host): a stand-in
+# source (btrx CONNECTED STREAMING). Main page PLAY with a source: PAUSE and PLAY in turn by what was last sent,
+# resynced to the stream's state when it changes (iOS stays STREAMING a while after a PAUSE). No STOP. No source:
+# only its name. The clash never moves. Run by tests/run_tests.sh (receiver section only).
+listen
+wait 600
+expect sc_clash 0
+press PLAY
+wait 50
+release PLAY
+wait 50
+said BUTTON PLAY
+expect bt_ops 0
+# streaming: PAUSE (0x46)
+btrx 1 1
+wait 50
+press PLAY
+wait 50
+release PLAY
+wait 50
+said BT PAUSE
+expect bt_ops 1
+expect bt_last_op 70
+# the source still says STREAMING (no suspend yet): the next tap resumes, PLAY (0x44), not a second PAUSE
+press PLAY
+wait 50
+release PLAY
+wait 50
+said BT PLAY
+expect bt_ops 2
+expect bt_last_op 68
+# and again: PAUSE
+press PLAY
+wait 50
+release PLAY
+wait 50
+said BT PAUSE
+expect bt_last_op 70
+# a long hold is a tap too: no STOP (0x45) ever
+press PLAY
+wait 1200
+release PLAY
+wait 50
+said BT PLAY
+expect bt_ops 4
+expect bt_last_op 68
+# paused from the phone (the stream suspends): the turn follows it, so the next tap is PLAY
+btrx 1 0
+wait 50
+press PLAY
+wait 50
+release PLAY
+wait 50
+said BT PLAY
+expect bt_last_op 68
+# played from the phone: the next tap is PAUSE
+btrx 1 1
+wait 50
+press PLAY
+wait 50
+release PLAY
+wait 50
+said BT PAUSE
+expect bt_last_op 70
+expect bt_ops 6
+expect sc_clash 0
+# the link gone: PLAY is its name again
+btrx 0 0
+wait 50
+press PLAY
+wait 50
+release PLAY
+wait 50
+said BUTTON PLAY
+expect bt_ops 6
