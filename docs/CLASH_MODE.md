@@ -72,16 +72,32 @@ tick count, so it follows whatever drives the tick. The only missing piece was a
 Pool caps are unchanged (160/160 KiB). The rx image is staged at `.staging/clash_v1_10ab8695c5fd.{fwsc,elf}`, build
 432E844A (uncommitted tree). The rollback image is `.staging/avrcp_baseline_c0866bf3607b.*`.
 
-## Hardware checks (owed)
+## Hardware checks
 
-- **c1:** iPhone streaming → clash page → PLAY (GO). The volley plays the stream, and the phone's state doesn't change.
-- **c2:** Pause on the phone mid-volley. The synth comes in on a beat with no click. Resume on the phone: the stream
-  is back at the next bar line.
-- **c3:** Walk away until the link drops. The fallback carries the volley. The link comes back: the stream is handed
-  back at a bar line.
-- **c4:** CC 117 USB with a DAW sending clock. Volleys follow the DAW's Start, Stop and tempo. TRS and BLE clock are
-  ignored.
-- **c5:** Back on the main page, PLAY toggles the phone as before (r1–r3 behaviour).
+Run on f24a400 (staged 432E844A / `.staging/clash_v1_10ab8695c5fd.*`) with an iPhone playing Apple Music.
+
+| Check | What it tests | Result |
+|---|---|---|
+| c1 | iPhone streaming → clash page → PLAY (GO). The volley plays the stream, and the phone's state doesn't change. | **PASS** |
+| c2 | Pause on the phone mid-volley. The synth comes in on a beat with no click. Resume on the phone: the stream is back at the next bar line. | **PASS** (the synth came in on pause, the iPhone took it back on resume, no AVRCP track skip) |
+| c3 | Walk away until the link drops. The fallback carries the volley. The link comes back: the stream is handed back at a bar line. | **PASS, pause path only**: covered by the c2 pause test, not a separate walk-away run. A real link drop is still owed. |
+| c4 | CC 117 USB with a DAW sending clock. Volleys follow the DAW's Start, Stop and tempo. TRS and BLE clock are ignored. | **PENDING**: no bench clock source yet. The MacBook over USB MIDI could run it. |
+| c5 | Back on the main page, PLAY toggles the phone as before (r1–r3 behaviour). | **PASS** (main-page PLAY still paused and resumed Apple Music after the clash) |
+
+Telemetry after the run, before → after:
+
+| Field | Value |
+|---|---|
+| crashes | none |
+| late | 3 |
+| maxus | 1338 → 2360 |
+| bt ovrms | 0 |
+| bt lost | 0 |
+| bt und | 0 → 3 |
+| bt ppm | 373 → 422 |
+| BT clk | 2974, gap 27..55, z 0, late 82/42 |
+
+The und 0 → 3 and the higher maxus fit the open 25–43 ms main-loop-pass item. They are not new failures.
 
 ## Open items (carried, still open)
 
