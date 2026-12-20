@@ -11,6 +11,7 @@
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 #define APP_TOUCH                        /* velocity and pressure from the keys (lib/touch.h) */
 #define APP_BTDEV                        /* Bluetooth MIDI devices (lib/btdev.h) */
+#define APP_USB_STATS                    /* plat_usb_audio_stats built: v2 source state, the computer's USB audio live */
 /* #define APP_BT_RECEIVER */                /* A2DP sink, SBC 44.1 kHz on CPU0: switched on only by tools/rx_build.sh,
                                           * which builds from a patched export of base/ (docs/BT_SBC_LIFT.md) */
 #ifdef APP_BT_RECEIVER

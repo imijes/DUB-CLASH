@@ -18,6 +18,7 @@
 #include "btin.h"
 #include "clocksrc.h"
 #include "crate.h"
+#include "handoff.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
 // Bluetooth stream is the volley's tune (riddim and groove held off); SYNTH the stream paused, dropped or starved
@@ -56,6 +57,8 @@ typedef struct {
     uint8_t  tune_pending;
     uint32_t bt_dry, bt_live;     // samples the stream has been starved / clean in a row (saturating)
     uint32_t tune_falls, tune_backs;   // fallbacks to the synth; hand-backs to the stream
+    sc_handoff handoff;           // v2 turn handoff (handoff.h): AVRCP NEXT requests at volley boundaries / re-pulls
+    volatile uint8_t usb_live;    // USB audio in present and clean (main loop: sc_engine_usb_in; no UAC path yet)
 } sc_engine;
 
 // dub_buf/dub_len: pool buffer for the dub send (<= SC_DUB_SEND_BYTES). 0 on bad buffer.
@@ -78,6 +81,9 @@ int  sc_engine_riddim(sc_engine *e, uint8_t idx);
 // Bluetooth audio in (A2DP sink): a ring set up by sc_btin_init, or NULL to detach. Before start or audio thread.
 void sc_engine_attach_btin(sc_engine *e, sc_btin *bt);
 void sc_engine_crate_seed(sc_engine *e, uint32_t seed);   // before the audio starts (boot): reshuffles
+// v2: the active source (handoff.h SC_SRC_*): USB audio in over the Bluetooth stream over the local synth / bank
+uint8_t sc_engine_source(const sc_engine *e);
+static inline void sc_engine_usb_in(sc_engine *e, int live) { e->usb_live = (uint8_t)(live != 0); }   // main loop
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
 #endif

@@ -34,7 +34,7 @@ Status: DRAFT, not applied by any build yet. Checked: git -C base apply --check 
 +/* AVRCP transport to the connected source (main loop only, never the audio interrupt): AV/C PASS THROUGH press +
 + * release, queued (4) and sent by the Bluetooth foreground once the AVRCP channel is up; a repeat coalesces, a full
 + * queue or an op unsent after 1 s is dropped and counted -> 1 queued */
-+enum { PLAT_BT_PLAY = 0x44, PLAT_BT_STOP = 0x45, PLAT_BT_PAUSE = 0x46 };
++enum { PLAT_BT_PLAY = 0x44, PLAT_BT_STOP = 0x45, PLAT_BT_PAUSE = 0x46, PLAT_BT_NEXT = 0x4B };
 +int plat_bt_receiver_transport(unsigned op);
 +uint32_t plat_bt_receiver_transport_sent(void);
 +uint32_t plat_bt_receiver_transport_dropped(void);

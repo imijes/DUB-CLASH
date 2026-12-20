@@ -507,6 +507,21 @@ static void bt_transport_tap(void)
     bt_playing = (uint8_t)!bt_playing;
     app_say("BT", op == PLAT_BT_PAUSE ? "PAUSE" : "PLAY");
 }
+/* Clash mode v2's turn handoff (engine/handoff.h): the engine's gated NEXT requests, one AVRCP NEXT (0x4B) per change
+ * however many queued up (never a double skip). Main loop only; the PLAY / PAUSE turn above is not touched (a NEXT
+ * keeps the source playing). No link, or no room in the AVRCP queue: dropped and counted, never retried late */
+static uint32_t bt_next_seen, bt_next_sent, bt_next_drop;
+static void bt_handoff_sync(void)
+{
+    uint32_t rq = sc_eng.handoff.req;
+    if (rq == bt_next_seen)
+        return;
+    bt_next_seen = rq;
+    if (plat_bt_receiver_connected() && plat_bt_receiver_transport(PLAT_BT_NEXT))
+        bt_next_sent++;
+    else
+        bt_next_drop++;
+}
 #endif
 static void input(void)
 {
@@ -805,6 +820,19 @@ static void btin_poll(void)              /* main loop (CPU0): the CPU2 state fir
 #endif
     sc_cpu2_poll(&sc_cpu2_st);           /* the same thread as the CPU0 feed: no handoff inside a write */
     sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);
+    {   /* v2 source state: the computer's USB audio (usb_audio_out, mixed by the platform after the render) is live while
+         * the computer has a stream open and its frames still arrive (checked each 250 ms). It outranks the Bluetooth
+         * stream (engine/handoff.h): no NEXT to the phone while it plays. Main loop only */
+        static uint32_t usb_ms, usb_frames;
+        uint32_t now = plat_ms();
+        if (now - usb_ms >= 250u) {
+            plat_usb_audio_stats_t us;
+            plat_usb_audio_stats(&us);
+            usb_ms = now;
+            sc_engine_usb_in(&sc_eng, us.out_alt && us.out_frames != usb_frames);
+            usb_frames = us.out_frames;
+        }
+    }
 #ifdef APP_BT_RECEIVER
     {   /* the A2DP sink (tools/rx_build.sh): on once the radio takes it, discoverable while no source is connected.
          * Main loop only: pairing, signalling and link-key saves never touch the render */
@@ -816,6 +844,7 @@ static void btin_poll(void)              /* main loop (CPU0): the CPU2 state fir
             rx_on = plat_bt_receiver_on(1) == 0;
         }
         bt_transport_sync();                 /* (also the host simulator's stand-in source) */
+        bt_handoff_sync();                   /* v2: a gated turn-handoff NEXT, if the engine asked */
         if (rx_on) {
             int conn = plat_bt_receiver_connected(), pairing = plat_bt_receiver_pairing();
             if (!conn && !pairing)
@@ -990,8 +1019,12 @@ int app_expect(const char *what, int *got)
 #if defined(APP_BT_RECEIVER) && defined(PLAT_HOST)
     else if (!strcmp(what, "bt_ops"))         /* AVRCP ops the app queued (the receiver host sim's stand-in) */
         *got = (int)rx_ops;
-    else if (!strcmp(what, "bt_last_op"))     /* the last: 0x44 PLAY, 0x45 STOP, 0x46 PAUSE */
+    else if (!strcmp(what, "bt_last_op"))     /* the last: 0x44 PLAY, 0x45 STOP, 0x46 PAUSE, 0x4B NEXT */
         *got = rx_last_op;
+    else if (!strcmp(what, "bt_next_sent"))   /* v2 turn-handoff NEXTs queued / dropped (no link, no room) */
+        *got = (int)bt_next_sent;
+    else if (!strcmp(what, "bt_next_drop"))
+        *got = (int)bt_next_drop;
 #endif
     else if (!strcmp(what, "sc_btin_quiet"))
         *got = sc_btin_quiet(&sc_bt);
@@ -1039,6 +1072,10 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.tune_falls;
     else if (!strcmp(what, "sc_tune_backs"))
         *got = (int)sc_eng.tune_backs;
+    else if (!strcmp(what, "sc_handoff_req"))   /* v2: gated NEXT requests; the active source (handoff.h SC_SRC_*) */
+        *got = (int)sc_eng.handoff.req;
+    else if (!strcmp(what, "sc_source"))
+        *got = sc_engine_source(&sc_eng);
     else if (!strcmp(what, "sc_groove_on"))  /* the synth groove is playing now */
         *got = sc_eng.groove.playing;
     else if (!strcmp(what, "sc_clk_src"))    /* the clock's source (clocksrc.h SC_CLK_*), ticks from other ports */

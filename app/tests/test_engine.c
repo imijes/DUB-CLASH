@@ -1955,6 +1955,75 @@ static void test_tune(void)   // Clash mode: the Bluetooth stream as the volley'
     CHECK("tune: no stream at GO: BANK, the groove plays (empty bank)", e.tune == SC_TUNE_BANK && e.groove.playing && e.tune_falls == 1);
 }
 
+// ---- Clash mode v2 slice 1: turn-handoff crate pulls (AVRCP NEXT gated to volley boundaries / re-pulls) ----
+static void ho_cmd(sc_midi_router *r, const sc_engine *e, uint8_t cmd)
+{
+    sc_event ev = { e->clock.tick, SC_EV_CLASH, 0, 0, cmd, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r->in, &ev);
+}
+static void test_handoff(void)
+{
+    CHECK("handoff: source priority USB > BT > synth", sc_src_pick(1, 1) == SC_SRC_USB && sc_src_pick(1, 0) == SC_SRC_USB
+          && sc_src_pick(0, 1) == SC_SRC_BT && sc_src_pick(0, 0) == SC_SRC_SYNTH);
+    CHECK("handoff: the gate: reload over fade over mid-volley over source", sc_handoff_gate(1, 1, 1, SC_SRC_BT) == SC_HO_RELOAD
+          && sc_handoff_gate(0, 1, 1, SC_SRC_BT) == SC_HO_FADE && sc_handoff_gate(0, 0, 0, SC_SRC_BT) == SC_HO_MIDVOLLEY
+          && sc_handoff_gate(0, 0, 1, SC_SRC_USB) == SC_HO_NOT_BT && sc_handoff_gate(0, 0, 1, SC_SRC_SYNTH) == SC_HO_NOT_BT
+          && sc_handoff_gate(0, 0, 1, SC_SRC_BT) == SC_HO_OK);
+    static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    CHECK("handoff: nothing asked at boot, no USB in", e.handoff.req == 0 && !e.usb_live && sc_engine_source(&e) == SC_SRC_SYNTH);
+    bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);
+    CHECK("handoff: the stream clean, idle: the source is BT", sc_engine_source(&e) == SC_SRC_BT);
+    CC10X(SC_CC_CLASH_START, 127);
+    while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 50, 1);
+    CHECK("handoff: the first volley is no handoff (the stream already plays it)", e.tune == SC_TUNE_BT && e.handoff.req == 0);
+    uint32_t rej = e.clash.rejected, tf = e.tune_falls, tb = e.tune_backs; const uint32_t t_at = e.tune_at;
+    ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
+    CHECK("handoff: a re-pull mid-volley is refused (counted), no NEXT", e.handoff.req == 0 && e.handoff.held[SC_HO_MIDVOLLEY] == 1
+          && e.clash.rejected == rej + 1u);
+    CHECK("handoff: ... and the v1 fallback timing untouched", e.tune == SC_TUNE_BT && e.tune_falls == tf && e.tune_backs == tb && e.tune_at == t_at);
+    // reload suppression: a pull-up mid-volley, a re-pull inside it, and the restart: no NEXT
+    CC10X(SC_CC_CLASH_RELOAD, 127); tune_run(&e, out, 1, 1);
+    CHECK("handoff: in the reload", e.clash.state == SC_CLASH_RELOAD);
+    ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
+    CHECK("handoff: a re-pull in a reload is held back as RELOAD", e.handoff.req == 0 && e.handoff.held[SC_HO_RELOAD] == 1);
+    while (e.clash.state == SC_CLASH_RELOAD) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 20, 1);
+    CHECK("handoff: the pull-up's restart asks nothing", e.clash.state == SC_CLASH_PLAYING && e.handoff.req == 0 && e.clash.round == 0);
+    // the chained boundary: exactly one NEXT, on the block the next volley starts
+    int seen_mid = 0;
+    for (int i = 0; i < 100000 && e.clash.round == 0; i++) { tune_run(&e, out, 1, 1); seen_mid |= e.clash.round == 0 && e.handoff.req; }
+    CHECK("handoff: the turn handoff asks NEXT once, at the boundary, not before", !seen_mid && e.handoff.req == 1 && e.handoff.why == SC_HO_OK
+          && e.clash.round == 1 && e.handoff.repulls == 0);
+    tune_run(&e, out, 500, 1);
+    CHECK("handoff: ... and nothing more inside the volley", e.handoff.req == 1);
+    // synth fallback: the stream starves; the next boundary is no handoff
+    for (int i = 0; i < 4000 && e.tune != SC_TUNE_SYNTH; i++) tune_run(&e, out, 1, 0);
+    CHECK("handoff: the stream starved: the synth is the source", e.tune == SC_TUNE_SYNTH && sc_engine_source(&e) == SC_SRC_SYNTH);
+    uint32_t held = e.handoff.held[SC_HO_NOT_BT] + e.handoff.held[SC_HO_FADE];
+    for (int i = 0; i < 100000 && e.clash.round == 1; i++) tune_run(&e, out, 1, 0);
+    CHECK("handoff: a boundary on the synth fallback asks no NEXT (held back)", e.clash.round == 2 && e.handoff.req == 1
+          && e.handoff.held[SC_HO_NOT_BT] + e.handoff.held[SC_HO_FADE] == held + 1u);
+    // the stream back, but USB audio in present: USB has priority, no NEXT to the phone
+    bt_feed(&b, 2048);
+    for (int i = 0; i < 20000 && e.tune != SC_TUNE_BT; i++) tune_run(&e, out, 1, 1);
+    sc_engine_usb_in(&e, 1);
+    CHECK("handoff: USB in over the stream", e.tune == SC_TUNE_BT && sc_engine_source(&e) == SC_SRC_USB);
+    for (int i = 0; i < 100000 && e.clash.round == 2; i++) tune_run(&e, out, 1, 1);
+    CHECK("handoff: a boundary with USB the source asks no NEXT", e.clash.round == 3 && e.handoff.req == 1 && e.handoff.why == SC_HO_NOT_BT);
+    sc_engine_usb_in(&e, 0);
+    // between volleys (JUDGE): an explicit re-pull with the stream clean is a NEXT
+    for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 600, 1);
+    ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
+    CHECK("handoff: a re-pull between volleys asks NEXT", e.clash.state == SC_CLASH_JUDGE && e.handoff.req == 2 && e.handoff.repulls == 1);
+    sc_engine_usb_in(&e, 1); ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
+    CHECK("handoff: ... but not with USB the source", e.handoff.req == 2 && e.handoff.why == SC_HO_NOT_BT);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -1973,6 +2042,6 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_clocksrc(); test_clash_mode(); test_crate(); test_tune();
+    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff();
     return fails ? 1 : 0;
 }

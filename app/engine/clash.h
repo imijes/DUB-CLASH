@@ -11,7 +11,10 @@ enum { SC_CLASH_IDLE, SC_CLASH_ARMED, SC_CLASH_PLAYING, SC_CLASH_RELOAD, SC_CLAS
 enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, SC_CLASH_VERDICT, SC_CLASH_ABORT,
        // selection (the engine applies them against its bank; d2 the index): the riddim only between rounds
        // (IDLE, JUDGE, DONE: a round's plates name the riddim it started on), the stamp slot any time
-       SC_CLASH_SEL_RIDDIM, SC_CLASH_SEL_SLOT };
+       SC_CLASH_SEL_RIDDIM, SC_CLASH_SEL_SLOT,
+       // v2: ask the Bluetooth source for its next track now (handoff.h): between volleys only, never mid-volley,
+       // in a reload or a fade (refused, counted); the engine handles it, sc_clash_cmd refuses it
+       SC_CLASH_REPULL };
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_STAMP = 4u, SC_CUE_ROUND_END = 8u };
 #define SC_CLASH_BAR 96u           // a 4/4 bar in ticks (SC_PPQN 24): chained volleys start on multiples of it
