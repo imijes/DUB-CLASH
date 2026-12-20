@@ -165,8 +165,35 @@ Stats after the run (3/3, up 0:10, this boot):
 
 Crashes: none saved. Log: no crash recorded. BT ll 114, BT clk 13151, gap 5..29, z 0, late 65/24.
 
-The timer `gap` jump to 2005 during the c4 bursts (unit per `dbgstats.c`, likely µs) is noted, not explained.
-`late` stayed 0. Stat 1/3 is the c3 walk-away snapshot, kept because the stats were not cleared.
+Stat 1/3 is the c3 walk-away snapshot, kept because the stats were not cleared.
+
+**The `gap` 188 → 2005 jump is the stats subsystem's own flash write, not BLE MIDI or USB polling.** Confirmed
+2026-12-19/20.
+
+What `gap` is (`base/device/dbgstats.c`, `main_fm1.c`):
+- In the record it is `gap_us`: the longest gap between 10 kHz TIMER5 ticks, in µs.
+- It is a running maximum since boot or since the last `log` readout, which reads and clears it together with
+  `late` (TIMER5 gaps over 300 µs), `lock` and the gap's pc. A stats clear does not reset it.
+- `log:` prints the same counter in hex, with `pc`: the code the late tick interrupted.
+- `maxus` is not cleared by the log readout. It stays sticky since boot (2596 throughout).
+- `pass` and `prog` are since the previous record.
+- Each 5-minute record is written by `ds_prog` → `fl_write`, a page program with interrupts held off for about 2 ms.
+- A record captures its maxima before its own write, and `ds_prog_us` is reset right after it, so `prog` always
+  reads 0.
+- So the first record after boot or after a `log` read shows a clean gap. The next one carries the previous record's
+  write. In c4, record 2 (0:05) read 188, and its write then showed in record 3 (0:10) as 2005.
+
+The A/B/C check: each leg spanned one record, cleared first (`stats --clear`, then `log`).
+
+| Leg | Record `gap` | `log` right after the record write | pc | `late` | `pass` µs | app bt / ovrms / und / lost / ppm |
+|---|---|---|---|---|---|---|
+| A: idle, INT | 151 | 2023 µs, t5 late 2 | `fl_write` | 0 | 18075 | 12 / 0 / 0 / 0 / 0 |
+| B: BLE F8 bursts 100/150/200 Hz, no USB | 155 | 1963 µs, t5 late 2 | `fl_write` | 0 | 21602 | 12 / 0 / 0 / 0 / 0 |
+| C: USB screen polling only (113) | 154 | 2029 µs, t5 late 2 | `fl_write` | 0 | 25795 | 12 / 0 / 0 / 0 / 0 |
+
+- Leg B's 19,008 F8 were all counted on the device (`BT clk 19008`, gap 5..25 ms): no loss.
+- Effect: the debug-stats build only (`debug_stats`), once per 5 minutes. Audio `late` stayed 0 throughout.
+- This is base/ behaviour. Nothing to change on this branch, and nothing goes in platform/.
 
 The und 0 → 3 and the higher maxus fit the open 25–43 ms main-loop-pass item. They are not new failures.
 
