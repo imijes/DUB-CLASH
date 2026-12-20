@@ -479,6 +479,20 @@ static void test_tracks(void)
     CHECK("tracks: shot CC and unrouted events reach no voice", sc_synth_quiet(&en.synth) && sc_shot_quiet(&en.shot));
 }
 
+static void test_pitch_tab(void)
+{
+    static const uint32_t mhz[12] = { 8372018, 8869844, 9397273, 9956063, 10548082, 11175303,
+                                      11839822, 12543854, 13289750, 14080000, 14917240, 15804266 };
+    static const uint32_t rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 192000 };
+    static sc_synth s; int ok = 1;
+    for (uint32_t r = 0; r < sizeof rates / sizeof rates[0]; r++) {
+        sc_synth_init(&s, rates[r]);
+        for (uint32_t i = 0; i < 12; i++)        // the old 64-bit formula, on the host only
+            ok &= s.inc_tab[i] == (uint32_t)(((uint64_t)mhz[i] << 32) / ((uint64_t)rates[r] * 1000u));
+    }
+    CHECK("pitch table: 32-bit division matches the 64-bit formula at 8 k-192 kHz", ok);
+}
+
 static void test_wave(void)
 {
     static sc_synth s; static int16_t a[2048]; sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 127, SC_TRACK_SYNTH };
@@ -1550,6 +1564,7 @@ int main(int argc, char **argv)
     test_midi_guards(); test_cpu2_edges(); test_bus_counters();
     test_ramp_dub(); test_engine_slice(); test_engine_cpu2(); test_engine_lifecycle();
     test_tracks();
+    test_pitch_tab();
     test_wave();
     test_status();
     test_clash();

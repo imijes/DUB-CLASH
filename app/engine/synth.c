@@ -5,9 +5,23 @@
 static const uint32_t top_mhz[12] = { 8372018, 8869844, 9397273, 9956063, 10548082, 11175303,
                                       11839822, 12543854, 13289750, 14080000, 14917240, 15804266 };
 
+// (uint32_t)((num << 32) / den), exact, in 32-bit restoring division: no __udivdi3 (the own Bluetooth stack's
+// builds link no JieLi library to supply it). The quotient's high word num / den falls off, as the cast drops it.
+static uint32_t div_shl32(uint32_t num, uint32_t den)
+{
+    uint32_t r = num % den, q = 0;
+    for (uint32_t b = 0; b < 32; b++) {
+        uint32_t carry = r >> 31;
+        r <<= 1;
+        q <<= 1;
+        if (carry || r >= den) { r -= den; q |= 1u; }
+    }
+    return q;
+}
+
 void sc_pitch_tab(uint32_t tab[12], uint32_t rate)
 {
-    for (uint32_t i = 0; i < 12; i++) tab[i] = (uint32_t)(((uint64_t)top_mhz[i] << 32) / ((uint64_t)rate * 1000u));
+    for (uint32_t i = 0; i < 12; i++) tab[i] = div_shl32(top_mhz[i], rate * 1000u);
 }
 
 void sc_synth_init(sc_synth *s, uint32_t rate)
