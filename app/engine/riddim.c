@@ -63,11 +63,7 @@ void sc_riddim_stop(sc_riddim *r) { fade(r, SC_RID_FADE); }
 
 void sc_riddim_set_pre(sc_riddim *r, int16_t q15) { sc_ramp_to(&r->pre, q15 < 0 ? 0 : q15, SC_RAMP_LEN); }
 
-void sc_riddim_duck(sc_riddim *r, int on)
-{
-    int16_t g = on ? SC_RIDDIM_DUCK_Q15 : SC_Q15_ONE;
-    if (r->duck.target != g) sc_ramp_to(&r->duck, g, on ? SC_RIDDIM_DUCK_IN : SC_RIDDIM_DUCK_OUT);
-}
+void sc_riddim_duck(sc_riddim *r, int on) { sc_duck_set(&r->duck, on); }
 
 void sc_riddim_set_cut(sc_riddim *r, int16_t q15)
 {

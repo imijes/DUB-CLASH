@@ -1,0 +1,21 @@
+SPDX-License-Identifier: MPL-2.0
+0008-bsp-br-rx-window: base/bsp/chip/fm1_bredr.h (felucca-bsp) gets fm1_br_rx_window / _set, the BR/EDR RX window
+  register (0x20028) the sink's page scan widens. Only those two accessors: not the donor's fm1_bredr_frame.h split.
+Upstream PR (felucca-bsp): "A2DP sink role for the own BR/EDR stack, SBC-only, behind APP_BT_RECEIVER (off by default;
+  the source role is unchanged)." From FM-1 Audio Router v0.7.2 (db71f370, MPL-2.0), re-made against base 0dfcbf5.
+Remove when: base/ is pinned at an fm1-base (and felucca-bsp) that ships an equivalent sink; then delete
+  platform/000[1-8]* and platform/receiver/, re-run ./tests/run_tests.sh and tools/rx_build.sh.
+Status: applied only by tools/rx_build.sh to an export of base/ (base/ and base/bsp/ are never edited).
+
+--- a/bsp/chip/fm1_bredr.h	2026-12-19 19:41:28
++++ b/bsp/chip/fm1_bredr.h	2026-12-19 19:41:28
+@@ -114,6 +114,9 @@
+ 
+ FM1_INLINE uint32_t fm1_br_ipnd(void) { return FM1_BR_IPND; }               /* BR §6.2 */
+ FM1_INLINE void fm1_br_iack(uint32_t bits) { FM1_BR_IACK = bits & 0xFFFFu; }
++/* the RX correlator window, us (incoming page timing: the A2DP sink's page scan, platform/0008) */
++FM1_INLINE uint32_t fm1_br_rx_window(void) { return FM1_BR_REG(0x20028u); }
++FM1_INLINE void fm1_br_rx_window_set(uint32_t us) { FM1_BR_REG(0x20028u) = us; }
+ FM1_INLINE uint32_t fm1_br_fine(void) { return FM1_BR_FINE; }
+ FM1_INLINE uint32_t fm1_br_agc3(void) { return FM1_BR_AGC3; }
+ FM1_INLINE void fm1_br_con_or(uint32_t bits) { FM1_BR_CON |= bits; }

@@ -5,6 +5,90 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: A2DP sink on hardware, ring 16 -> 32 KiB (plain 9090FE1B, receiver 6A7FAA02)
+
+Hardware (2026-12-19, iPhone SBC 44.1 kHz into the receiver build, docs/BT_RX_CHECKLIST.md). Stats layout
+`bt ovrms und lost ppm`; `bt` bit 16 = trim negative.
+
+| Build | Run | ovrms | und | lost | trim | Longest main-loop pass |
+|---|---|---|---|---|---|---|
+| 6AA50308 (16 KiB) | 10 min, with walk-away + power cycle | ~934 ms (41,190 frames) | 152 | not counted | −287..−780 ppm | 43.7 ms |
+| 530C91F1 (16 KiB) | 15 min steady | 0 | 4 | 0 | −327..−349 ppm | 24.7–35.9 ms |
+| 530C91F1 (16 KiB) | + walk-away and back | 1,262 | 93 | 120 | −209 ppm | 26.0 ms |
+| 6A7FAA02 (32 KiB) | 35 min steady | 0 | 0 to 0:25, 2 by 0:35 | 0 | −371..−451 ppm | — |
+
+What the counters say:
+- Steady play loses nothing before the ring.
+- The walk-away is what produces the drops (the phone sends its backlog after the gap) and the lost packets.
+- The steady underruns line up with main-loop passes of 25–43 ms, against the 16 KiB ring's 46 ms of headroom. A host
+  model gives 82 underruns in 10 min at 16 KiB and none at 32 KiB.
+- The steady −349 ppm trim, with nothing lost, looks like a clock offset between the phone and the FM-1. Android
+  will tell whether it is the FM-1's own clock.
+- No crashes, `late` 0–2, `maxus` ≤ 1,350 µs throughout.
+
+So `SC_BTIN_RING_BYTES` goes from 16 to 32 KiB (8,192 frames, half ≈ 93 ms; the servo's span scales with it).
+`SC_POOL_TOTAL` caps are now **160 of 160 KiB, with no room left**, and in use is 128 KiB.
+
+| Build | Image | `.data`+`.bss` | Pool |
+|---|---|---|---|
+| plain 9090FE1B | 185,100 B | 41,816 B | 204,888 B (+16,384) |
+| receiver 6A7FAA02 | 222,996 B | 49,356 B | 220,952 B of 344,064 (+16,384) |
+
+**Follow-up:** find and shorten the 25–43 ms main-loop pass (dbgstats `pstage` says which stage it ended in).
+Until then the 32 KiB ring covers it.
+
+## Measured: reader-side drift correction, 44.1 kHz-only sink plan (build DB5DA8CD, vs 3D329615)
+
+`app/engine/asrc.*`: Soundclash's own 16-tap × 32-phase fractional-delay table (`sc_asrc_fir`, 1,056 B, flash) and
+an occupancy servo, used by `sc_btin_mix`. With it, the A2DP sink needs none of the donor's `BTR_FIR_44`/`BTR_FIR_48`
+(24,960 B `.data`), `btr_output` (16 KiB) or `btr_pcm` (8–32 KiB). The decoder writes straight into `sc_btin_buf`.
+The 8 KiB `SC_BTIN_PCM_BYTES` reservation is released, so the `SC_POOL_TOTAL` caps are back to 144 of 160 KiB, and
+in use stays 112 KiB. Checks passed (no 64-bit multiply beside a load, no soft-double).
+`tests/run_tests.sh` also checks that `btin.c` and `asrc.c` call no external symbol.
+
+| Store | 3D329615 | DB5DA8CD | Δ |
+|---|---|---|---|
+| Flash: app image | 183,852 B | 185,100 B | +1,248 B (ASRC code + 1,056 B table) |
+| RAM (`.data` + `.bss`) | 41,720 B | 41,816 B | +96 B (`sc_bt` 152 B: history, phase, trim) |
+| Pool | 188,504 B | 188,504 B | ±0 |
+| RAM code (`.ram_text`) | 3,752 B | 3,752 B | ±0 |
+
+Pool after the receiver lift (exact figures, base's BR stack added): 188,504 + `bti_ring` 11,648 + `bti_tab` 4,352 =
+**204,568 of 344,064 B (139,496 B free, 40.5%)**. The receiver adds no pool of its own.
+
+## Measured: own Bluetooth stack (build 3D329615, vs E5B3AF81)
+
+`fm1.toml`: `ble_stack = "own"` + `ble_pairing = true` (central kept, `ble_diag` kept). This is plan item 1 in
+docs/BT_SBC_LIFT.md. JieLi's heap, `tasks` and `bd_base` are gone from RAM, and its three task stacks are gone from
+the pool. The baseline was rebuilt from the same tree and reproduced E5B3AF81 exactly. All build checks pass, and
+nothing of JieLi's is linked. `budgets.h` now reserves `SC_BTIN_PCM_BYTES` (8 KiB, not linked yet), so the
+`SC_POOL_TOTAL` caps are 152 of 160 KiB. In use stays 112 KiB.
+
+| Store | Device total | E5B3AF81 | 3D329615 | Free | Δ |
+|---|---|---|---|---|---|
+| Flash: app image | 594,944 B | 261,676 B | 183,852 B | 411,092 B (69.1%) | −77,824 B |
+| RAM (`.data` + `.bss`) | 98,304 B | 77,908 B | 41,720 B | 56,584 B (57.6%) | −36,188 B |
+| Pool | 344,064 B | 213,080 B | 188,504 B | 155,560 B (45.2%) | −24,576 B |
+| RAM code (`.ram_text`) | 32,768 B | 7,604 B | 3,752 B | 29,016 B (88.5%) | −3,852 B |
+
+Pool after the receiver lift (projected): 188,504 + `btr_pcm` 8,192 (plan item 3) + `bti_ring`/`bti_tab` 16,064
+(donor `.pool`) = **212,760 of 344,064 B (131,304 B free, 38.2%)**. Soundclash's share is 120 of its 152 KiB
+caps. `btr_output` adds nothing: it is replaced by `sc_btin_buf`, which is already counted. Hardware checks owed
+before release: BLE MIDI peripheral, then central (one BLE link at a time on the own stack; docs/BT_RX_CHECKLIST.md).
+
+## Measured: Bluetooth-in ring in the pool (build E5B3AF81, vs fea49a9)
+
+`sc_btin_buf` is 4,096 stereo int16 frames, 16,384 B, `PLAT_POOL` (`SC_BTIN_RING_BYTES`). `SC_POOL_TOTAL` caps
+are now 144 KiB of 160 KiB, and in use is 112 KiB. `btin_feed.c` adds the CPU2/CPU0 feeder. No source is bound on
+the device yet (docs/BT_SBC_LIFT.md).
+
+| Store | fea49a9 | E5B3AF81 | Δ |
+|---|---|---|---|
+| Flash: app image | 261,004 B | 261,676 B | +672 B |
+| RAM (`.data` + `.bss`) | 77,796 B | 77,908 B | +112 B |
+| Pool | 196,696 B | 213,080 B | +16,384 B |
+| RAM code (`.ram_text`) | 7,604 B | 7,604 B | ±0 |
+
 ## Measured: RAM headroom audit for Bluetooth audio (build AE990DFB)
 
 Same setup as 4F1B5E0F (no baked riddim bank). Applied: `APP_STORE_BOUNCE 1` (app.h). fm1-base's store now keeps

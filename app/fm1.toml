@@ -8,6 +8,8 @@ os = ["engine/cpu2.c", "midi/*.c"]  # of those, the ones off the audio path: -Os
 words = "words.tsv"
 ble = true                     # Bluetooth MIDI (--no-ble builds without it)
 ble_central = true             # and the FM-1 connects to Bluetooth MIDI devices too
+ble_stack = "own"              # Optimist's own BT stack (bt/, MPL-2.0 under the dual offer), no JieLi heap/tasks/bd_base: docs/BT_SBC_LIFT.md plan 1; BLE MIDI peripheral + central re-check on hardware owed
+ble_pairing = true             # with the own stack: bonds kept in OBJ_BLE, as JieLi's stack paired
 companion = true               # the companion services: the saved settings as a file for a page (app.h APP_FILE_OBJS)
 crash_history = true           # crash records in flash across power-offs (FM1B_CRASHLOG; fm1_remote.py crashes)
 debug_stats = true             # debug stats in flash (FM1B_DBGSTATS; fm1_remote.py stats): snapshots need plat_stats_enable(1)
@@ -15,7 +17,7 @@ debug_stats = true             # debug stats in flash (FM1B_DBGSTATS; fm1_remote
 tagline = "FM-1 firmware in development"
 repo = "https://github.com/imijes/Soundclash"
 licence = "MPL-2.0"            # as fm1-base and felucca-bsp
-credits = "Built on fm1-base by Charles Vestal and felucca-bsp by hugelton."
+credits = "Built on fm1-base by Charles Vestal and felucca-bsp by hugelton. Bluetooth stack: Optimist by Henri David (MPL-2.0 under its GPL-3.0-only OR MPL-2.0 offer)."
 # firmware.json, for firmware hubs (base/docs/FIRMWARE-JSON.md): the build writes it from these and the keys above
 authors = ["imijes"]           # who made it (firmware.json's author, the .rfm1's authors)
 description = "Soundclash, firmware for the M-VAVE FM-1 built on fm1-base and felucca-bsp. In early development: it plays fm1-base's template voice with velocity and pressure, saves your settings, sends and receives MIDI over USB and Bluetooth, and works with a screen reader."

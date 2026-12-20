@@ -1,0 +1,37 @@
+SPDX-License-Identifier: MPL-2.0
+0006-uecc-wl82-mul: base/bt/br/uECC.c muladd under APP_BT_RECEIVER (device only): the 64-bit product in its own
+  noinline function, apart from the 16/32-bit loads (WL82 erratum, bsp/docs/CPU.md; Soundclash rule 4).
+Upstream PR (fm1-base): "A2DP sink role for the own BR/EDR stack, SBC-only, behind APP_BT_RECEIVER (off by default;
+  the source role is unchanged)." Hunks from FM-1 Audio Router v0.7.2 (db71f370, MPL-2.0), re-made against 0dfcbf5.
+Remove when: base/ is pinned at an fm1-base that ships an equivalent sink; then delete platform/000[1-6]* and
+  platform/receiver/, re-run ./tests/run_tests.sh and tools/rx_build.sh.
+Status: applied only by tools/rx_build.sh to an export of base/ (base/ itself is never edited).
+
+--- a/bt/br/uECC.c	2026-12-19 19:40:01
++++ b/bt/br/uECC.c	2026-12-19 19:40:22
+@@ -371,6 +371,13 @@
+ #if !asm_mult || (uECC_SQUARE_FUNC && !asm_square) || \
+     (uECC_SUPPORTS_secp256k1 && (uECC_OPTIMIZATION_LEVEL > 0) && \
+         ((uECC_WORD_SIZE == 1) || (uECC_WORD_SIZE == 8)))
++#if defined(APP_BT_RECEIVER) && !defined(PLAT_HOST)
++/* WL82 (platform/0006): keep the widening multiply apart from the loads around it (bsp/docs/CPU.md); the sink's
++ * incoming SSP is the build that links this path */
++__attribute__((noinline)) static uECC_dword_t btr_ecc_product(uECC_word_t a, uECC_word_t b) {
++    return (uECC_dword_t)a * b;
++}
++#endif
+ static void muladd(uECC_word_t a,
+                    uECC_word_t b,
+                    uECC_word_t *r0,
+@@ -402,7 +409,11 @@
+     *r1 += (p1 + (*r0 < p0));
+     *r2 += ((*r1 < p1) || (*r1 == p1 && *r0 < p0));
+ #else
++#if defined(APP_BT_RECEIVER) && !defined(PLAT_HOST)
++    uECC_dword_t p = btr_ecc_product(a, b);
++#else
+     uECC_dword_t p = (uECC_dword_t)a * b;
++#endif
+     uECC_dword_t r01 = ((uECC_dword_t)(*r1) << uECC_WORD_BITS) | *r0;
+     r01 += p;
+     *r2 += (r01 < p);

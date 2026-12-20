@@ -1,0 +1,67 @@
+# Clash mode (the default): the clash page's PLAY is GO; 16-bar volleys back to back on bar lines, sides
+# alternating, judged once at the end. The Bluetooth stream (here the paced tone, btin) is the volley's tune; it
+# stops, and past a 250 ms grace the synth groove takes over on the next beat (the stream held silent); it returns,
+# and on the next bar line it takes the tune back. Run by tests/run_tests.sh after clash.txt.
+wait 600
+expect sc_clash_chain 1
+expect sc_clk_src 0
+btin tone 16000
+wait 1000
+listen
+tap SEQ
+wait 30
+expect sc_page 1
+tap PLAY
+wait 30
+expect sc_clash 1
+expect sc_tune 1
+wait 4100
+expect sc_clash 2
+expect sc_clash_side 0
+expect sc_groove_on 0
+expect sc_tune_falls 0
+# the stream stops: the ring drains, the grace runs out, the synth comes in on the beat
+btin off
+wait 900
+expect sc_tune 2
+expect sc_tune_falls 1
+expect sc_groove_on 1
+expect sc_dry_clips 0
+# it returns: clean for 0.5 s, then on the next bar line (2 s at 120 BPM) the stream takes it back
+btin tone 16000
+wait 2700
+expect sc_tune 1
+expect sc_tune_backs 1
+expect sc_groove_on 0
+# 16 bars (32 s) from the start: side B's volley, no JUDGE between
+wait 30000
+expect sc_clash 2
+expect sc_clash_side 1
+expect sc_clash_round 1
+expect sc_tune 1
+# a verdict out of turn is refused (only after the last volley)
+tap ENV
+wait 30
+expect sc_clash 2
+# the external clock's seam: CC 117 picks TRS mid-clash; with no ticks from it the volley holds where it is
+midi B9 75 40
+wait 30
+expect sc_clk_src 2
+wait 3000
+expect sc_clash_round 1
+# back to the internal clock: the volleys run on to the end, one verdict
+midi B9 75 00
+wait 30
+expect sc_clk_src 0
+wait 96000
+expect sc_clash 4
+expect sc_clash_round 3
+tap LFO
+wait 30
+expect sc_clash 5
+expect sc_clash_wins1 1
+expect sc_tune 0
+btin off
+wait 300
+expect sc_drops 0
+expect sc_dry_clips 0

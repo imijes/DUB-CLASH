@@ -25,12 +25,27 @@ if cmp -s "$bk/riddims.bin" "$bk/fade/riddims.bin"; then echo "FAIL bake_riddims
 echo "ok   bake_riddims loop seams: warned, strict fails, fade fixes, non-loops untouched"
 ./build.sh --host
 host=app/build/host/soundclash_host
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done
+echo "== render path: btin + asrc + clocksrc + crate call nothing outside the engine (no heap, logging, waits, locks or store writes)"
+mkdir -p app/build/host
+for f in asrc btin clocksrc crate; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+ext=$(nm -u app/build/host/rp_asrc.o app/build/host/rp_btin.o app/build/host/rp_clocksrc.o app/build/host/rp_crate.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^sc_asrc_\|^sc_clock_\|^sc_bank_get$' | grep -v '^$' || true)
+if [ -n "$ext" ]; then echo "FAIL render path calls out: $ext"; exit 1; fi
+echo "ok   render path: no external calls"
 echo "== app/tests/test_engine.c"
 mkdir -p app/build/host
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bk" -o app/build/host/test_engine \
-    app/tests/test_engine.c app/engine/*.c app/midi/*.c
+    app/tests/test_engine.c app/engine/*.c app/midi/*.c -lm
 app/build/host/test_engine "$bk/riddims.bin"
+echo "== the A2DP sink build (tools/rx_build.sh: base export + platform/*.patch + platform/receiver, receiver host sim)"
+tools/rx_build.sh --host >/dev/null
+for t in app/tests/basic.txt app/tests/btin.txt app/tests/btrx.txt; do
+    echo "== rx $t"
+    build/rx/app/build/host/soundclash_host "$t" build/rx/app/build/host
+done
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Ibuild/rx/base/bt/br -o build/rx/test_rx_profile \
+    app/tests/test_rx_profile.c
+build/rx/test_rx_profile

@@ -15,10 +15,21 @@
 #include "riddim.h"
 #include "groove.h"
 #include "section.h"
+#include "btin.h"
+#include "clocksrc.h"
+#include "crate.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
+// Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
+// Bluetooth stream is the volley's tune (riddim and groove held off); SYNTH the stream paused, dropped or starved
+// past SC_TUNE_GRACE: the synth groove takes over on the next beat, the stream held silent until it has run
+// SC_TUNE_RECOVER clean, then handed back on the next bar line (the groove fades, the stream fades in)
+enum { SC_TUNE_BANK, SC_TUNE_BT, SC_TUNE_SYNTH };
+#define SC_TUNE_GRACE(rate)   ((rate) / 4u)   // 250 ms starved: fall back
+#define SC_TUNE_RECOVER(rate) ((rate) / 2u)   // 500 ms clean: hand back
 
 typedef struct {
     sc_clock clock;
+    sc_clocksrc csrc;             // the clock's source: INT, or MIDI clock from one port (CC 117)
     sc_evq  *in;                  // events from midi/ (consumer side)
     const sc_cpu2 *cpu2;          // NULL or not RUNNING: render on CPU0 (deterministic fallback)
     sc_synth synth;
@@ -29,6 +40,7 @@ typedef struct {
     sc_riddim riddim;             // the clash's riddim loop (riddim.h): summed into dry, so the dub send hears it
     sc_groove groove;             // synthesized bass + dub drums (groove.h): into dry too; AUTO: rounds with no riddim
     sc_section section;           // round-section callouts / stabs from the bank (section.h): into dry; empty bank: silent
+    sc_btin *bt;                  // NULL, or the Bluetooth audio in (btin.h, sc_engine_attach_btin): into dry, after the section
     sc_bus   bus;
     sc_ramp  master;              // mute/unmute is ramped
     sc_ramp  tail;                // panic declick: the last output sample, ramped to 0 over SC_RAMP_LEN (no step)
@@ -37,6 +49,13 @@ typedef struct {
     uint32_t hold;                // after a panic: samples the master stays shut while the lines empty
     uint32_t fallback_blocks;     // blocks rendered on CPU0 because CPU2 was not running
     uint32_t dry_clips;           // dry-block samples saturated summing the riddim, the groove and the section cues (before the bus)
+    sc_crate crate;               // Clash mode's riddim pulls (crate.h): one per volley when it holds any
+    uint32_t crate_seed, starts;  // the crate's seed (sc_engine_crate_seed); clashes started (mixed into it)
+    uint8_t  tune;                // SC_TUNE_*
+    uint32_t tune_at;             // tick a pending fallback (beat) or hand-back (bar) lands; 0: none pending
+    uint8_t  tune_pending;
+    uint32_t bt_dry, bt_live;     // samples the stream has been starved / clean in a row (saturating)
+    uint32_t tune_falls, tune_backs;   // fallbacks to the synth; hand-backs to the stream
 } sc_engine;
 
 // dub_buf/dub_len: pool buffer for the dub send (<= SC_DUB_SEND_BYTES). 0 on bad buffer.
@@ -56,6 +75,9 @@ void sc_engine_bank(sc_engine *e, const sc_bank *bank);
 int  sc_engine_clash_stamp_slot(sc_engine *e, uint8_t idx, uint8_t vel);
 // the riddim: a bank index (0, nothing changed, if not in the bank loaded now). Before start or audio thread.
 int  sc_engine_riddim(sc_engine *e, uint8_t idx);
+// Bluetooth audio in (A2DP sink): a ring set up by sc_btin_init, or NULL to detach. Before start or audio thread.
+void sc_engine_attach_btin(sc_engine *e, sc_btin *bt);
+void sc_engine_crate_seed(sc_engine *e, uint32_t seed);   // before the audio starts (boot): reshuffles
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
 #endif

@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# The A2DP sink build (docs/BT_SBC_LIFT.md): SBC only, 44.1 kHz only, decode on CPU0. base/ is never edited and
+# tools/build.py is not patched. This exports base/ at its pin (and its bsp submodule) into build/rx/base, applies
+# platform/[0-9]*.patch, drops in the lifted receiver (platform/receiver/), and builds a receiver copy of app/
+# (build/rx/app: APP_BT_RECEIVER in app.h, fm1.toml bt_audio, sbc_dec as o2 units with -fwrapv) with the export's
+# build.py. The committed app/ stays receiver-off, so ./build.sh and ./tests/run_tests.sh are unchanged.
+#   tools/rx_build.sh [build.py flags]     e.g. --host, or nothing for the device image
+#   tools/rx_build.sh --export-only        stop after the export (for patch work: diff against base/)
+set -eu
+cd "$(dirname "$0")/.."
+PIN=0dfcbf5
+rx=build/rx
+[ "$(git -C base rev-parse --short=7 HEAD)" = "$PIN" ] || { echo "rx: base/ is not at $PIN"; exit 1; }
+git -C base diff --quiet HEAD -- || { echo "rx: base/ has local edits (never edit base/: platform/*.patch)"; exit 1; }
+rm -rf "$rx/base" && mkdir -p "$rx/base/bsp"
+git -C base archive "$PIN" | tar -x -C "$rx/base"
+git -C base/bsp archive "$(git -C base rev-parse "$PIN:bsp")" | tar -x -C "$rx/base/bsp"
+for p in platform/[0-9]*.patch; do         # (patch, not git apply: the export sits inside Soundclash's work tree)
+    patch -s -p1 -N --no-backup-if-mismatch -d "$rx/base" <"$p" || { echo "rx: $p does not apply at $PIN"; exit 1; }
+done
+cp -R "$rx/base/tests/bt/ref/sbc_dec" "$rx/base/bt/br/sbc_dec"   # AOSP SBC decoder (Apache-2.0) + 0003's two hunks
+for f in platform/receiver/bt_receiver*.[ch]; do
+    case "$f" in */bt_receiver_device.c) cp "$f" "$rx/base/device/" ;; *) cp "$f" "$rx/base/bt/br/" ;; esac
+done
+[ "${1:-}" = "--export-only" ] && { echo "rx: exported to $rx/base"; exit 0; }
+rm -rf "$rx/app" && mkdir -p "$rx/app"
+(cd app && tar -c --exclude ./build .) | tar -x -C "$rx/app"
+"${PYTHON:-python3}" - "$rx/app" <<'EOF'
+import pathlib, re, sys
+app = pathlib.Path(sys.argv[1])
+h = app / "app.h"; s = h.read_text()
+on = "#define APP_BT_RECEIVER"
+assert s.count("/* " + on + " */") == 1, "app.h: the APP_BT_RECEIVER switch line is missing"
+h.write_text(s.replace("/* " + on + " */", on))
+t = app / "fm1.toml"; s = t.read_text()
+s, n = re.subn(r'^o2 = \[', 'o2 = ["../base/bt/br/sbc_dec/*.c", ', s, count=1, flags=re.M); assert n == 1, "fm1.toml: o2"
+assert not re.search(r'^(bt_audio|o2_cflags)\s*=', s, re.M), "fm1.toml: bt_audio / o2_cflags already set"
+s = s.replace('\nble_stack = "own"', '\nble_stack = "own"\nbt_audio = true                # rx_build.sh: the A2DP sink\n'
+              'o2_cflags = ["-fwrapv"]       # rx_build.sh: sbc_dec relies on wrapping arithmetic', 1)
+assert "bt_audio = true" in s, "fm1.toml: ble_stack line"
+s, n = re.subn(r'^(credits = ".*)"', r'\1 A2DP sink: FM-1 Audio Router by MAX RAVE (MPL-2.0); SBC decoder: Open Interface / AOSP (Apache-2.0)."',
+              s, count=1, flags=re.M); assert n == 1, "fm1.toml: credits"
+t.write_text(s)
+EOF
+exec "${PYTHON:-python3}" "$rx/base/tools/build.py" "$rx/app" "$@"

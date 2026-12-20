@@ -1,0 +1,51 @@
+SPDX-License-Identifier: MPL-2.0
+0004-bt-receiver-inq: base/bt/br/bt_inq.c hosts the sink under APP_BT_RECEIVER: the 4,352 B engine table (two DM1
+  TX pairs, no DH5 TX), bt_receiver_link.c in place of bt_page.c / bt_audio.c, and br_rx_ready gating the RX ring.
+Upstream PR (fm1-base): "A2DP sink role for the own BR/EDR stack, SBC-only, behind APP_BT_RECEIVER (off by default;
+  the source role is unchanged)." Hunks from FM-1 Audio Router v0.7.2 (db71f370, MPL-2.0), re-made against 0dfcbf5.
+Remove when: base/ is pinned at an fm1-base that ships an equivalent sink; then delete platform/000[1-6]* and
+  platform/receiver/, re-run ./tests/run_tests.sh and tools/rx_build.sh.
+Status: applied only by tools/rx_build.sh to an export of base/ (base/ itself is never edited).
+
+--- a/bt/br/bt_inq.c	2026-12-19 19:40:01
++++ b/bt/br/bt_inq.c	2026-12-19 19:40:22
+@@ -59,7 +59,11 @@
+ /* the table (BR §3), then our own TX buffers inside the engine's 32 KB window */
+ #define BTI_OFF_FHS_TX 4200u                       /* the inquiry scan's FHS payload (18 B) */
+ #define BTI_OFF_EIR_TX 4224u                       /* its EIR (25 B as stock's) */
++#ifdef APP_BT_RECEIVER                             /* the A2DP sink (platform/0004): two DM1 TX pairs below 4352, no DH5 TX */
++#define BTI_TAB_ALLOC 4352u
++#else
+ #define BTI_TAB_ALLOC (4480u + 2u * 344u)          /* (+ bt_page.c's two DH5 TX buffers, BP_OFF_TXB0 / 1) */
++#endif
+ static uint8_t bti_tab[BTI_TAB_ALLOC] IN_POOL __attribute__((aligned(4)));   /* zeroed (the pool); the engine's DMA */
+ static uint8_t bti_le_bb[64] IN_POOL __attribute__((aligned(4)));    /* the LE block's RAM window, no links (`ble`) */
+ 
+@@ -719,10 +723,16 @@
+ #endif
+ #include "bt_inq_con.c"                            /* the options, the printing, the console commands */
+ 
++#ifdef APP_BT_RECEIVER                             /* the A2DP sink's link, page scan and media (platform/receiver) */
++#define BTR_RX_DROPPED() (bti_st.dropped)
++#define BTR_RX_QUEUED() (bti_rw - bti_rr)
++#include "bt_receiver_link.c"
++#else
+ #include "bt_page.c"                               /* stage 2: btpage (the page, the link, the minimal LMP) */
+ #if FELUCCA_BT_AUDIO
+ #include "bt_audio.c"                              /* the screen's side: scan, pick, reconnect (SYSTEM > Bluetooth AUDIO) */
+ #endif
++#endif /* APP_BT_RECEIVER */
+ 
+ static void bti_poll(void)                         /* the main loop */
+ {
+@@ -737,6 +747,10 @@
+     }
+     while (BTI_RING_HAVE && bti_rr != bti_rw) {
+         RING_PUBLISH();
++#ifdef APP_BT_RECEIVER
++        if (!br_rx_ready(BTI_RX_AT(bti_rr)))      /* the sink's L2CAP / AVDTP takes it, or it waits a pass */
++            break;
++#endif
+         bti_print_rx(BTI_RX_AT(bti_rr));
+         RING_PUBLISH();
+         bti_rr++;

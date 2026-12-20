@@ -7,6 +7,9 @@
 #include "../engine/voice_bus.h"
 #include "../engine/cpu2.h"
 #include "../engine/engine.h"
+#include "../engine/btin_feed.h"
+#include "../engine/asrc_fir.h"
+#include <math.h>
 #include "../midi/midi_route.h"
 #include "../engine/bank.h"
 #include "../ui/status.h"
@@ -1558,6 +1561,400 @@ static void test_section(void)   // after test_bank: round-section callouts / st
     #undef CC10
 }
 
+// Bluetooth audio in (btin.h): a writer fills the ring, the reader mixes into a dry block
+static void bt_fill(sc_btin *b, int16_t l, int16_t r, uint32_t n) { int16_t f[2] = {l, r}; while (n--) sc_btin_write(b, f, 1); }
+static int bt_mix0(sc_btin *b, int16_t *d, uint32_t n, uint32_t *clips) { memset(d, 0, n * 2u); sc_btin_mix(b, d, n, clips); return d[n - 1]; }
+static void bt_square(sc_btin *b, uint32_t n, uint32_t *ph) { for (; n; n--, (*ph)++) { int16_t v = (*ph & 32u) ? 8000 : -8000; int16_t f[2] = {v, v}; sc_btin_write(b, f, 1); } }
+static int bt_peak(const int16_t *x, uint32_t n) { int p = 0; for (uint32_t i = 0; i < n; i++) { int a = x[i] < 0 ? -x[i] : x[i]; if (a > p) p = a; } return p; }
+
+static void test_btin(void)
+{
+    static int16_t ring[2 * 256]; static sc_btin b; int16_t d[256]; uint32_t clips = 0;
+    CHECK("btin: bad buffers refused", !sc_btin_init(&b, 0, 256) && !sc_btin_init(&b, ring, 100) && !sc_btin_init(&b, ring, 1));
+    CHECK("btin: init", sc_btin_init(&b, ring, 256) && sc_btin_quiet(&b) && !sc_btin_avail(&b));
+    memset(d, 0, sizeof d); sc_btin_mix(&b, d, 64, &clips);
+    CHECK("btin: empty ring adds nothing", !bt_peak(d, 64) && !b.underruns);
+    // fold + headroom: L 20000 / R 0 folds to 10000, -6 dB nominal -> ~5000; fades in over SC_BTIN_FADE
+    bt_fill(&b, 20000, 0, 256);
+    CHECK("btin: overrun counted, full ring", sc_btin_write(&b, d, 1) == 0 && b.overruns == 1 && sc_btin_avail(&b) == 256);
+    bt_mix0(&b, d, 128, &clips);
+    int step = 0; for (unsigned i = 1; i < SC_BTIN_FADE; i++) { int s2 = d[i] - d[i - 1]; if (s2 > step) step = s2; }
+    int nom = sc_mul_q15(10000, SC_BTIN_Q15);
+    CHECK("btin: fade-in from 0, bounded steps", d[0] < nom / 32 && step <= nom / (int)SC_BTIN_FADE + 2);
+    CHECK("btin: mono fold at -6 dB nominal", d[SC_BTIN_FADE] == nom && d[127] == nom && nom >= 4999 && nom <= 5001);
+    // underrun: 128 left, a 256 read starves mid-block; the held sample fades to exact 0 over SC_BTIN_FADE
+    bt_mix0(&b, d, 256, &clips);
+    int mono = 1; for (unsigned i = 128; i < 128 + SC_BTIN_FADE; i++) mono &= d[i] <= d[i - 1] && d[i - 1] - d[i] <= nom / (int)SC_BTIN_FADE + 2;
+    int zero = 1; for (unsigned i = 128 + SC_BTIN_FADE; i < 256; i++) zero &= d[i] == 0;
+    CHECK("btin underrun: counted once, held sample fades out, no click", b.underruns == 1 && d[127] == nom && mono && zero && sc_btin_quiet(&b));
+    bt_mix0(&b, d, 256, &clips);
+    CHECK("btin underrun: stays silent, one event", !bt_peak(d, 256) && b.underruns == 1);
+    // recovery: frames return, fade back in
+    bt_fill(&b, 20000, 0, 200); bt_mix0(&b, d, 200, &clips);
+    CHECK("btin recovery: fades in, back to nominal", d[0] < nom / 32 && d[199] == nom && !b.starved && b.underruns == 1);
+    // clipping: full-scale folds without wrap; -6 dB nominal leaves full scale unclipped
+    bt_fill(&b, 32767, 32767, 100); bt_mix0(&b, d, 100, &clips);
+    CHECK("btin headroom: full-scale in -> ~-6 dBFS, no clip", d[99] == sc_mul_q15(sc_mul_q15(32767, SC_Q15_ONE), SC_BTIN_Q15) && d[99] >= 16383 && clips == 0);
+    bt_fill(&b, -32768, -32768, 100); bt_mix0(&b, d, 100, &clips);
+    CHECK("btin fold: negative full scale, no wrap", d[99] == sc_mul_q15(sc_mul_q15(-32768, SC_Q15_ONE), SC_BTIN_Q15) && d[99] <= -16383 && clips == 0);
+    bt_fill(&b, 32767, 32767, 32); for (unsigned i = 0; i < 32; i++) d[i] = 30000; sc_btin_mix(&b, d, 32, &clips);
+    CHECK("btin saturation: hot dry block clips at full scale, counted", d[31] == 32767 && clips > 0);
+    // CC 107 ceiling: the groove duck caps -6 dB nominal at the CC 107 = 32 level (-12 dB)
+    sc_btin_duck(&b, 1); bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips);
+    CHECK("btin duck: capped at the CC 107 = 32 ceiling", sc_ramp_gain(&b.duck) == SC_RIDDIM_DUCK_Q15 && d[255] == sc_mul_q15(20000, SC_RIDDIM_DUCK_Q15));
+    sc_btin_duck(&b, 0); for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    CHECK("btin duck: reopens to nominal", d[255] == sc_mul_q15(20000, SC_BTIN_Q15));
+    // panic: buffered frames dropped, gain to 0 over SC_RAMP_LEN even with new frames coming
+    bt_fill(&b, 20000, 20000, 200); sc_btin_panic(&b);
+    CHECK("btin panic: read position reset", !sc_btin_avail(&b) && b.rd == b.wr && b.gain.target == 0);
+    bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips);
+    int pz = 1; for (unsigned i = SC_RAMP_LEN; i < 256; i++) pz &= d[i] == 0;
+    CHECK("btin panic: gain ramps to 0, stays shut", pz && d[0] != 0);
+    sc_btin_open(&b); bt_fill(&b, 20000, 20000, 128); bt_mix0(&b, d, 128, &clips);
+    CHECK("btin open: back to nominal", d[127] == sc_mul_q15(20000, SC_BTIN_Q15));
+
+    // engine: mixed into dry after the section; MASTER, mute, CC 120 and the groove duck all reach it
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK]; uint32_t ph = 0; int pk = 0;
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    sc_btin_init(&b, ring, 256); sc_engine_attach_btin(&e, &b);
+    for (int k = 0; k < 64; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    pk = bt_peak(out, SC_BLOCK);   // 4000 nominal. Upper bound 4450 (was 4100, before the drift filter): asrc.h's 16-tap
+                                   // windowed-sinc lowpass (fc 0.9 Nyquist) rings on an ideal square's edges (Gibbs):
+                                   // measured 4408 (+10.2 %), not gain. A real stream is band-limited and does not ring so
+    CHECK("btin engine: square at -6 dB through the bus", pk >= 3900 && pk <= 4450 && !sc_engine_quiet(&e) && !e.dry_clips);
+    static sc_ramp m; int16_t x[SC_BLOCK];
+    sc_ramp_set(&m, SC_Q15_ONE); bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 2048);
+    bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 2048);
+    int half = bt_peak(x, SC_BLOCK);
+    bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 0);
+    bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, x, SC_BLOCK); sc_ramp_master(&m, x, SC_BLOCK, 0);
+    CHECK("btin MASTER: half knob halves it, 0 silences", half >= pk / 2 - 40 && half <= pk / 2 + 40 && !bt_peak(x, SC_BLOCK));
+    sc_engine_mute(&e, 1);
+    for (int k = 0; k < 4; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    CHECK("btin engine mute: master ramp shuts it", !bt_peak(out, SC_BLOCK));
+    sc_engine_mute(&e, 0);
+    for (int k = 0; k < 4; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    bt_square(&b, 100, &ph);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("btin CC 120: gain to 0, ring dropped", b.gain.target == 0 && !sc_btin_avail(&b));
+    int shut = 1;
+    for (uint32_t t = 0; e.hold && t < 8192; t += SC_BLOCK) {   // while the lines empty: the master stays shut
+        bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK);
+        if (t >= SC_RAMP_LEN + SC_BLOCK && e.hold) shut &= !bt_peak(out, SC_BLOCK) && !sc_ramp_gain(&b.gain);
+    }
+    CHECK("btin CC 120: silent, BT gain 0 through the hold", shut && !e.hold && sc_ramp_done(&e.tail));
+    for (int k = 0; k < 16; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    CHECK("btin CC 120: reopens with the master", !e.hold && b.gain.target == SC_BTIN_Q15 && bt_peak(out, SC_BLOCK) >= 3900);
+    sc_groove_start(&e.groove, e.clock.tick);
+    for (int k = 0; k < 16; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
+    CHECK("btin engine: groove ducks it with the riddim", e.groove.playing && sc_ramp_gain(&b.duck) == SC_RIDDIM_DUCK_Q15
+          && b.duck.target == e.riddim.duck.target);
+    sc_engine_panic(&e); sc_engine_attach_btin(&e, 0);
+}
+
+// Bluetooth audio-in feeder (btin_feed.h): one writer, CPU2 while it runs, CPU0 otherwise; pulls only the room
+static uint32_t bt_overreach(void *ctx, int16_t *lr, uint32_t max) { (void)ctx; memset(lr, 0, max * 4u); return max + 5u; }
+static void test_btin_feed(void)
+{
+    static int16_t ring[2 * 512]; static sc_btin b; sc_btin_feed f; sc_btin_tone t = {8000, 0, 0};
+    sc_cpu2 barred, c; sc_cpu2_ops ops = { m_start, m_alive, 0 }; int16_t d[256]; uint32_t clips = 0, n;
+    sc_btin_init(&b, ring, 512); sc_cpu2_init(&barred, 0);
+    sc_btin_feed_init(&f, &b, &barred, 0, 0);
+    CHECK("btin feed: no source, nothing written", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 0);
+    f.pull = sc_btin_tone_pull; f.ctx = &t;
+    CHECK("btin feed: nothing paced, nothing written", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 0);
+    sc_btin_tone_pace(&t, 300);
+    CHECK("btin feed barred: CPU2 refused, CPU0 writes", sc_btin_feed_poll(&f, SC_BTIN_CPU2) == 0 &&
+          sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 300 && f.owner == SC_BTIN_CPU0 && !f.handoffs);
+    CHECK("btin tone: triangle L, R at half", ring[0] == -8000 && ring[1] == -4000 && ring[100] == 8000 && ring[101] == 4000);
+    sc_btin_tone_pace(&t, 1000); n = sc_btin_feed_poll(&f, SC_BTIN_CPU0);
+    CHECK("btin feed: pulls only the room, never overruns", n == 212 && sc_btin_avail(&b) == 512 && !b.overruns && t.budget == 788);
+    bt_mix0(&b, d, 256, &clips);
+    CHECK("btin feed: the tone reaches the dry block, no clip", bt_peak(d, 256) > 1000 && !clips);
+    up = beat = 1; sc_cpu2_init(&c, &ops); sc_cpu2_poll(&c); sc_cpu2_poll(&c); f.cpu2 = &c;
+    CHECK("btin feed CPU2 running: CPU0 refused, CPU2 writes, one handoff", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 0 &&
+          sc_btin_feed_poll(&f, SC_BTIN_CPU2) == 256 && f.owner == SC_BTIN_CPU2 && f.handoffs == 1);
+    bt_mix0(&b, d, 256, &clips); beat = 0;
+    for (unsigned i = 0; i < SC_CPU2_MISS_LIMIT; i++) sc_cpu2_poll(&c);
+    CHECK("btin feed CPU2 fallback: CPU0 takes over, same stream", c.state == SC_CPU2_FALLBACK && sc_btin_feed_poll(&f, SC_BTIN_CPU2) == 0 &&
+          sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 256 && f.owner == SC_BTIN_CPU0 && f.handoffs == 2 && t.budget == 276 && !b.overruns);
+    up = beat = 0;
+    bt_mix0(&b, d, 256, &clips); f.pull = bt_overreach; f.cpu2 = &barred;
+    CHECK("btin feed: an overreaching source is clamped to the room", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 256 && !b.overruns);
+    CHECK("btin feed: frames counted", f.frames == 300 + 212 + 256 + 256 + 256);
+    for (unsigned i = 0; i < 3; i++) bt_mix0(&b, d, 256, &clips);   // drained, then starved and faded out
+    bt_fill(&b, 8000, 8000, b.prefill - 1u); bt_mix0(&b, d, 64, &clips);
+    CHECK("btin prefill: a starved reader waits for half the ring (the servo target)", b.starved && !bt_peak(d, 64) && sc_btin_avail(&b) == b.prefill - 1u);
+    bt_fill(&b, 8000, 8000, 1); bt_mix0(&b, d, 64, &clips);
+    CHECK("btin prefill: resumes once it is buffered", !b.starved && bt_peak(d, 64) > 0 && b.prefill == 256u);
+}
+
+// Reader-side drift correction (asrc.h): the table, DC, the audio band and sub-bass on every phase, and the closed
+// loop through sc_btin at ±1000 ppm with SBC-sized bursts: no underrun, overrun or click; trim converges.
+static double asrc_gain_db(double hz, uint32_t frac)
+{
+    static sc_asrc a; double si = 0, so = 0; const double w = 2.0 * 3.14159265358979 * hz / 44100.0;
+    sc_asrc_init(&a, 0, 1); a.frac = frac;
+    for (uint32_t n = 0; n < 32u + 44100u; n++) {               // 1 s: a whole number of periods at integer Hz
+        int16_t x = (int16_t)lrint(16000.0 * sin(w * n)); sc_asrc_push(&a, x);
+        if (n < 32u) continue;
+        double y = sc_asrc_out(&a); si += (double)x * x; so += y * y;
+    }
+    return 10.0 * log10(so / si);
+}
+static int asrc_drift(double ppm, int32_t *trim, uint32_t *fill_lo, uint32_t *fill_hi, int *d2max, sc_btin *b)
+{
+    static int16_t ring[2 * 4096]; int16_t d[SC_BLOCK], f[2 * 128]; double acc = 0, ph = 0;
+    const double w = 2.0 * 3.14159265358979 * 1000.0 / 44100.0, rate = 1.0 + ppm * 1e-6;
+    int y1 = 0, y2 = 0, have = 0; uint32_t blocks = 120u * 44100u / SC_BLOCK;   // 120 s
+    sc_btin_init(b, ring, 4096); *fill_lo = 4096; *fill_hi = 0; *d2max = 0;
+    for (uint32_t k = 0; k < blocks; k++) {
+        for (acc += SC_BLOCK * rate; acc >= 128.0; acc -= 128.0) {               // the source: 128-frame SBC bursts
+            for (uint32_t i = 0; i < 128u; i++, ph += w) { f[2 * i] = f[2 * i + 1] = (int16_t)lrint(16000.0 * sin(ph)); }
+            sc_btin_write(b, f, 128);
+        }
+        memset(d, 0, sizeof d); uint32_t clips = 0; sc_btin_mix(b, d, SC_BLOCK, &clips);
+        if (k < blocks / 2u) continue;                                           // the last 60 s: settled
+        uint32_t fl = sc_btin_avail(b); if (fl < *fill_lo) *fill_lo = fl; if (fl > *fill_hi) *fill_hi = fl;
+        for (uint32_t i = 0; i < SC_BLOCK; i++) {
+            if (have >= 2) { int dd = d[i] - 2 * y1 + y2; if (dd < 0) dd = -dd; if (dd > *d2max) *d2max = dd; }
+            y2 = y1; y1 = d[i]; have++;
+        }
+    }
+    *trim = b->src.trim;
+    return !b->underruns && !b->overruns;
+}
+static void test_asrc(void)
+{
+    int rows = 1, shift = 1, bound = 1;
+    for (unsigned p = 0; p <= 32u; p++) {
+        int32_t sum = 0, abs = 0; for (unsigned k = 0; k < 16u; k++) { sum += sc_asrc_fir[p][k]; abs += sc_asrc_fir[p][k] < 0 ? -sc_asrc_fir[p][k] : sc_asrc_fir[p][k]; }
+        rows &= sum == 32768; bound &= abs < 65536 - 16;
+    }
+    for (unsigned k = 1; k < 16u; k++) shift &= sc_asrc_fir[32][k] == sc_asrc_fir[0][k - 1u];
+    CHECK("asrc table: every row sums to 32768, |row| < 2^16, end row = row 0 one tap on", rows && bound && shift && sizeof sc_asrc_fir == 1056u);
+    static sc_asrc a; int dc = 1;
+    static const uint32_t fr[] = { 0u, 0x08000000u, 0x40000000u, 0x80000000u, 0xC0000000u, 0x12345678u, 0xFFFFF000u };
+    static const int16_t lv[] = { 12345, 32767, -32768, -1, 0 };
+    for (unsigned i = 0; i < 7u; i++) for (unsigned j = 0; j < 5u; j++) { sc_asrc_init(&a, 0, 1); sc_asrc_prime(&a, lv[j]); a.frac = fr[i]; dc &= sc_asrc_out(&a) == lv[j]; }
+    CHECK("asrc DC: bit-exact on every phase, full scale both ways", dc);
+    double sub = 0, band = 0, hf = 0, top = 0;
+    for (unsigned i = 0; i < 7u; i++) {
+        static const double sb[] = { 30, 40, 60 }, ab[] = { 1000, 5000, 10000 };
+        for (unsigned j = 0; j < 3u; j++) { double g = fabs(asrc_gain_db(sb[j], fr[i])); if (g > sub) sub = g; g = fabs(asrc_gain_db(ab[j], fr[i])); if (g > band) band = g; }
+        double g = fabs(asrc_gain_db(15000, fr[i])); if (g > hf) hf = g;
+        g = asrc_gain_db(18000, fr[i]); if (-g > top) top = -g;
+    }
+    printf("   asrc response, worst over 7 phases: 30-60 Hz %.4f dB, 1-10 kHz %.4f dB, 15 kHz %.3f dB, 18 kHz -%.2f dB\n", sub, band, hf, top);
+    CHECK("asrc sub-bass: 30/40/60 Hz within 0.01 dB on every phase", sub < 0.01);
+    CHECK("asrc audio band: 1/5/10 kHz within 0.05 dB on every phase", band < 0.05);
+    CHECK("asrc top: 15 kHz within 0.25 dB, 18 kHz rolled off < 3 dB", hf < 0.25 && top < 3.0);
+    // servo: trim follows the fill, low-passed, clamped at 1200 ppm
+    sc_asrc_init(&a, 2048, 1024);
+    for (unsigned k = 0; k < 20000u; k++) sc_asrc_servo(&a, 4096);
+    int clamp = a.trim > 0 && a.trim <= SC_ASRC_TRIM_MAX && a.trim > SC_ASRC_TRIM_MAX - 8192;
+    for (unsigned k = 0; k < 20000u; k++) sc_asrc_servo(&a, 0);
+    CHECK("asrc servo: full fill -> +1200 ppm, empty -> -1200 ppm, clamped", clamp && a.trim < 0 && a.trim >= -SC_ASRC_TRIM_MAX && a.trim < -SC_ASRC_TRIM_MAX + 8192);
+    uint32_t need0, f0; a.trim = 0; a.frac = 0; need0 = sc_asrc_need(&a, &f0);
+    uint32_t f1; a.trim = 1000; a.frac = 0xFFFFFF00u; uint32_t need2 = sc_asrc_need(&a, &f1);
+    uint32_t f2; a.trim = -1000; a.frac = 100u; uint32_t needz = sc_asrc_need(&a, &f2);
+    CHECK("asrc need: 1 at trim 0, 2 on a carry, 0 on a borrow", need0 == 1u && f0 == 0u && need2 == 2u && f1 == 0xFFFFFF00u + 1000u && needz == 0u && f2 == (uint32_t)(100 - 1000));
+    // closed loop at the tolerance and at 0, through the real 4,096-frame ring
+    static const double ppm[] = { 1000, -1000, 250, 0 };
+    for (unsigned i = 0; i < 4u; i++) {
+        static sc_btin b; int32_t trim; uint32_t lo, hi; int d2;
+        int ok = asrc_drift(ppm[i], &trim, &lo, &hi, &d2, &b);
+        double got = (double)trim / 4294967296.0 * 1e6;
+        char name[96]; snprintf(name, sizeof name, "asrc drift %+g ppm: no underrun/overrun, trim %+.1f ppm, fill %u..%u, no click (d2 %d)", ppm[i], got, lo, hi, d2);
+        CHECK(name, ok && fabs(got - ppm[i]) < 20.0 && lo > 128u && hi < 4096u - 128u && d2 < 250);
+    }
+}
+
+
+#define CC10X(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
+// ---- Clash mode v1: the clock's source, chained volleys, the crate, the Bluetooth tune's fallback ----
+static uint32_t last_go(const sc_clash *c) { return c->log[(c->nlog - 1u) % SC_CLASH_LOG].tick; }   // last entry tick
+
+static void test_clocksrc(void)
+{
+    sc_clock k; sc_clocksrc s;
+    sc_clock_init(&k, 44100, 12000); sc_clocksrc_init(&s);
+    CHECK("clocksrc: INT by default, the sample clock runs", s.src == SC_CLK_INT && sc_clocksrc_block(&s, &k, 22050) == 24 && k.tick == 24);
+    CHECK("clocksrc: INT ignores MIDI clock (counted)", !sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_USB) && k.tick == 24 && s.ignored == 1);
+    sc_clocksrc_tempo(&s, &k, 50); CHECK("clocksrc: the tempo seam clamps (INT)", k.bpm_x100 == 2000);
+    sc_clocksrc_tempo(&s, &k, 12000);
+    sc_clocksrc_set(&s, sc_clocksrc_cc(40));   // CC 117 = 40: USB
+    CHECK("clocksrc: CC 117 picks USB; samples no longer tick", s.src == SC_CLK_USB && !sc_clocksrc_block(&s, &k, 44100) && k.tick == 24);
+    CHECK("clocksrc: a sender with no transport: its ticks alone run it", sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_USB) && k.tick == 25);
+    uint32_t ig = s.ignored;
+    CHECK("clocksrc: TRS / BLE clock and Start ignored (source-port filter)", !sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_UART)
+          && !sc_clocksrc_rt(&s, &k, 0xFA, SC_PORT_BLE) && k.tick == 25 && s.ignored == ig + 2);
+    sc_clocksrc_rt(&s, &k, 0xFA, SC_PORT_USB);
+    CHECK("clocksrc: Start lands on the next bar line", k.tick == 96 && s.running);
+    sc_clocksrc_rt(&s, &k, 0xFC, SC_PORT_USB);
+    for (int i = 0; i < 10; i++) sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_USB);
+    CHECK("clocksrc: Stop holds the clock (ticks after it do not count)", k.tick == 96 && !s.running);
+    sc_clocksrc_rt(&s, &k, 0xFB, SC_PORT_USB);
+    uint32_t acc = 0;   // 120 BPM: a tick every 918.75 samples, in whole-sample blocks
+    for (int i = 0; i < 24 * 4; i++) { uint32_t n = (uint32_t)((i + 1) * 91875 / 100) - acc; acc += n; sc_clocksrc_block(&s, &k, n); sc_clocksrc_rt(&s, &k, 0xF8, SC_PORT_USB); }
+    CHECK("clocksrc: Continue runs on; 96 ticks a bar", k.tick == 192 && !s.quiet);
+    CHECK("clocksrc: tempo measured within 1 % (display)", s.bpm_x100 >= 11880 && s.bpm_x100 <= 12120);
+    sc_clocksrc_tempo(&s, &k, 9000);
+    CHECK("clocksrc: the tempo seam leaves an external source alone", k.bpm_x100 == 12000);
+    const uint32_t lost = s.lost;   // (the 1 s with no ticks after CC 117 already counted one)
+    sc_clocksrc_block(&s, &k, 22050);
+    CHECK("clocksrc: the source going quiet holds the clock, counted once", s.quiet && s.lost == lost + 1u && k.tick == 192);
+    sc_clocksrc_block(&s, &k, 44100); CHECK("clocksrc: ...once", s.lost == lost + 1u);
+    sc_clocksrc_set(&s, SC_CLK_INT);
+    CHECK("clocksrc: back to INT: the sample clock from where it was", s.running && sc_clocksrc_block(&s, &k, 22050) == 24 && k.tick == 216);
+    sc_clocksrc_set(&s, 200); CHECK("clocksrc: out of range clamps to the last port", s.src == SC_CLK_BLE);
+}
+
+static void test_clash_mode(void)
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    CC10X(SC_CC_CLASH_MODE, 127); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: CC 118 turns it on while idle", e.clash.cfg.chain == 1);
+    for (int b = 0; b < 1000; b++) sc_engine_render(&e, out, SC_BLOCK);   // off the bar line: tick 21
+    const uint32_t go = e.clock.tick;
+    CC10X(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    const uint32_t v0 = last_go(&e.clash);
+    CHECK("clash mode: GO arms, the first volley starts on a bar line a bar or more on", go % SC_CLASH_BAR && v0 % SC_CLASH_BAR == 0
+          && v0 >= go + e.clash.cfg.arm_ticks && v0 < go + e.clash.cfg.arm_ticks + SC_CLASH_BAR && e.clash.side == 0 && e.clash.round == 0);
+    CC10X(SC_CC_CLASH_MODE, 0); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: CC 118 refused mid-clash (counted)", e.clash.cfg.chain == 1 && e.clash.rejected == 1);
+    uint32_t starts = e.groove.starts;
+    for (int b = 0; b < 100000 && e.clash.round == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: 16 bars on, side B's volley, no JUDGE between", e.clash.state == SC_CLASH_PLAYING && e.clash.side == 1
+          && e.clash.round == 1 && last_go(&e.clash) == v0 + 16u * SC_CLASH_BAR && e.groove.starts == starts + 1);
+    for (int b = 0; b < 400; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CC10X(SC_CC_CLASH_RELOAD, 127); play_until(&e, SC_CLASH_RELOAD, out); play_until(&e, SC_CLASH_PLAYING, out);
+    const uint32_t pu = last_go(&e.clash);
+    CHECK("clash mode: a pull-up restarts the volley on a bar line", pu % SC_CLASH_BAR == 0 && e.clash.side == 1 && e.clash.round == 1);
+    for (int b = 0; b < 400000 && e.clash.state != SC_CLASH_JUDGE; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: 4 volleys, sides alternating, judged once at the end", e.clash.round == 3 && e.clash.side == 1 && last_go(&e.clash) % SC_CLASH_BAR == 0);
+    CC10X(SC_CC_CLASH_VERDICT, 1); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: the one verdict ends the clash", e.clash.state == SC_CLASH_DONE && e.clash.wins[1] == 1);
+    // external clock: volleys follow USB's ticks, not samples
+    CC10X(SC_CC_CLOCK_SRC, 32); sc_engine_render(&e, out, SC_BLOCK);
+    #define RT(st, port) sc_midi_ingress(&r, (port), e.clock.tick, (st), 0, 0)
+    RT(0xFA, SC_PORT_USB); sc_engine_render(&e, out, SC_BLOCK);
+    CC10X(SC_CC_CLASH_START, 127);
+    for (int b = 0; b < 20000; b++) sc_engine_render(&e, out, SC_BLOCK);   // ~14 s with no ticks
+    CHECK("clash mode: an external source with no ticks holds the clash armed", e.clash.state == SC_CLASH_ARMED && e.csrc.src == SC_CLK_USB);
+    for (int t = 0; t < 2 * 96 && e.clash.state == SC_CLASH_ARMED; t++) { RT(0xF8, SC_PORT_USB); RT(0xF8, SC_PORT_BLE); sc_engine_render(&e, out, SC_BLOCK); }
+    const uint32_t x0 = last_go(&e.clash);
+    CHECK("clash mode: USB ticks start the volley on a bar line, BLE's ignored", e.clash.state == SC_CLASH_PLAYING && x0 % SC_CLASH_BAR == 0 && e.csrc.ignored >= 96);
+    for (uint32_t t = 0; t < 16u * SC_CLASH_BAR - 1u; t++) { RT(0xF8, SC_PORT_USB); sc_engine_render(&e, out, SC_BLOCK); }
+    CHECK("clash mode: a tick short of 16 bars, still side A", e.clash.round == 0 && e.clash.side == 0);
+    RT(0xF8, SC_PORT_USB); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: the 1,536th tick hands the volley to side B", e.clash.round == 1 && e.clash.side == 1 && last_go(&e.clash) == x0 + 16u * SC_CLASH_BAR);
+    RT(0xFC, SC_PORT_USB);
+    for (int b = 0; b < 3000; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash mode: Stop holds the volley where it is", e.clash.round == 1 && e.clock.tick == x0 + 16u * SC_CLASH_BAR);
+    sc_engine_panic(&e);
+    CHECK("clash mode: a panic ends it, Clash mode and the source kept", e.clash.state == SC_CLASH_IDLE && e.clash.cfg.chain && e.csrc.src == SC_CLK_USB);
+    #undef RT
+}
+
+static void test_crate(void)
+{
+    static sc_crate c, d;
+    sc_crate_fill(&c, 0, 1);
+    CHECK("crate: no bank, empty: NONE", c.n == 0 && sc_crate_pull(&c) == SC_CRATE_NONE);
+    c.n = 5; for (uint8_t i = 0; i < 5; i++) c.idx[i] = (uint8_t)(10 + i);
+    c.last = SC_CRATE_NONE; sc_crate_seed(&c, 1234);
+    d = c; const uint32_t deals = c.deals;
+    uint32_t seen = 0; uint8_t first[5]; int ok = 1;
+    for (int i = 0; i < 5; i++) { uint8_t x = sc_crate_pull(&c); first[i] = x; ok &= x >= 10 && x < 15 && !(seen >> (x - 10) & 1u); seen |= 1u << (x - 10); }
+    CHECK("crate: a deal pulls every riddim once, none repeated", ok && seen == 0x1Fu && sc_crate_left(&c) == 0 && c.deals == deals);
+    int same = 1; for (int i = 0; i < 5; i++) same &= sc_crate_pull(&d) == first[i];
+    CHECK("crate: the same seed deals the same order (deterministic)", same);
+    int back2back = 0, full = 1; uint8_t prev = first[4];
+    for (int deal = 0; deal < 50; deal++) {
+        seen = 0;
+        for (int i = 0; i < 5; i++) { uint8_t x = sc_crate_pull(&c); if (i == 0 && x == prev) back2back++; seen |= 1u << (x - 10); prev = x; }
+        full &= seen == 0x1Fu;
+    }
+    CHECK("crate: exhausted, it reshuffles: 50 deals, each complete, never a repeat across the seam", full && !back2back && c.deals == deals + 50u);
+    sc_crate_seed(&d, 99); int diff = 0; sc_crate e2 = d; sc_crate_seed(&e2, 1234);
+    for (int i = 0; i < 5; i++) diff |= sc_crate_pull(&d) != sc_crate_pull(&e2);
+    CHECK("crate: another seed, another order", diff);
+    c.n = 1; c.idx[0] = 7; c.last = 7; sc_crate_seed(&c, 5);
+    CHECK("crate: a crate of one plays it every time", sc_crate_pull(&c) == 7 && sc_crate_pull(&c) == 7);
+    sc_bank ok2; sc_bank_load(&ok2, bank_raw, SC_RIDDIM_BYTES); sc_crate_fill(&c, &ok2, 3);
+    unsigned loops = 0; sc_sample x;
+    for (uint32_t i = 0; i < ok2.count; i++) loops += sc_bank_get(&ok2, i, &x) && (x.flags & SC_BANK_LOOP);
+    CHECK("crate: filled with the bank's loops only", c.n == loops && loops >= 1 && !c.skipped);
+    // the engine: a pull before each volley's start, so the start plays and tracks it
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok2); e.clash.cfg.chain = 1;
+    CC10X(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
+    CHECK("crate: the engine pulls the volley's riddim off the crate", e.crate.pos == 1 && e.riddim.idx == e.crate.last && e.clash.cfg.riddim == e.crate.last
+          && e.riddim.missing == 0);
+    for (int b = 0; b < 100000 && e.clash.round == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("crate: the next volley pulls the next (one loop: reshuffled, repeats counted)", e.crate.deals >= 2 || e.crate.pos == 2);
+}
+
+static void bt_feed(sc_btin *b, uint32_t n) { bt_fill(b, 8000, 8000, n); }
+static void tune_run(sc_engine *e, int16_t *out, uint32_t blocks, int feed)
+{
+    for (uint32_t i = 0; i < blocks; i++) { if (feed) bt_feed(e->bt, SC_BLOCK); sc_engine_render(e, out, SC_BLOCK); }
+}
+
+static void test_tune(void)   // Clash mode: the Bluetooth stream as the volley's tune, the synth groove's fallback
+{
+    static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);   // ~0.7 s clean
+    CC10X(SC_CC_CLASH_START, 127); tune_run(&e, out, 1, 1);
+    CHECK("tune: GO with the stream running clean: it is the tune", e.tune == SC_TUNE_BT);
+    while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 100, 1);
+    CHECK("tune: the volley starts with no groove (the stream plays it)", !e.groove.playing && !e.groove.starts && !b.starved);
+    tune_run(&e, out, 64, 0);         // the ring drains (~46 ms) ...
+    for (int i = 0; i < 2000 && e.tune == SC_TUNE_BT; i++) tune_run(&e, out, 1, 0);
+    CHECK("tune: the fallback waits out the grace (250 ms starved)", e.bt_dry >= SC_TUNE_GRACE(44100u) && e.bt_dry < SC_TUNE_GRACE(44100u) + SC_BLOCK);
+    const uint32_t at = e.tune_at;
+    CHECK("tune: starved past the grace: the synth falls back, on the next beat", e.tune == SC_TUNE_SYNTH && e.tune_falls == 1
+          && e.tune_pending == 1 && at % SC_PPQN == 0);
+    tune_run(&e, out, 1400, 0);       // a beat at 120 BPM
+    CHECK("tune: the groove comes in on the beat, the stream held silent", e.groove.playing && e.groove.t0 == at && b.duck.target == 0 && !e.tune_pending);
+    int max = 0; for (int i = 0; i < 2000; i++) { tune_run(&e, out, 1, 0); for (unsigned j = 0; j < SC_BLOCK; j++) { int a = out[j] < 0 ? -out[j] : out[j]; if (a > max) max = a; } }
+    CHECK("tune: the fallback is audible and clean", max > 4000 && !e.dry_clips && !e.bus.clips);
+    bt_feed(&b, 2048); tune_run(&e, out, 700, 1);   // back: ~0.5 s clean
+    CHECK("tune: the stream back clean: a hand-back pending on the next bar", e.tune == SC_TUNE_SYNTH && e.tune_pending == 2 && e.tune_at % SC_CLASH_BAR == 0);
+    tune_run(&e, out, 30, 0); tune_run(&e, out, 2756 / 8 + 30, 0);
+    CHECK("tune: it drops again before the bar: the synth carries on", e.tune == SC_TUNE_SYNTH && !e.tune_pending && e.groove.playing);
+    bt_feed(&b, 2048);
+    for (int i = 0; i < 6000 && e.tune != SC_TUNE_BT; i++) tune_run(&e, out, 1, 1);
+    CHECK("tune: on the bar line the stream takes the tune back, the groove fades", e.tune == SC_TUNE_BT && e.tune_backs == 1 && !e.groove.playing
+          && e.clock.tick % SC_CLASH_BAR < 2u);
+    tune_run(&e, out, 200, 1);
+    CHECK("tune: the stream fades back in (unducked)", b.duck.target == SC_Q15_ONE && !b.starved);
+    const uint32_t r0 = e.clash.round;
+    for (int i = 0; i < 100000 && e.clash.round == r0; i++) tune_run(&e, out, 1, 1);
+    CHECK("tune: the next volley keeps the stream as its tune", e.tune == SC_TUNE_BT && !e.groove.playing && e.tune_falls == 1);
+    for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 2, 0);
+    CHECK("tune: the clash over: back to BANK, the stream released", e.tune == SC_TUNE_BANK && b.duck.target != 0);
+    // with the stream absent from GO: v0.2's riddim / groove, no fallback counted
+    CC10X(SC_CC_CLASH_VERDICT, 2); tune_run(&e, out, 1, 0);
+    tune_run(&e, out, 3000, 0); CC10X(SC_CC_CLASH_START, 127); tune_run(&e, out, 1, 0);
+    while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 0);
+    tune_run(&e, out, 1, 0);
+    CHECK("tune: no stream at GO: BANK, the groove plays (empty bank)", e.tune == SC_TUNE_BANK && e.groove.playing && e.tune_falls == 1);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -1571,10 +1968,11 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
-    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove(); test_guitar(); test_section();
+    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove(); test_guitar(); test_section(); test_btin(); test_btin_feed(); test_asrc();
     test_clash_rules();
     test_clash_select();
     test_route_cmds();
     test_hud();
+    test_clocksrc(); test_clash_mode(); test_crate(); test_tune();
     return fails ? 1 : 0;
 }

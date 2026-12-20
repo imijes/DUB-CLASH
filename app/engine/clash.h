@@ -14,6 +14,8 @@ enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_STAMP, SC_CLASH_VERDICT
        SC_CLASH_SEL_RIDDIM, SC_CLASH_SEL_SLOT };
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_STAMP = 4u, SC_CUE_ROUND_END = 8u };
+#define SC_CLASH_BAR 96u           // a 4/4 bar in ticks (SC_PPQN 24): chained volleys start on multiples of it
+#define SC_CC_CLASH_MODE 118       // >= 64: chain on (Clash mode), else off; taken only while IDLE or DONE
 // MIDI: CCs on the one-shot track's channel (they follow its channel, midi_route.h); undefined CCs 102..106.
 // START/RELOAD/STAMP/ABORT fire on a value >= 64 (a press); VERDICT's value is the winner (0, 1, 2 a draw).
 enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_STAMP, SC_CC_CLASH_VERDICT, SC_CC_CLASH_ABORT };
@@ -27,6 +29,8 @@ typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 
     uint8_t  rounds, max_reloads, max_stamps, stamp_idx, stamp_vel;
     uint8_t  riddim;         // the riddim a round start plays (the engine keeps it in step with its deck)
     uint8_t  repeat_pen;     // hype penalty for a round start on a riddim already played this clash (saturates)
+    uint8_t  chain;          // Clash mode: volleys (rounds) back to back on bar lines, sides alternating, judged
+                             // once after the last (CC 118); 0: a verdict after each round (v0.2)
     char     tag[SC_CLASH_SIDES][SC_CLASH_TAG];
 } sc_clash_cfg;
 typedef struct { uint32_t tick; uint8_t from, to; } sc_clash_step_log;
@@ -37,6 +41,7 @@ typedef struct {
     sc_clash_cfg cfg;
     uint8_t  state, side, round, reloads, stamps, cues;
     uint32_t t0, last_stamp;           // state entry tick; last stamp's tick
+    uint32_t lead;                     // chain: ticks an arm or a pull-up waits on top, to land on a bar line
     uint8_t  wins[SC_CLASH_SIDES], draws;
     uint32_t rejected;                 // commands refused (wrong state, over a limit, cooling down)
     uint32_t no_slot;                  // of those, stamps refused because the stamp slot is not in the bank
@@ -64,5 +69,8 @@ int      sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick);   /
 int      sc_clash_stamp(sc_clash *c, int slot_ok, uint32_t tick);
 void     sc_clash_step(sc_clash *c, uint32_t tick);   // timed transitions up to tick
 uint8_t  sc_clash_take_cues(sc_clash *c);
+// 1: sc_clash_step(c, tick) would start a fresh volley (an arm ending, or a chained boundary; not a pull-up
+// restart). The engine pulls the crate's next riddim before that step, so the start plays and tracks it.
+int      sc_clash_volley_due(const sc_clash *c, uint32_t tick);
 uint32_t sc_clash_digest(const sc_clash *c);   // FNV-1a over the state fields, for replay checks
 #endif

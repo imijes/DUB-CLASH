@@ -1,0 +1,28 @@
+# The Bluetooth audio input in the host simulator (engine/btin_feed.h): CPU2 is barred, so CPU0's main loop feeds
+# the ring (fallback); the paced tone stands in for the A2DP stream. Run by tests/run_tests.sh.
+wait 600
+expect sc_ok 1
+expect sc_cpu2 4
+expect sc_btin_frames 0
+expect sc_btin_quiet 1
+peakreset
+btin tone 16000
+wait 500
+expect sc_btin_owner 0
+expect sc_btin_overruns 0
+expect sc_btin_underruns 0
+expect sc_btin_quiet 0
+expect sc_dry_clips 0
+expect peak_db_min -30
+expect peak_db_max -3
+# the stream stops: the ring drains, the input fades out once (an underrun, no click), then stays quiet
+btin off
+wait 300
+expect sc_btin_underruns 1
+expect sc_btin_quiet 1
+# it returns: fed again, no overrun
+btin tone 16000
+wait 300
+expect sc_btin_quiet 0
+expect sc_btin_overruns 0
+expect sc_btin_underruns 1
