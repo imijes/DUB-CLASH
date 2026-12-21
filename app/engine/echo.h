@@ -70,7 +70,7 @@ void sc_echo_panic(sc_echo *e);                      // send and intensity 0 now
 uint32_t sc_echo_clear_samples(const sc_echo *e);    // output samples a panic's clear takes (the master's hold)
 int32_t  sc_echo_head_q8(const sc_echo *e, uint32_t h, int32_t d1);   // head h's delay (Q8 tape samples) for head 1's
 int  sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v);  // 1 when cc was the echo's
-static inline int sc_echo_idle(const sc_echo *e) { return e->asleep; }
+SC_AI int sc_echo_idle(const sc_echo *e) { return e->asleep; }
 // Silent: asleep, or awake with a send but the whole tape zeros and nothing out (the engine's quiet: no tail rings)
-static inline int sc_echo_silent(const sc_echo *e) { return e->asleep || (!e->clearing && e->quiet > e->line.mask + 64u); }
+SC_AI int sc_echo_silent(const sc_echo *e) { return e->asleep || (!e->clearing && e->quiet > e->line.mask + 64u); }
 #endif

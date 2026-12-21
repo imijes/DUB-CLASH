@@ -46,5 +46,5 @@ void sc_preamp_hpf(sc_preamp *p, uint8_t step);               // 0 Flat .. SC_HP
 void sc_preamp_reset(sc_preamp *p, int hpf);   // every band open (ramped); hpf: the HPF to Flat too (panic)
 void sc_preamp_clear(sc_preamp *p);            // the output is shut (a panic's hold): states and ramps snap to rest
 int  sc_preamp_cc(sc_preamp *p, uint8_t cc, uint8_t v);       // 1 when cc was the preamp's
-static inline int sc_preamp_idle(const sc_preamp *p) { return !p->iso_on && !p->hpf_on; }
+SC_AI int sc_preamp_idle(const sc_preamp *p) { return !p->iso_on && !p->hpf_on; }
 #endif

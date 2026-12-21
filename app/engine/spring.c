@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "spring.h"
+#include "hot.h"
 
 typedef struct {
     uint16_t d[SC_SPRING_N];       // the springs' delays (tape samples)
@@ -19,9 +20,9 @@ static const spring_set SETS[SC_SPRING_NSET] = {
       { 21433, 22618, 23706, 24699, 25600, 26414, 27146, 27801, 28387, 28908, 29371, 29781, 30144, 30465, 30747, 30996, 31215 } } },
 };
 
-static int32_t mag(int32_t v) { return v < 0 ? -v : v; }
+SC_AI int32_t mag(int32_t v) { return v < 0 ? -v : v; }
 
-static void gains(sc_spring *s)
+SC_HOT static void gains(sc_spring *s)
 {
     const uint32_t k = s->decay >> 3, f = s->decay & 7u;
     for (uint32_t i = 0; i < SC_SPRING_N; i++) {
@@ -30,7 +31,7 @@ static void gains(sc_spring *s)
     }
 }
 
-static void clear_tank(sc_spring *s)                 // every line, all-pass, filter and half-band state to 0
+SC_HOT static void clear_tank(sc_spring *s)                 // every line, all-pass, filter and half-band state to 0
 {
     for (uint32_t i = 0; i < SC_SPRING_N; i++) {
         for (uint32_t j = 0; j <= s->line[i].mask; j++) s->line[i].buf[j] = 0;
@@ -43,7 +44,7 @@ static void clear_tank(sc_spring *s)                 // every line, all-pass, fi
 int sc_spring_init(sc_spring *s, int16_t *buf, uint32_t len, uint32_t cap_bytes)
 {
     s->set = SC_SPRING_DARK; s->pend = SC_SPRING_NSET; s->decay = 64u; s->send_set = 0; s->ph = s->flush = 0;
-    sc_ramp_set(&s->send, 0); sc_ramp_set(&s->gate, SC_Q15_ONE); gains(s);
+    sc_ramp_set(&s->send, 0); sc_ramp_set(&s->gate, SC_Q15_ONE); SC_FAR(gains)(s);
     s->asleep = s->settled = 1; s->quiet = s->calm = 0; s->hp_z = s->lp_z = 0;
     for (uint32_t i = 0; i < SC_SPRING_N; i++) s->line[i].buf = 0;
     if (!buf || len != SC_SPRING_LEN || len > cap_bytes / sizeof(int16_t)) return 0;
@@ -52,7 +53,7 @@ int sc_spring_init(sc_spring *s, int16_t *buf, uint32_t len, uint32_t cap_bytes)
             for (uint32_t j = 0; j < SC_SPRING_N; j++) s->line[j].buf = 0;
             return 0;
         }
-    clear_tank(s);
+    SC_FAR(clear_tank)(s);
     return 1;
 }
 
@@ -63,19 +64,19 @@ void sc_spring_set_send(sc_spring *s, int16_t q15)
     s->send_set = (int16_t)sc_clamp32(q15, 0, SC_Q15_ONE);
     if (s->send.target != s->send_set) sc_ramp_to(&s->send, s->send_set, SC_SPRING_RAMP);
 }
-void sc_spring_set_decay(sc_spring *s, uint8_t v) { s->decay = v & 127u; gains(s); }   // a loop gain step: no click
+void sc_spring_set_decay(sc_spring *s, uint8_t v) { s->decay = v & 127u; SC_FAR(gains)(s); }   // a loop gain step: no click
 void sc_spring_set_set(sc_spring *s, uint8_t set)
 {
     if (set >= SC_SPRING_NSET || (set == s->set && s->pend == SC_SPRING_NSET)) return;
-    if (!s->line[0].buf || s->asleep || s->settled) { s->set = set; s->pend = SC_SPRING_NSET; gains(s); if (s->line[0].buf) clear_tank(s); return; }
+    if (!s->line[0].buf || s->asleep || s->settled) { s->set = set; s->pend = SC_SPRING_NSET; SC_FAR(gains)(s); if (s->line[0].buf) SC_FAR(clear_tank)(s); return; }
     s->pend = set; s->flush = 0; sc_ramp_to(&s->gate, 0, SC_SPRING_XF);   // ringing: fade out, then a new tank (sc_spring_process)
 }
 
 void sc_spring_panic(sc_spring *s)
 {
     s->send_set = 0; sc_ramp_set(&s->send, 0); sc_ramp_set(&s->gate, SC_Q15_ONE);
-    if (s->pend != SC_SPRING_NSET) { s->set = s->pend; s->pend = SC_SPRING_NSET; s->flush = 0; gains(s); }
-    if (s->line[0].buf) clear_tank(s);
+    if (s->pend != SC_SPRING_NSET) { s->set = s->pend; s->pend = SC_SPRING_NSET; s->flush = 0; SC_FAR(gains)(s); }
+    if (s->line[0].buf) SC_FAR(clear_tank)(s);
     s->asleep = s->settled = 1; s->quiet = s->calm = 0;
 }
 
@@ -88,7 +89,7 @@ int sc_spring_cc(sc_spring *s, uint8_t cc, uint8_t v)
     return 1;
 }
 
-static int16_t tank_step(sc_spring *s, const spring_set *p, int32_t in)   // one tape sample: three springs
+SC_HOT static int16_t tank_step(sc_spring *s, const spring_set *p, int32_t in)   // one tape sample: three springs
 {
     const int32_t x = sc_clamp32(in, -32768, 32767);
     if (x) { s->quiet = 0; s->settled = 0; } else if (s->quiet <= SC_SPRING_RING) s->quiet++;
@@ -120,7 +121,7 @@ static int16_t tank_step(sc_spring *s, const spring_set *p, int32_t in)   // one
     return y;
 }
 
-void sc_spring_process(sc_spring *s, const int16_t *dry, int16_t *io, uint32_t n)
+SC_HOT void sc_spring_process(sc_spring *s, const int16_t *dry, int16_t *io, uint32_t n)
 {
     if (!s->line[0].buf) return;
     if (s->asleep) {

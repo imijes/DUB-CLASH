@@ -25,7 +25,13 @@ if cmp -s "$bk/riddims.bin" "$bk/fade/riddims.bin"; then echo "FAIL bake_riddims
 echo "ok   bake_riddims loop seams: warned, strict fails, fade fixes, non-loops untouched"
 ./build.sh --host
 host=app/build/host/soundclash_host
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt; do
+"${PYTHON:-python3}" - <<'PY'   # usbroute.txt's tone: 1 kHz at -12 dBFS, stereo 16-bit 44.1 kHz, 2 s
+import math, struct, wave
+w = wave.open("app/build/host/usbtone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
+w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(88200))))
+w.close()
+PY
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done
@@ -44,12 +50,13 @@ if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/preamp.c app/en
 fi
 echo "ok   preamp + bus: no external calls, 32-bit only"
 echo "== render path: the Space Echo and the spring call only the engine's delay init and fx tables (and the compiler's zeroing); 32-bit only"
-for f in echo spring fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
-for f in echo spring; do
+for f in echo spring sweep usbroute fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+for f in echo spring sweep usbroute; do
     ext=$(nm -u "app/build/host/rp_$f.o" | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(sc_delay_init|sc_tanh_tab|sc_hb_tab|memset|bzero)?$' || true)
     if [ -n "$ext" ]; then echo "FAIL $f render path calls out: $ext"; exit 1; fi
 done
-if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/echo.c app/engine/echo.h app/engine/spring.c app/engine/spring.h \
+if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/echo.c app/engine/echo.h app/engine/spring.c app/engine/spring.h app/engine/sweep.c app/engine/sweep.h \
+        app/engine/usbroute.c app/engine/usbroute.h app/engine/hot.h \
         app/engine/hb.h app/engine/fx_tab.c app/engine/delay.c app/engine/delay.h; then
     echo "FAIL a 64-bit or floating type in the echo / spring hot path"; exit 1
 fi

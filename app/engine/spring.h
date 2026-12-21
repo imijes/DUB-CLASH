@@ -59,10 +59,10 @@ void sc_spring_set_set(sc_spring *s, uint8_t set);   // DARK / BRIGHT: faded out
 void sc_spring_panic(sc_spring *s);                  // send 0 now, the tank cleared, asleep
 int  sc_spring_cc(sc_spring *s, uint8_t cc, uint8_t v);   // 87, 89, 90 (SPACE is the engine's: it reaches the echo too)
 // The SPACE macro's map, v 0..127: the spring send 0 .. 0.78, DECAY 32 .. 127, the echo's tone 64 .. 33 (darker)
-static inline int16_t sc_space_send(uint8_t v)  { return (int16_t)((v & 127u) * 200u); }
-static inline uint8_t sc_space_decay(uint8_t v) { return (uint8_t)(32u + (v & 127u) * 3u / 4u); }
-static inline uint8_t sc_space_tone(uint8_t v)  { return (uint8_t)(64u - (v & 127u) / 4u); }
-static inline int sc_spring_idle(const sc_spring *s) { return s->asleep; }
-static inline int sc_spring_silent(const sc_spring *s) { return !s->line[0].buf || s->asleep || s->settled; }
+SC_AI int16_t sc_space_send(uint8_t v)  { return (int16_t)((v & 127u) * 200u); }
+SC_AI uint8_t sc_space_decay(uint8_t v) { return (uint8_t)(32u + (v & 127u) * 3u / 4u); }
+SC_AI uint8_t sc_space_tone(uint8_t v)  { return (uint8_t)(64u - (v & 127u) / 4u); }
+SC_AI int sc_spring_idle(const sc_spring *s) { return s->asleep; }
+SC_AI int sc_spring_silent(const sc_spring *s) { return !s->line[0].buf || s->asleep || s->settled; }
 uint32_t sc_spring_delay(const sc_spring *s, uint32_t i);   // spring i's line delay (tape samples), for the tests
 #endif

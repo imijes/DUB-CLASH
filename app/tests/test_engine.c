@@ -2445,7 +2445,7 @@ static void test_preamp(void)
       sc_midi_init(&r, 0x07, 0, 0xFFFF);
       sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
       #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
-      CHECK("engine: the preamp is the bus insert, at rest", e.bus.insert == sc_preamp_insert && sc_preamp_idle(&e.pre));
+      CHECK("engine: the preamp (then the sweep) is the bus insert, at rest", e.bus.insert && e.bus.ictx == &e && sc_preamp_idle(&e.pre) && sc_sweep_idle(&e.sweep));
       CC10(SC_CC_ISO_MODE, 64); CC10(SC_CC_ISO_BASS, 127); CC10(SC_CC_HPF, 60); sc_engine_render(&e, out, SC_BLOCK);
       CHECK("engine: CC 24/21/25 on ch 10 latch BASS and set the HPF", e.pre.mode == SC_ISO_LATCH && e.pre.kill == 2 && e.pre.step == 5);
       CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
@@ -2843,6 +2843,133 @@ static void test_meter(void)
     }
 }
 
+// ---- Stage B4: the sweep filter (sweep.h)
+static int32_t sw_acc[44100];
+static double sw_gain_db(sc_sweep *w, double f, uint32_t settle)   // steady gain of a -18 dBFS tone through w
+{
+    const double a = 4096.0; double ei = 0, eo = 0;
+    for (uint32_t i = 0; i < settle + 4410u; i += SC_BLOCK) {
+        int32_t in[SC_BLOCK];
+        for (uint32_t j = 0; j < SC_BLOCK; j++) in[j] = sw_acc[j] = (int32_t)lrint(a * sin(2.0 * 3.14159265358979323846 * f * (double)(i + j) / 44100.0));
+        sc_sweep_process(w, sw_acc, SC_BLOCK);
+        if (i >= settle) for (uint32_t j = 0; j < SC_BLOCK; j++) { ei += (double)in[j] * in[j]; eo += (double)sw_acc[j] * sw_acc[j]; }
+    }
+    return 10.0 * log10(eo / ei);
+}
+static void test_sweep(void)
+{
+    static sc_sweep w;
+    sc_sweep_init(&w);
+    { int ok = 1; for (uint32_t i = 0; i < SC_BLOCK; i++) sw_acc[i] = (int32_t)(i * 997u) - 16000; sc_sweep_process(&w, sw_acc, SC_BLOCK);
+      for (uint32_t i = 0; i < SC_BLOCK; i++) ok &= sw_acc[i] == (int32_t)(i * 997u) - 16000;
+      CHECK("sweep: off by default, bit-exact (no work)", ok && sc_sweep_idle(&w) && sc_sweep_target(&w) == SC_SWEEP_OFF); }
+    // BAND-PASS at the middle setting (1 kHz, Q 1.67): unity at the centre, -16 dB two octaves off; the ends of the range
+    sc_sweep_init(&w); sc_sweep_set_mode(&w, SC_SWEEP_BP);
+    double c = sw_gain_db(&w, 1000, 4410), up = sw_gain_db(&w, 4000, 2205), dn = sw_gain_db(&w, 250, 2205);
+    printf("   sweep BP 1 kHz Q 1.67: %.2f dB at 1 kHz, %.1f at 4 kHz, %.1f at 250 Hz\n", c, up, dn);
+    CHECK("sweep BP: unity at the centre (+-0.3 dB), -16 dB two octaves either side (+-1.5)", fabs(c) < 0.3 && fabs(up + 16.0) < 1.5 && fabs(dn + 16.0) < 1.5);
+    sc_sweep_set_freq(&w, 0); double f0 = sw_gain_db(&w, 200, 8820);
+    sc_sweep_set_freq(&w, 127); double f1 = sw_gain_db(&w, 5000, 8820);
+    CHECK("sweep: the centre's range is 200 Hz .. 5 kHz (unity there, +-0.3 dB, after the glide)", fabs(f0) < 0.3 && fabs(f1) < 0.3 && w.g == w.g_to);
+    for (int qi = 0; qi < 2; qi++) {           // the -3 dB points: Q 0.7 and Q 4 at 1 kHz
+        const double Q = qi ? 4.0 : 0.7;
+        sc_sweep_set_freq(&w, 64); sc_sweep_set_q(&w, qi ? 127 : 0);
+        (void)sw_gain_db(&w, 1000, 8820);   // the glide lands
+        const double fc = atan(w.g / 32768.0) * 44100.0 / 3.14159265358979323846;   // CC 64: ~1015 Hz
+        const double fe = fc * (sqrt(1.0 + 1.0 / (4 * Q * Q)) + 1.0 / (2 * Q));
+        double e = sw_gain_db(&w, fe, 4410);
+        printf("   sweep Q %.1f: %.2f dB at its upper -3 dB point (%.0f Hz)\n", Q, e, fe);
+        CHECK(qi ? "sweep: Q 4 at the top of its range (-3 dB at the band edge, +-0.4)" : "sweep: Q 0.7 at the bottom of its range (-3 dB at the band edge, +-0.4)", fabs(e + 3.01) < 0.4);
+    }
+    sc_sweep_set_q(&w, 64); sc_sweep_set_mode(&w, SC_SWEEP_NOTCH);
+    { uint32_t k = 0; while (w.mode != SC_SWEEP_NOTCH || !sc_ramp_done(&w.mix)) { for (uint32_t j = 0; j < SC_BLOCK; j++) sw_acc[j] = 0; sc_sweep_process(&w, sw_acc, SC_BLOCK); k += SC_BLOCK; if (k > 4410u) break; }
+      CHECK("sweep: BP -> NOTCH fades out then in (10 ms each), no jump", w.mode == SC_SWEEP_NOTCH && k >= 2u * SC_SWEEP_FADE && k <= 2u * SC_SWEEP_FADE + 2u * SC_BLOCK); }
+    const double fcn = atan(w.g / 32768.0) * 44100.0 / 3.14159265358979323846;
+    double nc = sw_gain_db(&w, fcn, 4410), no = sw_gain_db(&w, 4000, 2205);
+    printf("   sweep NOTCH 1 kHz: %.1f dB at 1 kHz, %.2f at 4 kHz\n", nc, no);
+    CHECK("sweep NOTCH: >= 30 dB down at the centre, within 0.5 dB two octaves off", nc < -30.0 && fabs(no) < 0.5);
+    // the fades and the glide on a held tone: no click
+    { sc_sweep_init(&w); sc_sweep_set_freq(&w, 40);
+      int16_t y[44100]; uint32_t n = 0;
+      for (uint32_t i = 0; i < 44100u; i += SC_BLOCK) {
+          if (i == 4410u) sc_sweep_set_mode(&w, SC_SWEEP_BP);
+          if (i == 13230u) sc_sweep_set_freq(&w, 127);   // a jump across the range: glided
+          if (i == 26460u) sc_sweep_set_mode(&w, SC_SWEEP_OFF);
+          for (uint32_t j = 0; j < SC_BLOCK; j++) sw_acc[j] = (int32_t)lrint(8000.0 * sin(2.0 * 3.14159265358979323846 * 700.0 * (double)(i + j) / 44100.0));
+          sc_sweep_process(&w, sw_acc, SC_BLOCK);
+          for (uint32_t j = 0; j < SC_BLOCK && n < 44100u; j++) y[n++] = (int16_t)sw_acc[j];
+      }
+      const double steady = ec_d2_ratio(y, 4000), eng = ec_d2_ratio(y + 4300, 1200), gl = ec_d2_ratio(y + 13100, 4000), rel = ec_d2_ratio(y + 26300, 1200);
+      printf("   sweep d2 ratio: steady %.4f, engage %.4f, glide %.4f, release %.4f\n", steady, eng, gl, rel);
+      CHECK("sweep: engage, a full-range glide and release on a held tone: no click (d2 within 1.5x of the tone's)",
+            eng < steady * 1.5 && gl < steady * 1.5 && rel < steady * 1.5);
+      CHECK("sweep: released, it is off again (bypassed, bit-exact)", sc_sweep_idle(&w)); }
+    // the engine: CCs, JUDGE / ABORT fade it off, a panic snaps it off
+    { static sc_midi_router r; static sc_engine en; int16_t out[SC_BLOCK];
+      sc_midi_init(&r, 0x07, 0, 0xFFFF);
+      sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
+      #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
+      CC10(SC_CC_SWEEP_FREQ, 127); CC10(SC_CC_SWEEP_Q, 0); CC10(SC_CC_SWEEP_MODE, 64); sc_engine_render(&en, out, SC_BLOCK);
+      int ok = sc_sweep_target(&en.sweep) == SC_SWEEP_BP && en.sweep.freq == 127 && en.sweep.q == 0;
+      CC10(SC_CC_SWEEP_MODE, 127); sc_engine_render(&en, out, SC_BLOCK); ok &= sc_sweep_target(&en.sweep) == SC_SWEEP_NOTCH;
+      CC10(SC_CC_SWEEP_MODE, 0); sc_engine_render(&en, out, SC_BLOCK); ok &= sc_sweep_target(&en.sweep) == SC_SWEEP_OFF;
+      CHECK("sweep CCs: 14 mode (off / BP / notch), 15 centre, 16 Q", ok);
+      for (int b = 0; b < 64; b++) sc_engine_render(&en, out, SC_BLOCK);
+      CC10(SC_CC_SWEEP_MODE, 64); CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
+      CC10(SC_CC_CLASH_ABORT, 127); for (int b = 0; b < 64; b++) sc_engine_render(&en, out, SC_BLOCK);
+      ok = !en.sweep.on;
+      CC10(SC_CC_SWEEP_MODE, 64); CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
+      play_until(&en, SC_CLASH_JUDGE, out); for (int b = 0; b < 64; b++) sc_engine_render(&en, out, SC_BLOCK);
+      ok &= en.clash.state == SC_CLASH_JUDGE && !en.sweep.on;
+      CC10(SC_CC_SWEEP_MODE, 127); sc_engine_render(&en, out, SC_BLOCK); sc_engine_panic(&en);
+      CHECK("sweep: ABORT and JUDGE fade it off; a panic snaps it off", ok && !en.sweep.on && sc_sweep_target(&en.sweep) == SC_SWEEP_OFF);
+      #undef CC10
+    }
+}
+
+// ---- Stage B5: the USB route (usbroute.h)
+static void test_usbroute(void)
+{
+    static sc_usbroute r; int16_t src[256], dry[256]; uint32_t clips = 0;
+    sc_usbroute_init(&r); sc_usbroute_block(&r, 256);
+    CHECK("usb route: off by default (the platform plays it at 4096, no route)", r.state == SC_USBR_OFF && !r.route && r.play_q12 == 4096u);
+    for (int i = 0; i < 256; i++) src[i] = 20000;
+    sc_usbroute_want(&r, 1); sc_usbroute_block(&r, 256);
+    int ok = r.state == SC_USBR_PLAY_DOWN && !r.route && r.play_q12 == 4096u * 185u / 441u;
+    sc_usbroute_block(&r, 256); ok &= r.state == SC_USBR_IN_UP && r.route && r.play_q12 == 0;
+    CHECK("usb route on: the platform's playback falls over 441 samples, then the route opens", ok && r.ons == 1);
+    for (int i = 0; i < 256; i++) dry[i] = 0;
+    sc_usbroute_mix(&r, 0, dry, 256, &clips);          // the render the route opened in: no frames yet
+    ok = sc_ramp_gain(&r.in) == 0;
+    int16_t g[512]; int jump = 0;
+    for (int b = 0; b < 2; b++) {
+        for (int i = 0; i < 256; i++) dry[i] = 0;
+        sc_usbroute_block(&r, 256); sc_usbroute_mix(&r, src, dry, 256, &clips);
+        for (int i = 0; i < 256; i++) g[b * 256 + i] = dry[i];
+    }
+    for (int i = 1; i < 512; i++) { int d = g[i] - g[i - 1]; if (d < 0) d = -d; if (d > jump) jump = d; }
+    ok &= g[0] < 40 && g[440] == 10000 && g[511] == 10000 && jump <= 20000 / 441 + 2 && !clips;
+    sc_usbroute_block(&r, 256); ok &= r.state == SC_USBR_ON;
+    CHECK("usb route: the engine's input waits for the first frames, rises over 441 samples to -6 dB, no step", ok);
+    sc_usbroute_want(&r, 0); sc_usbroute_block(&r, 256); ok = r.state == SC_USBR_IN_DOWN && r.route;
+    sc_usbroute_mix(&r, src, dry, 256, &clips); sc_usbroute_mix(&r, src, dry, 256, &clips);
+    sc_usbroute_block(&r, 256); ok &= r.state == SC_USBR_PLAY_UP && !r.route && r.play_q12 == 4096u * 256u / 441u;
+    sc_usbroute_block(&r, 256); ok &= r.state == SC_USBR_OFF && r.play_q12 == 4096u && sc_ramp_gain(&r.in) == 0;
+    CHECK("usb route off: the engine's input falls over 441, the route closes, the platform's playback rises over 441", ok);
+    sc_usbroute_want(&r, 1); for (int b = 0; b < 3; b++) { sc_usbroute_block(&r, 256); sc_usbroute_mix(&r, src, dry, 256, &clips); }
+    sc_usbroute_panic(&r); sc_usbroute_block(&r, 256);
+    CHECK("usb route: a panic closes it (the input to 0 at once, the platform's playback faded back)", !r.route && !r.want && sc_ramp_gain(&r.in) == 0 && r.state == SC_USBR_PLAY_UP);
+    { static sc_midi_router mr; static sc_engine en; int16_t out[SC_BLOCK];
+      sc_midi_init(&mr, 0x07, 0, 0xFFFF);
+      sc_engine_init(&en, 44100, 12000, &mr.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
+      sc_midi_ingress(&mr, SC_PORT_USB, en.clock.tick, 0xB9, SC_CC_USB_ROUTE, 127); sc_engine_render(&en, out, SC_BLOCK);
+      ok = en.usbr.want;
+      for (int b = 0; b < 3; b++) sc_usbroute_block(&en.usbr, 256);
+      ok &= en.usbr.route && !sc_engine_quiet(&en);
+      sc_midi_ingress(&mr, SC_PORT_USB, en.clock.tick, 0xB9, SC_CC_USB_ROUTE, 0); sc_engine_render(&en, out, SC_BLOCK);
+      CHECK("usb route CC 3 (>= 64 on) on the one-shot channel; not quiet while routed", ok && !en.usbr.want); }
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2866,5 +2993,7 @@ int main(int argc, char **argv)
     test_echo();
     test_spring();
     test_meter();
+    test_sweep();
+    test_usbroute();
     return fails ? 1 : 0;
 }

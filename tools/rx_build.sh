@@ -35,9 +35,13 @@ assert s.count("/* " + on + " */") == 1, "app.h: the APP_BT_RECEIVER switch line
 h.write_text(s.replace("/* " + on + " */", on))
 t = app / "fm1.toml"; s = t.read_text()
 s, n = re.subn(r'^o2 = \[', 'o2 = ["../base/bt/br/sbc_dec/*.c", ', s, count=1, flags=re.M); assert n == 1, "fm1.toml: o2"
-assert not re.search(r'^(bt_audio|o2_cflags)\s*=', s, re.M), "fm1.toml: bt_audio / o2_cflags already set"
-s = s.replace('\nble_stack = "own"', '\nble_stack = "own"\nbt_audio = true                # rx_build.sh: the A2DP sink\n'
-              'o2_cflags = ["-fwrapv"]       # rx_build.sh: sbc_dec relies on wrapping arithmetic', 1)
+assert not re.search(r'^bt_audio\s*=', s, re.M), "fm1.toml: bt_audio already set"
+if re.search(r'^o2_cflags\s*=\s*\[', s, re.M):   # the app's own (engine/hot.h SC_RAM_HOT): -fwrapv joins them
+    s, n = re.subn(r'^o2_cflags\s*=\s*\[', 'o2_cflags = ["-fwrapv", ', s, count=1, flags=re.M); assert n == 1
+    s = s.replace('\nble_stack = "own"', '\nble_stack = "own"\nbt_audio = true                # rx_build.sh: the A2DP sink', 1)
+else:
+    s = s.replace('\nble_stack = "own"', '\nble_stack = "own"\nbt_audio = true                # rx_build.sh: the A2DP sink\n'
+                  'o2_cflags = ["-fwrapv"]       # rx_build.sh: sbc_dec relies on wrapping arithmetic', 1)
 assert "bt_audio = true" in s, "fm1.toml: ble_stack line"
 s, n = re.subn(r'^(credits = ".*)"', r'\1 A2DP sink: FM-1 Audio Router by MAX RAVE (MPL-2.0); SBC decoder: Open Interface / AOSP (Apache-2.0)."',
               s, count=1, flags=re.M); assert n == 1, "fm1.toml: credits"

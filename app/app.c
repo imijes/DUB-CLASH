@@ -204,6 +204,19 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     midi_in();
     sc_midi_merge(&sc_router, &sc_keys_q, sc_eng.clock.tick);   /* keys after MIDI: both due now */
+    {   /* B5: the route's hand-over a render at a time (usbroute.h): the platform's switch and playback level, and
+         * this render's routed frames (24-bit stereo -> int16 mono) for the engine's dry block */
+        static int16_t usb_mono[APP_BLOCK];
+        const int32_t *u = plat_usb_audio_in();
+        sc_usbroute_block(&sc_eng.usbr, n);
+        plat_usb_audio_route(sc_eng.usbr.route);
+        plat_usb_play_gain(sc_eng.usbr.play_q12);
+        if (u) {
+            for (i = 0; i < n; i++)
+                usb_mono[i] = sc_sat16((u[2 * i] + u[2 * i + 1]) >> 9);
+        }
+        sc_engine_usb_block(&sc_eng, u ? usb_mono : 0);
+    }
     sc_engine_render(&sc_eng, sc_out, n);
     sc_ramp_master(&sc_master, sc_out, n, master_q12);
     for (i = 0; i < n; i++)                  /* int16 -> the platform's 24 bits */
@@ -1150,6 +1163,18 @@ int app_expect(const char *what, int *got)
         *got = sc_btin_quiet(&sc_bt);
     else if (!strcmp(what, "sc_fallback"))   /* blocks CPU0 rendered: grows while CPU2 is not running */
         *got = sc_eng.fallback_blocks > 0;
+    else if (!strcmp(what, "sc_usb_route"))  /* B5: the platform's route switch (plat_usb_audio_route) */
+        *got = sc_eng.usbr.route;
+    else if (!strcmp(what, "sc_usb_state"))  /* B5: usbroute.h SC_USBR_* (0 off .. 3 on) */
+        *got = sc_eng.usbr.state;
+    else if (!strcmp(what, "sc_usb_play"))   /* B5: the platform's playback level set (0..4096) */
+        *got = (int)sc_eng.usbr.play_q12;
+    else if (!strcmp(what, "sc_usb_in"))     /* B5: the engine's routed input gain (Q15; 16384 = -6 dB) */
+        *got = sc_ramp_gain(&sc_eng.usbr.in);
+    else if (!strcmp(what, "sc_sweep_mode")) /* B4: sweep.h SC_SWEEP_* where it is going (0 off, 1 BP, 2 notch) */
+        *got = sc_sweep_target(&sc_eng.sweep);
+    else if (!strcmp(what, "sc_sweep_on"))   /* B4: the filter running (0: bypassed, bit-exact) */
+        *got = sc_eng.sweep.on;
     else if (!strcmp(what, "sc_mtr_colour")) /* B3: the meter's colour (ui/meter.h SC_MTR_*: 0 green .. 3 hold) */
         *got = sc_mon.colour;
     else if (!strcmp(what, "sc_mtr_pre"))    /* B3: the pre-clip drive indicator's colour */

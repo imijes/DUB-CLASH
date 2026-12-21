@@ -19,18 +19,18 @@ typedef struct {
     int16_t next;          // the pair's second output, sent next sample
 } sc_hb2;
 
-static inline void sc_hb2_reset(sc_hb2 *h)
+SC_AI void sc_hb2_reset(sc_hb2 *h)
 {
     for (uint32_t i = 0; i < 64u; i++) h->x[i] = 0;
     for (uint32_t i = 0; i < 32u; i++) h->u[i] = 0;
     h->xw = h->uw = h->phase = 0; h->next = 0;
 }
-static inline void sc_hb2_in(sc_hb2 *h, int16_t in)
+SC_AI void sc_hb2_in(sc_hb2 *h, int16_t in)
 {
     h->x[h->xw] = h->x[h->xw + 32u] = in; h->xw = (uint8_t)((h->xw + 1u) & 31u);
 }
 // The decimated sample (phase 1 only), rounded to the int16 scale (|y| < 2^16 before the caller's clamp).
-static inline int32_t sc_hb2_down(const sc_hb2 *h)
+SC_AI int32_t sc_hb2_down(const sc_hb2 *h)
 {
     const int16_t *p = &h->x[h->xw + 1u];                 // the last 31 inputs, oldest first
     int32_t acc = 16384 * p[15];
@@ -38,7 +38,7 @@ static inline int32_t sc_hb2_down(const sc_hb2 *h)
     return (acc + 16384) >> 15;
 }
 // One effect sample in; returns this output sample (the pair's first) and leaves the second in h->next.
-static inline int16_t sc_hb2_up(sc_hb2 *h, int16_t y)
+SC_AI int16_t sc_hb2_up(sc_hb2 *h, int16_t y)
 {
     h->u[h->uw] = h->u[h->uw + 16u] = y; h->uw = (uint8_t)((h->uw + 1u) & 15u);
     const int16_t *q = &h->u[h->uw];                      // the last 16 effect samples, oldest first

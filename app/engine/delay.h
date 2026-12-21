@@ -11,9 +11,9 @@ typedef struct { int16_t *buf; uint32_t mask, w; } sc_delay;
 
 int sc_delay_init(sc_delay *d, int16_t *buf, uint32_t len, uint32_t cap_bytes);   // 0: bad buf/len or over cap
 // delay in samples, clamped to [1, len-1]: 1 is the sample written last
-static inline uint32_t sc_delay_clamp(const sc_delay *d, uint32_t t) { return t < 1 ? 1 : t > d->mask ? d->mask : t; }
-static inline int16_t  sc_delay_tap(const sc_delay *d, uint32_t t) { return d->buf[(d->w - t) & d->mask]; }
-static inline void     sc_delay_write(sc_delay *d, int16_t x) { d->buf[d->w++ & d->mask] = x; }
+SC_AI uint32_t sc_delay_clamp(const sc_delay *d, uint32_t t) { return t < 1 ? 1 : t > d->mask ? d->mask : t; }
+SC_AI int16_t  sc_delay_tap(const sc_delay *d, uint32_t t) { return d->buf[(d->w - t) & d->mask]; }
+SC_AI void     sc_delay_write(sc_delay *d, int16_t x) { d->buf[d->w++ & d->mask] = x; }
 
 // Feedback echo: dub send (SC_DUB_SEND_BYTES) and overdub loop (SC_OVERDUB_RING_BYTES) are both this.
 typedef struct { sc_delay line; uint32_t time; int16_t fb; sc_ramp send; } sc_dub;

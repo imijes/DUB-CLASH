@@ -23,6 +23,8 @@
 #include "preamp.h"
 #include "echo.h"
 #include "spring.h"
+#include "sweep.h"
+#include "usbroute.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
 // Bluetooth stream is the volley's tune (riddim and groove held off); SYNTH the stream paused, dropped or starved
@@ -40,6 +42,10 @@ typedef struct {
     sc_synth synth;
     sc_echo  echo;                // the dub send: the Space Echo (echo.h, Stage B1), on the pool line
     sc_spring spring;             // after it (spring.h, Stage B2): fed the dry send + the echo; optional (attach_spring)
+    sc_sweep sweep;               // Stage B4: band-pass / notch after the preamp (sweep.h); off by default
+    sc_usbroute usbr;             // Stage B5: the computer's USB audio into dry (usbroute.h); off by default
+    const int16_t *usb_src;       // this render's routed frames (mono int16, sc_engine_usb_block), or NULL
+    uint32_t usb_off;             // how far into them the render is
     sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
     sc_clash clash;               // clash rounds / reload / dub-stamp state (SC_EV_CLASH commands)
     sc_shot  shot;                // one-shots from the riddim bank (SC_EV_TRIG or MIDI ch 10, bank.h); empty bank: rejected
@@ -74,6 +80,9 @@ int  sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, 
 void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n);   // any n; split into SC_BLOCK chunks
 // overdub ring in the pool (<= SC_OVERDUB_RING_BYTES); 0 on bad buffer or a full bus
 int  sc_engine_attach_overdub(sc_engine *e, int16_t *buf, uint32_t len);
+// B5: the routed USB frames for the render that follows (mono int16, n frames; NULL: none). The render's caller
+// (app_render) steps e->usbr (sc_usbroute_block) first and passes its route / play level to the platform.
+void sc_engine_usb_block(sc_engine *e, const int16_t *mono);
 int  sc_engine_attach_spring(sc_engine *e, int16_t *buf, uint32_t len);   // SC_SPRING_LEN samples of SC_SPRING_BYTES
 void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15);   // record level (ramped), loop keep
 // audio thread only: hard silence (voices, queue, sends, feedback), master shut until the lines are clear

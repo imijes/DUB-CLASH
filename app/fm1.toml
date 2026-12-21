@@ -4,6 +4,7 @@ id_prefix = "FM-1_24"          # package identity, as Bass Something 2's: dev FM
 usb_manufacturer = "SOUNDCLASH" # the name the computer shows, and firmware.json's name
 usb_product = "SOUNDCLASH FM-1"
 o2 = ["engine/*.c", "midi/*.c"]   # Soundclash backend units, compiled at -O2
+o2_cflags = ["-DSC_RAM_HOT=1"]   # engine/hot.h: SC_HOT render functions into .app_ram on the device (PLAT_HOST builds: no effect)
 os = ["engine/cpu2.c", "midi/*.c"]  # of those, the ones off the audio path: -Os on the device
 words = "words.tsv"
 ble = true                     # Bluetooth MIDI (--no-ble builds without it)

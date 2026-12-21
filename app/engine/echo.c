@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "echo.h"
+#include "hot.h"
 
 // The high cut's G = g / (1 + g), g = tan(pi fc / 22050), fc 2.5 kHz (slow) .. 7.5 kHz (fast) in 16 steps (Q15).
 static const int16_t lp_tab[17] = { 8886, 9751, 10585, 11394, 12181, 12950, 13705, 14449, 15186, 15917, 16647,
@@ -10,12 +11,12 @@ static const int16_t ratio[2][3] = { { 8192, 15647, 23593 }, { 8192, 16384, 2457
 static const int16_t inv_n[4] = { 0, 32767, 16384, 10923 };
 static const uint8_t div_num[SC_ECHO_NSYNC] = { 0, 1, 1, 3, 1, 3, 2 }, div_den[SC_ECHO_NSYNC] = { 1, 4, 2, 4, 1, 2, 1 };
 
-int32_t sc_echo_head_q8(const sc_echo *e, uint32_t h, int32_t d1)
+SC_HOT int32_t sc_echo_head_q8(const sc_echo *e, uint32_t h, int32_t d1)
 {
     return h ? sc_mul32_q15(d1 * 4, ratio[e->sync != SC_ECHO_FREE][h]) : d1;
 }
 
-static int32_t tau_target(const sc_echo *e)
+SC_HOT static int32_t tau_target(const sc_echo *e)
 {
     const int32_t lim = (int32_t)(e->line.mask - 4u) << 8;   // the longest head must fit the tape
     int32_t t;
@@ -30,7 +31,7 @@ static int32_t tau_target(const sc_echo *e)
     return t < 256 ? 256 : t;
 }
 
-static void lp_update(sc_echo *e, int32_t d)                         // the high cut follows the speed
+SC_HOT static void lp_update(sc_echo *e, int32_t d)                         // the high cut follows the speed
 {
     int32_t r = (SC_ECHO_SLOW_Q8 - d) >> 4, span = (SC_ECHO_SLOW_Q8 - SC_ECHO_FAST_Q8) >> 4;
     r = r < 0 ? 0 : r > span ? span : r;
@@ -38,7 +39,7 @@ static void lp_update(sc_echo *e, int32_t d)                         // the high
     e->lpG = i >= 16 ? lp_tab[16] : lp_tab[i] + (((lp_tab[i + 1] - lp_tab[i]) * f) >> 8);
 }
 
-static void rest(sc_echo *e)                                          // the filters' and half-bands' states to 0
+SC_HOT static void rest(sc_echo *e)                                          // the filters' and half-bands' states to 0
 {
     sc_hb2_reset(&e->hb); e->hp_z = e->lp_z = 0;
     e->tau.y = e->d1 = e->tau_to; e->tau.err = 0;
@@ -51,7 +52,7 @@ int sc_echo_init(sc_echo *e, int16_t *buf, uint32_t len, uint32_t cap_bytes)
     e->heads = 1u; e->tone = 64u; e->sync = SC_ECHO_FREE; e->push = e->held = e->clearing = 0;
     e->rate = 64u; e->bpm_x100 = 12000u; e->send_set = 0; e->fb_set = SC_ECHO_FB_ONE / 2;
     sc_ramp_set(&e->send, 0); sc_ramp_set(&e->fb, e->fb_set); sc_ramp_set(&e->hold, 0);
-    e->tau_to = tau_target(e); rest(e);
+    e->tau_to = SC_FAR(tau_target)(e); SC_FAR(rest)(e);
     e->clr = 0; e->quiet = 0; e->asleep = 1;                         // the tape is silent: nothing to do
     return 1;
 }
@@ -67,10 +68,10 @@ void sc_echo_set_fb(sc_echo *e, int16_t q14)
     int16_t to = e->push && e->fb_set < SC_ECHO_FB_PUSH ? SC_ECHO_FB_PUSH : e->fb_set;
     if (e->fb.target != to) sc_ramp_to(&e->fb, to, SC_ECHO_XF);
 }
-void sc_echo_set_rate(sc_echo *e, uint8_t v) { e->rate = v & 127u; e->tau_to = tau_target(e); }
+void sc_echo_set_rate(sc_echo *e, uint8_t v) { e->rate = v & 127u; e->tau_to = SC_FAR(tau_target)(e); }
 void sc_echo_set_tone(sc_echo *e, uint8_t v) { e->tone = v & 127u; }
 void sc_echo_set_heads(sc_echo *e, uint8_t mask) { e->heads = mask & 7u; }
-void sc_echo_set_sync(sc_echo *e, uint8_t div) { e->sync = div < SC_ECHO_NSYNC ? div : SC_ECHO_FREE; e->tau_to = tau_target(e); }
+void sc_echo_set_sync(sc_echo *e, uint8_t div) { e->sync = div < SC_ECHO_NSYNC ? div : SC_ECHO_FREE; e->tau_to = SC_FAR(tau_target)(e); }
 
 void sc_echo_push(sc_echo *e, int on)
 {
@@ -110,14 +111,14 @@ int sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v)
     return 1;
 }
 
-static int16_t tap_q8(const sc_delay *l, int32_t d)                   // the tape d (Q8) samples back, read linearly
+SC_HOT static int16_t tap_q8(const sc_delay *l, int32_t d)                   // the tape d (Q8) samples back, read linearly
 {
     uint32_t i = (uint32_t)(d >> 8);
     int32_t a = sc_delay_tap(l, i), b = sc_delay_tap(l, i + 1u);
     return (int16_t)(a + (((b - a) * (d & 255)) >> 8));
 }
 
-static int16_t tape_step(sc_echo *e, int32_t in)                       // one tape sample: the heads, the loop, the record
+SC_HOT static int16_t tape_step(sc_echo *e, int32_t in)                       // one tape sample: the heads, the loop, the record
 {
     const int32_t lim = (int32_t)(e->line.mask - 2u) << 8;
     int32_t sum = 0, dmax = 0; uint32_t n = 0;
@@ -142,7 +143,7 @@ static int16_t tape_step(sc_echo *e, int32_t in)                       // one ta
     return out;
 }
 
-void sc_echo_process(sc_echo *e, const int16_t *dry, int16_t *wet, uint32_t n)
+SC_HOT void sc_echo_process(sc_echo *e, const int16_t *dry, int16_t *wet, uint32_t n)
 {
     if (e->clearing) {                                                    // a panic: the tape cleared, nothing out
         for (uint32_t k = 0; k < n * SC_ECHO_CLEAR && e->clr <= e->line.mask; k++) e->line.buf[e->clr++] = 0;

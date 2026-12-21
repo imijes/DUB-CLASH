@@ -5,6 +5,70 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: Stage B4 sweep filter + B5 USB route, with the hot loops in RAM (plain FAC95400 vs AA0F07F8, receiver A69ACC2F vs 298572B1; hardware 2026-12-20)
+
+**RAM promotion (`app/engine/hot.h`).** `SC_HOT` puts the render's inner loops in `.app_ram`, a single copy in the
+32 KiB RAM code region that is copied once at boot. It covers `sc_echo_process`, `sc_spring_process`,
+`sc_preamp_insert`, `sc_sweep_process`, `sc_usbroute_mix`, the echo's source and the bus insert, plus their
+`static` helpers. This happens on the device only: `fm1.toml o2_cflags` defines `SC_RAM_HOT`, and host and web
+builds (`PLAT_HOST`) ignore it. `ramcode.py` checks that RAM code calls only RAM code. The shared helpers in
+`fx.h`, `hb.h`, `ramp.h`, `delay.h` and the module headers are `SC_AI` (always_inline), so they are never
+outlined into flash. Cold callers in flash (init, setters, `sc_engine_render` -> `sc_usbroute_mix`) reach RAM code
+through `SC_FAR`, a volatile pointer like `PLAT_FAR`. `tools/rx_build.sh` now adds its `-fwrapv` to the app's
+`o2_cflags` instead of refusing them.
+Measured alone (receiver 5CEFA8C5, B3's code otherwise, B2's load): `maxus` 3,672 -> 3,561 us (63.3% -> 61.3%).
+
+**B4 (`app/engine/sweep.*`).** An optional BAND-PASS or NOTCH on the bus after the preamp. It is a TPT SVF
+(`fx.h`) in Q8 with a 17-point log table each for the centre (200 Hz-5 kHz) and Q (0.7-4). Each setting glides
+1/8 of the way per block, with one coefficient design per block. It is OFF by default and does no work while off,
+so the output is bit-exact. Engaging, releasing or switching between BP and NOTCH fades the wet signal out or in
+over 10 ms (441 samples); once fully wet it skips the mix multiply. JUDGE and ABORT fade it off; a panic snaps it
+off. CCs: 14 mode, 15 centre, 16 Q.
+
+**B5 (`app/engine/usbroute.*`, `app.h APP_USB_ROUTE`).** CC 3 is a runtime opt-in. It is off by default and not
+saved, and while off the platform plays the computer's audio after the render as before. When on, the audio is
+mixed into the dry block at -6 dB, so the preamp, sweep, echo and spring hear it. The platform's
+`plat_usb_audio_route` switch is hard, so each hand-over is two 441-sample fades with no step:
+- Turning on: the platform's playback (`plat_usb_play_gain`, stepped once a block) falls to 0, the route opens,
+  and the engine's input rises once the first frames arrive.
+- Turning off: the reverse.
+A panic closes the route at once. `sc_engine_quiet` waits while routed.
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 200,724 -> 203,020 B | 242,136 -> 244,260 B | +2,296 / +2,124 B |
+| RAM (`.data` + `.bss`) | 43,144 -> 43,768 B | 50,876 -> 51,484 B | +624 / +608 B (`sc_sweep`, `sc_usbroute`, 512 B mono block) |
+| Pool | 243,800 -> 245,848 B | 259,864 -> 261,912 B | +2,048 B (the build's pool figure; no new pool buffer) |
+| RAM code (`.ram_text`) | 3,752 -> 11,716 B | 3,752 -> 11,732 B | +7,964 / +7,980 B of 32,768 (13 functions) |
+
+Host: `test_engine.c` and `app/tests/usbroute.txt`.
+- Sweep: off is bit-exact; BP is unity at the centre and -16.2 dB two octaves off; the range ends are unity at
+  200 Hz and 5 kHz; the -3 dB band edges match Q 0.7 and Q 4 within 0.05 dB; the NOTCH is -77 dB at the centre and
+  -0.1 dB two octaves off; BP -> NOTCH takes two 441-sample fades; engaging, a full-range glide and releasing on a
+  held tone don't click (d2 at the tone's own); the CCs work, and JUDGE / ABORT / panic turn it off.
+- Route: the hand-over order and timing, no step (the largest sample step is within one ramp step), the panic,
+  and the CC. The host simulator plays a -12 dBFS tone over USB through the hand-over each way.
+The render-path nm check now also covers sweep and usbroute.
+
+Hardware: receiver builds on FM-1_2400, B2's load (three heads + PUSH + spring at DECAY 127 + riddim, groove and
+isolator). In addition, B4 BP at Q 4 had its centre retuned every ~1.5 s, and the route was on. Each run was a
+fresh install, read at the 5 min snapshot.
+
+| Run | `maxus` | Gate (65% = 3,773 us) |
+|---|---|---|
+| A69ACC2F, no USB stream | 3,744 us = 64.5% | met |
+| A69ACC2F, plus the Mac streaming 220 Hz + noise at -12 dBFS (route mixing) | <= 3,769 us = 64.9% | met (the counter held run 1's max: not a clean single-run figure) |
+| 00B2EA35 (no fully-wet fast path), the same with the stream | 3,817 us = 65.8% | **over** |
+
+Other readings:
+- `late` 12-14 (boot only); BT ovrms / und / lost 0; no crashes.
+- `gap` was 2,005 us in the stream run, the same as B3's 2,002 us from the load's screen reads. Short trials read
+  with `fm1_remote.py log` (stream with route off, stream with route toggled every 2 s, idle) stayed at 152-187 us.
+- Recording the FM-1's USB input with the route toggled: silent while off (the computer's playback isn't
+  recorded), the tone at -33 dBFS while on, max |d2| 23 across both hand-overs (no click).
+**Headroom: B4 engaged + the route mixing leaves <= 4 us (0.1%) under the gate.** The next stage needs new margin
+before it adds render work.
+
 ## Measured: Stage B3 meters and CLIP readout (plain AA0F07F8 vs 967F37B3, receiver 298572B1 vs 68EE91E6; hardware 2026-12-20)
 
 `app/ui/meter.h` + `app.c`: an output meter strip (RMS bar, peak-hold tick, pre-clip drive), fixed green / amber /
@@ -525,6 +589,8 @@ one-shot track's channel (channel 10 by default, `midi_route.h`). Press CCs fire
 
 | CC | Control | Header |
 |---|---|---|
+| 3 | USB audio routed into the engine (>= 64 on; off by default, not saved; 441-sample hand-overs) | `usbroute.h` |
+| 14 / 15 / 16 | sweep filter mode (0-42 off, 43-85 BAND-PASS, 86-127 NOTCH) / centre 200 Hz-5 kHz / Q 0.7-4 | `sweep.h` |
 | 102 / 103 / 104 / 106 | clash START / RELOAD / STAMP / ABORT (press) | `clash.h` |
 | 105 | VERDICT: the value names the winner (0, 1; 2 a draw) | `clash.h` |
 | 107 / 108 | riddim preamp level / low-pass cutoff | `riddim.h` |
@@ -536,7 +602,8 @@ one-shot track's channel (channel 10 by default, `midi_route.h`). Press CCs fire
 
 Host probes (`expect NAME N` in `app/tests/*.txt`, `app.c`): `sc_groove` (groove starts), `sc_fills` (phrase-end
 fills), `sc_keys` (keys stabs), `sc_sirens` (siren throws), `sc_guitar` (guitar chops), `sc_callouts` (round-start
-bank callouts), `sc_stabs` (phrase bank stabs), `sc_cues_missing` (section cues with no bank sample), with the
+bank callouts), `sc_stabs` (phrase bank stabs), `sc_cues_missing` (section cues with no bank sample), `sc_sweep_mode` / `sc_sweep_on` (B4), `sc_usb_route` /
+`sc_usb_state` / `sc_usb_play` / `sc_usb_in` (B5), with the
 older `sc_clips`, `sc_dry_clips`, `sc_drops`, `sc_bank`, `sc_shots` / `sc_shot_rej`, `sc_riddim*` and
 `sc_clash*` probes.
 

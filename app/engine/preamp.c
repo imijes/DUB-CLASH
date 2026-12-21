@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "preamp.h"
+#include "hot.h"
 
 // g = tan(pi f / 44100) in Q15. The HPF's corners: Flat (unused g), 70 Hz .. 7.5 kHz.
 static const int16_t hpf_g[SC_HPF_STEPS] = { 0, 163, 233, 350, 584, 1168, 2338, 4700, 7112, 12192, 19388 };
@@ -8,7 +9,7 @@ static const int16_t hpf_g[SC_HPF_STEPS] = { 0, 163, 233, 350, 584, 1168, 2338, 
 enum { X90, X300, X3K };
 static const sc_svf_k xo[3] = { {210, 32472, 208, 13573}, {700, 31793, 679, 13573}, {7112, 24200, 5252, 13573} };
 
-static void svf_clear(sc_svf *s, uint32_t n) { for (uint32_t i = 0; i < n; i++) s[i] = (sc_svf){0, 0}; }
+SC_HOT static void svf_clear(sc_svf *s, uint32_t n) { for (uint32_t i = 0; i < n; i++) s[i] = (sc_svf){0, 0}; }
 static void ramp_toward(sc_ramp *r, int16_t g) { if (r->target != g) sc_ramp_to(r, g, SC_PRE_RAMP); }
 
 static void iso_apply(sc_preamp *p)
@@ -16,14 +17,14 @@ static void iso_apply(sc_preamp *p)
     uint8_t k = p->mode == SC_ISO_MOMENTARY ? p->held : p->mode == SC_ISO_LATCH ? p->latch
               : p->solo < SC_ISO_BANDS ? (uint8_t)(0xFu & ~(1u << p->solo)) : 0u;
     p->kill = k & 0xFu;
-    if (p->kill && !p->iso_on) { svf_clear(p->iso, 11); p->iso_on = 1; }   // engaged from rest: the dry mix fades out
+    if (p->kill && !p->iso_on) { SC_FAR(svf_clear)(p->iso, 11); p->iso_on = 1; }   // engaged from rest: the dry mix fades out
     for (uint32_t b = 0; b < SC_ISO_BANDS; b++) ramp_toward(&p->band[b], (p->kill >> b) & 1u ? 0 : SC_Q15_ONE);
     ramp_toward(&p->iso_mix, p->kill ? SC_Q15_ONE : 0);
 }
 
 void sc_preamp_clear(sc_preamp *p)
 {
-    svf_clear(p->iso, 11); svf_clear(&p->hs, 1);
+    SC_FAR(svf_clear)(p->iso, 11); SC_FAR(svf_clear)(&p->hs, 1);
     for (uint32_t b = 0; b < SC_ISO_BANDS; b++) sc_ramp_set(&p->band[b], SC_Q15_ONE);
     sc_ramp_set(&p->iso_mix, 0); sc_ramp_set(&p->hpf_mix, 0);
     p->held = p->latch = p->kill = 0; p->solo = SC_ISO_BANDS;
@@ -64,7 +65,7 @@ void sc_preamp_hpf(sc_preamp *p, uint8_t step)
     if (!step) { ramp_toward(&p->hpf_mix, 0); return; }   // Flat: the wet mix fades out at the corner it had
     p->g_to = hpf_g[step];
     if (!p->hpf_on) {                        // from rest: start at the corner, the wet mix fades in
-        svf_clear(&p->hs, 1); p->hz = 0; p->hpf_on = 1;
+        SC_FAR(svf_clear)(&p->hs, 1); p->hz = 0; p->hpf_on = 1;
         p->g = p->g_to; p->glide = 0;
         sc_svf_design(&p->hk, p->g, SC_HPF_K); p->hG = sc_tpt1_G(p->g);
     } else { p->g_step = (p->g_to - p->g) / (int32_t)SC_HPF_GLIDE; p->glide = SC_HPF_GLIDE; }
@@ -87,7 +88,7 @@ int sc_preamp_cc(sc_preamp *p, uint8_t cc, uint8_t v)
     return 1;
 }
 
-static int32_t iso_tick(sc_preamp *p, int32_t x)
+SC_HOT static int32_t iso_tick(sc_preamp *p, int32_t x)
 {
     sc_svf *s = p->iso;
     int32_t bp, t, lo, hi, L, H, y;
@@ -107,20 +108,20 @@ static int32_t iso_tick(sc_preamp *p, int32_t x)
     return x + sc_mul32_q15(y - x, sc_ramp_next(&p->iso_mix));
 }
 
-static int32_t hpf_tick(sc_preamp *p, int32_t x)
+SC_HOT static int32_t hpf_tick(sc_preamp *p, int32_t x)
 {
     int32_t bp, lp = sc_svf_tick(&p->hk, &p->hs, x, &bp);
     int32_t h = sc_tpt1_hp(p->hG, &p->hz, sc_svf_hp(&p->hk, x, lp, bp));   // 12 + 6 dB/oct
     return x + sc_mul32_q15(h - x, sc_ramp_next(&p->hpf_mix));
 }
 
-static int ramps_done(const sc_preamp *p)
+SC_HOT static int ramps_done(const sc_preamp *p)
 {
     for (uint32_t b = 0; b < SC_ISO_BANDS; b++) if (!sc_ramp_done(&p->band[b])) return 0;
     return sc_ramp_done(&p->iso_mix);
 }
 
-void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n)
+SC_HOT void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n)
 {
     sc_preamp *p = ctx;
     if (sc_preamp_idle(p)) return;           // at rest: bit-exact
