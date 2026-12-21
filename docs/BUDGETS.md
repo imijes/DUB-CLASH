@@ -5,6 +5,33 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: Stage B3 meters and CLIP readout (plain AA0F07F8 vs 967F37B3, receiver 298572B1 vs 68EE91E6; hardware 2026-12-20)
+
+`app/ui/meter.h` + `app.c`: an output meter strip (RMS bar, peak-hold tick, pre-clip drive), fixed green / amber /
+red / HOLD colours, a 2 s red latch on any hard clip, a rate-limited "CLIP" for the screen reader (docs/METERS.md).
+Main loop only: no file under `app/engine/` changed, so the render path is the B2 code byte for byte (`.ram_text`
+±0); the strip (240 x 6 px) is blitted at most 20 times a second. The dB scale is a 48-entry table in flash.
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 199,876 -> 200,724 B | 240,524 -> 242,136 B | +848 / +1,612 B |
+| RAM (`.data` + `.bss`) | 43,112 -> 43,144 B | 50,812 -> 50,876 B | +32 / +64 B (`sc_mon`) |
+| Pool | 243,800 B | 259,864 B | ±0 |
+| RAM code (`.ram_text`) | 3,752 B | 3,752 B | ±0 |
+
+Host (test_engine.c): the dB steps and bands; the knee red unlatched; each hard-clip counter latches 2 s from the
+last clip; "CLIP" once per 5 s; a wrapped counter still reads; redraw throttling; the echo at INTENSITY 1.1 + PUSH
+held by its tanh (tape 20,393, output 15,493: amber) never turns it red; HOLD shows its colour.
+
+Hardware (298572B1 on FM-1_2400, 10 min up, B2's load: three heads + PUSH + the spring at DECAY 127 + the riddim,
+groove and isolator, the strip redrawing as the level moves): `maxus` 3,672 us = 63.3% (B2 3,656 us: the render
+code is the same, +16 us is run-to-run spread); `late` 11 (boot only); TIMER5 `gap` 2,002 us (B2 1,994, the same
+screen reads); BT ovrms / und / lost 0; no crashes. By eye (the user): green (one quiet note), amber (two loud),
+knee red (four loud), hard-clip red held ~2 s after the sound stopped, the echo saturating at INTENSITY 1.1 + PUSH
+amber and never red, cyan on HOLD. Screen reader: one "CLIP" for a run of hard clips, ". CLIP" in the screen
+reading while latched, gone ~2 s after the last clip. The first pass's `fm1_remote.py listen` recorded only the
+opening screen reading, not the "CLIP"; a repeat with screen reads caught it.
+
 ## Measured: Stage B2 spring tank (plain 967F37B3 vs 1F4E459F, receiver 68EE91E6 vs ABC0EA5F; hardware 2026-12-20)
 
 `app/engine/spring.*`: three springs at 22.05 kHz (one 1024-sample int16 pool line each), 8 stretched all-passes

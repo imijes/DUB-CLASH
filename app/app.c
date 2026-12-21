@@ -39,6 +39,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "engine/btin_feed.h"
 #include "midi/midi_route.h"
 #include "ui/status.h"
+#include "ui/meter.h"
 _Static_assert(sizeof(settings_t) == 12 && SC_TRACK_COUNT == 2, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (22.05 kHz, 1.49 s) */
 #define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
@@ -64,6 +65,15 @@ static sc_midi_router sc_router;         /* in: the engine's queue */
 static sc_evq sc_keys_q;                 /* keys -> engine */
 static sc_cpu2 sc_cpu2_st;               /* barred: no fm1_cpu1 ops bound yet, so CPU0 renders (counted) */
 static sc_engine sc_eng;
+static sc_clipmon sc_mon;
+static uint32_t sc_mon_sig = 0xFFFFFFFFu;
+#define MTR_X 10
+#define MTR_W 204u
+static const uint16_t MTR_C[4] = {RGB(80, 220, 120), RGB(232, 136, 30), RGB(232, 76, 60), RGB(60, 180, 235)};
+static sc_clip_counts mtr_counts(void)
+{
+    return (sc_clip_counts){sc_eng.bus.clips, sc_eng.bus.post_clips, sc_eng.dry_clips, sc_eng.pre.clamps};
+}
 static sc_ramp sc_master;                /* MASTER, glided across each block */
 static int16_t sc_out[APP_BLOCK];
 static volatile uint8_t sc_panic_req;    /* app_panic -> the render (the engine belongs to the audio interrupt) */
@@ -107,6 +117,7 @@ static void engine_init(void)
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
                       sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN) &&
                       sc_engine_attach_spring(&sc_eng, sc_spring_buf, SC_SPRING_LEN));
+    { sc_clip_counts cc = mtr_counts(); sc_clipmon_init(&sc_mon, &cc, sc_eng.bus.soft); }
     if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
         sc_engine_attach_btin(&sc_eng, &sc_bt);
     sc_btin_feed_init(&sc_bt_feed, &sc_bt, &sc_cpu2_st, 0, 0);
@@ -442,6 +453,8 @@ static void speak(void)
             text_cat(t, " ");
             text_cat(t, h);
         }
+        if (sc_mon.latched)                  /* B3: a hard clip in the last 2 s */
+            text_cat(t, ". CLIP");
         ann_say(t, 0, ANN_NOW);
     }
     ann_tick(plat_ms());
@@ -722,6 +735,22 @@ static void key_cell(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t k, uin
         cv_rect(x + 2, y + h - p, w - 4, p, C_WHITE);
 }
 
+/* Stage B3: the output meter strip under the header (y 26..31) and the CLIP readout (ui/meter.h, docs/METERS.md).
+ * Fixed colours, not the palette's: GREEN, AMBER, RED, HOLD (the echo frozen). */
+static void meter_strip(uint32_t now)
+{
+    cv_begin(240, 6, C_BLACK);
+    cv_rect(MTR_X, 3, (int32_t)MTR_W, 1, C_LINE);                     /* the track */
+    if (sc_mon.bar_px)                                                  /* the output's RMS */
+        cv_rect(MTR_X, 2, (int32_t)sc_mon.bar_px, 3, MTR_C[sc_mon.colour]);
+    if (sc_mon.tick_px)                                                 /* its held peak */
+        cv_rect(MTR_X + (int32_t)sc_mon.tick_px - 2, 0, 2, 6, MTR_C[sc_mon.colour]);
+    cv_rect(222, 1, 12, 4, sc_mon.pre_colour == SC_MTR_GREEN ? C_DIM : MTR_C[sc_mon.pre_colour]);   /* pre-clip drive */
+    cv_blit(0, 26);
+    sc_mon_sig = sc_clipmon_sig(&sc_mon);
+    sc_mon.drawn_at = now;
+}
+
 static void draw(void)
 {
     char t[SC_STATUS_LEN];               /* >= 24: the status lines and the rest */
@@ -756,6 +785,7 @@ static void draw(void)
         }
     }
     cv_blit(0, 0);
+    meter_strip(now);
     cv_begin(240, 144, C_BLACK);
     if (ui.page) {                           /* the clash page: round, phase and its progress, limits, slot, buttons */
         const sc_clash *c = &sc_eng.clash;
@@ -1032,10 +1062,17 @@ void app_frame(void)
             ui.msg_until = 0;
         ui.redraw = 1;
     }
+    if (sc_ok) {                             /* B3: the meter and CLIP (main loop: the render's counters, read) */
+        sc_clip_counts cc = mtr_counts();
+        if (sc_clipmon_poll(&sc_mon, &cc, sc_eng.bus.soft, sc_meter_peak(&sc_eng.bus.post), sc_meter_rms(&sc_eng.bus.post),
+                            sc_meter_peak(&sc_eng.bus.pre), sc_eng.echo.held, now, MTR_W) && ann_on())
+            ann_say("CLIP", 0, ANN_NOW);     /* a hard clip: said at most every SC_CLIP_SAY_MS */
+    }
     if (ui.redraw) {
         ui.redraw = 0;
         draw();
-    }
+    } else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
+        meter_strip(now);                    /* the strip alone, at most 20 times a second */
 }
 
 /* ------------------------------------------------------------ companion --- */
@@ -1113,6 +1150,14 @@ int app_expect(const char *what, int *got)
         *got = sc_btin_quiet(&sc_bt);
     else if (!strcmp(what, "sc_fallback"))   /* blocks CPU0 rendered: grows while CPU2 is not running */
         *got = sc_eng.fallback_blocks > 0;
+    else if (!strcmp(what, "sc_mtr_colour")) /* B3: the meter's colour (ui/meter.h SC_MTR_*: 0 green .. 3 hold) */
+        *got = sc_mon.colour;
+    else if (!strcmp(what, "sc_mtr_pre"))    /* B3: the pre-clip drive indicator's colour */
+        *got = sc_mon.pre_colour;
+    else if (!strcmp(what, "sc_clip_latched")) /* B3: red latched by a hard clip (2 s) */
+        *got = sc_mon.latched;
+    else if (!strcmp(what, "sc_clip_says"))  /* B3: "CLIP"s said (rate-limited) */
+        *got = (int)sc_mon.says;
     else if (!strcmp(what, "sc_clips"))      /* bus samples past the soft clip (hard full scale) */
         *got = (int)sc_eng.bus.clips;
     else if (!strcmp(what, "sc_post_clips")) /* samples saturated after the clip (the panic declick tail) */

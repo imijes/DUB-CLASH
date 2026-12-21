@@ -13,6 +13,7 @@
 #include "../midi/midi_route.h"
 #include "../engine/bank.h"
 #include "../ui/status.h"
+#include "../ui/meter.h"
 #include "riddims.h"   // baked from tests/fixtures/riddims by tests/run_tests.sh (-I app/build/riddims)
 
 static int fails;
@@ -2773,6 +2774,75 @@ static void test_spring(void)
     }
 }
 
+// ---- Stage B3: meter conventions and the CLIP readout (ui/meter.h)
+static void test_meter(void)
+{
+    CHECK("meter dB: full scale 0, -1 dB step at 29204, -12 at 8231, floor -48",
+          sc_mtr_db(32767) == 0 && sc_mtr_db(40000) == 0 && sc_mtr_db(29204) == -1 && sc_mtr_db(29203) == -2
+          && sc_mtr_db(8231) == -12 && sc_mtr_db(8230) == -13 && sc_mtr_db(130) == -48 && sc_mtr_db(0) == SC_MTR_DB_MIN);
+    CHECK("meter px: linear in dB over the bar (-12 dBFS at 3/4, the floor at 0)",
+          sc_mtr_px(32767, 204) == 204 && sc_mtr_px(8231, 204) == 153 && sc_mtr_px(100, 204) == 0);
+    CHECK("meter bands: green < -12 dBFS <= amber < the knee (-1.6 dBFS) <= red",
+          sc_mtr_level(SC_MTR_AMBER - 1) == SC_MTR_GREEN && sc_mtr_level(SC_MTR_AMBER) == SC_MTR_AMBER_C
+          && sc_mtr_level(SC_MTR_KNEE - 1) == SC_MTR_AMBER_C && sc_mtr_level(SC_MTR_KNEE) == SC_MTR_RED);
+    sc_clipmon m; sc_clip_counts c = { 5, 6, 7, 8 }; uint32_t soft = 3;
+    sc_clipmon_init(&m, &c, soft);
+    int ok = !sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 0, 100, 204) && m.colour == SC_MTR_GREEN && !m.latched;
+    ok &= !sc_clipmon_poll(&m, &c, soft, 10000, 5000, 10000, 0, 110, 204) && m.colour == SC_MTR_AMBER_C && m.pre_colour == SC_MTR_AMBER_C;
+    ok &= !sc_clipmon_poll(&m, &c, soft, 10000, 5000, 10000, 1, 120, 204) && m.colour == SC_MTR_HOLD;
+    CHECK("meter colour: green, amber, HOLD while the echo is frozen (nothing red)", ok);
+    soft++; ok = !sc_clipmon_poll(&m, &c, soft, 30000, 20000, 33000, 1, 130, 204) && m.colour == SC_MTR_RED && m.pre_colour == SC_MTR_RED && !m.latched;
+    ok &= !sc_clipmon_poll(&m, &c, soft, 10000, 5000, 10000, 0, 140, 204) && m.colour == SC_MTR_AMBER_C;
+    CHECK("meter: red while the knee counter moves, not latched (amber again once it stops)", ok && !m.says);
+    c.bus++; ok = sc_clipmon_poll(&m, &c, soft, 10000, 5000, 10000, 1, 1000, 204) && m.latched && m.colour == SC_MTR_RED && m.says == 1;
+    ok &= !sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 1, 2999, 204) && m.colour == SC_MTR_RED;
+    ok &= !sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 0, 3000, 204) && !m.latched && m.colour == SC_MTR_GREEN;
+    CHECK("meter: a hard clip latches red 2 s (over HOLD), says CLIP once", ok);
+    c.tail++; ok = !sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 0, 3500, 204) && m.latched && m.says == 1;
+    c.dry++; ok &= !sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 0, 5999, 204) && m.says == 1;
+    c.clamp++; ok &= sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 0, 6000, 204) && m.says == 2 && m.latched;
+    ok &= !sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 0, 7999, 204) && m.latched;
+    ok &= !sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 0, 8000, 204) && !m.latched;
+    CHECK("meter: tail, dry and input clamp latch too; CLIP said at most once per 5 s; the latch runs from the last clip", ok);
+    c.bus = 0xFFFFFFFFu; sc_clipmon_poll(&m, &c, soft, 0, 0, 0, 0, 20000, 204); c.bus = 0;
+    ok = sc_clipmon_poll(&m, &c, soft, 0, 0, 0, 0, 30000, 204) && m.latched;
+    CHECK("meter: a counter wrapping still reads as a clip", ok);
+    // the strip's redraw: on a change, at most every 50 ms; turning red at once
+    sc_clipmon_init(&m, &c, soft); sc_clipmon_poll(&m, &c, soft, 4000, 2000, 4000, 0, 50000, 204);
+    uint32_t sig = sc_clipmon_sig(&m); m.drawn_at = 50000;
+    ok = !sc_clipmon_due(&m, sig, 50100);
+    sc_clipmon_poll(&m, &c, soft, 5000, 2500, 4000, 0, 50010, 204); ok &= !sc_clipmon_due(&m, sig, 50010) && sc_clipmon_due(&m, sig, 50050);
+    c.bus++; sc_clipmon_poll(&m, &c, soft, 5000, 2500, 4000, 0, 50020, 204); ok &= sc_clipmon_due(&m, sig, 50020);
+    CHECK("meter strip: redrawn on a change at most every 50 ms; a turn to red at once; unchanged: never", ok);
+    // the echo's own saturation (tanh in its loop at INTENSITY 1.1, PUSH) never turns the meter red
+    { static sc_midi_router r; static sc_engine en; int16_t out[SC_BLOCK];
+      sc_midi_init(&r, 0x07, 0, 0xFFFF);
+      sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
+      #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
+      CC10(SC_CC_ECHO_SEND, 127); CC10(SC_CC_ECHO_FB, 127); CC10(SC_CC_ECHO_HEADS, 0x70); CC10(SC_CC_ECHO_RATE, 127); CC10(SC_CC_ECHO_PUSH, 127);
+      sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 57, 127, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &on);
+      sc_clip_counts k = { en.bus.clips, en.bus.post_clips, en.dry_clips, en.pre.clamps };
+      sc_clipmon_init(&m, &k, en.bus.soft); int red = 0;
+      for (uint32_t b = 0; b < 44100u * 6 / SC_BLOCK; b++) {
+          sc_engine_render(&en, out, SC_BLOCK);
+          k = (sc_clip_counts){ en.bus.clips, en.bus.post_clips, en.dry_clips, en.pre.clamps };
+          sc_clipmon_poll(&m, &k, en.bus.soft, sc_meter_peak(&en.bus.post), sc_meter_rms(&en.bus.post), sc_meter_peak(&en.bus.pre), en.echo.held, b, 204);
+          red |= m.colour == SC_MTR_RED;
+      }
+      int32_t tape = 0; for (uint32_t i = 0; i <= en.echo.line.mask; i++) { int32_t v = dub_buf[i] < 0 ? -dub_buf[i] : dub_buf[i]; if (v > tape) tape = v; }
+      printf("   meter: echo tape peak %d, output peak %u, colour %u\n", tape, sc_meter_peak(&en.bus.post), m.colour);
+      // INTENSITY 1.1 + PUSH on a held note: the loop's gain past unity held by the tanh (the tape ~0.65 FS and up,
+      // ~1.8 dB of compression there), the bus under the knee: amber at most, never red, nothing said
+      CHECK("meter: the echo saturating in its loop (tape > 20000, held by its tanh) does not turn the meter red",
+            tape > 20000 && !red && !m.says && !en.bus.soft && !en.bus.clips);
+      CC10(SC_CC_ECHO_HOLD, 127); for (int b = 0; b < 64; b++) sc_engine_render(&en, out, SC_BLOCK);
+      k = (sc_clip_counts){ en.bus.clips, en.bus.post_clips, en.dry_clips, en.pre.clamps };
+      sc_clipmon_poll(&m, &k, en.bus.soft, sc_meter_peak(&en.bus.post), sc_meter_rms(&en.bus.post), sc_meter_peak(&en.bus.pre), en.echo.held, 5000, 204);
+      CHECK("meter: the echo frozen (HOLD) shows the HOLD colour", en.echo.held && m.colour == SC_MTR_HOLD);
+      #undef CC10
+    }
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2795,5 +2865,6 @@ int main(int argc, char **argv)
     test_preamp();
     test_echo();
     test_spring();
+    test_meter();
     return fails ? 1 : 0;
 }
