@@ -24,15 +24,15 @@
 
 /* Pool (big RAM buffers, fm1-base's pool): template leaves about 244 KB; Soundclash caps itself at 160 KiB. */
 #define SC_POOL_CAP           SC_KIB(160)
-#define SC_DUB_SEND_BYTES     SC_KIB(32)      // placeholder: dub send delay line (~0.37 s int16 mono at 44.1 kHz)
-#define SC_OVERDUB_RING_BYTES SC_KIB(96)      // placeholder: overdub ring (~1.1 s); clash state staged here
+#define SC_DUB_SEND_BYTES     SC_KIB(64)      // the Space Echo's tape (echo.h): 32768 int16 at 22.05 kHz, 1.49 s (B1: 32 -> 64)
+#define SC_OVERDUB_RING_BYTES SC_KIB(64)      // overdub ring (0.74 s at 44.1 kHz; B1: 96 -> 64, its in-use size)
 #define SC_BTIN_RING_BYTES    SC_KIB(32)      // Bluetooth audio in (btin.h): 8192 stereo int16 frames, ~186 ms at 44.1 kHz (half, ~93 ms: the servo target and burst headroom; 16 KiB underran on 25-43 ms main-loop passes, hw 2026-12-19)
 #define SC_POOL_TOTAL         (SC_DUB_SEND_BYTES + SC_OVERDUB_RING_BYTES + SC_BTIN_RING_BYTES)   // caps: 160 KiB, asserted <= 160 KiB (no room left)
 /* The A2DP sink adds no Soundclash pool: its decoder writes straight into sc_btin_buf (no donor btr_pcm/btr_output),
    and drift is corrected on the reader side (asrc.h, 1,056 B table in flash). docs/BT_SBC_LIFT.md. */
 /* In use (app.c's power-of-two delay lines, a sub-usage of the caps above, not a ceiling):
-   32 KiB dub + 64 KiB overdub + 32 KiB Bluetooth in = 128 KiB; the overdub cap's other 32 KiB is headroom. */
-#define SC_POOL_IN_USE        SC_KIB(32 + 64 + 32)
+   64 KiB echo + 64 KiB overdub + 32 KiB Bluetooth in = 160 KiB: every cap full (B2's springs raise SC_POOL_CAP). */
+#define SC_POOL_IN_USE        SC_KIB(64 + 64 + 32)
 
 /* Flash/ROM (read-only at runtime): template leaves about 372 KB; code growth needs the rest. */
 #define SC_FLASH_DATA_CAP     SC_KIB(192)

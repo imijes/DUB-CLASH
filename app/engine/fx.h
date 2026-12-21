@@ -121,6 +121,17 @@ static inline uint32_t sc_isqrt32(uint32_t v)
     while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; }
     return r;
 }
+// Saturation: y = FS tanh(x / FS) for |x| < 4 FS (past it: the table's end, ~FS), from a 257-entry table (fx_tab.c,
+// 514 B of flash) read linearly. Near 0 it is ~x (-0.03 dB at -20 dBFS); every product stays inside 32 bits.
+#define SC_TANH_N 256
+extern const int16_t sc_tanh_tab[SC_TANH_N + 1];
+static inline int32_t sc_tanh16(int32_t x)
+{
+    int32_t a = x < 0 ? -x : x;
+    if (a > 131071) a = 131071;
+    int32_t i = a >> 9, f = a & 511, y = sc_tanh_tab[i] + (((sc_tanh_tab[i + 1] - sc_tanh_tab[i]) * f) >> 9);
+    return x < 0 ? -y : y;
+}
 static inline uint32_t sc_meter_peak(const sc_meter *m) { return m->pk >> 12; }
 static inline uint32_t sc_meter_rms(const sc_meter *m) { return sc_isqrt32((uint32_t)(m->ms.y < 0 ? 0 : m->ms.y) << 5); }
 #endif

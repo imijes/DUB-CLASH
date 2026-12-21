@@ -43,6 +43,16 @@ if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/preamp.c app/en
     echo "FAIL a 64-bit or floating type in the preamp / bus / fx.h hot path"; exit 1
 fi
 echo "ok   preamp + bus: no external calls, 32-bit only"
+echo "== render path: the Space Echo calls only the engine's delay init and fx table (and the compiler's zeroing); 32-bit only"
+for f in echo fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+ext=$(nm -u app/build/host/rp_echo.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(sc_delay_init|sc_tanh_tab|memset|bzero)?$' || true)
+if [ -n "$ext" ]; then echo "FAIL echo render path calls out: $ext"; exit 1; fi
+if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/echo.c app/engine/echo.h app/engine/fx_tab.c app/engine/delay.c app/engine/delay.h; then
+    echo "FAIL a 64-bit or floating type in the echo hot path"; exit 1
+fi
+tab=$(nm app/build/host/rp_fx_tab.o | grep -c ' [RS] _*sc_tanh_tab$' || true)
+if [ "$tab" != 1 ]; then echo "FAIL sc_tanh_tab is not read-only data"; exit 1; fi
+echo "ok   echo: no external calls, 32-bit only, tanh table in flash (read-only)"
 echo "== app/tests/test_engine.c"
 mkdir -p app/build/host
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bk" -o app/build/host/test_engine \

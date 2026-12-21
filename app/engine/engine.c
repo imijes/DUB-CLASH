@@ -3,19 +3,19 @@
 _Static_assert(SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM, "the clash takes the deck's index as is");
 
 static void src_dry(void *ctx, int16_t *o, uint32_t n) { const int16_t *d = ((sc_engine *)ctx)->dry; for (uint32_t i = 0; i < n; i++) o[i] = d[i]; }
-static void src_dub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->dub, e->dry, o, n); }
+static void src_echo(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; e->echo.bpm_x100 = e->clock.bpm_x100; sc_echo_process(&e->echo, e->dry, o, n); }
 static void src_overdub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->overdub, e->dry, o, n); }
 
 int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, const sc_cpu2 *cpu2,
                    int16_t *dub_buf, uint32_t dub_len)
 {
-    if (!in || !sc_dub_init(&e->dub, dub_buf, dub_len, SC_DUB_SEND_BYTES)) return 0;
+    if (!in || !sc_echo_init(&e->echo, dub_buf, dub_len, SC_DUB_SEND_BYTES)) return 0;
     sc_clock_init(&e->clock, rate, bpm_x100);
     sc_clocksrc_init(&e->csrc);
     sc_synth_init(&e->synth, rate);
     sc_bus_init(&e->bus);
     sc_bus_add(&e->bus, src_dry, e, SC_Q15_ONE);
-    sc_bus_add(&e->bus, src_dub, e, SC_DUB_RETURN_Q15);
+    sc_bus_add(&e->bus, src_echo, e, SC_DUB_RETURN_Q15);
     sc_shot_init(&e->shot, rate, 0);
     sc_clash_init(&e->clash, 0);
     sc_riddim_init(&e->riddim, rate);
@@ -64,8 +64,8 @@ void sc_engine_panic(sc_engine *e)
     e->tune = SC_TUNE_BANK; e->tune_pending = 0;
     if (e->bt) sc_btin_panic(e->bt);   // Bluetooth in: gain ramps to 0, buffered frames dropped; reopens with the master
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
-    dub_shut(&e->dub);
-    e->hold = e->dub.line.mask + 1u;
+    sc_echo_panic(&e->echo);       // PANIC clears the tape: a block at a time while the master is shut
+    e->hold = sc_echo_clear_samples(&e->echo);
     if (e->overdub.line.buf) {
         dub_shut(&e->overdub);
         if (e->overdub.line.mask + 1u > e->hold) e->hold = e->overdub.line.mask + 1u;
@@ -107,7 +107,7 @@ int  sc_engine_riddim(sc_engine *e, uint8_t idx)
 
 void sc_engine_attach_btin(sc_engine *e, sc_btin *bt) { e->bt = bt; }
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
-void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_dub_set_send(&e->dub, q15); }
+void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_echo_set_send(&e->echo, q15); }
 
 static int stamp_slot_ok(const sc_engine *e) { return one_shot_at(e->shot.bank, e->clash.cfg.stamp_idx); }
 
@@ -174,7 +174,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     }
     if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
     if (cmd == SC_CLASH_ABORT || cmd == SC_CLASH_START) sc_scrub_cancel(&e->scrub);   // a held REWIND releases now
-    if (cmd == SC_CLASH_ABORT) { sc_preamp_reset(&e->pre, 0); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
+    if (cmd == SC_CLASH_ABORT) { sc_preamp_reset(&e->pre, 0); sc_echo_release(&e->echo); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
     if (cmd == SC_CLASH_START) {             // GO: a fresh deal from the crate; the stream, if it runs clean, is the tune
         e->starts++;
         if (e->crate.n) sc_crate_seed(&e->crate, e->crate_seed + e->starts * 0x9E3779B9u);
@@ -186,6 +186,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
 static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
 {
     if (sc_preamp_cc(&e->pre, cc, v)) return;   // CC 20-25: isolator keys, key mode, HPF position (preamp.h)
+    if (sc_echo_cc(&e->echo, cc, v)) return;    // CC 26-31, 85: the Space Echo (echo.h)
     if (cc == SC_CC_CLASH_VERDICT) { clash_cmd(e, SC_CLASH_VERDICT, v); return; }
     if (cc == SC_CC_RIDDIM_PRE) { sc_riddim_set_pre(&e->riddim, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_RIDDIM_CUT) { sc_riddim_set_cut(&e->riddim, sc_riddim_cc_q15(v)); return; }
@@ -260,7 +261,7 @@ static void clash_cues(sc_engine *e)
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
     if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
-    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_preamp_reset(&e->pre, 0); }   // judging: nothing rings on, bands open
+    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_preamp_reset(&e->pre, 0); sc_echo_release(&e->echo); }   // judging: bands open, the echo's tails ring
     if (q & SC_CUE_ROUND_START) {
         if (e->tune == SC_TUNE_BANK) {       // v0.2: the riddim, the groove with none (or ON)
             sc_riddim_start(&e->riddim);

@@ -2469,6 +2469,145 @@ static void test_preamp(void)
       CHECK("tail accounting: saturating adds after the clip are counted", c == 2 && d == 32767); }
 }
 
+// ---- Stage B1: the Space Echo (echo.h)
+static int16_t ec_in[44100 * 4], ec_out[44100 * 4];
+static void ec_run(sc_echo *e, const int16_t *in, int16_t *out, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i += SC_BLOCK) sc_echo_process(e, in + i, out + i, n - i < SC_BLOCK ? n - i : SC_BLOCK);
+}
+static void ec_sine(int16_t *x, uint32_t n, double f, double amp, uint32_t t0)
+{
+    for (uint32_t i = 0; i < n; i++) x[i] = (int16_t)lrint(amp * sin(2.0 * 3.14159265358979323846 * f * (double)(t0 + i) / 44100.0));
+}
+static double ec_d2_ratio(const int16_t *y, uint32_t n)   // max |2nd difference| / peak: a pure tone's is (2 pi f / fs)^2
+{
+    int32_t pk = 1, d2 = 0;
+    for (uint32_t i = 2; i < n; i++) {
+        int32_t a = y[i] < 0 ? -y[i] : y[i], d = y[i] - 2 * y[i - 1] + y[i - 2]; d = d < 0 ? -d : d;
+        if (a > pk) pk = a; if (d > d2) d2 = d;
+    }
+    return (double)d2 / pk;
+}
+static uint32_t ec_peak_near(const int16_t *y, uint32_t from, uint32_t to)
+{
+    uint32_t at = from; int32_t best = -1;
+    for (uint32_t i = from; i < to; i++) { int32_t a = y[i] < 0 ? -y[i] : y[i]; if (a > best) { best = a; at = i; } }
+    return at;
+}
+
+static void test_echo(void)
+{
+    static sc_echo e;
+    _Static_assert(sizeof(sc_echo) <= 384u, "sc_echo past its 384 B share of SC_STATE_RAM_BYTES");
+    const uint32_t len = SC_DUB_SEND_BYTES / 2u;
+    CHECK("echo: refuses an over-cap or non-pow2 tape", !sc_echo_init(&e, dub_buf, len * 2u, SC_DUB_SEND_BYTES)
+          && !sc_echo_init(&e, dub_buf, 3000, SC_DUB_SEND_BYTES) && sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES));
+    // at rest: exact zeros, asleep (the bus sum stays bit-exact)
+    { ec_sine(ec_in, 4096, 440, 20000, 0); ec_run(&e, ec_in, ec_out, 4096); int z = 1;
+      for (uint32_t i = 0; i < 4096; i++) z &= !ec_out[i];
+      CHECK("echo: no send, a silent tape: exact zeros and asleep", z && sc_echo_idle(&e)); }
+    // head timing, free (1 : 1.91 : 2.88) and synced (1 : 2 : 3): an impulse's three repeats
+    for (int synced = 0; synced < 2; synced++) {
+        sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES);
+        sc_echo_set_rate(&e, 0); sc_echo_set_heads(&e, 7); sc_echo_set_fb(&e, 0);
+        if (synced) sc_echo_set_sync(&e, SC_ECHO_D8);
+        memset(ec_in, 0, sizeof ec_in); ec_run(&e, ec_in, ec_out, 256);             // asleep: the motor snaps to rate
+        sc_echo_set_send(&e, SC_Q15_ONE); ec_run(&e, ec_in, ec_out, 1024);          // the send's ramp done
+        ec_in[100] = 20000; ec_run(&e, ec_in, ec_out, 44100 * 2);
+        int ok = 1; uint32_t p[3];
+        for (uint32_t h = 0; h < 3; h++) {
+            uint32_t d = (uint32_t)((sc_echo_head_q8(&e, h, e.d1) * 2 + 128) >> 8), want = 100u + d + SC_ECHO_LAT;
+            p[h] = ec_peak_near(ec_out, want - 40u, want + 40u);
+            ok &= p[h] + 2u >= want && p[h] <= want + 2u;
+            printf("     head %u: delay %u + %u, repeat at %u (want %u)\n", h + 1, d, SC_ECHO_LAT, p[h], want);
+        }
+        if (synced) ok &= p[1] - p[0] >= 11023u && p[1] - p[0] <= 11027u && p[2] - p[0] >= 22048u && p[2] - p[0] <= 22052u;
+        CHECK(synced ? "echo: synced heads 1 : 2 : 3 at 1/8 (120 BPM): 250 / 500 / 750 ms, to 2 samples"
+                     : "echo: free heads 1 : 1.91 : 2.88 at the slow end (175 ms), to 2 samples", ok);
+    }
+    // past unity (INTENSITY 1.1, PUSH, three heads): bounded by the tanh, no wrap, not stuck at the rails
+    { sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES);
+      sc_echo_set_rate(&e, 127); sc_echo_set_heads(&e, 7); sc_echo_set_fb(&e, SC_ECHO_FB_MAX); sc_echo_set_send(&e, SC_Q15_ONE);
+      sc_echo_push(&e, 1);
+      uint32_t s = 1; for (uint32_t i = 0; i < 22050; i++) { s = s * 1664525u + 1013904223u; ec_in[i] = (int16_t)(s >> 16); }
+      memset(ec_in + 22050, 0, sizeof(int16_t) * (44100 * 4 - 22050));
+      ec_run(&e, ec_in, ec_out, 44100 * 4);
+      int32_t tape = 0; uint32_t rails = 0; double ms = 0;
+      for (uint32_t i = 0; i < len; i++) { int32_t a = dub_buf[i] < 0 ? -dub_buf[i] : dub_buf[i]; if (a > tape) tape = a; }
+      for (uint32_t i = 0; i < 44100 * 4; i++) { rails += ec_out[i] == 32767 || ec_out[i] == -32768; if (i >= 44100 * 3) ms += (double)ec_out[i] * ec_out[i]; }
+      printf("     feedback 1.1 + PUSH: tape peak %d, rail samples %u, last second %.1f dBFS rms\n", tape, rails, 10 * log10(ms / 44100 / 1073741824.0 + 1e-12));
+      CHECK("echo: past unity feedback stays bounded (tape <= tanh's 32745, rails < 0.1%)", tape <= 32745 && rails < 44100 * 4 / 1000); }
+    // clicks: the motor's glide, PUSH and HOLD on a 440 Hz tone (a pure tone's d2/peak is 0.0039; a click is far past)
+    { const double tone = 0.00393;
+      sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES);
+      sc_echo_set_rate(&e, 0); sc_echo_set_heads(&e, 1); sc_echo_set_fb(&e, 0); sc_echo_set_send(&e, SC_Q15_ONE);
+      ec_sine(ec_in, 44100 * 4, 440, 12000, 0);
+      ec_run(&e, ec_in, ec_out, 44100);
+      double steady = ec_d2_ratio(ec_out + 22050, 22050);
+      sc_echo_set_rate(&e, 127); ec_run(&e, ec_in + 44100, ec_out, 44100);
+      double glide = ec_d2_ratio(ec_out, 44100);
+      printf("     d2/peak: steady %.5f, motor glide %.5f (tone %.5f)\n", steady, glide, tone);
+      CHECK("echo: REPEAT RATE glides (pitch bends, up to ~1.4x), no click", steady < tone * 1.2 && glide < tone * 2.2);
+      { double left = (double)(e.d1 - e.tau_to) / (SC_ECHO_SLOW_Q8 - e.tau_to);   // exp(-1 / 0.33) = 4.8% of the step
+        printf("     motor: %.2f%% of the step left after 1 s (0.33 s lag: 4.83%%)\n", 100 * left);
+        CHECK("echo: the motor follows a 0.33 s first-order lag (4.8% left after 1 s, +-0.5%)", fabs(left - 0.0483) < 0.005); }
+      sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES);
+      sc_echo_set_rate(&e, 64); sc_echo_set_heads(&e, 1); sc_echo_set_fb(&e, 6000); sc_echo_set_send(&e, 8192);
+      ec_run(&e, ec_in, ec_out, 44100);
+      sc_echo_push(&e, 1); ec_run(&e, ec_in + 44100, ec_out, 22050);
+      double push = ec_d2_ratio(ec_out, 22050);
+      CHECK("echo: PUSH: send to unity, no click", push < tone * 1.3 && e.send.target == SC_Q15_ONE);
+      ec_run(&e, ec_in + 66150, ec_out, 22050);
+      CHECK("echo: PUSH glides INTENSITY to 1.05 in 150 ms", sc_ramp_done(&e.fb) && sc_ramp_gain(&e.fb) == SC_ECHO_FB_PUSH);
+      sc_echo_push(&e, 0); ec_run(&e, ec_in + 88200, ec_out, 22050);
+      CHECK("echo: PUSH released: back to the set send and INTENSITY", e.send.target == 8192 && sc_ramp_gain(&e.fb) == 6000 && ec_d2_ratio(ec_out, 22050) < tone * 1.3);
+      // HOLD: the tape repeats what it holds, sample for sample; the input no longer reaches it
+      sc_echo_hold(&e, 1); ec_run(&e, ec_in + 110250, ec_out, 22050);
+      double hold = ec_d2_ratio(ec_out, 22050);
+      memset(ec_in, 0, sizeof ec_in); ec_run(&e, ec_in, ec_out, 44100 * 2);
+      uint32_t L = (uint32_t)(e.d1 >> 8); int periodic = 1;
+      for (uint32_t i = 1; i < 4000; i++) periodic &= sc_delay_tap(&e.line, i) == sc_delay_tap(&e.line, i + L);
+      double a = 0, b = 0; for (uint32_t i = 0; i < 22050; i++) { a += (double)ec_out[22050 + i] * ec_out[22050 + i]; b += (double)ec_out[66150 + i] * ec_out[66150 + i]; }
+      printf("     HOLD: d2/peak %.5f, loop %u tape samples, level 0.5 s vs 1.5 s in: %.2f dB\n", hold, L, 10 * log10(b / a));
+      CHECK("echo: HOLD engages without a click, the tape loops exactly (period = head 1), the level holds (+-0.5 dB)",
+            hold < tone * 1.3 && periodic && fabs(10 * log10(b / a)) < 0.5);
+      sc_echo_release(&e); ec_run(&e, ec_in, ec_out, 44100 * 2);
+      CHECK("echo: release (JUDGE / ABORT): HOLD and PUSH let go, the tail decays on its own", !e.held && !e.push && sc_ramp_gain(&e.hold) == 0); }
+    // CCs on the one-shot channel
+    { sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES); int ok = !sc_echo_cc(&e, 25, 1) && !sc_echo_cc(&e, 32, 1);
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_SEND, 127) && e.send_set == 32766 && sc_echo_cc(&e, SC_CC_ECHO_FB, 127) && e.fb_set == SC_ECHO_FB_MAX;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_HEADS, 0x50) && e.heads == 5 && sc_echo_cc(&e, SC_CC_ECHO_RATE, 127) && e.rate == 127;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_SYNC, 0) && e.sync == SC_ECHO_FREE && sc_echo_cc(&e, SC_CC_ECHO_SYNC, 127) && e.sync == SC_ECHO_D2;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_PUSH, 127) && e.push && sc_echo_cc(&e, SC_CC_ECHO_PUSH, 0) && !e.push;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_HOLD, 64) && e.held && sc_echo_cc(&e, SC_CC_ECHO_HOLD, 63) && !e.held;
+      CHECK("echo CCs: 26 send, 27 rate, 28 intensity, 29 heads, 30 PUSH, 31 HOLD, 85 sync; 25 and 32 not the echo's", ok); }
+    // the engine: panic clears the tape; JUDGE and ABORT let the tails ring
+    { static sc_midi_router r; static sc_engine en; int16_t out[SC_BLOCK];
+      sc_midi_init(&r, 0x07, 0, 0xFFFF);
+      sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, len);
+      #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
+      CC10(SC_CC_ECHO_SEND, 127); CC10(SC_CC_ECHO_FB, 80); CC10(SC_CC_ECHO_PUSH, 127); CC10(SC_CC_ECHO_HOLD, 127);
+      sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 57, 127, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &on);
+      for (int b = 0; b < 44100 / 32; b++) sc_engine_render(&en, out, SC_BLOCK);
+      CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
+      CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&en, out, SC_BLOCK);
+      int any = 0; for (uint32_t i = 0; i < len; i++) any |= dub_buf[i];
+      CHECK("engine: ABORT lets go of PUSH and HOLD; the tape keeps its tail", !en.echo.push && !en.echo.held && any && !en.echo.clearing);
+      CC10(SC_CC_ECHO_PUSH, 127); CC10(SC_CC_ECHO_HOLD, 127); CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
+      play_until(&en, SC_CLASH_JUDGE, out); sc_engine_render(&en, out, SC_BLOCK);
+      any = 0; for (uint32_t i = 0; i < len; i++) any |= dub_buf[i];
+      CHECK("engine: JUDGE lets go of PUSH and HOLD; the tails ring", en.clash.state == SC_CLASH_JUDGE && !en.echo.push && !en.echo.held && any);
+      sc_engine_panic(&en);
+      CHECK("engine: the panic's hold covers the tape's clear", en.hold >= sc_echo_clear_samples(&en.echo));
+      for (int b = 0; b < 4000 && en.hold; b++) sc_engine_render(&en, out, SC_BLOCK);
+      for (int b = 0; b < 4; b++) sc_engine_render(&en, out, SC_BLOCK);   // the master's ramp up
+      any = 0; for (uint32_t i = 0; i < len; i++) any |= dub_buf[i];
+      CHECK("engine: PANIC clears the tape (send and intensity 0, asleep) by the time the master reopens",
+            !any && sc_echo_idle(&en.echo) && !en.echo.send_set && sc_ramp_gain(&en.master) == SC_Q15_ONE);
+      #undef CC10
+    }
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2489,5 +2628,6 @@ int main(int argc, char **argv)
     test_hud();
     test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
+    test_echo();
     return fails ? 1 : 0;
 }

@@ -40,8 +40,8 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "midi/midi_route.h"
 #include "ui/status.h"
 _Static_assert(sizeof(settings_t) == 12 && SC_TRACK_COUNT == 2, "settings record SCS1: 12 bytes (companion.txt)");
-#define SC_DUB_LEN 16384u                /* samples: SC_DUB_SEND_BYTES, the largest power of two in it */
-#define SC_OVERDUB_LEN 32768u            /* samples: 64 of SC_OVERDUB_RING_BYTES' 96 KiB (power of two) */
+#define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (22.05 kHz, 1.49 s) */
+#define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
 _Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES && SC_OVERDUB_LEN * 2u <= SC_OVERDUB_RING_BYTES, "pool caps");
 #define SC_BTIN_FRAMES 8192u             /* stereo frames: SC_BTIN_RING_BYTES (power of two) */
 _Static_assert(SC_BTIN_FRAMES * 4u == SC_BTIN_RING_BYTES, "btin ring fills its cap");

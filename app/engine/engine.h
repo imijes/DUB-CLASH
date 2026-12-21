@@ -21,6 +21,7 @@
 #include "handoff.h"
 #include "scrub.h"
 #include "preamp.h"
+#include "echo.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
 // Bluetooth stream is the volley's tune (riddim and groove held off); SYNTH the stream paused, dropped or starved
@@ -36,7 +37,7 @@ typedef struct {
     sc_evq  *in;                  // events from midi/ (consumer side)
     const sc_cpu2 *cpu2;          // NULL or not RUNNING: render on CPU0 (deterministic fallback)
     sc_synth synth;
-    sc_dub   dub;
+    sc_echo  echo;                // the dub send: the Space Echo (echo.h, Stage B1), on the pool line
     sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
     sc_clash clash;               // clash rounds / reload / dub-stamp state (SC_EV_CLASH commands)
     sc_shot  shot;                // one-shots from the riddim bank (SC_EV_TRIG or MIDI ch 10, bank.h); empty bank: rejected

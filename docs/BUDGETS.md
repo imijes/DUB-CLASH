@@ -5,6 +5,31 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: Stage B1 Space Echo (plain DB8F46CC vs B2045950, receiver AFC3BC0E vs 99BF67D4; hardware 2026-12-20)
+
+`app/engine/echo.*`: the dub send is the Space Echo (22.05 kHz int16 tape, 31-tap half-bands, three heads, motor
+lag, tape filters, tanh in the loop, PUSH / HOLD, JUDGE / ABORT ring, PANIC clears). Pool caps: dub send 32 -> 64
+KiB (its line 16,384 -> 32,768 samples), overdub 96 -> 64 KiB (its line unchanged at 32,768); `SC_POOL_CAP` stays
+160 KiB, every cap now full. `sc_echo` 304 B, `sc_engine` 3,008 B on the 64-bit host (cap 4 KiB). Tanh table 514 B
+in flash. Checks pass (no external calls, no 64-bit or float type in echo / delay / fx_tab).
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 192,356 -> 195,808 B | 233,168 -> 236,868 B | +3,452 / +3,700 B |
+| RAM (`.data` + `.bss`) | 42,328 -> 42,596 B | 50,028 -> 50,296 B | +268 B |
+| Pool | 204,888 -> 237,656 B | 220,952 -> 253,720 B | +32,768 B (the tape) |
+| RAM code (`.ram_text`) | 3,752 B | 3,752 B | ±0 |
+
+Hardware (AFC3BC0E on FM-1_2400, 20 min up, CoreAudio captures): render peak `maxus` 3,044 us = 52% of the 5,805 us
+block (Stage A 2,857 us) with three heads + PUSH + the riddim, groove and isolator: under the 65% `.ram_text` gate.
+DMA `late` 11 at every record from 5:00 to 20:00 (boot only: 0 under load); BT ovrms / und / lost 0; 0 full-scale
+samples. Heads: 174.5 ms (head 1 slow), 176.7 / 336.0 / 505.7 ms free, 251.3 / 501.4 / 751.5 ms at 1/8 sync.
+Glide / PUSH: HF (> 6 kHz) within ~2 dB of the steady tone; HOLD on: a -91 dBFS HF trace (63 dB under the tone).
+HOLD holds the level to 0.0 dB; ABORT and JUDGE tails ring out (JUDGE: ~15 dB/s over 4.5 s, the riddim stopped);
+PANIC: digital silence, the next note dry. TIMER5 `gap` 2,033 us appeared in the window with screen reads every
+1.5 s and was not passed in a window without them; it is a held maximum (dbgstats.c), so the cause is unproven.
+USB audio from the host is not routed into the engine in this build (B5's opt-in); Bluetooth in was not connected.
+
 ## Measured: Stage A preamp (plain B2045950 vs 466E25AD, receiver 99BF67D4 vs 00A0CEBE; host only, not flashed)
 
 `app/engine/preamp.*`: the bus insert before the soft clip (11-step HPF, 4-band LR4 isolator), bus meters before

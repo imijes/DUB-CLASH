@@ -24,6 +24,15 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
 - `platform/receiver/bt_receiver_pcm.c`, `app/engine/btin.*`, `asrc.*` and `btin_feed.*` are Soundclash's own
   (MPL-2.0).
 - `app/engine/preamp.*` (Stage A HPF + isolator) and its `fx.h` filter/meter helpers are Soundclash's own (MPL-2.0).
+- `app/engine/echo.*` (Stage B1 Space Echo), `fx_tab.c` and `fx.h`'s `sc_tanh16` are Soundclash's own (MPL-2.0),
+  written from published descriptions and measurements only: no code from any tape-echo emulation was read or used
+  (ChowTape, JE-201 and Dub-1-RND are GPL-3.0 and were not opened as code). Sources: V. Välimäki, J. Parker and J. S.
+  Abel, "Parametric spring reverberation effect", JAES 58(7/8), 2010; J. Parker, "Efficient dispersion generation
+  structures for spring reverb emulation", EURASIP JASP, 2011; J. Chowdhury, "Real-time physical modelling for analog
+  tape machines", DAFx 2019; D. T. Yeh et al., DAFx 2006 (saturation). The multi-head echo's measured figures (head
+  ratios 1 : 1.91 : 2.88, 60-175 ms head 1, a 0.33 s motor lag, an 85 Hz low cut and a 7.5 / 2.5 kHz speed-coupled
+  high cut) come from the measurement notes in Bass Something 2's `docs/RE201_ROADMAP.md` (facts, no code). The
+  half-band, filter and tanh tables are computed from closed forms.
   The 11-position stepped high-pass follows the corner layout of the passive studio high-pass filters used in 1970s
   Kingston dub mixing (King Tubby's); no code, schematic or recording is taken from anyone.
 
