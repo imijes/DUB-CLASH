@@ -5,6 +5,46 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: Stage B2 spring tank (plain 967F37B3 vs 1F4E459F, receiver 68EE91E6 vs ABC0EA5F; hardware 2026-12-20)
+
+`app/engine/spring.*`: three springs at 22.05 kHz (one 1024-sample int16 pool line each), 8 stretched all-passes
+per spring for the dispersion, DARK / BRIGHT parameter sets, DECAY 0.4-3.5 s, fed the dry send + the echo's return
+and summed into the echo's bus source (no new bus slot: 4 of 4 were in use). `hb.h` now holds the half-band pair the
+echo and the spring share (the echo's output is unchanged: every B1 check passes as before). The SPACE macro (CC 86)
+sets the spring send, DECAY and the echo's new tone together; CCs 87 / 89 / 90 set each spring control alone.
+Pool caps: `SC_SPRING_BYTES` 8 KiB (6 KiB in use), `SC_POOL_CAP` 160 -> 168 KiB, `SC_POOL_TOTAL` 168 of 168 KiB,
+`SC_POOL_IN_USE` 160 -> 166 KiB. `sc_spring` 520 B, `sc_echo` 304 -> 312 B, `sc_engine` 3,536 B on the 64-bit host
+(cap 4 KiB). `sc_engine_quiet` (the flash-write safe boundary) now also waits for the echo's tape and the spring to
+fall silent. Checks pass (no external calls, no 64-bit or float type in echo / spring / hb / fx_tab; tables read-only).
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 195,808 -> 199,876 B | 236,868 -> 240,524 B | +4,068 / +3,656 B |
+| RAM (`.data` + `.bss`) | 42,600 -> 43,112 B | 50,300 -> 50,812 B | +512 B (`sc_spring` in `sc_eng`) |
+| Pool | 237,656 -> 243,800 B | 253,720 -> 259,864 B | +6,144 B (the springs) |
+| RAM code (`.ram_text`) | 3,752 B | 3,752 B | ±0 |
+
+Host (test_engine.c): first returns at 2 x the shortest spring (33.2 ms DARK, 24.5 ms BRIGHT), nothing before; the
+4 kHz - 1 kHz group delay of the first trip 23.0 / 26.1 samples against the all-passes' 22.1 / 28.0 (±30%), about
+twice that on the second trip; RT60 0.38 s at DECAY 0 and 2.62 s at DECAY 127 (3.5 s design at DC: the damping
+shortens the highs); full-scale dry + echo bounded by the tanh (<= 32,745); a DECAY 127 tail settles to exact zeros
+3.72 s after its input stops (send held), asleep once the send closes; a set change while ringing fades 10 ms with
+no click; the spring stays up while the echo's tape holds a tail above -54 dBFS; ABORT and JUDGE tails ring; PANIC
+clears the tank at once. The B1 baselines rebuilt here (1F4E459F / ABC0EA5F) give RAM 42,600 / 50,300 B, 4 B over
+the 42,596 / 50,296 B recorded for B1 below.
+
+Hardware (68EE91E6 on FM-1_2400, 10 min up, CoreAudio captures): render peak `maxus` 3,656 us = 63.0% of the 5,805
+us block (B1 3,044 us, 52%) with three heads + PUSH + the spring at send 127 / DECAY 127 / SPACE 127 + the riddim,
+groove and isolator: under the 65% `.ram_text` gate, with ~2 points left. DMA `late` 11 at both records (boot only);
+BT ovrms / und / lost 0; no crashes; TIMER5 `gap` 1,994 us in the window with screen reads (as B1). Captures: 0
+full-scale samples; idle and sends-off stretches are digital silence. RT60 (a short blip, broadband): DARK 0.30 /
+1.30 / 2.90 s at DECAY 0 / 64 / 127, BRIGHT 1.50 s at 64. DARK <-> BRIGHT four times on a held A4: d2 unchanged
+(-71.2 dBFS), HF (> 6 kHz) at most -92.4 dBFS (-98.9 steady, 64 dB under the tone; B1 accepted HOLD's -91), the
+level within 1 dB through the fade. CC 86 swept 0 -> 127 -> 0 in 8 s with the echo on: HF -95.1 dBFS, no step.
+ABORT: the tail falls -33 -> -100 dBFS over 4 s (the riddim stopped), no transient but its hats; JUDGE: ~15.5 dB/s
+from -28 to -97 dBFS over 4.5 s, then exact zeros (both settled); PANIC: digital silence at once, the next note
+dry (77 ms, no echo or spring).
+
 ## Measured: Stage B1 Space Echo (plain DB8F46CC vs B2045950, receiver AFC3BC0E vs 99BF67D4; hardware 2026-12-20)
 
 `app/engine/echo.*`: the dub send is the Space Echo (22.05 kHz int16 tape, 31-tap half-bands, three heads, motor
@@ -427,7 +467,7 @@ app slot; an install erases them.
 |---|---|---|---|
 | Flash (app slot) | 581 KB | 209 KB | 192 KiB for data, rest for code |
 | RAM (`.data` / `.bss`) | 96 KB | 73 KB | 16 KiB |
-| Pool (big RAM buffers) | 336 KB | 92 KB | 160 KiB |
+| Pool (big RAM buffers) | 336 KB | 92 KB | 168 KiB (B2: 160 -> 168) |
 
 | Cap | Store | Size | Status |
 |---|---|---|---|
@@ -435,14 +475,16 @@ app slot; an install erases them.
 | Event queues (2 × 64 events: keys, MIDI in; 3 × 16: MIDI out) | RAM | 2,192 B | measured (4F1B5E0F): 2 × 780 + 3 × 204 = 2,172 B (3,900 B before: 5 × 64); size of `sc_event` (12 B) is checked in a test |
 | Engine state and counters | RAM | 3 KiB (2 KiB before Slice 7) | measured (v0.2 Slice 7, 30BF34C1): engine 2,032 B on the device (`sc_eng`; 2,192 B in the 64-bit host test that asserts the cap; 940 B at Slice 4), router state 16 B, cpu2 20 B, master ramp 12 B |
 | **RAM total** | RAM | 9,360 B (~9.1 KiB) of 16 KiB (11,088 B before the out-queue trim) | asserted; measured 4,760 B (4F1B5E0F: router 1,408, keys queue 780, engine 2,060, output block 512; 6,488 B at 3cc7a6b) |
-| Dub send | pool | 32 KiB cap, 32 KiB in use | measured: 32,768 B |
-| Overdub ring (clash state staged here, committed at safe boundaries) | pool | 96 KiB cap, 64 KiB in use | measured: 65,536 B |
-| **Pool total** | pool | caps 128 of 160 KiB ceiling; 96 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 98,304 B |
+| Dub send (the Space Echo's tape, B1) | pool | 64 KiB cap, 64 KiB in use | measured: 65,536 B |
+| Overdub ring (clash state staged here, committed at safe boundaries) | pool | 64 KiB cap, 64 KiB in use | measured: 65,536 B |
+| Bluetooth in ring (`btin.h`) | pool | 32 KiB cap, 32 KiB in use | measured: 32,768 B |
+| Spring tank (`spring.h`, B2) | pool | 8 KiB cap, 6 KiB in use (3 x 1024 int16) | measured: 6,144 B |
+| **Pool total** | pool | caps 168 of 168 KiB ceiling; 166 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 169,984 B |
 | MC sample bank (`tools/bake_riddims.py --max-bytes`; `engine/bank.c` rejects a bank over it and reads it in place, no pool copy) | flash | 128 KiB | measured: 0 B (no bank embedded); 88,048 B in the 2F08FD8A smoke-test build |
 | **Flash data total** | flash | 128 of 192 KiB | asserted |
 
-The 96 KiB in use is app.c's two power-of-two delay lines (32 KiB dub + 64 KiB overdub), a sub-usage of the
-128 KiB of caps, which in turn sit under the 160 KiB pool ceiling.
+The 166 KiB in use is app.c's power-of-two lines (64 KiB echo tape + 64 KiB overdub + 32 KiB Bluetooth in + 6 KiB
+springs), a sub-usage of the 168 KiB of caps, which equal the 168 KiB pool ceiling.
 
 Riddim bank: `app.c` embeds `app/engine/riddims.inc` (baked, git-ignored) when present; without it the bank is
 empty and channel-10 one-shots are rejected silently. `app/tests/basic.txt` expects that empty bank

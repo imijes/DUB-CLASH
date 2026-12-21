@@ -22,6 +22,7 @@
 #include "scrub.h"
 #include "preamp.h"
 #include "echo.h"
+#include "spring.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
 // Bluetooth stream is the volley's tune (riddim and groove held off); SYNTH the stream paused, dropped or starved
@@ -38,6 +39,7 @@ typedef struct {
     const sc_cpu2 *cpu2;          // NULL or not RUNNING: render on CPU0 (deterministic fallback)
     sc_synth synth;
     sc_echo  echo;                // the dub send: the Space Echo (echo.h, Stage B1), on the pool line
+    sc_spring spring;             // after it (spring.h, Stage B2): fed the dry send + the echo; optional (attach_spring)
     sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
     sc_clash clash;               // clash rounds / reload / dub-stamp state (SC_EV_CLASH commands)
     sc_shot  shot;                // one-shots from the riddim bank (SC_EV_TRIG or MIDI ch 10, bank.h); empty bank: rejected
@@ -72,6 +74,7 @@ int  sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, 
 void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n);   // any n; split into SC_BLOCK chunks
 // overdub ring in the pool (<= SC_OVERDUB_RING_BYTES); 0 on bad buffer or a full bus
 int  sc_engine_attach_overdub(sc_engine *e, int16_t *buf, uint32_t len);
+int  sc_engine_attach_spring(sc_engine *e, int16_t *buf, uint32_t len);   // SC_SPRING_LEN samples of SC_SPRING_BYTES
 void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15);   // record level (ramped), loop keep
 // audio thread only: hard silence (voices, queue, sends, feedback), master shut until the lines are clear
 void sc_engine_panic(sc_engine *e);

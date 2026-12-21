@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Shared read-only tables for fx.h (flash). Generated from closed forms (no recordings, no donor data).
 #include "fx.h"
+#include "hb.h"
 
 // round(32767 tanh(4 i / 256)), i = 0..256: y = FS tanh(x / FS) over |x| <= 4 FS (sc_tanh16)
 const int16_t sc_tanh_tab[SC_TANH_N + 1] = {
@@ -22,3 +23,6 @@ const int16_t sc_tanh_tab[SC_TANH_N + 1] = {
     32731, 32732, 32733, 32734, 32735, 32736, 32737, 32738, 32739, 32740, 32740, 32741, 32742, 32743, 32744, 32744,
     32745
 };
+
+// 31-tap half-band (Kaiser 7.0), the odd taps' pairs from the centre out (Q15; the centre 0.5): sum 1 exactly (hb.h).
+const int16_t sc_hb_tab[SC_HB_PAIRS] = { 10281, -3051, 1442, -708, 321, -124, 35, -4 };

@@ -2608,6 +2608,171 @@ static void test_echo(void)
     }
 }
 
+// ---- Stage B2: the spring tank (spring.h) and the SPACE macro
+static int16_t spring_buf[SC_SPRING_BYTES / 2];   // stands in for its pool buffer
+static int16_t sp_io[44100 * 6];
+static void sp_run(sc_spring *s, const int16_t *dry, int16_t *io, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i += SC_BLOCK) sc_spring_process(s, dry + i, io + i, n - i < SC_BLOCK ? n - i : SC_BLOCK);
+}
+static double sp_gd(const int16_t *h, uint32_t from, uint32_t len, double f)   // group delay (samples) at f over h[from..]
+{
+    double xr = 0, xi = 0, yr = 0, yi = 0, w = 2.0 * 3.14159265358979323846 * f / 44100.0;
+    for (uint32_t n = 0; n < len; n++) {
+        double c = cos(w * n), s = -sin(w * n), v = h[from + n];
+        xr += v * c; xi += v * s; yr += n * v * c; yi += n * v * s;
+    }
+    return (yr * xr + yi * xi) / (xr * xr + xi * xi);
+}
+static double sp_ap_gd(double a, double f)   // one stretched all-pass (K = 2) at 22.05 kHz, in 44.1 kHz samples
+{
+    double w = 2.0 * 2.0 * 3.14159265358979323846 * f / 22050.0;
+    return 2.0 * 2.0 * (1 - a * a) / (1 + a * a + 2 * a * cos(w));
+}
+static uint32_t sp_rms_db_cross(const int16_t *y, uint32_t n, uint32_t win, double ref_db, double drop)   // first window under ref - drop
+{
+    for (uint32_t i = 0; i + win <= n; i += win) {
+        double e = 0; for (uint32_t j = 0; j < win; j++) e += (double)y[i + j] * y[i + j];
+        if (10 * log10(e / win + 1e-9) < ref_db - drop) return i;
+    }
+    return n;
+}
+
+static void test_spring(void)
+{
+    static sc_spring s;
+    _Static_assert(sizeof(sc_spring) <= 640u, "sc_spring past its 640 B share of SC_STATE_RAM_BYTES");
+    _Static_assert(SC_SPRING_LEN * 2u <= SC_SPRING_BYTES, "the tank fits its cap");
+    CHECK("spring: refuses a wrong length or an over-cap buffer; detached it adds nothing",
+          !sc_spring_init(&s, spring_buf, SC_SPRING_LEN - 1u, SC_SPRING_BYTES) && !sc_spring_init(&s, spring_buf, SC_SPRING_LEN, 4096)
+          && !sc_spring_init(&s, 0, SC_SPRING_LEN, SC_SPRING_BYTES) && sc_spring_silent(&s));
+    { int16_t io[SC_BLOCK]; for (uint32_t i = 0; i < SC_BLOCK; i++) io[i] = (int16_t)(i * 77);
+      sc_spring_process(&s, io, io, SC_BLOCK); int ok = 1; for (uint32_t i = 0; i < SC_BLOCK; i++) ok &= io[i] == (int16_t)(i * 77);
+      CHECK("spring: detached, the echo's return passes bit-exact", ok); }
+    CHECK("spring: init on its pool lines", sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES) && sc_spring_idle(&s));
+    { for (uint32_t i = 0; i < 44100; i++) { ec_in[i] = (int16_t)((i * 2654435761u) >> 20); sp_io[i] = (int16_t)(i * 13); }
+      sp_run(&s, ec_in, sp_io, 44100); int ok = 1; for (uint32_t i = 0; i < 44100; i++) ok &= sp_io[i] == (int16_t)(i * 13);
+      CHECK("spring: no send: asleep, the bus sum bit-exact", ok && sc_spring_idle(&s)); }
+    // first arrivals and the dispersion: an impulse, each set
+    for (uint8_t set = 0; set < SC_SPRING_NSET; set++) {
+        sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_set(&s, set); sc_spring_set_send(&s, SC_Q15_ONE);
+        memset(ec_in, 0, sizeof ec_in); memset(sp_io, 0, sizeof sp_io);
+        sp_run(&s, ec_in, sp_io, 1024); memset(sp_io, 0, 1024 * 2);   // the send's ramp done
+        ec_in[1024] = 16384; sp_run(&s, ec_in + 1024, sp_io, 44100);
+        const uint32_t d = sc_spring_delay(&s, 2), at = 2u * d, gate = at - 8u;
+        int32_t early = 0; for (uint32_t i = 0; i < gate; i++) early |= sp_io[i];
+        int32_t pk = 0; for (uint32_t i = gate; i < at + 120u; i++) { int32_t v = sp_io[i] < 0 ? -sp_io[i] : sp_io[i]; if (v > pk) pk = v; }
+        CHECK(set ? "spring BRIGHT: nothing before the shortest spring (24.5 ms), its first return then"
+                  : "spring DARK: nothing before the shortest spring (33.2 ms), its first return then", !early && pk > 100);
+        const double a = set ? 0.55 : 0.70, want = SC_SPRING_AP * (sp_ap_gd(a, 4000) - sp_ap_gd(a, 1000));
+        // estimated over 150 samples from each trip's start (the next spring's return is >= 152 samples on)
+        const double g1 = sp_gd(sp_io, at, 150u, 4000) - sp_gd(sp_io, at, 150u, 1000);
+        const double g2 = sp_gd(sp_io, 2u * at, 150u, 4000) - sp_gd(sp_io, 2u * at, 150u, 1000);
+        printf("   spring %s: 4k - 1k group delay, trip 1 %.1f (all-passes %.1f), trip 2 %.1f samples\n", set ? "BRIGHT" : "DARK", g1, want, g2);
+        CHECK(set ? "spring BRIGHT: dispersion: 4 kHz arrives after 1 kHz by the all-passes' group delay (+-30%), about twice on trip 2"
+                  : "spring DARK: dispersion: 4 kHz arrives after 1 kHz by the all-passes' group delay (+-30%), about twice on trip 2",
+              fabs(g1 - want) < 0.3 * want && fabs(g2 - 2 * want) < 0.3 * 2 * want);
+    }
+    // DECAY: RT60 from a noise burst's tail (-5 .. -35 dB, x2), the shortest and the longest
+    for (int k = 0; k < 2; k++) {
+        sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_decay(&s, k ? 127 : 0); sc_spring_set_send(&s, SC_Q15_ONE);
+        memset(ec_in, 0, sizeof ec_in); memset(sp_io, 0, sizeof sp_io);
+        uint32_t r = 1; for (uint32_t i = 0; i < 22050; i++) { r = r * 1664525u + 1013904223u; ec_in[i] = (int16_t)((int32_t)(r >> 16) - 32768) / 4; }
+        sp_run(&s, ec_in, sp_io, 22050);
+        memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in + 22050, sp_io, 44100 * 4);   // the tail (input 0)
+        double e = 0; for (uint32_t j = 0; j < 2205; j++) e += (double)sp_io[j] * sp_io[j];
+        const double ref = 10 * log10(e / 2205);
+        const uint32_t t5 = sp_rms_db_cross(sp_io, 44100 * 4, 441, ref, 5), t35 = sp_rms_db_cross(sp_io, 44100 * 4, 441, ref, 35);
+        const double rt = 2.0 * (double)(t35 - t5) / 44100.0, want = k ? 3.5 : 0.4;
+        printf("   spring DECAY %d: RT60 %.2f s (design %.1f s at DC)\n", k ? 127 : 0, rt, want);
+        CHECK(k ? "spring: DECAY 127 rings ~3.5 s (RT60 within -45% / +15%: the damping shortens the highs)"
+                : "spring: DECAY 0 rings ~0.4 s (RT60 within -45% / +15%)", rt > 0.55 * want && rt < 1.15 * want);
+    }
+    // bounded: full-scale square into the dry and the echo's return at the longest DECAY
+    { sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_decay(&s, 127); sc_spring_set_send(&s, SC_Q15_ONE);
+      for (uint32_t i = 0; i < 44100 * 2; i++) { ec_in[i] = (i / 50u) & 1u ? 32767 : -32768; sp_io[i] = ec_in[i]; }
+      sp_run(&s, ec_in, sp_io, 44100 * 2);
+      int32_t line = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) { int32_t v = spring_buf[i] < 0 ? -spring_buf[i] : spring_buf[i]; if (v > line) line = v; }
+      CHECK("spring: full-scale dry + echo at DECAY 127 stays bounded (springs <= tanh's 32745)", line <= 32745 && !sc_spring_silent(&s)); }
+    // settling: the tail runs down to exact zeros, a send held; asleep once the send closes
+    { sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_decay(&s, 127); sc_spring_set_send(&s, SC_Q15_ONE);
+      ec_sine(ec_in, 22050, 440, 12000, 0); memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in, sp_io, 22050);
+      memset(ec_in, 0, sizeof ec_in); uint32_t at = 0;
+      for (uint32_t b = 0; b < 44100 * 8 / SC_BLOCK && !sc_spring_silent(&s); b++) { memset(sp_io, 0, SC_BLOCK * 2); sc_spring_process(&s, ec_in, sp_io, SC_BLOCK); at = b; }
+      int32_t z = 0; memset(sp_io, 0, 44100 * 2); sp_run(&s, ec_in, sp_io, 44100); for (uint32_t i = 0; i < 44100; i++) z |= sp_io[i];
+      for (uint32_t i = 0; i < SC_SPRING_LEN; i++) z |= spring_buf[i];
+      printf("   spring: settled %.2f s after the input stopped (DECAY 127)\n", (double)(at + 1) * SC_BLOCK / 44100.0);
+      CHECK("spring: with the send up, the DECAY 127 tail settles to exact zeros (<= 5.3 s)", sc_spring_silent(&s) && !z && (at + 1) * SC_BLOCK <= 44100u * 53 / 10);
+      sc_spring_set_send(&s, 0); sp_run(&s, ec_in, sp_io, 1024);
+      CHECK("spring: the send closed, settled: asleep", sc_spring_idle(&s)); }
+    // a set change while ringing: faded 10 ms, a clear tank, no click
+    { sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_decay(&s, 127); sc_spring_set_send(&s, SC_Q15_ONE);
+      ec_sine(ec_in, 44100, 300, 12000, 0); memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in, sp_io, 44100);
+      memset(ec_in, 0, sizeof ec_in); memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in, sp_io, 4410);
+      const double before = ec_d2_ratio(sp_io, 4410);
+      sc_spring_set_set(&s, SC_SPRING_BRIGHT); memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in, sp_io, 4410);
+      const double during = ec_d2_ratio(sp_io, 1000);
+      int32_t z = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) z |= spring_buf[i];
+      CHECK("spring: DARK -> BRIGHT while ringing: faded out (no click), then a clear tank on the new set",
+            s.set == SC_SPRING_BRIGHT && s.pend == SC_SPRING_NSET && !z && during < before * 1.5 + 0.01); }
+    // CCs and the SPACE macro
+    { static sc_midi_router r; static sc_engine en;
+      sc_midi_init(&r, 0x07, 0, 0xFFFF);
+      sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
+      int ok = sc_engine_attach_spring(&en, spring_buf, SC_SPRING_LEN) && !sc_engine_attach_spring(&en, spring_buf, SC_SPRING_LEN);
+      ok &= !sc_spring_cc(&en.spring, 86, 1) && !sc_spring_cc(&en.spring, 88, 1) && !sc_spring_cc(&en.spring, 85, 1);
+      ok &= sc_spring_cc(&en.spring, SC_CC_SPRING_SEND, 127) && en.spring.send_set == 32766;
+      ok &= sc_spring_cc(&en.spring, SC_CC_SPRING_DECAY, 100) && en.spring.decay == 100;
+      ok &= sc_spring_cc(&en.spring, SC_CC_SPRING_SET, 64) && en.spring.set == SC_SPRING_BRIGHT && sc_spring_cc(&en.spring, SC_CC_SPRING_SET, 63) && en.spring.set == SC_SPRING_DARK;
+      CHECK("spring CCs: 87 send, 89 DECAY, 90 set (>= 64 BRIGHT); 85, 86 and 88 not the spring's; attached once", ok);
+      int16_t out[SC_BLOCK]; const int32_t g64 = en.echo.lpG;
+      #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
+      CC10(SC_CC_SPACE, 127); sc_engine_render(&en, out, SC_BLOCK);
+      ok = en.spring.send_set == 25400 && en.spring.decay == 127 && en.echo.tone == 33 && en.echo.lpG < g64;
+      CC10(SC_CC_SPACE, 0); sc_engine_render(&en, out, SC_BLOCK);
+      ok &= en.spring.send_set == 0 && en.spring.decay == 32 && en.echo.tone == 64 && en.echo.lpG == g64;
+      CHECK("SPACE (CC 86): spring send 0 .. 0.78, DECAY 32 .. 127, echo tone 64 .. 33 (its high cut darker)", ok);
+      // the engine: echo tails feed the spring; nothing is quiet while either rings; JUDGE / ABORT ring, PANIC clears
+      sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2); en.spring.line[0].buf = 0;
+      sc_engine_attach_spring(&en, spring_buf, SC_SPRING_LEN);
+      CC10(SC_CC_ECHO_SEND, 127); CC10(SC_CC_ECHO_FB, 60); CC10(SC_CC_SPACE, 96);
+      sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 57, 127, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &on);
+      for (int b = 0; b < 44100 / 2 / 32; b++) sc_engine_render(&en, out, SC_BLOCK);
+      sc_event off = { en.clock.tick, SC_EV_NOTE_OFF, 0, 0, 57, 0, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &off);
+      int unsafe = 0, quiet_early = 0, echo_rang = 0; uint32_t b = 0;
+      for (; b < 44100 * 20 / 32 && !sc_engine_quiet(&en); b++) {
+          sc_engine_render(&en, out, SC_BLOCK);
+          if (!sc_echo_silent(&en.echo)) echo_rang++;
+          if (!(b & 7u) && sc_spring_silent(&en.spring)) {   // settled with the echo's tape still above -54 dBFS: unsafe
+              int32_t tp = 0; for (uint32_t i = 0; i <= en.echo.line.mask; i++) { int32_t v = dub_buf[i] < 0 ? -dub_buf[i] : dub_buf[i]; if (v > tp) tp = v; }
+              if (tp > 64) unsafe++;
+          }
+      }
+      quiet_early = !sc_echo_silent(&en.echo) || !sc_spring_silent(&en.spring);
+      printf("   engine: echo rang %.2f s after the note, quiet at %.2f s\n", echo_rang * 32 / 44100.0, b * 32 / 44100.0);
+      CHECK("engine: the spring stays up while the echo's tape holds a tail (> -54 dBFS); quiet only once both are silent",
+            echo_rang > 0 && !unsafe && !quiet_early && sc_engine_quiet(&en));
+      sc_evq_push(&r.in, &on); CC10(SC_CC_ECHO_FB, 100);
+      for (int k = 0; k < 44100 / 32; k++) sc_engine_render(&en, out, SC_BLOCK);
+      CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
+      CC10(SC_CC_CLASH_ABORT, 127); for (int k = 0; k < 8; k++) sc_engine_render(&en, out, SC_BLOCK);
+      int any = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) any |= spring_buf[i];
+      CHECK("engine: ABORT: the spring's tail rings (awake, not cleared)", any && !sc_spring_silent(&en.spring) && !en.spring.asleep);
+      CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
+      play_until(&en, SC_CLASH_JUDGE, out); for (int k = 0; k < 8; k++) sc_engine_render(&en, out, SC_BLOCK);
+      any = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) any |= spring_buf[i];
+      CHECK("engine: JUDGE: the spring's tail rings", en.clash.state == SC_CLASH_JUDGE && any && !sc_spring_silent(&en.spring));
+      sc_engine_panic(&en);
+      any = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) any |= spring_buf[i];
+      CHECK("engine: PANIC clears the spring at once (send 0, asleep)", !any && sc_spring_idle(&en.spring) && !en.spring.send_set);
+      for (int k = 0; k < 4000 && en.hold; k++) sc_engine_render(&en, out, SC_BLOCK);
+      for (int k = 0; k < 4; k++) sc_engine_render(&en, out, SC_BLOCK);
+      int o = 0; for (uint32_t i = 0; i < SC_BLOCK; i++) o |= out[i];
+      CHECK("engine: after PANIC the master reopens on silence, the spring still asleep", !o && sc_spring_idle(&en.spring) && sc_ramp_gain(&en.master) == SC_Q15_ONE);
+      #undef CC10
+    }
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2629,5 +2794,6 @@ int main(int argc, char **argv)
     test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
+    test_spring();
     return fails ? 1 : 0;
 }

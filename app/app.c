@@ -45,9 +45,11 @@ _Static_assert(sizeof(settings_t) == 12 && SC_TRACK_COUNT == 2, "settings record
 _Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES && SC_OVERDUB_LEN * 2u <= SC_OVERDUB_RING_BYTES, "pool caps");
 #define SC_BTIN_FRAMES 8192u             /* stereo frames: SC_BTIN_RING_BYTES (power of two) */
 _Static_assert(SC_BTIN_FRAMES * 4u == SC_BTIN_RING_BYTES, "btin ring fills its cap");
-_Static_assert((SC_DUB_LEN + SC_OVERDUB_LEN) * 2u + SC_BTIN_FRAMES * 4u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
+_Static_assert(SC_SPRING_LEN * 2u <= SC_SPRING_BYTES, "the spring tank fits its cap");
+_Static_assert((SC_DUB_LEN + SC_OVERDUB_LEN + SC_SPRING_LEN) * 2u + SC_BTIN_FRAMES * 4u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
 static int16_t sc_dub_buf[SC_DUB_LEN] PLAT_POOL, sc_overdub_buf[SC_OVERDUB_LEN] PLAT_POOL;
 static int16_t sc_btin_buf[2u * SC_BTIN_FRAMES] PLAT_POOL;
+static int16_t sc_spring_buf[SC_SPRING_LEN] PLAT_POOL;   /* the spring tank: three 1024-sample lines (22.05 kHz) */
 /* Bluetooth audio in (A2DP sink seam): the ring (btin.h; the render reads it) and its one writer (btin_feed.h),
  * polled in app_frame on CPU0 after sc_cpu2_poll, or by CPU2 when it runs. No source is bound on the device yet
  * (the SBC lift: docs/BT_SBC_LIFT.md); the host simulator binds a paced tone (app_host_cmd "btin"). */
@@ -103,7 +105,8 @@ static void engine_init(void)
     sc_evq_init(&sc_keys_q);
     sc_cpu2_init(&sc_cpu2_st, 0);
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
-                      sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN));
+                      sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN) &&
+                      sc_engine_attach_spring(&sc_eng, sc_spring_buf, SC_SPRING_LEN));
     if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
         sc_engine_attach_btin(&sc_eng, &sc_bt);
     sc_btin_feed_init(&sc_bt_feed, &sc_bt, &sc_cpu2_st, 0, 0);

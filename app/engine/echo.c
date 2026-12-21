@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "echo.h"
 
-// 31-tap half-band (Kaiser 7.0), the odd taps' pairs from the centre out (Q15; the centre 0.5): sum 1 exactly.
-static const int16_t hb[SC_ECHO_HB] = { 10281, -3051, 1442, -708, 321, -124, 35, -4 };
 // The high cut's G = g / (1 + g), g = tan(pi fc / 22050), fc 2.5 kHz (slow) .. 7.5 kHz (fast) in 16 steps (Q15).
 static const int16_t lp_tab[17] = { 8886, 9751, 10585, 11394, 12181, 12950, 13705, 14449, 15186, 15917, 16647,
                                     17377, 18112, 18853, 19605, 20370, 21152 };
@@ -11,8 +9,6 @@ static const int16_t lp_tab[17] = { 8886, 9751, 10585, 11394, 12181, 12950, 1370
 static const int16_t ratio[2][3] = { { 8192, 15647, 23593 }, { 8192, 16384, 24576 } };   // Q13: free, synced
 static const int16_t inv_n[4] = { 0, 32767, 16384, 10923 };
 static const uint8_t div_num[SC_ECHO_NSYNC] = { 0, 1, 1, 3, 1, 3, 2 }, div_den[SC_ECHO_NSYNC] = { 1, 4, 2, 4, 1, 2, 1 };
-
-static int16_t sat16(int32_t v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 
 int32_t sc_echo_head_q8(const sc_echo *e, uint32_t h, int32_t d1)
 {
@@ -38,15 +34,13 @@ static void lp_update(sc_echo *e, int32_t d)                         // the high
 {
     int32_t r = (SC_ECHO_SLOW_Q8 - d) >> 4, span = (SC_ECHO_SLOW_Q8 - SC_ECHO_FAST_Q8) >> 4;
     r = r < 0 ? 0 : r > span ? span : r;
-    int32_t q = r * 4096 / span, i = q >> 8, f = q & 255;
+    int32_t q = sc_clamp32(r * 4096 / span + ((int32_t)e->tone - 64) * 32, 0, 4096), i = q >> 8, f = q & 255;
     e->lpG = i >= 16 ? lp_tab[16] : lp_tab[i] + (((lp_tab[i + 1] - lp_tab[i]) * f) >> 8);
 }
 
 static void rest(sc_echo *e)                                          // the filters' and half-bands' states to 0
 {
-    for (uint32_t i = 0; i < 64u; i++) e->x[i] = 0;
-    for (uint32_t i = 0; i < 32u; i++) e->u[i] = 0;
-    e->xw = e->uw = e->phase = 0; e->next = 0; e->hp_z = e->lp_z = 0;
+    sc_hb2_reset(&e->hb); e->hp_z = e->lp_z = 0;
     e->tau.y = e->d1 = e->tau_to; e->tau.err = 0;
     lp_update(e, e->d1);
 }
@@ -54,7 +48,7 @@ static void rest(sc_echo *e)                                          // the fil
 int sc_echo_init(sc_echo *e, int16_t *buf, uint32_t len, uint32_t cap_bytes)
 {
     if (len < 64u || !sc_delay_init(&e->line, buf, len, cap_bytes)) return 0;
-    e->heads = 1u; e->sync = SC_ECHO_FREE; e->push = e->held = e->clearing = 0;
+    e->heads = 1u; e->tone = 64u; e->sync = SC_ECHO_FREE; e->push = e->held = e->clearing = 0;
     e->rate = 64u; e->bpm_x100 = 12000u; e->send_set = 0; e->fb_set = SC_ECHO_FB_ONE / 2;
     sc_ramp_set(&e->send, 0); sc_ramp_set(&e->fb, e->fb_set); sc_ramp_set(&e->hold, 0);
     e->tau_to = tau_target(e); rest(e);
@@ -74,6 +68,7 @@ void sc_echo_set_fb(sc_echo *e, int16_t q14)
     if (e->fb.target != to) sc_ramp_to(&e->fb, to, SC_ECHO_XF);
 }
 void sc_echo_set_rate(sc_echo *e, uint8_t v) { e->rate = v & 127u; e->tau_to = tau_target(e); }
+void sc_echo_set_tone(sc_echo *e, uint8_t v) { e->tone = v & 127u; }
 void sc_echo_set_heads(sc_echo *e, uint8_t mask) { e->heads = mask & 7u; }
 void sc_echo_set_sync(sc_echo *e, uint8_t div) { e->sync = div < SC_ECHO_NSYNC ? div : SC_ECHO_FREE; e->tau_to = tau_target(e); }
 
@@ -135,7 +130,7 @@ static int16_t tape_step(sc_echo *e, int32_t in)                       // one ta
     int32_t play = (sum * inv_n[n]) >> 15;
     int32_t x8 = sc_tpt1_hp(HP85_G, &e->hp_z, play * 256);                // 85 Hz low cut
     x8 -= sc_tpt1_hp(e->lpG, &e->lp_z, x8);                               // the speed's high cut (its low-pass)
-    int16_t out = sat16((x8 + 128) >> 8);
+    int16_t out = sc_sat16((x8 + 128) >> 8);
     int32_t rec = sc_tanh16(in + ((out * (int32_t)sc_ramp_next(&e->fb)) >> 14));
     int16_t hg = sc_ramp_next(&e->hold);
     if (hg) {                                                             // HOLD: the record head copies the longest tap
@@ -164,33 +159,16 @@ void sc_echo_process(sc_echo *e, const int16_t *dry, int16_t *wet, uint32_t n)
         }
         e->asleep = 0; e->quiet = 0;
     }
-    const uint32_t nt = (n + e->phase) >> 1;                              // tape samples this block
-    if (nt) {
-        const int32_t from = e->d1, to = sc_lp1_step(&e->tau, e->tau_to, (int32_t)(MOTOR_A16 * nt + 8u) / 16);
-        const int32_t step = (to - from) / (int32_t)nt;
-        lp_update(e, to);
-        uint32_t t = 0;
-        for (uint32_t i = 0; i < n; i++) {
-            int16_t in = sc_mul_q15(dry[i], sc_ramp_next(&e->send));
-            e->x[e->xw] = e->x[e->xw + 32u] = in; e->xw = (uint8_t)((e->xw + 1u) & 31u);
-            if (!e->phase) { wet[i] = e->next; e->phase = 1; continue; }
-            const int16_t *p = &e->x[e->xw + 1u];                         // the last 31 inputs, oldest first
-            int32_t acc = 16384 * p[15];
-            for (uint32_t j = 0; j < SC_ECHO_HB; j++) acc += hb[j] * (p[14 - 2 * j] + p[16 + 2 * j]);
-            e->d1 = ++t == nt ? to : e->d1 + step;
-            int16_t y = tape_step(e, (acc + 16384) >> 15);
-            e->u[e->uw] = e->u[e->uw + 16u] = y; e->uw = (uint8_t)((e->uw + 1u) & 15u);
-            const int16_t *q = &e->u[e->uw];                              // the last 16 tape outputs, oldest first
-            acc = 0;
-            for (uint32_t j = 0; j < SC_ECHO_HB; j++) acc += hb[j] * (q[7 - j] + q[8 + j]);
-            wet[i] = q[7]; e->next = sat16((acc + 8192) >> 14); e->phase = 0;
-        }
-    } else {
-        for (uint32_t i = 0; i < n; i++) {                                // one input: the pair's first
-            int16_t in = sc_mul_q15(dry[i], sc_ramp_next(&e->send));
-            e->x[e->xw] = e->x[e->xw + 32u] = in; e->xw = (uint8_t)((e->xw + 1u) & 31u);
-            wet[i] = e->next; e->phase = 1;
-        }
+    const uint32_t nt = (n + e->hb.phase) >> 1;                           // tape samples this block
+    const int32_t from = e->d1, to = nt ? sc_lp1_step(&e->tau, e->tau_to, (int32_t)(MOTOR_A16 * nt + 8u) / 16) : from;
+    const int32_t step = nt ? (to - from) / (int32_t)nt : 0;
+    if (nt) lp_update(e, to);
+    uint32_t t = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        sc_hb2_in(&e->hb, sc_mul_q15(dry[i], sc_ramp_next(&e->send)));
+        if (!e->hb.phase) { wet[i] = e->hb.next; e->hb.phase = 1; continue; }
+        e->d1 = ++t == nt ? to : e->d1 + step;
+        wet[i] = sc_hb2_up(&e->hb, tape_step(e, sc_hb2_down(&e->hb)));
     }
     if (!e->send.target && sc_ramp_done(&e->send) && !e->push && !e->held && sc_ramp_done(&e->hold)
         && e->quiet > e->line.mask + 64u) { rest(e); e->asleep = 1; }    // silent long enough: asleep (exact zeros)

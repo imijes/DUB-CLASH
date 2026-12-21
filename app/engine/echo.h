@@ -17,10 +17,10 @@
 #include <stdint.h>
 #include "delay.h"
 #include "fx.h"
+#include "hb.h"
 #include "ramp.h"
 
-#define SC_ECHO_HB      8u        // half-band pairs (31 taps)
-#define SC_ECHO_LAT     31u       // output samples from the send to a head's delay (half-bands in and out)
+#define SC_ECHO_LAT     SC_HB_LAT // output samples from the send to a head's delay (hb.h: half-bands in and out)
 #define SC_ECHO_SLOW_Q8 (3859 * 256)   // head 1 at 175 ms, tape samples (22.05 kHz) in Q8
 #define SC_ECHO_FAST_Q8 (1323 * 256)   // head 1 at 60 ms
 #define SC_ECHO_FB_ONE  16384     // INTENSITY is Q14: 1.0
@@ -40,11 +40,9 @@ enum { SC_CC_ECHO_SEND = 26, SC_CC_ECHO_RATE, SC_CC_ECHO_FB, SC_CC_ECHO_HEADS, S
 
 typedef struct {
     sc_delay line;                 // the tape (22.05 kHz)
-    int16_t  x[2 * 32];            // half-band in: the last 31 inputs, mirrored (x[i] == x[i + 32])
-    int16_t  u[2 * 16];            // half-band out: the last 16 tape outputs, mirrored
-    uint8_t  xw, uw, phase;        // write places; 0: the pair's first sample next
+    sc_hb2   hb;                   // the half-bands in and out (hb.h)
     uint8_t  heads, sync, push, held, clearing, asleep;
-    int16_t  next;                 // the pair's second output, sent next sample
+    uint8_t  tone;                 // ECHO TONE: 64 as the speed sets the high cut; 0 darker by 8 of its 16 steps
     sc_ramp  send;                 // Q15, per output sample
     sc_ramp  fb;                   // Q14, per tape sample
     sc_ramp  hold;                 // Q15 record crossfade: 0 records, full copies
@@ -64,6 +62,7 @@ void sc_echo_set_rate(sc_echo *e, uint8_t v);        // 0 slow (175 ms) .. 127 f
 void sc_echo_set_fb(sc_echo *e, int16_t q14);        // 0 .. SC_ECHO_FB_MAX
 void sc_echo_set_heads(sc_echo *e, uint8_t mask);    // bits 0-2
 void sc_echo_set_sync(sc_echo *e, uint8_t div);      // SC_ECHO_FREE or a division
+void sc_echo_set_tone(sc_echo *e, uint8_t v);        // 0 dark .. 64 as the speed .. 127 bright (the SPACE macro)
 void sc_echo_push(sc_echo *e, int on);
 void sc_echo_hold(sc_echo *e, int on);
 void sc_echo_release(sc_echo *e);                    // JUDGE / ABORT: PUSH and HOLD off, the tails ring
@@ -72,4 +71,6 @@ uint32_t sc_echo_clear_samples(const sc_echo *e);    // output samples a panic's
 int32_t  sc_echo_head_q8(const sc_echo *e, uint32_t h, int32_t d1);   // head h's delay (Q8 tape samples) for head 1's
 int  sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v);  // 1 when cc was the echo's
 static inline int sc_echo_idle(const sc_echo *e) { return e->asleep; }
+// Silent: asleep, or awake with a send but the whole tape zeros and nothing out (the engine's quiet: no tail rings)
+static inline int sc_echo_silent(const sc_echo *e) { return e->asleep || (!e->clearing && e->quiet > e->line.mask + 64u); }
 #endif

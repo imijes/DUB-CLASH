@@ -33,6 +33,9 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
   ratios 1 : 1.91 : 2.88, 60-175 ms head 1, a 0.33 s motor lag, an 85 Hz low cut and a 7.5 / 2.5 kHz speed-coupled
   high cut) come from the measurement notes in Bass Something 2's `docs/RE201_ROADMAP.md` (facts, no code). The
   half-band, filter and tanh tables are computed from closed forms.
+- `app/engine/spring.*` (Stage B2 spring tank) and `hb.h` are Soundclash's own (MPL-2.0), written from the same
+  published sources (Välimäki, Parker and Abel 2010; Parker 2011: delay loops with stretched all-pass dispersion);
+  no spring-reverb code was read or used. Its delay, decay and filter tables are computed from closed forms.
   The 11-position stepped high-pass follows the corner layout of the passive studio high-pass filters used in 1970s
   Kingston dub mixing (King Tubby's); no code, schematic or recording is taken from anyone.
 

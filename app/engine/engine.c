@@ -3,13 +3,19 @@
 _Static_assert(SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM, "the clash takes the deck's index as is");
 
 static void src_dry(void *ctx, int16_t *o, uint32_t n) { const int16_t *d = ((sc_engine *)ctx)->dry; for (uint32_t i = 0; i < n; i++) o[i] = d[i]; }
-static void src_echo(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; e->echo.bpm_x100 = e->clock.bpm_x100; sc_echo_process(&e->echo, e->dry, o, n); }
+static void src_echo(void *ctx, int16_t *o, uint32_t n)   // the echo's return, then the spring's added (one bus source)
+{
+    sc_engine *e = ctx; e->echo.bpm_x100 = e->clock.bpm_x100;
+    sc_echo_process(&e->echo, e->dry, o, n);
+    sc_spring_process(&e->spring, e->dry, o, n);
+}
 static void src_overdub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->overdub, e->dry, o, n); }
 
 int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, const sc_cpu2 *cpu2,
                    int16_t *dub_buf, uint32_t dub_len)
 {
     if (!in || !sc_echo_init(&e->echo, dub_buf, dub_len, SC_DUB_SEND_BYTES)) return 0;
+    (void)sc_spring_init(&e->spring, 0, 0, 0);   // detached until sc_engine_attach_spring: adds nothing
     sc_clock_init(&e->clock, rate, bpm_x100);
     sc_clocksrc_init(&e->csrc);
     sc_synth_init(&e->synth, rate);
@@ -33,6 +39,11 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     e->tune_falls = e->tune_backs = 0;
     { static const sc_handoff ho0; e->handoff = ho0; } { static const sc_scrub sc0; e->scrub = sc0; e->scrub.sfx_idx = SC_SCRUB_SFX_NONE; e->scrub.sfx_vel = SC_SCRUB_SFX_VEL; } e->usb_live = 0;   // v2: no handoff yet, no USB audio in
     return 1;
+}
+
+int sc_engine_attach_spring(sc_engine *e, int16_t *buf, uint32_t len)
+{
+    return !e->spring.line[0].buf && sc_spring_init(&e->spring, buf, len, SC_SPRING_BYTES);
 }
 
 int sc_engine_attach_overdub(sc_engine *e, int16_t *buf, uint32_t len)
@@ -66,6 +77,7 @@ void sc_engine_panic(sc_engine *e)
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
     sc_echo_panic(&e->echo);       // PANIC clears the tape: a block at a time while the master is shut
     e->hold = sc_echo_clear_samples(&e->echo);
+    sc_spring_panic(&e->spring);   // the tank cleared at once, asleep
     if (e->overdub.line.buf) {
         dub_shut(&e->overdub);
         if (e->overdub.line.mask + 1u > e->hold) e->hold = e->overdub.line.mask + 1u;
@@ -76,7 +88,8 @@ void sc_engine_panic(sc_engine *e)
 }
 
 int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth) && sc_shot_quiet(&e->shot) && sc_riddim_quiet(&e->riddim)
-                                         && sc_groove_quiet(&e->groove) && sc_section_quiet(&e->section) && (!e->bt || sc_btin_quiet(e->bt)); }
+                                         && sc_groove_quiet(&e->groove) && sc_section_quiet(&e->section) && (!e->bt || sc_btin_quiet(e->bt))
+                                         && sc_echo_silent(&e->echo) && sc_spring_silent(&e->spring); }   // no tail rings
 
 // A stamp's slot must be a one-shot: a loop on the stamp player would run on past the round, the clash, its judging
 static int one_shot_at(const sc_bank *b, uint8_t idx)
@@ -187,6 +200,11 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
 {
     if (sc_preamp_cc(&e->pre, cc, v)) return;   // CC 20-25: isolator keys, key mode, HPF position (preamp.h)
     if (sc_echo_cc(&e->echo, cc, v)) return;    // CC 26-31, 85: the Space Echo (echo.h)
+    if (sc_spring_cc(&e->spring, cc, v)) return;   // CC 87, 89, 90: the spring (spring.h)
+    if (cc == SC_CC_SPACE) {                     // CC 86 SPACE: the spring send, DECAY and the echo's tone together
+        sc_spring_set_send(&e->spring, sc_space_send(v)); sc_spring_set_decay(&e->spring, sc_space_decay(v));
+        sc_echo_set_tone(&e->echo, sc_space_tone(v)); return;
+    }
     if (cc == SC_CC_CLASH_VERDICT) { clash_cmd(e, SC_CLASH_VERDICT, v); return; }
     if (cc == SC_CC_RIDDIM_PRE) { sc_riddim_set_pre(&e->riddim, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_RIDDIM_CUT) { sc_riddim_set_cut(&e->riddim, sc_riddim_cc_q15(v)); return; }
