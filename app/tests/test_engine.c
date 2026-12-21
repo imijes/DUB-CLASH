@@ -3034,6 +3034,83 @@ static void test_synth_skip(void)
     CHECK("synth: skipping silent voices is bit-exact (output, phases, ramps) through chords, releases, steals, wave changes", same && skipped > 100);
 }
 
+// ---- Stage B6: the L-R vocal cancel (vcancel.h) in the Bluetooth and USB folds
+static double vc_gain_db(int centre, double f, int on)   // steady level through a fresh cancel: centre (L = R) or side (L = -R)
+{
+    static sc_vcancel v; sc_vcancel_init(&v); if (on) sc_vcancel_set(&v, 1);
+    double ei = 0, eo = 0;
+    for (uint32_t i = 0; i < 44100u; i++) {
+        const int32_t x = (int32_t)lrint(1048576.0 * sin(2.0 * 3.14159265358979323846 * f * i / 44100.0));   // -18 dBFS, 24-bit scale
+        const int32_t y = sc_vcancel_fold(&v, x, centre ? x : -x);
+        if (i >= 8820u) { ei += (double)x * x; eo += (double)y * y; }
+    }
+    return 10.0 * log10(eo / ei);
+}
+static void test_vcancel(void)
+{
+    static sc_vcancel v; sc_vcancel_init(&v);
+    { int ok = 1; for (int32_t i = 0; i < 20000; i++) { const int32_t l = i * 419 - 4000000, r = 3000000 - i * 263;
+          ok &= sc_vcancel_fold(&v, l, r) == (l + r) >> 1; }
+      CHECK("vcancel: off by default, the plain fold (L + R) >> 1 bit-exact, filter resting", ok && !v.on && !v.want); }
+    const double c1k = vc_gain_db(1, 1000, 1), c3k = vc_gain_db(1, 3000, 1), c50 = vc_gain_db(1, 50, 1), s1k = vc_gain_db(0, 1000, 1), off = vc_gain_db(1, 1000, 0);
+    printf("   vcancel: centre 1 kHz %.1f dB, 3 kHz %.1f, 50 Hz %.2f; side 1 kHz %.2f; off centre %.2f\n", c1k, c3k, c50, s1k, off);
+    CHECK("vcancel on: the centre cancels (>= 35 dB at 1 kHz and 3 kHz), its low end stays (50 Hz within 1 dB)", c1k < -35.0 && c3k < -35.0 && fabs(c50) < 1.0);
+    CHECK("vcancel on: the side passes at its level (L = -R: within 0.1 dB); off: the centre is the fold, unity", fabs(s1k) < 0.1 && fabs(off) < 0.01);
+    { sc_vcancel_init(&v); int16_t y[22050]; uint32_t k = 0;   // a centre tone with a quiet side under it: engage, release
+      for (uint32_t i = 0; i < 22050u; i++) {
+          if (i == 4410u) sc_vcancel_set(&v, 1);
+          if (i == 13230u) sc_vcancel_set(&v, 0);
+          const double ph = 2.0 * 3.14159265358979323846 * i / 44100.0;
+          const int32_t c = (int32_t)lrint(1500000.0 * sin(700.0 * ph)), s = (int32_t)lrint(400000.0 * sin(230.0 * ph));
+          y[i] = (int16_t)(sc_vcancel_fold(&v, c + s, c - s) >> 8);
+          if (i > 13230u && !v.on && !k) k = i;
+      }
+      const double steady = ec_d2_ratio(y, 4000), eng = ec_d2_ratio(y + 4300, 1200), rel = ec_d2_ratio(y + 13100, 1200);
+      printf("   vcancel d2 ratio: steady %.4f, engage %.4f, release %.4f; at rest %u frames after the release\n", steady, eng, rel, k - 13230u);
+      CHECK("vcancel: engage and release crossfade over 441 frames, no click (d2 within 1.5x of the steady signal's)",
+            eng < steady * 1.5 && rel < steady * 1.5 && k - 13230u == SC_VC_FADE - 1u); }   // the release frame is fade step 1
+    // the Bluetooth fold: a centre tone through the ring, cancelled; off it is the fold as before
+    { static int16_t ring[2 * 1024]; static sc_btin b; int16_t d0[256], d1[256]; uint32_t clips = 0, ph = 0;
+      sc_btin_init(&b, ring, 1024);
+      double e_off = 0, e_on = 0;
+      for (int pass = 0; pass < 2; pass++) {
+          if (pass) sc_vcancel_set(&b.vc, 1);
+          for (int blk = 0; blk < 60; blk++) {
+              for (uint32_t i = 0; i < 256; i++, ph++) { int16_t v2 = (int16_t)lrint(6000.0 * sin(2.0 * 3.14159265358979323846 * 1000.0 * ph / 44100.0)); int16_t f[2] = { v2, v2 }; sc_btin_write(&b, f, 1); }
+              for (uint32_t i = 0; i < 256; i++) d0[i] = 0;
+              sc_btin_mix(&b, d0, 256, &clips);
+              if (blk >= 20) for (uint32_t i = 0; i < 256; i++) { if (pass) e_on += (double)d0[i] * d0[i]; else e_off += (double)d0[i] * d0[i]; }
+          }
+      }
+      (void)d1;
+      printf("   vcancel Bluetooth: centre 1 kHz %.1f dB on vs off\n", 10.0 * log10(e_on / e_off + 1e-12));
+      CHECK("vcancel: the Bluetooth fold cancels a centre tone (>= 30 dB), no clips", e_off > 0 && 10.0 * log10(e_on / e_off + 1e-12) < -30.0 && !clips); }
+    // the USB fold: off it is sat16((L + R) >> 9), exactly as app.c had it
+    { static sc_usbroute r; sc_usbroute_init(&r); int32_t lr[512]; int16_t m[256]; int ok = 1;
+      for (int i = 0; i < 256; i++) { lr[2 * i] = i * 32749 - 8388000; lr[2 * i + 1] = 8388607 - i * 65521; }
+      sc_usbroute_fold(&r, lr, m, 256);
+      for (int i = 0; i < 256; i++) ok &= m[i] == sc_sat16((lr[2 * i] + lr[2 * i + 1]) >> 9);
+      CHECK("vcancel: the USB fold off is sat16((L + R) >> 9), bit-exact", ok); }
+    // the engine: CC 17 on both inputs; JUDGE / ABORT fade it off; a panic snaps it off
+    { static sc_midi_router mr; static sc_engine en; static int16_t ring[2 * 1024]; static sc_btin b; int16_t out[SC_BLOCK];
+      sc_midi_init(&mr, 0x07, 0, 0xFFFF);
+      sc_engine_init(&en, 44100, 12000, &mr.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
+      sc_btin_init(&b, ring, 1024); sc_engine_attach_btin(&en, &b);
+      #define CC10(cc, x) sc_midi_ingress(&mr, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (x))
+      CC10(SC_CC_VCANCEL, 127); sc_engine_render(&en, out, SC_BLOCK);
+      int ok = en.usbr.vc.want && b.vc.want;
+      CC10(SC_CC_VCANCEL, 0); sc_engine_render(&en, out, SC_BLOCK); ok &= !en.usbr.vc.want && !b.vc.want;
+      CHECK("vcancel CC 17 (>= 64 on) sets both stereo inputs", ok);
+      CC10(SC_CC_VCANCEL, 127); CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
+      CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&en, out, SC_BLOCK); ok = !en.usbr.vc.want && !b.vc.want;
+      CC10(SC_CC_VCANCEL, 127); CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
+      play_until(&en, SC_CLASH_JUDGE, out); ok &= en.clash.state == SC_CLASH_JUDGE && !en.usbr.vc.want && !b.vc.want;
+      CC10(SC_CC_VCANCEL, 127); sc_engine_render(&en, out, SC_BLOCK); sc_engine_panic(&en);
+      CHECK("vcancel: ABORT and JUDGE fade it off; a panic snaps it off", ok && !en.usbr.vc.on && !b.vc.on && !b.vc.want);
+      #undef CC10
+    }
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -3060,5 +3137,6 @@ int main(int argc, char **argv)
     test_synth_skip();
     test_sweep();
     test_usbroute();
+    test_vcancel();
     return fails ? 1 : 0;
 }

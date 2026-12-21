@@ -25,10 +25,10 @@ if cmp -s "$bk/riddims.bin" "$bk/fade/riddims.bin"; then echo "FAIL bake_riddims
 echo "ok   bake_riddims loop seams: warned, strict fails, fade fixes, non-loops untouched"
 ./build.sh --host
 host=app/build/host/soundclash_host
-"${PYTHON:-python3}" - <<'PY'   # usbroute.txt's tone: 1 kHz at -12 dBFS, stereo 16-bit 44.1 kHz, 2 s
+"${PYTHON:-python3}" - <<'PY'   # usbroute.txt's tone: 1 kHz at -12 dBFS, stereo 16-bit 44.1 kHz, 8 s
 import math, struct, wave
 w = wave.open("app/build/host/usbtone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
-w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(88200))))
+w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(352800))))
 w.close()
 PY
 for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt; do

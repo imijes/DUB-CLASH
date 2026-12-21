@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include "ramp.h"
 #include "asrc.h"
+#include "vcancel.h"
 #define SC_BTIN_Q15  16384          // nominal level -6 dB: headroom under the riddim, groove and section cues
 #define SC_BTIN_FADE SC_RAMP_LEN    // frames: the underrun fade-out / recovery fade-in
 typedef struct {
@@ -28,6 +29,7 @@ typedef struct {
     uint8_t  starved;               // reader: in an underrun now
     uint32_t prefill;               // frames buffered before a starved reader resumes: frames / 2 (the servo's target)
     sc_asrc  src;                   // reader: drift correction (history, phase, trim)
+    sc_vcancel vc;                  // reader: B6 vocal cancel in the mono fold (vcancel.h); off by default
     uint32_t underruns;             // reader: underrun events (not frames)
 } sc_btin;
 

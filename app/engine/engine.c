@@ -16,6 +16,7 @@ SC_HOT static void src_echo(void *ctx, int16_t *o, uint32_t n)   // the echo's r
     sc_echo_process(&e->echo, e->dry, o, n);
     sc_spring_process(&e->spring, e->dry, o, n);
 }
+static void vcancel(sc_engine *e, int on) { sc_vcancel_set(&e->usbr.vc, on); if (e->bt) sc_vcancel_set(&e->bt->vc, on); }   // B6: both stereo inputs
 static void src_overdub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->overdub, e->dry, o, n); }
 
 int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, const sc_cpu2 *cpu2,
@@ -87,6 +88,7 @@ void sc_engine_panic(sc_engine *e)
     e->hold = sc_echo_clear_samples(&e->echo);
     sc_spring_panic(&e->spring);   // the tank cleared at once, asleep
     sc_sweep_panic(&e->sweep);     // B4 off now
+    sc_vcancel_panic(&e->usbr.vc); if (e->bt) sc_vcancel_panic(&e->bt->vc);   // B6 off now
     sc_usbroute_panic(&e->usbr);   // B5: the route closes (the platform's playback fades back in)
     if (e->overdub.line.buf) {
         dub_shut(&e->overdub);
@@ -198,7 +200,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     }
     if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
     if (cmd == SC_CLASH_ABORT || cmd == SC_CLASH_START) sc_scrub_cancel(&e->scrub);   // a held REWIND releases now
-    if (cmd == SC_CLASH_ABORT) { sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); sc_echo_release(&e->echo); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
+    if (cmd == SC_CLASH_ABORT) { sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
     if (cmd == SC_CLASH_START) {             // GO: a fresh deal from the crate; the stream, if it runs clean, is the tune
         e->starts++;
         if (e->crate.n) sc_crate_seed(&e->crate, e->crate_seed + e->starts * 0x9E3779B9u);
@@ -213,6 +215,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (sc_echo_cc(&e->echo, cc, v)) return;    // CC 26-31, 85: the Space Echo (echo.h)
     if (sc_spring_cc(&e->spring, cc, v)) return;   // CC 87, 89, 90: the spring (spring.h)
     if (sc_sweep_cc(&e->sweep, cc, v)) return;     // CC 14-16: the sweep filter (sweep.h)
+    if (cc == SC_CC_VCANCEL) { vcancel(e, v >= 64u); return; }   // CC 17: B6 vocal cancel on both stereo inputs (vcancel.h)
     if (cc == SC_CC_USB_ROUTE) { sc_usbroute_want(&e->usbr, v >= 64u); return; }   // CC 3: USB audio routed in (usbroute.h)
     if (cc == SC_CC_SPACE) {                     // CC 86 SPACE: the spring send, DECAY and the echo's tone together
         sc_spring_set_send(&e->spring, sc_space_send(v)); sc_spring_set_decay(&e->spring, sc_space_decay(v));
@@ -292,7 +295,7 @@ static void clash_cues(sc_engine *e)
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
     if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
-    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); sc_echo_release(&e->echo); }   // judging: bands open, the echo's tails ring
+    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); }   // judging: bands open, the echo's tails ring
     if (q & SC_CUE_ROUND_START) {
         if (e->tune == SC_TUNE_BANK) {       // v0.2: the riddim, the groove with none (or ON)
             sc_riddim_start(&e->riddim);

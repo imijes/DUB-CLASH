@@ -1,7 +1,7 @@
 # Stage B5 in the host simulator (usbroute.h, app.h APP_USB_ROUTE): the computer plays a 1 kHz tone (-12 dBFS) over
 # USB. Off by default the platform plays it after the render (the engine hears nothing); CC 3 on the one-shot
 # channel routes it into the engine's dry block at -6 dB through a 441-sample hand-over each way; CC 3 off and a
-# CC 120 panic hand it back. Run by tests/run_tests.sh (which writes the tone) after preamp.txt.
+# CC 120 panic hand it back. B6's vocal cancel (CC 17) removes the centred tone while routed. Run by tests/run_tests.sh (which writes the tone) after preamp.txt.
 wait 300
 expect sc_usb_route 0
 expect sc_usb_state 0
@@ -18,6 +18,16 @@ expect sc_usb_in 16384
 wait 300
 expect sc_post_peak >3000
 expect sc_dry_clips 0
+# B6: CC 17 cancels the centre. The tone is in both channels alike (L = R), so with the route on it all but goes
+midi B9 11 7F
+wait 1500
+expect sc_vcancel 1
+# the smoothed RMS (~2,900 routed) falls with the meter's own decay: 303 here; the cancel itself is -42 dB (test_engine)
+expect sc_post_rms <500
+midi B9 11 00
+wait 1500
+expect sc_vcancel 0
+expect sc_post_rms >2000
 midi B9 03 00
 wait 60
 expect sc_usb_route 0

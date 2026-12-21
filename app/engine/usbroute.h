@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include "fx.h"
 #include "ramp.h"
+#include "vcancel.h"
 
 #define SC_USBR_FADE  441u      // samples: 10 ms each side
 #define SC_USBR_LEVEL 16384     // Q15: -6 dB into the dry block (the Bluetooth stream's nominal)
@@ -23,12 +24,15 @@ typedef struct {
     uint32_t play_q12;          // the platform's playback level to set (plat_usb_play_gain), 0..4096
     uint8_t  want, state, route;   // route: plat_usb_audio_route's setting
     uint32_t ons;               // times the route opened (for the checks)
+    sc_vcancel vc;              // B6 vocal cancel in the stereo -> mono fold (vcancel.h); off by default
 } sc_usbroute;
 
 void sc_usbroute_init(sc_usbroute *r);
 SC_AI void sc_usbroute_want(sc_usbroute *r, int on) { r->want = (uint8_t)(on != 0); }
 void sc_usbroute_block(sc_usbroute *r, uint32_t n);   // once a render, before it: the state, route and play_q12
-void sc_usbroute_panic(sc_usbroute *r);               // off: the engine's input to 0 now (the master is shut)
+void sc_usbroute_panic(sc_usbroute *r);
+// The computer's frames (24-bit stereo, as plat_usb_audio_in gives them) folded to int16 mono, B6's cancel in the fold
+void sc_usbroute_fold(sc_usbroute *r, const int32_t *lr, int16_t *mono, uint32_t n);               // off: the engine's input to 0 now (the master is shut)
 // The routed block (mono int16, or NULL: none this render, the ramp held) into dry, ramped, saturating (*clips)
 void sc_usbroute_mix(sc_usbroute *r, const int16_t *src, int16_t *dry, uint32_t n, uint32_t *clips);
 #endif

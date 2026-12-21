@@ -211,10 +211,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         sc_usbroute_block(&sc_eng.usbr, n);
         plat_usb_audio_route(sc_eng.usbr.route);
         plat_usb_play_gain(sc_eng.usbr.play_q12);
-        if (u) {
-            for (i = 0; i < n; i++)
-                usb_mono[i] = sc_sat16((u[2 * i] + u[2 * i + 1]) >> 9);
-        }
+        if (u)
+            sc_usbroute_fold(&sc_eng.usbr, u, usb_mono, n);   /* B6's vocal cancel in the fold (off: as before) */
         sc_engine_usb_block(&sc_eng, u ? usb_mono : 0);
     }
     sc_engine_render(&sc_eng, sc_out, n);
@@ -1171,6 +1169,8 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.usbr.play_q12;
     else if (!strcmp(what, "sc_usb_in"))     /* B5: the engine's routed input gain (Q15; 16384 = -6 dB) */
         *got = sc_ramp_gain(&sc_eng.usbr.in);
+    else if (!strcmp(what, "sc_vcancel"))    /* B6: the vocal cancel asked for (USB route's fold; the Bluetooth fold follows) */
+        *got = sc_eng.usbr.vc.want;
     else if (!strcmp(what, "sc_sweep_mode")) /* B4: sweep.h SC_SWEEP_* where it is going (0 off, 1 BP, 2 notch) */
         *got = sc_sweep_target(&sc_eng.sweep);
     else if (!strcmp(what, "sc_sweep_on"))   /* B4: the filter running (0: bypassed, bit-exact) */

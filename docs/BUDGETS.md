@@ -5,6 +5,42 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: Stage B6 L-R vocal cancel (plain BC7080CB vs 367E60BF, receiver 2EF3DC22 vs 9759FE11; hardware 2026-12-20)
+
+`app/engine/vcancel.h` (header only, inline in both folds) cancels the centre of a stereo source where it folds to
+mono: the Bluetooth ring (`btin.c fold`) and the USB route (`sc_usbroute_fold`, which replaces app.c's own loop).
+Cancelled, the output is the side signal (L - R) / 2 plus the mid through a 90 Hz Butterworth low-pass (the
+isolator's crossover), so the kick and bass stay. It works in 24-bit scale (the Bluetooth int16 << 8), so the
+90 Hz states keep sub-LSB precision.
+
+It is OFF by default. While off, the fold is `(L + R) >> 1`, bit-exact, with no other work. Each change crossfades
+over 441 frames (10 ms), and the low-pass starts clear when engaged. CC 17 (>= 64 on) sets both inputs. JUDGE and
+ABORT fade it off, as with B4; a panic snaps it off. A mono source (L = R) keeps only its low end while on.
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 203,748 -> 204,940 B | 244,988 -> 245,588 B | +1,192 / +600 B |
+| RAM (`.data` + `.bss`) | 43,768 -> 43,848 B | 51,484 -> 51,580 B | +80 / +96 B (two `sc_vcancel`) |
+| Pool, RAM code (`.ram_text`) | ±0 | ±0 | ±0 (the folds stay in XIP) |
+
+Host (`test_engine.c`, `usbroute.txt`):
+- Off: the plain fold, bit-exact; the USB fold is `sat16((L + R) >> 9)`, as app.c had it.
+- On, a centre tone: -41.9 dB at 1 kHz, -61.5 dB at 3 kHz; 50 Hz is kept (-0.40 dB). The side passes at 0.00 dB.
+- The Bluetooth fold cancels a centre tone by 41.9 dB, with no clips.
+- Engaging and releasing don't click (d2 at the signal's own). The filter rests 441 frames after the release.
+- The CC, JUDGE / ABORT and panic work.
+- `usbroute.txt`: a routed L = R tone falls from ~2,900 to 303 on the smoothed RMS within 1.5 s, the meter's own
+  decay, and comes back. Its test tone is now 8 s long.
+
+Hardware (2EF3DC22 on FM-1_2400, a fresh install and a single run, the B4/B5 streaming load plus CC 17 on):
+- `maxus` **3,582 us = 61.7%**, against the 3,503 us baseline (+79 us with the cancel running on the routed
+  stream) and **191 us under the 3,773 us gate**.
+- `gap` 172 us; `late` 17 (boot only); BT ovrms / und / lost 0; no crashes.
+- Recording the USB input with a routed centred 1 kHz tone: -33.0 dBFS, then -75.0 dBFS with CC 17 on (42 dB),
+  then -33.0 again. Max |d2| at both switches is 23, the tone's own: no click.
+- The one larger step (|d2| 137, at a sample near 0) came at the computer's stream start, with the route opening at
+  the same moment. It isn't B6.
+
 ## Measured: synth silent-voice skip + the groove layers in RAM (plain 367E60BF vs 1CA30D47, receiver 9759FE11 vs ECF23D2F; hardware 2026-12-20)
 
 Two passes that leave the output bit-exact, both from a profile on hardware: a temporary build timed each render
@@ -641,6 +677,7 @@ one-shot track's channel (channel 10 by default, `midi_route.h`). Press CCs fire
 | CC | Control | Header |
 |---|---|---|
 | 3 | USB audio routed into the engine (>= 64 on; off by default, not saved; 441-sample hand-overs) | `usbroute.h` |
+| 17 | L-R vocal cancel on the Bluetooth and USB inputs (>= 64 on; off by default; 10 ms crossfades) | `vcancel.h` |
 | 14 / 15 / 16 | sweep filter mode (0-42 off, 43-85 BAND-PASS, 86-127 NOTCH) / centre 200 Hz-5 kHz / Q 0.7-4 | `sweep.h` |
 | 102 / 103 / 104 / 106 | clash START / RELOAD / STAMP / ABORT (press) | `clash.h` |
 | 105 | VERDICT: the value names the winner (0, 1; 2 a draw) | `clash.h` |
@@ -654,7 +691,7 @@ one-shot track's channel (channel 10 by default, `midi_route.h`). Press CCs fire
 Host probes (`expect NAME N` in `app/tests/*.txt`, `app.c`): `sc_groove` (groove starts), `sc_fills` (phrase-end
 fills), `sc_keys` (keys stabs), `sc_sirens` (siren throws), `sc_guitar` (guitar chops), `sc_callouts` (round-start
 bank callouts), `sc_stabs` (phrase bank stabs), `sc_cues_missing` (section cues with no bank sample), `sc_sweep_mode` / `sc_sweep_on` (B4), `sc_usb_route` /
-`sc_usb_state` / `sc_usb_play` / `sc_usb_in` (B5), with the
+`sc_usb_state` / `sc_usb_play` / `sc_usb_in` (B5), `sc_vcancel` (B6), with the
 older `sc_clips`, `sc_dry_clips`, `sc_drops`, `sc_bank`, `sc_shots` / `sc_shot_rej`, `sc_riddim*` and
 `sc_clash*` probes.
 

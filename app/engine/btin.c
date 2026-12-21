@@ -14,6 +14,7 @@ int sc_btin_init(sc_btin *b, int16_t *buf, uint32_t frames)
     sc_ramp_set(&b->gain, SC_BTIN_Q15); sc_ramp_set(&b->duck, SC_Q15_ONE); sc_ramp_set(&b->fade, 0);
     b->last = 0; b->starved = 1; b->prefill = frames / 2u;    // nothing yet: silent, the first frames fade in
     sc_asrc_init(&b->src, frames / 2u, frames / 4u);          // fill target half the ring, full trim a quarter off
+    sc_vcancel_init(&b->vc);                                  // B6: off
     return 1;
 }
 
@@ -47,10 +48,10 @@ _Static_assert(SC_SCRUB_DUCK_Q15 > 0 && SC_SCRUB_DUCK_Q15 < SC_RIDDIM_DUCK_Q15, 
 
 void sc_btin_open(sc_btin *b) { sc_ramp_to(&b->gain, SC_BTIN_Q15, SC_RAMP_LEN); }
 
-static int16_t fold(const sc_btin *b, uint32_t r)      // mono fold, 32-bit, saturated
+static int16_t fold(sc_btin *b, uint32_t r)            // mono fold, 32-bit, saturated; B6's cancel in it (off: (L + R) >> 1)
 {
     uint32_t j = (r & b->mask) * 2u;
-    return sc_sat16(((int32_t)b->buf[j] + b->buf[j + 1u]) >> 1);
+    return sc_sat16(sc_vcancel_fold(&b->vc, (int32_t)b->buf[j] * 256, (int32_t)b->buf[j + 1u] * 256) >> 8);
 }
 
 void sc_btin_mix(sc_btin *b, int16_t *dry, uint32_t n, uint32_t *clips)
