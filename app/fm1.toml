@@ -7,6 +7,8 @@ o2 = ["engine/*.c", "midi/*.c"]   # Soundclash backend units, compiled at -O2
 o2_cflags = ["-DSC_RAM_HOT=1"]   # engine/hot.h: SC_HOT render functions into .app_ram on the device (PLAT_HOST builds: no effect)
 os = ["engine/cpu2.c", "midi/*.c"]  # of those, the ones off the audio path: -Os on the device
 words = "words.tsv"
+cpu2 = true                    # the second core: the FX bus (echo + spring, engine.c sc_engine_fx_job) one block late
+cpu2_fallback = true           # one core after a failure of it, not a restart (the render redoes a dropped job)
 ble = true                     # Bluetooth MIDI (--no-ble builds without it)
 ble_central = true             # and the FM-1 connects to Bluetooth MIDI devices too
 ble_stack = "own"              # Optimist's own BT stack (bt/, MPL-2.0 under the dual offer), no JieLi heap/tasks/bd_base: docs/BT_SBC_LIFT.md plan 1; BLE MIDI peripheral + central re-check on hardware owed

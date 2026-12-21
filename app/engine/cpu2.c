@@ -5,7 +5,7 @@
 void sc_cpu2_init(sc_cpu2 *c, const sc_cpu2_ops *ops)
 {
     c->misses = c->failures = 0;
-    if (!ops || !ops->start || !ops->alive) { c->state = SC_CPU2_BARRED; return; }
+    if (!ops || !ops->start || !ops->alive || !ops->run != !ops->wait) { c->state = SC_CPU2_BARRED; return; }
     c->ops = *ops;
     c->state = SC_CPU2_OFF;
 }

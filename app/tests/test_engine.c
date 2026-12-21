@@ -62,7 +62,7 @@ static int m_alive(void *ctx) { (void)ctx; return beat; }
 
 static void test_cpu2(void)
 {
-    sc_cpu2_ops ops = { m_start, m_alive, 0 }; sc_cpu2 c;
+    sc_cpu2_ops ops = { m_start, m_alive, 0, 0, 0 }; sc_cpu2 c;
     sc_cpu2_init(&c, 0);
     CHECK("cpu2 no ops -> barred", sc_cpu2_poll(&c) == SC_CPU2_BARRED);
     sc_cpu2_init(&c, &ops); up = 1; beat = 1;
@@ -133,7 +133,7 @@ static void test_midi_guards(void)
 
 static void test_cpu2_edges(void)
 {
-    sc_cpu2_ops ops = { m_start, m_alive, 0 }, half = { m_start, 0, 0 }; sc_cpu2 c;
+    sc_cpu2_ops ops = { m_start, m_alive, 0, 0, 0 }, half = { m_start, 0, 0, 0, 0 }; sc_cpu2 c;
     sc_cpu2_init(&c, &half);
     CHECK("cpu2 partial ops -> barred", c.state == SC_CPU2_BARRED);
     sc_cpu2_init(&c, &ops); up = 0; beat = 0;
@@ -257,9 +257,11 @@ static void test_engine_slice(void)
     CHECK("engine no CPU2 -> every block on CPU0", e.fallback_blocks > 0);
 }
 
+static int m_run(void (*job)(void *), void *arg, void *ctx) { (void)ctx; job(arg); return 1; }
+static int m_wait(void *ctx) { (void)ctx; return 0; }
 static void test_engine_cpu2(void)
 {
-    static sc_evq q; static sc_engine e; sc_cpu2_ops ops = { m_start, m_alive, 0 }; sc_cpu2 c;
+    static sc_evq q; static sc_engine e; sc_cpu2_ops ops = { m_start, m_alive, 0, m_run, m_wait }; sc_cpu2 c;
     int16_t out[SC_BLOCK]; sc_evq_init(&q);
     sc_cpu2_init(&c, &ops); up = 1; beat = 1; sc_cpu2_poll(&c); sc_cpu2_poll(&c);
     sc_engine_init(&e, 44100, 12000, &q, &c, dub_buf, 4096);
@@ -1661,7 +1663,7 @@ static uint32_t bt_overreach(void *ctx, int16_t *lr, uint32_t max) { (void)ctx; 
 static void test_btin_feed(void)
 {
     static int16_t ring[2 * 512]; static sc_btin b; sc_btin_feed f; sc_btin_tone t = {8000, 0, 0};
-    sc_cpu2 barred, c; sc_cpu2_ops ops = { m_start, m_alive, 0 }; int16_t d[256]; uint32_t clips = 0, n;
+    sc_cpu2 barred, c; sc_cpu2_ops ops = { m_start, m_alive, 0, 0, 0 }; int16_t d[256]; uint32_t clips = 0, n;
     sc_btin_init(&b, ring, 512); sc_cpu2_init(&barred, 0);
     sc_btin_feed_init(&f, &b, &barred, 0, 0);
     CHECK("btin feed: no source, nothing written", sc_btin_feed_poll(&f, SC_BTIN_CPU0) == 0);
@@ -3111,6 +3113,83 @@ static void test_vcancel(void)
     }
 }
 
+// CPU2's FX job (engine.h fx_in): the echo + spring one block late, on a mock second core. Modes: 0 runs the job at
+// once (the host simulator's way), 1 runs it in the wait (after CPU0's dry block: a race would show), 2 drops the
+// job at fx_drop_at (wait -1, not run: the engine redoes it). Every mode, and no CPU2, must give the same sound.
+static int fx_mode, fx_runs, fx_drop_at = -1; static void (*fx_job)(void *); static void *fx_arg;
+static int fx_run(void (*job)(void *), void *arg, void *ctx) { (void)ctx; fx_runs++; if (fx_mode == 0) job(arg); else { fx_job = job; fx_arg = arg; } return 1; }
+static int fx_wait(void *ctx) { (void)ctx; if (fx_mode == 0) return 0; if (fx_mode == 2 && fx_runs == fx_drop_at) return -1; fx_job(fx_arg); return 0; }
+static uint32_t fx_play(sc_cpu2 *c, int16_t *rec, uint32_t len, int panic_at)
+{   // a chord into the echo (feedback 60) and the spring (SPACE 96), renders of 256 / 100 / 7 frames as the device's
+    static sc_midi_router r; static sc_engine en; int16_t out[256]; static const uint32_t sz[] = { 256, 100, 7 };
+    sc_midi_init(&r, 0x07u, 0u, 0xFFFFu);
+    sc_engine_init(&en, 44100, 12000, &r.in, c, dub_buf, SC_DUB_SEND_BYTES / 2); en.spring.line[0].buf = 0;
+    sc_engine_attach_spring(&en, spring_buf, SC_SPRING_LEN);
+    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
+    CC10(SC_CC_ECHO_SEND, 127); CC10(SC_CC_ECHO_FB, 60); CC10(SC_CC_SPACE, 96);
+    for (uint8_t nt = 57; nt < 64; nt += 3) { sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, nt, 127, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &on); }
+    uint32_t at = 0;
+    for (int b = 0; at < len; b++) {
+        uint32_t n = sz[b % 3]; if (n > len - at) n = len - at;
+        if (b == panic_at) sc_engine_panic(&en);
+        sc_engine_render(&en, out, n);
+        for (uint32_t i = 0; i < n; i++) rec[at + i] = out[i];
+        at += n;
+    }
+    #undef CC10
+    return en.fx_jobs | en.fx_drops << 16;
+}
+static void test_fx_c2(void)
+{
+    enum { LEN = 44100 };
+    static int16_t ref[LEN], got[LEN]; static sc_evq q; static sc_engine e;
+    sc_cpu2_ops ops = { m_start, m_alive, 0, fx_run, fx_wait }, half = { m_start, m_alive, 0, fx_run, 0 }; sc_cpu2 c;
+    sc_cpu2_init(&c, &half);
+    CHECK("cpu2 run without wait -> barred", c.state == SC_CPU2_BARRED);
+    fx_play(0, ref, LEN, -1);
+    int loud = 0; for (uint32_t i = 0; i < LEN; i++) loud |= ref[i] > 2000 || ref[i] < -2000;
+    sc_cpu2_init(&c, &ops); up = beat = 1; sc_cpu2_poll(&c); sc_cpu2_poll(&c);
+    fx_mode = 0; fx_runs = 0; uint32_t r0 = fx_play(&c, got, LEN, -1);
+    CHECK("fx c2: running (job at once) sounds as one core", loud && !memcmp(ref, got, sizeof ref) && (r0 & 0xFFFFu) == (uint32_t)fx_runs && fx_runs > 0);
+    fx_mode = 1; fx_runs = 0; fx_play(&c, got, LEN, -1);
+    CHECK("fx c2: running (job after CPU0's dry block) sounds the same: the buffers are partitioned", !memcmp(ref, got, sizeof ref));
+    fx_mode = 2; fx_runs = 0; fx_drop_at = 40; uint32_t r2 = fx_play(&c, got, LEN, -1);
+    CHECK("fx c2: a dropped job (wait -1) is redone on CPU0, counted, and sounds the same", !memcmp(ref, got, sizeof ref) && r2 >> 16 == 1u);
+    fx_drop_at = -1; fx_mode = 1;
+    // panic mid-run: the block-late dry and the return go with it, the same on one core or two
+    static int16_t pref[LEN]; fx_play(0, pref, LEN, 300); fx_play(&c, got, LEN, 300);
+    int sil = 1; uint32_t p0 = 0; for (int b = 0; b < 300; b++) p0 += (uint32_t[]){ 256, 100, 7 }[b % 3];
+    for (uint32_t i = p0 + SC_RAMP_LEN; i < p0 + 2048u && i < LEN; i++) sil &= got[i] == 0;
+    CHECK("fx c2: PANIC silences the FX bus at once (the hold), as on one core", sil && !memcmp(pref, got, sizeof pref));
+    // the boundary: fx_in is the dry signal exactly SC_BLOCK samples ago, whatever the render's size
+    int16_t out[SC_BLOCK], d0[SC_BLOCK]; sc_evq_init(&q); fx_mode = 0;
+    sc_engine_init(&e, 44100, 12000, &q, &c, dub_buf, 4096);
+    sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH }; sc_evq_push(&q, &on);
+    for (int k = 0; k < 4; k++) sc_engine_render(&e, out, SC_BLOCK);
+    int ok = !memcmp(e.fx_in, e.dry, sizeof d0); memcpy(d0, e.dry, sizeof d0);
+    sc_engine_render(&e, out, 20);
+    ok &= e.fx_n == 20 && !memcmp(e.fx_in, d0 + 20, 12 * 2) && !memcmp(e.fx_in + 12, e.dry, 20 * 2);
+    CHECK("fx c2: 1 block late: the job hears the last SC_BLOCK dry samples (32, then 20)", ok);
+    sc_engine_panic(&e);
+    int z = 1; for (uint32_t i = 0; i < SC_BLOCK; i++) z &= !e.fx_in[i] && !e.fx_ret[i];
+    sc_event off = { e.clock.tick, SC_EV_NOTE_OFF, 0, 0, 60, 0, SC_TRACK_SYNTH }; sc_evq_push(&q, &off);
+    for (int k = 0; k < 20000 && !sc_engine_quiet(&e); k++) sc_engine_render(&e, out, SC_BLOCK);
+    int q1 = sc_engine_quiet(&e); e.fx_in[5] = 1; int q2 = sc_engine_quiet(&e); e.fx_in[5] = 0;
+    CHECK("fx c2: PANIC clears fx_in / fx_ret; not quiet while fx_in holds a sample", z && q1 && !q2);
+    // running -> fallback -> recovery -> barred: jobs stop and start with the adapter's state, CPU0 counts its blocks
+    sc_evq_push(&q, &on); fx_runs = 0; uint32_t fb = e.fallback_blocks;
+    sc_engine_render(&e, out, SC_BLOCK);
+    ok = fx_runs == 1 && e.fallback_blocks == fb;
+    beat = 0; for (unsigned i = 0; i < SC_CPU2_MISS_LIMIT; i++) sc_cpu2_poll(&c);
+    sc_engine_render(&e, out, SC_BLOCK); ok &= c.state == SC_CPU2_FALLBACK && fx_runs == 1 && e.fallback_blocks == fb + 1;
+    beat = 1; sc_cpu2_poll(&c); sc_cpu2_poll(&c);
+    sc_engine_render(&e, out, SC_BLOCK); ok &= c.state == SC_CPU2_RUNNING && fx_runs == 2 && e.fallback_blocks == fb + 1;
+    beat = 0; for (unsigned i = 0; i < SC_CPU2_MISS_LIMIT; i++) sc_cpu2_poll(&c);
+    beat = 1; sc_cpu2_poll(&c); sc_cpu2_poll(&c);
+    sc_engine_render(&e, out, SC_BLOCK); ok &= c.state == SC_CPU2_BARRED && fx_runs == 2 && e.fallback_blocks == fb + 2;
+    CHECK("fx c2: running / fallback / recovery / barred: CPU2 takes jobs only while running", ok);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -3138,5 +3217,6 @@ int main(int argc, char **argv)
     test_sweep();
     test_usbroute();
     test_vcancel();
+    test_fx_c2();
     return fails ? 1 : 0;
 }

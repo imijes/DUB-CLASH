@@ -1,8 +1,8 @@
-# The Bluetooth audio input in the host simulator (engine/btin_feed.h): CPU2 is barred, so CPU0's main loop feeds
-# the ring (fallback); the paced tone stands in for the A2DP stream. Run by tests/run_tests.sh.
+# The Bluetooth audio input in the host simulator (engine/btin_feed.h): CPU2 runs the FX bus only, so CPU0's main loop
+# feeds the ring; the paced tone stands in for the A2DP stream. Run by tests/run_tests.sh.
 wait 600
 expect sc_ok 1
-expect sc_cpu2 4
+expect sc_cpu2 2
 expect sc_btin_frames 0
 expect sc_btin_quiet 1
 peakreset

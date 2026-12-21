@@ -45,8 +45,12 @@ expect sc_follow 255
 expect set_reset 0
 expect sc_voices 1
 expect sc_quiet 0
-expect sc_cpu2 4
+# CPU2 (the simulator's runs its job at once) takes the FX bus once two polls bring it up: the boot's first
+# blocks rendered it on CPU0 (counted), the rest on CPU2, none dropped
+expect sc_cpu2 2
 expect sc_fallback 1
+expect sc_fx_c2 1
+expect sc_fx_drops 0
 wav note.wav
 wait 200
 wavstop
@@ -207,3 +211,5 @@ tap REC
 wait 100
 expect ble_dev 0
 expect room_ble_dev 0
+# the header's dropout count (beside both cores' load)
+expect sc_drops 0

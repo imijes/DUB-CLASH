@@ -10,11 +10,20 @@ SC_HOT static void bus_insert(void *ctx, int32_t *acc, uint32_t n)   // the bus 
     sc_preamp_insert(&e->pre, acc, n);
     sc_sweep_process(&e->sweep, acc, n);
 }
-SC_HOT static void src_echo(void *ctx, int16_t *o, uint32_t n)   // the echo's return, then the spring's added (one bus source)
+SC_HOT void sc_engine_fx_job(void *ctx)   // the echo's return, then the spring's added: on the block-late dry (fx_in)
 {
-    sc_engine *e = ctx; e->echo.bpm_x100 = e->clock.bpm_x100;
-    sc_echo_process(&e->echo, e->dry, o, n);
-    sc_spring_process(&e->spring, e->dry, o, n);
+    sc_engine *e = ctx;
+    sc_echo_process(&e->echo, e->fx_in, e->fx_ret, e->fx_n);
+    sc_spring_process(&e->spring, e->fx_in, e->fx_ret, e->fx_n);
+}
+static void src_echo(void *ctx, int16_t *o, uint32_t n) { const int16_t *r = ((sc_engine *)ctx)->fx_ret; for (uint32_t i = 0; i < n; i++) o[i] = r[i]; }
+static void fx_clear(sc_engine *e) { for (uint32_t i = 0; i < SC_BLOCK; i++) e->fx_in[i] = e->fx_ret[i] = 0; }
+static int fx_in_silent(const sc_engine *e) { for (uint32_t i = 0; i < SC_BLOCK; i++) if (e->fx_in[i]) return 0; return 1; }
+static void fx_push(sc_engine *e, uint32_t k)   // after the wait: the dry block joins fx_in (the oldest k leave)
+{
+    uint32_t i = 0;
+    for (; i + k < SC_BLOCK; i++) e->fx_in[i] = e->fx_in[i + k];
+    for (uint32_t j = 0; i < SC_BLOCK; i++, j++) e->fx_in[i] = e->dry[j];
 }
 static void vcancel(sc_engine *e, int on) { sc_vcancel_set(&e->usbr.vc, on); if (e->bt) sc_vcancel_set(&e->bt->vc, on); }   // B6: both stereo inputs
 static void src_overdub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->overdub, e->dry, o, n); }
@@ -43,6 +52,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
     e->in = in; e->cpu2 = cpu2; e->bt = 0; e->hold = e->fallback_blocks = e->dry_clips = 0;
+    fx_clear(e); e->fx_n = 0; e->fx_jobs = e->fx_drops = 0;
     e->crate_seed = 0x5C1A5Bu; e->starts = 0; sc_crate_fill(&e->crate, 0, e->crate_seed);
     e->tune = SC_TUNE_BANK; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
     e->tune_falls = e->tune_backs = 0;
@@ -87,6 +97,7 @@ void sc_engine_panic(sc_engine *e)
     sc_echo_panic(&e->echo);       // PANIC clears the tape: a block at a time while the master is shut
     e->hold = sc_echo_clear_samples(&e->echo);
     sc_spring_panic(&e->spring);   // the tank cleared at once, asleep
+    fx_clear(e);                   // the block-late dry and the last return too (no job runs: the render's dispatch)
     sc_sweep_panic(&e->sweep);     // B4 off now
     sc_vcancel_panic(&e->usbr.vc); if (e->bt) sc_vcancel_panic(&e->bt->vc);   // B6 off now
     sc_usbroute_panic(&e->usbr);   // B5: the route closes (the platform's playback fades back in)
@@ -101,7 +112,7 @@ void sc_engine_panic(sc_engine *e)
 
 int sc_engine_quiet(const sc_engine *e) { return !e->hold && sc_synth_quiet(&e->synth) && sc_shot_quiet(&e->shot) && sc_riddim_quiet(&e->riddim)
                                          && sc_groove_quiet(&e->groove) && sc_section_quiet(&e->section) && (!e->bt || sc_btin_quiet(e->bt))
-                                         && sc_echo_silent(&e->echo) && sc_spring_silent(&e->spring) && !e->usbr.route; }   // no tail rings
+                                         && sc_echo_silent(&e->echo) && sc_spring_silent(&e->spring) && fx_in_silent(e) && !e->usbr.route; }   // no tail rings
 
 // A stamp's slot must be a one-shot: a loop on the stamp player would run on past the round, the clash, its judging
 static int one_shot_at(const sc_bank *b, uint8_t idx)
@@ -359,8 +370,9 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             dispatch(e, &x);
         }
         clash_cues(e);
-        if (!e->cpu2 || !sc_cpu2_offloaded(e->cpu2)) e->fallback_blocks++;
-        SC_FAR(sc_synth_render)(&e->synth, e->dry, k);   // CPU2 offload not wired yet: always rendered here
+        e->echo.bpm_x100 = e->clock.bpm_x100; e->fx_n = k;   // the job's settings: all set before the handoff
+        int on2 = sc_cpu2_run(e->cpu2, SC_FAR(sc_engine_fx_job), e);   // the FX bus on CPU2, beside the dry block
+        SC_FAR(sc_synth_render)(&e->synth, e->dry, k);
         sc_groove_tick(&e->groove, e->clock.tick);
         sc_section_tick(&e->section, e->clock.tick);
         sc_riddim_duck(&e->riddim, e->groove.playing);          // groove over the riddim: cap its preamp (headroom)
@@ -375,6 +387,10 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         }
         SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src ? e->usb_src + e->usb_off : 0, e->dry, k, &e->dry_clips);   // B5: -6 dB
         e->usb_off += k;
+        if (on2 && sc_cpu2_wait(e->cpu2) != 0) { on2 = 0; e->fx_drops++; }   // dropped (given up): redo it here
+        if (on2) e->fx_jobs++;
+        else { SC_FAR(sc_engine_fx_job)(e); e->fallback_blocks++; }
+        fx_push(e, k);                // the job is back: fx_in is CPU0's again
         sc_bus_render(&e->bus, out, k);
         sc_ramp_apply(&e->master, out, k);
         for (uint32_t i = 0; i < k && !sc_ramp_done(&e->tail); i++) sc_add_sat(&out[i], sc_ramp_next(&e->tail), &e->bus.post_clips);

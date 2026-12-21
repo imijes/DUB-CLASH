@@ -14,7 +14,7 @@
   "hardware": {
     "models": ["FM-1"],
     "flash": ["856014", "B36014"],
-    "features": ["bluetooth-midi", "bluetooth-midi-devices", "usb-audio-in", "usb-audio-out", "velocity", "pressure", "screen-reader", "companion"]
+    "features": ["bluetooth-midi", "bluetooth-midi-devices", "usb-audio-in", "usb-audio-out", "second-core", "velocity", "pressure", "screen-reader", "companion"]
   },
   "credits": "Built on fm1-base by Charles Vestal and felucca-bsp by hugelton. Bluetooth stack: Optimist by Henri David (MPL-2.0 under its GPL-3.0-only OR MPL-2.0 offer)."
 }

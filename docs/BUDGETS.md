@@ -5,6 +5,41 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: the FX bus on the second core, and the CPU readout (vs B6, 3df730d; hardware 2026-12-20)
+
+`fm1.toml cpu2 = true, cpu2_fallback = true`. `sc_engine_fx_job` (the echo, then the spring) is CPU2's job for each
+32-sample block, while CPU0 renders the dry block; CPU0 waits for it before the bus sums. The job hears the dry signal
+exactly one block (0.73 ms) late, on one core or two, so the output is bit-identical running, fallen back or barred.
+It touches only `fx_in`, `fx_ret`, the echo and the spring, which CPU0 changes only before the handoff or after the
+wait. A dropped job is redone on CPU0. The Bluetooth feed stays CPU0's.
+
+The header shows both cores' load and the dropouts on every page (`app.c` `cpu_poll`): now / the most of 5 s, and the
+renders late since 5 s after power-on. The screen reader's whole-screen reading has them too.
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 204,940 -> 208,112 B | 245,588 -> 248,564 B | +3,172 / +2,976 B (the readout: 596 / 488 B) |
+| RAM (`.data` + `.bss`) | 43,848 -> 47,260 B | 51,580 -> 54,988 B | +3,412 / +3,408 B (2,816 B is CPU2's stack) |
+| RAM code (`.ram_text`) | 15,208 -> 15,488 B | 15,220 -> 15,504 B | +280 / +284 B of 32,768 |
+| Pool | 245,848 B | 261,912 B | ±0 |
+
+Hardware (receiver builds on FM-1_2400, a fresh install each, B6's load: USB stream routed, three heads + PUSH, spring
+at DECAY 127, B4 swept, vocal cancel on, clash rounds running):
+
+| Run | `maxus` | Gate (3,773 us) |
+|---|---|---|
+| B6, repeated the same day | 3,589 us | 184 us under |
+| FX bus on CPU2 | 2,810 us | 963 us under |
+| The same, with the readout | **2,828 us = 48.7%** | **945 us under** |
+
+- Load read from the header, 103 readings: CPU0 30% on average, 45% at most; CPU1 13%. Both are smoothed over ~16
+  renders, so they read lower than `maxus`.
+- Audio dropouts 0 after boot (header; `stats` late 0, 0 and 1, the 1 in the first 5 s). No crashes. CPU2 on, never
+  gave up; 420 B of its stack used.
+- BT ovrms / und / lost 0, but no phone was streaming: Bluetooth audio beside CPU2 is still to be checked.
+- `fm1_remote.py log`'s "gap / late" is TIMER5's (the key and light scan's gaps over 300 us), not the audio's. It
+  reads ~2,000 us / 2 once, 280-330 s after a start, on B6 and on this build alike: probably the 5-minute stats write.
+
 ## Measured: Stage B6 L-R vocal cancel (plain BC7080CB vs 367E60BF, receiver 2EF3DC22 vs 9759FE11; hardware 2026-12-20)
 
 `app/engine/vcancel.h` (header only, inline in both folds) cancels the centre of a stereo source where it folds to

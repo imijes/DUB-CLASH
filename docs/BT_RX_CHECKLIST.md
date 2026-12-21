@@ -103,14 +103,14 @@ How to read the counters:
 ## 3. (c) Deferred: the CPU2 → ring barrier check
 
 **Status: not applicable to this build.** Here CPU0 decodes (`APP_BT_SBC_CPU2` and `APP_BT_RESAMPLE_CPU2` are off,
-and `cpu2` is not built). The ring has one writer, the Bluetooth foreground on CPU0, on the same core as the render.
+and `cpu2`, built since the dual-core stage, runs the echo and spring only: `sc_btin_feed` is bound to CPU0). The ring has one writer, the Bluetooth foreground on CPU0, on the same core as the render.
 
 Run this check the first time a build moves the SBC decode or `sc_btin_feed` onto CPU2. Until it passes, CPU0 keeps
 the writing.
 
 | # | Check | Result |
 |---|---|---|
-| c0 | Confirm this build: `rx_build.sh` output lists "the second core" under *not built in*. If CPU2 shows as built, run c1–c5 | ____ |
+| c0 | Confirm this build: CPU2 runs only `sc_engine_fx_job` and `sc_btin_owner` = 0. If CPU2 decodes or writes the ring, run c1–c5 | ____ |
 | c1 | Build with CPU2 writing the ring (`sc_btin_feed` owner 1, `sc_btin_owner` = 1) | deferred |
 | c2 | 30 min stream as in §2: zero `ovrms`/`und` growth, and no garbled audio. Torn frames from a missing fence sound like short buzzes, not dropouts | deferred |
 | c3 | Stress: CC 107/116 sweeps and a full clash round during playback, 10 min | deferred |

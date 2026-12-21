@@ -63,7 +63,32 @@ uint32_t app_bt_pcm(const int16_t *lr, uint32_t frames) { return sc_btin_write(&
 #endif
 static sc_midi_router sc_router;         /* in: the engine's queue */
 static sc_evq sc_keys_q;                 /* keys -> engine */
-static sc_cpu2 sc_cpu2_st;               /* barred: no fm1_cpu1 ops bound yet, so CPU0 renders (counted) */
+static sc_cpu2 sc_cpu2_st;               /* the FX bus's worker (engine.h fx_in): fm1-base's second core, below */
+/* fm1-base's second core (fm1.toml cpu2 = true, cpu2_fallback = true; base/docs/SECOND-CORE.md), as Bass Something 2
+ * hands it its block: started once in app_init; the engine's adapter sees it on while plat_cpu2_on and not barred.
+ * After a failure (a misread, late or faulted job) plat_cpu2_wait reports the job dropped, the engine redoes it on
+ * CPU0, and the adapter falls back, then bars it (sc_cpu2_poll): one core until power-off, the sound the same */
+static void (*sc_c2_job)(void *);
+static void *sc_c2_arg;
+static volatile uint32_t sc_c2_ticks;    /* plat_ticks24 spent in jobs, running total (the core doing them writes it) */
+static uint32_t sc_c2_q12;               /* CPU1's load, 1/4096 of a render, smoothed over ~16 (app_render) */
+static void sc_c2_tramp(uint32_t a)
+{
+    uint32_t t0 = plat_ticks24();
+    (void)a;
+    sc_c2_job(sc_c2_arg);
+    sc_c2_ticks += plat_ticks24() - t0;
+}
+static int sc_c2_up(void *x) { (void)x; return plat_cpu2_on() && !plat_cpu2_barred(); }
+static int sc_c2_run(void (*job)(void *), void *arg, void *x)
+{
+    (void)x;
+    sc_c2_job = job; sc_c2_arg = arg;
+    plat_cpu2_sync();                    /* the job and its argument written before CPU2 reads them */
+    return plat_cpu2_run(sc_c2_tramp, 0);
+}
+static int sc_c2_wait(void *x) { (void)x; return plat_cpu2_wait(); }
+static const sc_cpu2_ops sc_c2_ops = { sc_c2_up, sc_c2_up, 0, sc_c2_run, sc_c2_wait };
 static sc_engine sc_eng;
 static sc_clipmon sc_mon;
 static uint32_t sc_mon_sig = 0xFFFFFFFFu;
@@ -113,14 +138,14 @@ static void engine_init(void)
 {
     sc_midi_init(&sc_router, 0x07u, 0u, 0xFFFFu);   /* every port, every channel, no thru (as the template) */
     sc_evq_init(&sc_keys_q);
-    sc_cpu2_init(&sc_cpu2_st, 0);
+    sc_cpu2_init(&sc_cpu2_st, plat_cpu2_set(1) == 0 ? &sc_c2_ops : 0);   /* at power-on only: else one core (barred) */
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
                       sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN) &&
                       sc_engine_attach_spring(&sc_eng, sc_spring_buf, SC_SPRING_LEN));
     { sc_clip_counts cc = mtr_counts(); sc_clipmon_init(&sc_mon, &cc, sc_eng.bus.soft); }
     if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
         sc_engine_attach_btin(&sc_eng, &sc_bt);
-    sc_btin_feed_init(&sc_bt_feed, &sc_bt, &sc_cpu2_st, 0, 0);
+    sc_btin_feed_init(&sc_bt_feed, &sc_bt, 0, 0, 0);   /* CPU0's always: CPU2 runs the FX bus only */
     sc_bank_st = (uint8_t)sc_bank_load(&sc_bank_rom, SC_BANK_BLOB, SC_BANK_LEN);   /* boot, not the audio path */
     sc_engine_bank(&sc_eng, &sc_bank_rom);   /* empty on error: deterministic silent fallback */
     (void)sc_engine_scrub_sfx_slot(&sc_eng, SC_SCRUB_SFX_DEFAULT, SC_SCRUB_SFX_VEL);   /* not in the bank: stays NONE */
@@ -187,7 +212,7 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    uint32_t i;
+    uint32_t i, c2_t0 = sc_c2_ticks;
     sc_event e;
     if (n > APP_BLOCK)
         n = APP_BLOCK;
@@ -215,7 +240,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             sc_usbroute_fold(&sc_eng.usbr, u, usb_mono, n);   /* B6's vocal cancel in the fold (off: as before) */
         sc_engine_usb_block(&sc_eng, u ? usb_mono : 0);
     }
-    sc_engine_render(&sc_eng, sc_out, n);
+    sc_engine_render(&sc_eng, sc_out, n);    /* (every job is back: sc_c2_ticks is still) */
+    sc_c2_q12 = (sc_c2_q12 * 15u + (sc_c2_ticks - c2_t0) * 4096u / (n * 544u) + 8u) / 16u;   /* 24 MHz / 44.1 kHz: 544 ticks a frame */
     sc_ramp_master(&sc_master, sc_out, n, master_q12);
     for (i = 0; i < n; i++)                  /* int16 -> the platform's 24 bits */
         lr[2 * i] = lr[2 * i + 1] = (int32_t)sc_out[i] * 256;
@@ -428,10 +454,65 @@ static void octave_text(char *t)
     t[2] = 0;
 }
 
+/* both cores' load and the dropouts, always in the header, as Bass Something 2's meter: "C0 48/50" over "C1 21/22 !0":
+ * now (the most of the last quarter second) / the most of the last 5 s, in % of a render, then the renders that missed
+ * their deadline since CPU_BOOT_MS (the boot's own left out). CPU0's includes its wait for CPU1. The screen reader's
+ * whole-screen reading has them too */
+#define CPU_NOW_MS 250u
+#define CPU_PEAK_MS 5000u
+#define CPU_BOOT_MS 5000u
+static struct { uint32_t win[2], now[2], peak[2], peak_at[2], at, x0, x; } sc_cpu;
+static int cpu_poll(uint32_t now)            /* a frame: 1 when the numbers shown changed */
+{
+    uint32_t c[2] = {plat_cpu_pct(), (sc_c2_q12 * 100u + 2048u) >> 12}, k, x;
+    int ch = 0;
+    if (now < CPU_BOOT_MS)
+        sc_cpu.x0 = plat_xruns();
+    for (k = 0; k < 2u; k++)
+        if (c[k] > sc_cpu.win[k])
+            sc_cpu.win[k] = c[k];
+    if (now - sc_cpu.at < CPU_NOW_MS)
+        return 0;
+    sc_cpu.at = now;
+    for (k = 0; k < 2u; k++) {
+        ch |= sc_cpu.now[k] != sc_cpu.win[k];
+        sc_cpu.now[k] = sc_cpu.win[k];
+        sc_cpu.win[k] = 0;
+        if (sc_cpu.now[k] >= sc_cpu.peak[k] || now - sc_cpu.peak_at[k] >= CPU_PEAK_MS) {
+            ch |= sc_cpu.peak[k] != sc_cpu.now[k];
+            sc_cpu.peak[k] = sc_cpu.now[k];
+            sc_cpu.peak_at[k] = now;
+        }
+    }
+    x = plat_xruns() - sc_cpu.x0;
+    ch |= x != sc_cpu.x;
+    sc_cpu.x = x;
+    return ch;
+}
+static void cpu_text(char *t, uint32_t k)    /* core k's "48/50", joined on to t */
+{
+    char n[12];
+    if (k && !plat_cpu2_on()) {
+        text_cat(t, "OFF");
+        return;
+    }
+    int_text((int32_t)sc_cpu.now[k], n);
+    text_cat(t, n);
+    text_cat(t, "/");
+    int_text((int32_t)sc_cpu.peak[k], n);
+    text_cat(t, n);
+}
+static void cpu_drops(char *t)
+{
+    char n[12];
+    int_text((int32_t)(sc_cpu.x > 999u ? 999u : sc_cpu.x), n);
+    text_cat(t, n);
+}
+
 /* a screen reader that has just started listening (or asks) hears the whole screen */
 static void speak(void)
 {
-    char t[96], o[4];
+    char t[176], o[4];
     if (ann_on() && ann_where()) {
         octave_text(o);
         t[0] = 0;
@@ -466,6 +547,12 @@ static void speak(void)
         }
         if (sc_mon.latched)                  /* B3: a hard clip in the last 2 s */
             text_cat(t, ". CLIP");
+        text_cat(t, ". CPU0 ");
+        cpu_text(t, 0);
+        text_cat(t, " CPU1 ");
+        cpu_text(t, 1);
+        text_cat(t, " DROPOUTS ");
+        cpu_drops(t);
         ann_say(t, 0, ANN_NOW);
     }
     ann_tick(plat_ms());
@@ -762,41 +849,57 @@ static void meter_strip(uint32_t now)
     sc_mon.drawn_at = now;
 }
 
-static void draw(void)
+/* the header: the name, Bluetooth or the note held, the cores' load; or a message for a moment */
+static void header(uint32_t now)
 {
-    char t[SC_STATUS_LEN];               /* >= 24: the status lines and the rest */
-    int32_t note = voice_note;
-    uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
-    static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
-    /* the header: the name and the note, or a message for a moment */
+    char t[SC_STATUS_LEN];
+    int32_t note = voice_note, x;
     cv_begin(240, 32, C_BLACK);
     if (now < ui.msg_until) {
-        int32_t x = cv_text(10, 6, &FONT_B, ui.msg[0], C_WHITE);
+        x = cv_text(10, 6, &FONT_B, ui.msg[0], C_WHITE);
         cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
     } else {
-        int32_t x = cv_text(10, 6, &FONT_B, APP_NAME, C_WHITE);
-        if (FM1B_BLE)                        /* Bluetooth: grey while it waits, lit while a computer is connected */
-            x = cv_text(x + 8, 10, &FONT_XS, "BLE", plat_ble_connected() ? C_HI : C_DIM);
-        if (FM1B_BLE_CENTRAL)                /* a Bluetooth MIDI device: lit while connected */
-            cv_text(x + 6, 10, &FONT_XS, "DEV", plat_ble_device() == BLE_DEV_READY ? C_HI : C_DIM);
-        if (note >= 0) {                     /* the note, and the last key's velocity and pressure */
-            int32_t x;
+        x = cv_text(10, 6, &FONT_B, APP_NAME, C_WHITE);
+        if (note >= 0) {                     /* the note, and the last key's velocity over its pressure */
             note_name(note, t);
-            x = 230 - text_w(&FONT_B, t);
-            cv_text(x, 6, &FONT_B, t, C_HI);
+            x = cv_text(x + 6, 6, &FONT_B, t, C_HI);
             if (ui.keys >> ui.last_key & 1u) {
-                char n[24] = "V ";
+                char n[16] = "V ";
                 int_text(ui.vel[ui.last_key], t);
                 text_cat(n, t);
-                text_cat(n, "  P ");
+                cv_text(x + 5, 0, &FONT_XS, n, C_GRAY);
+                n[0] = 'P', n[2] = 0;
                 int_text(ui.prs[ui.last_key], t);
                 text_cat(n, t);
-                cv_text(x - 12 - text_w(&FONT_XS, n), 10, &FONT_XS, n, C_GRAY);
+                cv_text(x + 5, 11, &FONT_XS, n, C_GRAY);
             }
+        } else {
+            if (FM1B_BLE)                    /* Bluetooth: grey while it waits, lit while a computer is connected */
+                x = cv_text(x + 8, 10, &FONT_XS, "BLE", plat_ble_connected() ? C_HI : C_DIM);
+            if (FM1B_BLE_CENTRAL)            /* a Bluetooth MIDI device: lit while connected */
+                cv_text(x + 6, 10, &FONT_XS, "DEV", plat_ble_device() == BLE_DEV_READY ? C_HI : C_DIM);
         }
+        t[0] = 0;
+        text_cat(t, "C0 ");
+        cpu_text(t, 0);
+        cv_text(234 - text_w(&FONT_XS, t), 0, &FONT_XS, t, C_GRAY);
+        t[0] = 0;
+        text_cat(t, "C1 ");
+        cpu_text(t, 1);
+        text_cat(t, " !");
+        cpu_drops(t);
+        cv_text(234 - text_w(&FONT_XS, t), 11, &FONT_XS, t, sc_cpu.x ? C_HI : C_GRAY);
     }
     cv_blit(0, 0);
     meter_strip(now);
+}
+
+static void draw(void)
+{
+    char t[SC_STATUS_LEN];               /* >= 24: the status lines and the rest */
+    uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
+    static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
+    header(now);
     cv_begin(240, 144, C_BLACK);
     if (ui.page) {                           /* the clash page: round, phase and its progress, limits, slot, buttons */
         const sc_clash *c = &sc_eng.clash;
@@ -993,7 +1096,7 @@ void app_stats(uint8_t out[PLAT_STATS_APP])   /* APP_STATS_LAYOUT (app.h): the s
 void app_frame(void)
 {
     static uint32_t last_pct, lit_until, last_ble, last_midi;
-    uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
+    uint32_t i, cpu, now = plat_ms(), pct = plat_master() * 100u / 4096u;
     btin_poll();
     input();
     speak();
@@ -1015,6 +1118,7 @@ void app_frame(void)
             if (ev == BTDEV_CONNECTED || ev == BTDEV_NO_ANSWER || ev == BTDEV_LOST)
                 app_say("DEVICE", btdev_word(ev));
     }
+    cpu = cpu_poll(now);
     if (midi_count != last_midi) {
         last_midi = midi_count;
         ui.redraw = 1;
@@ -1082,7 +1186,9 @@ void app_frame(void)
     if (ui.redraw) {
         ui.redraw = 0;
         draw();
-    } else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
+    } else if (cpu)
+        header(now);                         /* the cores' load alone, at most 4 times a second */
+    else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
         meter_strip(now);                    /* the strip alone, at most 20 times a second */
 }
 
@@ -1119,6 +1225,12 @@ int app_expect(const char *what, int *got)
         *got = sc_ok;
     else if (!strcmp(what, "sc_cpu2"))       /* sc_cpu2_state: 4 barred */
         *got = (int)sc_cpu2_st.state;
+    else if (!strcmp(what, "sc_fx_c2"))      /* the FX bus's jobs ran on CPU2 (1) */
+        *got = sc_eng.fx_jobs > 0;
+    else if (!strcmp(what, "sc_drops"))      /* renders late since the boot settled (the header's "!n") */
+        *got = (int)sc_cpu.x;
+    else if (!strcmp(what, "sc_fx_drops"))   /* FX jobs CPU2 dropped, redone on CPU0 */
+        *got = (int)sc_eng.fx_drops;
     else if (!strcmp(what, "sc_btin_frames"))  /* Bluetooth-in frames the feeder wrote */
         *got = (int)sc_bt_feed.frames;
     else if (!strcmp(what, "sc_btin_owner"))   /* the core feeding it: 0 CPU0 (fallback/barred), 1 CPU2 */

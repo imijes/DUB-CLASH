@@ -60,7 +60,14 @@ typedef struct {
     int16_t  last;                // the last output sample rendered (the tail's start)
     int16_t  dry[SC_BLOCK];
     uint32_t hold;                // after a panic: samples the master stays shut while the lines empty
-    uint32_t fallback_blocks;     // blocks rendered on CPU0 because CPU2 was not running
+    uint32_t fallback_blocks;     // blocks whose FX job ran on CPU0 (CPU2 not running, refused it, or dropped it)
+    // The FX bus (the echo, then the spring) one block late: each block's job reads fx_in, the dry signal exactly
+    // SC_BLOCK samples ago, and writes fx_ret; on CPU2 while CPU0 renders the dry block, else on CPU0. Partitioned:
+    // the job touches only fx_in, fx_ret, echo and spring; CPU0 sets those only before the handoff or after the
+    // wait. The output is the same on one core or two.
+    int16_t  fx_in[SC_BLOCK], fx_ret[SC_BLOCK];
+    uint32_t fx_n;                // the job's length (this block's k)
+    uint32_t fx_jobs, fx_drops;   // jobs CPU2 did; jobs it dropped (wait -1), redone on CPU0
     uint32_t dry_clips;           // dry-block samples saturated summing the riddim, the groove and the section cues (before the bus)
     sc_crate crate;               // Clash mode's riddim pulls (crate.h): one per volley when it holds any
     uint32_t crate_seed, starts;  // the crate's seed (sc_engine_crate_seed); clashes started (mixed into it)
@@ -105,4 +112,5 @@ uint8_t sc_engine_source(const sc_engine *e);
 static inline void sc_engine_usb_in(sc_engine *e, int live) { e->usb_live = (uint8_t)(live != 0); }   // main loop
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
+void sc_engine_fx_job(void *engine);   // the FX bus's block (CPU2's job, or CPU0's when it is not taken)
 #endif
