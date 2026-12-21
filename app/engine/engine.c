@@ -357,7 +357,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         }
         clash_cues(e);
         if (!e->cpu2 || !sc_cpu2_offloaded(e->cpu2)) e->fallback_blocks++;
-        sc_synth_render(&e->synth, e->dry, k);   // CPU2 offload not wired yet: always rendered here
+        SC_FAR(sc_synth_render)(&e->synth, e->dry, k);   // CPU2 offload not wired yet: always rendered here
         sc_groove_tick(&e->groove, e->clock.tick);
         sc_section_tick(&e->section, e->clock.tick);
         sc_riddim_duck(&e->riddim, e->groove.playing);          // groove over the riddim: cap its preamp (headroom)

@@ -5,6 +5,27 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: the synth voices and the bus sum in RAM (plain 1CA30D47 vs FAC95400, receiver ECF23D2F vs A69ACC2F; hardware 2026-12-20)
+
+`SC_HOT` now also covers the synth's `sc_synth_render`, `render_chunk`, `trigger`, `xf_begin` and its oscillators
+(`osc.h`, now `SC_AI`). On the bus, the per-sample loops moved to RAM: the gain sum, the DC blocker, and the
+soft clip with its meter (`voice_bus.c` `bus_acc` / `bus_dc` / `bus_clip`). `sc_bus_render` itself stays in XIP,
+because it calls the sources and the insert through pointers, which RAM code may not follow (`ramcode.py`), and
+the shot and overdub sources are XIP code. The output is bit-for-bit the same: the host checks are unchanged.
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 203,020 -> 203,080 B | 244,260 -> 244,324 B | +60 / +64 B |
+| RAM (`.data` + `.bss`), pool | ±0 | ±0 | ±0 |
+| RAM code (`.ram_text`) | 11,716 -> 12,904 B | 11,732 -> 12,920 B | +1,188 B: 19,848 B of 32,768 left |
+
+Hardware (ECF23D2F on FM-1_2400, a fresh install and a single run, B4/B5's streaming load): `maxus` 3,751 us =
+64.6% (B4/B5 <= 3,769 us); `gap` 188 us; `late` 16 (boot only); BT ovrms / und / lost 0; no crashes.
+**About 18 us gained, 22 us (0.4%) under the gate.** Neither the synth (4 voices) nor the bus's loops were where
+the time goes. The remaining render work in XIP is the riddim, groove and section mixes, the shot and overdub
+sources, the Bluetooth input and `sc_engine_render`'s own loop. B6 needs margin found there, or a cheaper B4, before
+it adds anything.
+
 ## Measured: Stage B4 sweep filter + B5 USB route, with the hot loops in RAM (plain FAC95400 vs AA0F07F8, receiver A69ACC2F vs 298572B1; hardware 2026-12-20)
 
 **RAM promotion (`app/engine/hot.h`).** `SC_HOT` puts the render's inner loops in `.app_ram`, a single copy in the

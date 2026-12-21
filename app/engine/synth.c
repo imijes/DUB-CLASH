@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "synth.h"
+#include "hot.h"
 
 // MIDI notes 120..131 in mHz; lower octaves shift the phase increment right.
 static const uint32_t top_mhz[12] = { 8372018, 8869844, 9397273, 9956063, 10548082, 11175303,
@@ -33,7 +34,7 @@ void sc_synth_init(sc_synth *s, uint32_t rate)
     sc_ramp_set(&s->xf, 0);
 }
 
-static void xf_begin(sc_synth *s)
+SC_HOT static void xf_begin(sc_synth *s)
 {
     if (s->want == s->wave) return;
     s->from = s->wave; s->wave = s->want; s->xfading = 1;
@@ -43,18 +44,18 @@ static void xf_begin(sc_synth *s)
 uint8_t sc_synth_set_wave(sc_synth *s, uint8_t wave)
 {
     s->want = wave < SC_WAVE_COUNT ? wave : (uint8_t)(SC_WAVE_COUNT - 1);
-    if (!s->xfading) xf_begin(s);             // else: taken up when the running crossfade lands
+    if (!s->xfading) SC_FAR(xf_begin)(s);             // else: taken up when the running crossfade lands
     return s->want;
 }
 
 // One sample of wave w at phase p, already at voice headroom (|x| <= 32768 >> SC_VOICE_HEADROOM_SHIFT).
-static inline int32_t osc(uint8_t w, uint32_t p)
+SC_AI int32_t osc(uint8_t w, uint32_t p)
 {
     int32_t x = w == SC_WAVE_TRI ? sc_osc_tri(p) : w == SC_WAVE_SINE ? sc_osc_sine(p) : sc_osc_saw(p);
     return sc_clamp32(x, -32768, 32767) >> SC_VOICE_HEADROOM_SHIFT;
 }
 
-static void trigger(sc_synth *s, sc_voice *v, uint8_t note, uint8_t chan, uint8_t vel)
+SC_HOT static void trigger(sc_synth *s, sc_voice *v, uint8_t note, uint8_t chan, uint8_t vel)
 {
     v->note = note; v->chan = chan; v->active = 1; v->pending = 0; v->age = ++s->age;
     v->phase = 0; v->inc = sc_pitch_inc(s->inc_tab, note);
@@ -81,7 +82,7 @@ void sc_synth_event(sc_synth *s, const sc_event *e)
         if (!v->active && !rel) rel = v;
         if (v->active && (!old || v->age < old->age)) old = v;
     }
-    if (pick) { trigger(s, pick, e->d1, e->chan, e->d2); return; }
+    if (pick) { SC_FAR(trigger)(s, pick, e->d1, e->chan, e->d2); return; }
     sc_voice *v = rel ? rel : old;
     if (!v) return;                                  // every voice already mid-steal: drop
     if (v->active) s->steals++;
@@ -91,7 +92,7 @@ void sc_synth_event(sc_synth *s, const sc_event *e)
 
 #define SC_SYNTH_CHUNK 32u   // the crossfade gain is shared by every voice: one stack row of it per chunk
 
-static void render_chunk(sc_synth *s, int16_t *out, uint32_t n)
+SC_HOT static void render_chunk(sc_synth *s, int16_t *out, uint32_t n)
 {
     int16_t g[SC_SYNTH_CHUNK];
     const int xf = s->xfading;
@@ -109,7 +110,7 @@ static void render_chunk(sc_synth *s, int16_t *out, uint32_t n)
     if (xf && sc_ramp_done(&s->xf)) { s->xfading = 0; xf_begin(s); }   // a change that waited starts now
 }
 
-void sc_synth_render(void *ctx, int16_t *out, uint32_t n)
+SC_HOT void sc_synth_render(void *ctx, int16_t *out, uint32_t n)
 {
     while (n) {
         uint32_t k = n < SC_SYNTH_CHUNK ? n : SC_SYNTH_CHUNK;
