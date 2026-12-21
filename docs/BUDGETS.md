@@ -31,12 +31,19 @@ at DECAY 127, B4 swept, vocal cancel on, clash rounds running):
 | B6, repeated the same day | 3,589 us | 184 us under |
 | FX bus on CPU2 | 2,810 us | 963 us under |
 | The same, with the readout | **2,828 us = 48.7%** | **945 us under** |
+| The same, plus a phone streaming (A2DP SBC) | **3,459 us = 59.6%** | **314 us under** |
 
-- Load read from the header, 103 readings: CPU0 30% on average, 45% at most; CPU1 13%. Both are smoothed over ~16
+- Load read from the header, no phone, 103 readings: CPU0 30% on average, 45% at most; CPU1 13%. Both are smoothed over ~16
   renders, so they read lower than `maxus`.
 - Audio dropouts 0 after boot (header; `stats` late 0, 0 and 1, the 1 in the first 5 s). No crashes. CPU2 on, never
   gave up; 420 B of its stack used.
-- BT ovrms / und / lost 0, but no phone was streaming: Bluetooth audio beside CPU2 is still to be checked.
+- With the phone streaming (89885cd, one 5 min run, 96 readings): CPU0 39% on average, 56% at most; CPU1 13%. BT
+  ovrms / und / lost 0 / 0 / 0 with `bt 19` (connected, SBC, playing into the mix), trim -357 ppm; audio dropouts 0
+  after boot (`stats` late 1, in the first 5 s); no crashes; CPU2 never gave up.
+- **Headroom: plan on 314 us, not 945.** Bluetooth adds ~630 us to the worst render, all on CPU0. B6 was not measured
+  with a phone, so CPU2's gain in that case is not known.
+- The run was short: the earlier 35 min receiver test (6A7FAA02) had 2 underruns, both after the 25 min mark, so a
+  long run with CPU2 on is still owed.
 - `fm1_remote.py log`'s "gap / late" is TIMER5's (the key and light scan's gaps over 300 us), not the audio's. It
   reads ~2,000 us / 2 once, 280-330 s after a start, on B6 and on this build alike: probably the 5-minute stats write.
 
