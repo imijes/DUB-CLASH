@@ -5,6 +5,59 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Handoff (2026-12-21)
+
+- **Stage view:** approved and committed locally on `clash-mode-v2` (f6e6698), not pushed. `base/` is at 0dfcbf5; the
+  tags and `.staging/` are untouched. The art converter is in `build/clash_art/` (git-ignored: a clean of `build/` loses it).
+- **Bluetooth underruns:** filed as a separate, pre-existing receiver issue (docs/BT_RX_CHECKLIST.md, open items).
+  ovrms / und / lost 0 / 1 / 0 in block 4 (stage view on) and in block 5 (off). In that session: render peak 3,526 us,
+  0 dropouts after boot, 0 crashes. The most in any run is 3,617 us: plan on 156 us of headroom.
+- **Next art:** the cast's Attack / Defense clips (manifest entries only so far, below). `SC_ART_BYTES` has 1,635 B
+  left; baking them all would take about 121 KB more. The cast's idles (uncommitted): render peak 3,323 us on hardware,
+  BT 0 / 1 / 3, the known exception.
+
+## Measured: the Clash stage cast, idles (plain DE903134, receiver 2F8076B9, vs f6e6698; host and hardware 2026-12-21)
+
+The turning sound man is gone. The stage now has a cast of four: the NPC crew (Speaker, Selector, MC) on the left at
+half scale, standing on the ground (x 0-42, 39-83, 78-130; they overlap each other by 3-5 px and composite back to
+front), and Player1 at 1:1, waist-up, in the old sprite's place (x 134-217, y 118-198). Each plays its idle (5 frames,
+200 ms), a quarter frame after the one before (player, speaker, selector, MC), and a main-loop pass steps at most one
+of them: a step redraws one character's dirty rectangle with the background and the whole cast in it, **6,640 px at
+most** (6,715 before; 15,279 if all four stepped at once). Rows 26..31 and the band from row 198 are never drawn. The
+render has no new code. The converter (`.staging/convert_clash_chars.py`, its manifest in `.staging/characters/`) keeps
+the background and both palettes byte for byte, crops each frame to its own box, shares frames by content across clips
+and drops tail frames equal to frame 0. Attack / Defense clips are parsed with their frame counts but bake no pixels.
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 259,544 -> 273,608 B | 299,952 -> 314,496 B | +14,064 / +14,544 B (the art +13,875 B; code and alignment 189 / 669 B) |
+| RAM (`.data` + `.bss`) | 47,260 -> 47,276 B | 54,988 -> 55,004 B | +16 B (each character's clip, step and due time) |
+| RAM code (`.ram_text`) | 15,488 B | 15,504 B | ±0 |
+| Pool | 245,848 B | 261,912 B | ±0 |
+
+Caps: `SC_ART_BYTES` 52 -> 64 KiB (63,901 B in use: sprites 35,485, tables 272, background 28,080, palettes 64), so
+`SC_FLASH_DATA_CAP` 192 -> 204 KiB (MC bank 128 KiB + art 64 KiB). The app slot keeps 280 KB free on the receiver.
+
+| Clip | GIF | RGB565 raw | 4-bit cropped | deduplicated | in flash |
+|---|---|---|---|---|---|
+| Speaker idle / attack | 21,330 / 39,988 | 324,000 / 583,200 | 6,594 / 12,881 | 6,594 / 11,579 | 6,594 / 0 |
+| Selector idle / attack | 15,419 / 30,327 | 295,840 / 532,512 | 6,279 / 13,216 | 6,279 / 11,977 | 6,279 / 0 |
+| MC idle / attack | 19,232 / 34,080 | 324,000 / 583,200 | 7,778 / 13,795 | 7,778 / 12,331 | 7,778 / 0 |
+| Player1 idle | 16,892 | 324,000 | 14,834 | 14,834 | 14,834 |
+| Player1 defense / attack 1-3 | | | 22,465 / 36,303 / 17,974 / 16,822 | 22,465 / 33,565 / 15,236 / 14,084 | 0 |
+| All | 270,101 | 4,787,776 | 168,941 | 156,722 | **35,485** |
+
+An attack shares its frame 0 with the idle; no clip had tail frames equal to frame 0; Defense (a 192 px canvas) shares
+nothing. Diffs against frame 0 saved under 3% (the whole body sways), so frames are stored whole. Steps on a future
+attack clip would redraw up to 10,413 px (Attack1), over the 6,715 px baseline: stagger or split them when wired.
+
+On hardware (receiver 2F8076B9 installed, stage view on with the four idles playing, an iPhone streaming, `bt 19`
+throughout, a 5 min load with the FX bus on CPU1, 104 readings; stats at 5 and 10 min up): `maxus` **3,323 us, 450 us
+under the 3,773 us gate** (3,617 us the most before). Dropouts 0, crashes 0, `late` 1 (the boot window); CPU0 25-43%
+(about 38% under load), CPU1 13%; the longest main-loop pass 25.6 ms (24.2 ms in the second 5 min).
+BT ovrms / und / lost 0 / 1 / 2 at 5 min up, 0 / 1 / 3 at 10: **the BT 0/0/0 gate fails again**, as in f6e6698's
+runs (with the stage view on and off). It stays the known, separate receiver issue (docs/BT_RX_CHECKLIST.md).
+
 ## Measured: the Clash stage view, prototype (plain 308882F4, receiver E8AC3449, vs 6e8eec9; hardware 2026-12-20)
 
 GLO on the clash page swaps the text HUD (the default) for a stage view: a 240 x 240 background, the sound man turning

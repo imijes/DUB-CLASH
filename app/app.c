@@ -312,8 +312,9 @@ static struct {
     uint8_t page;                        /* SEQ: 1, the clash page (its HUD, the buttons bound to the clash) */
     uint8_t stage;                       /* GLO on the clash page: 1, its stage view (the art, the sound man turning) */
     uint8_t stage_up;                    /* ...its art is on the screen (0: paint it all, then only what changes) */
-    uint8_t stage_f;                     /* ...the rotation frame shown */
-    uint32_t stage_t;                    /* ...since when */
+    uint8_t stage_clip[SC_ART_CHARS];    /* ...each character's clip (ui/art.h: one not baked plays the idle) */
+    uint8_t stage_pos[SC_ART_CHARS];     /* ...its step in it */
+    uint32_t stage_due[SC_ART_CHARS];    /* ...when its next step is due */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -909,12 +910,17 @@ static void header(uint32_t now)
 /* The clash page's stage view (ui/art.h): the art from flash, unpacked into the canvas, never the whole screen at
  * once. Painted whole when it comes up; then a frame's change redraws its dirty rectangle, a clash change the HUD band.
  * Main loop only: the render never waits for it. */
-#define STAGE_HUD_Y (SC_ART_SPR_Y + 80)  /* the HUD band: rows 198..239, the art dimmed under it */
-static void stage_part(sc_art_rect r)    /* a rectangle above the band: the background, the frame over it */
+#define STAGE_HUD_Y ((int32_t)SC_ART_HUD_Y)  /* the HUD band: rows 198..239, the art dimmed under it */
+#define STAGE_MID_Y 115                  /* the whole paint's two strips (the canvas holds 144 rows) */
+static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.stage_clip[i], ui.stage_pos[i]); }
+static void stage_part(sc_art_rect r)    /* a rectangle above the band: the background, the cast over it */
 {
+    uint8_t f[SC_ART_CHARS];
+    uint32_t i;
+    for (i = 0; i < SC_ART_CHARS; i++) f[i] = (uint8_t)stage_frame(i);
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_art_bg(cv_px, r, SC_ART_PAL);
-    sc_art_sprite(cv_px, r, ui.stage_f);
+    sc_art_cast(cv_px, r, f);
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 
@@ -939,25 +945,39 @@ static void stage_hud(void)              /* round and phase, reloads and stamps 
 
 static void stage_draw(uint32_t now)
 {
-    if (!ui.stage_up) {                      /* two strips: the canvas holds 144 rows */
+    uint32_t i;
+    if (!ui.stage_up) {                      /* the idles from their first frame, each a quarter frame apart */
         ui.stage_up = 1;
-        ui.stage_t = now;
-        stage_part((sc_art_rect){0, SC_ART_MTR1, 240, SC_ART_SPR_Y});
-        stage_part((sc_art_rect){0, SC_ART_SPR_Y, 240, STAGE_HUD_Y});
+        for (i = 0; i < SC_ART_CHARS; i++) {
+            const sc_art_clip *c;
+            ui.stage_clip[i] = SC_ART_IDLE[i];
+            ui.stage_pos[i] = 0;
+            c = sc_art_clip_of(i, ui.stage_clip[i]);
+            /* the player steps first, then the NPCs in order: one character's rectangle a step */
+            ui.stage_due[i] = now + c->frame_ms + (i + 1u) % SC_ART_CHARS * c->frame_ms / SC_ART_CHARS;
+        }
+        stage_part((sc_art_rect){0, SC_ART_MTR1, 240, STAGE_MID_Y});
+        stage_part((sc_art_rect){0, STAGE_MID_Y, 240, STAGE_HUD_Y});
     }
     stage_hud();
 }
 
-static void stage_turn(uint32_t now)     /* the next rotation frame, when due: a late one is not caught up */
+static void stage_turn(uint32_t now)     /* one character's next step, when due: at most one a pass, a late one not caught up */
 {
-    uint32_t f = (ui.stage_f + 1u) % SC_ART_FRAMES;
-    sc_art_rect r;
-    if (!ui.page || !ui.stage || !ui.stage_up || now - ui.stage_t < SC_ART_FRAME_MS)
+    uint32_t i, from;
+    const sc_art_clip *c;
+    if (!ui.page || !ui.stage || !ui.stage_up)
         return;
-    r = sc_art_dirty(ui.stage_f, f);
-    ui.stage_f = (uint8_t)f;
-    ui.stage_t = now;
-    stage_part(r);
+    for (i = 0; i < SC_ART_CHARS && (int32_t)(now - ui.stage_due[i]) < 0; i++) {}
+    if (i == SC_ART_CHARS)
+        return;
+    c = sc_art_clip_of(i, ui.stage_clip[i]);
+    from = stage_frame(i);
+    ui.stage_pos[i] = (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
+    ui.stage_due[i] += c->frame_ms;          /* keeps the quarter-frame stagger; after a stall, restart from now */
+    if ((int32_t)(now - ui.stage_due[i]) >= 0)
+        ui.stage_due[i] = now + c->frame_ms;
+    stage_part(sc_art_dirty(from, stage_frame(i)));
 }
 
 static void draw(void)
@@ -1462,8 +1482,14 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.csrc.ignored;
     else if (!strcmp(what, "sc_stage"))      /* 1: the clash page's stage view (GLO) */
         *got = ui.stage;
-    else if (!strcmp(what, "sc_stage_frame"))
-        *got = ui.stage_f;
+    else if (!strcmp(what, "sc_stage_frame"))  /* the player's idle step; the NPCs' below */
+        *got = ui.stage_pos[SC_ART_PLAYER1];
+    else if (!strcmp(what, "sc_stage_speaker"))
+        *got = ui.stage_pos[SC_ART_SPEAKER];
+    else if (!strcmp(what, "sc_stage_selector"))
+        *got = ui.stage_pos[SC_ART_SELECTOR];
+    else if (!strcmp(what, "sc_stage_mc"))
+        *got = ui.stage_pos[SC_ART_MC];
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
     else if (!strcmp(what, "sc_clash_rej"))  /* the clash's refusals, its round (0-based), the wins and draws */

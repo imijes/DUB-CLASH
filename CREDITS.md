@@ -15,9 +15,9 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
 
 ## Artwork
 
-- **Clash stage background and the turning sound man** (`app/ui/clash_art.h`): generated with PixelLab
-  (<https://pixellab.ai>) for Soundclash by imijes, then cropped and mapped to one 15-colour palette by a local
-  script. The script and the source images are not committed.
+- **Clash stage background and its cast** (the Speaker, the Selector, the MC and Player1; `app/ui/clash_art.h`):
+  generated with PixelLab (<https://pixellab.ai>) for Soundclash by imijes, then cropped, scaled (the NPCs at half
+  size) and mapped to one 15-colour palette by local scripts. The scripts and the source images are not committed.
 
 ## A2DP sink (receiver build only: `tools/rx_build.sh`, docs/BT_SBC_LIFT.md)
 

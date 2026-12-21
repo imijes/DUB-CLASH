@@ -1,4 +1,4 @@
-# The clash page's stage view (ui/art.h; GLO): the art, the 8 rotation frames at 200 ms, the HUD band; the text HUD
+# The clash page's stage view (ui/art.h; GLO): the art, the cast's four idles (200 ms, staggered), the HUD band; the text HUD
 # is the default and comes back whole. Only what is drawn changes: the clash runs under it, the render never waits.
 wait 600
 tap GLO
@@ -13,8 +13,15 @@ tap GLO
 wait 60
 expect sc_stage 1
 expect sc_stage_frame 0
+expect sc_stage_speaker 0
+expect sc_stage_mc 0
+# the player steps first, then the speaker, the selector and the MC, each a quarter of a 200 ms frame after the last
 wait 200
 expect sc_stage_frame 1
+wait 130
+expect sc_stage_speaker 1
+expect sc_stage_selector 1
+expect sc_stage_mc 1
 shot stage-1.png
 wait 210
 shot stage-2.png
@@ -22,12 +29,6 @@ wait 210
 shot stage-3.png
 wait 210
 shot stage-4.png
-wait 210
-shot stage-5.png
-wait 210
-shot stage-6.png
-wait 210
-shot stage-7.png
 wait 210
 shot stage-0.png
 tap PLAY
