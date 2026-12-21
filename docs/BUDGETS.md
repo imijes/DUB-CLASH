@@ -5,6 +5,67 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: the Clash stage view, prototype (plain 308882F4, receiver E8AC3449, vs 6e8eec9; hardware 2026-12-20)
+
+GLO on the clash page swaps the text HUD (the default) for a stage view: a 240 x 240 background, the sound man turning
+(8 frames, 200 ms each) and a HUD band. The art is 4 bits a pixel in flash (`ui/clash_art.h`), unpacked by the main
+loop into the existing canvas (`ui/art.h`). A turn redraws only the two frames' boxes, 6,715 px at most (of 57,600).
+The render has no new code. Rows 26..31 stay the meter's.
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 208,112 -> 259,544 B | 248,564 -> 299,952 B | +51,432 / +51,388 B (the art 50,026 B; code and alignment 1,406 / 1,362 B) |
+| RAM (`.data` + `.bss`) | 47,260 B | 54,988 B | ±0 |
+| RAM code (`.ram_text`) | 15,488 B | 15,504 B | ±0 |
+| Pool | 245,848 B | 261,912 B | ±0 |
+
+Art sizes at 4 bits: background 28,800 B (28,080 without the meter's rows); frames 65,536 B full, 32,000 B cropped to
+the waist up in one box, 21,834 B with each frame in its own box (used).
+
+Hardware (E8AC3449 on FM-1_2400, a fresh install, one 5 min run of B6's load, the stage view up, **no phone**): `maxus`
+**2,807 us**, 966 us under the 3,773 us gate (2,828 us before, same load). `gap` 187 us, `late` 1 (in the first 5 s),
+dropouts 0 after boot over 103 readings, no crashes; CPU0 30% on average, 45% at most, CPU1 13%; the longest main-loop
+pass 24.7 ms.
+
+With a phone streaming (same install, `bt 19` throughout, a full 5 min load, 104 readings): `maxus` **3,617 us**, **156 us
+under the gate** (3,459 us, 314 us under, before the stage view).
+BT ovrms / und / lost 0 / 0 / **1**: one packet lost, no underrun. `late` 1 (first 5 s), dropouts 0 after boot, no
+crashes; CPU0 41% on average, 57% at most, CPU1 13%; the longest main-loop pass 29.2 ms.
+
+Then a back-to-back pair with a phone streaming (receiver 68423F61, the same code; a restart before each, a 5 min load,
+103 readings each, counters read at 10 min up, after the load):
+
+| | Stage view off | Stage view on |
+|---|---|---|
+| `maxus` (gate 3,773 us) | 3,499 us, 274 us under | 3,491 us, 282 us under |
+| BT ovrms / und / lost | 0 / 0 / 0 | **73 / 2 / 3** (0 / 0 / 0 at 5 min up) |
+| Dropouts after boot / crashes | 0 / 0 | 0 / 0 |
+| CPU0 average / most; CPU1 | 39% / 56%; 13% | 39% / 56%; 13% |
+| Longest main-loop pass, to 5 min / 5 to 10 min | 35.0 / 32.0 ms | 38.8 / 18.4 ms |
+
+- The stage view adds nothing measurable to the render peak here. The 3,617 us above did not repeat; **plan on 156 us**.
+- **The stage-view run fails the gate (BT 0 / 0 / 0).** Its errors came between 5 and 10 min up: the load's last 3 min or
+  the 2 min after it. The longest main-loop pass in that time was 18.4 ms, against ~93 ms of buffer, so a stalled
+  main loop does not explain them. The song was on a loop; the cause is not shown.
+
+Then one 35 min session without a restart (2026-12-20/21): one continuous mix, six blocks on the 5 min snapshots, each with
+272 s of load. BT counts are what each block added; `maxus` is the most since the start (3,491 us before):
+
+| Block | Stage view | `maxus` | ovrms / und / lost | Longest main-loop pass |
+|---|---|---|---|---|
+| 1 | off | 3,504 us | 0 / 0 / 0 | 34.6 ms |
+| 2 | on | 3,504 us | 0 / 0 / 0 | 26.0 ms |
+| 3 | off | 3,504 us | 0 / 0 / 0 | 36.1 ms |
+| 4 | on | 3,504 us | 0 / **1** / 0 | 31.7 ms |
+| 5 | off | 3,526 us | 0 / **1** / 0 | 35.1 ms |
+| 6 | on | 3,526 us | 0 / 0 / 0 | 40.7 ms |
+
+- Dropouts after boot 0, crashes 0; CPU0 39% on average, 56% at most, in every block.
+- **Block 4 fails the gate (BT 0 / 0 / 0).** Block 5 failed the same way with the stage view off, so the stage view is
+  not needed for an underrun: 1 in 3 blocks either way. An earlier receiver (6A7FAA02) had 2 in 35 min too.
+- Committed with that exception, by decision (2026-12-21). The underrun is a separate, pre-existing receiver issue, to
+  look at next: docs/BT_RX_CHECKLIST.md, open items.
+
 ## Measured: the FX bus on the second core, and the CPU readout (vs B6, 3df730d; hardware 2026-12-20)
 
 `fm1.toml cpu2 = true, cpu2_fallback = true`. `sc_engine_fx_job` (the echo, then the spring) is CPU2's job for each
@@ -701,7 +762,8 @@ app slot; an install erases them.
 | Spring tank (`spring.h`, B2) | pool | 8 KiB cap, 6 KiB in use (3 x 1024 int16) | measured: 6,144 B |
 | **Pool total** | pool | caps 168 of 168 KiB ceiling; 166 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 169,984 B |
 | MC sample bank (`tools/bake_riddims.py --max-bytes`; `engine/bank.c` rejects a bank over it and reads it in place, no pool copy) | flash | 128 KiB | measured: 0 B (no bank embedded); 88,048 B in the 2F08FD8A smoke-test build |
-| **Flash data total** | flash | 128 of 192 KiB | asserted |
+| Clash stage art (`ui/clash_art.h`, read in place, no pool copy) | flash | 52 KiB | measured: 50,026 B (background 28,080, frames 21,834, two palettes 64, frame table 48); asserted in `ui/art.h` |
+| **Flash data total** | flash | 180 of 192 KiB | asserted |
 
 The 166 KiB in use is app.c's power-of-two lines (64 KiB echo tape + 64 KiB overdub + 32 KiB Bluetooth in + 6 KiB
 springs), a sub-usage of the 168 KiB of caps, which equal the 168 KiB pool ceiling.

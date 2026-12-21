@@ -14,6 +14,7 @@
 #include "../engine/bank.h"
 #include "../ui/status.h"
 #include "../ui/meter.h"
+#include "../ui/art.h"
 #include "riddims.h"   // baked from tests/fixtures/riddims by tests/run_tests.sh (-I app/build/riddims)
 
 static int fails;
@@ -3190,6 +3191,41 @@ static void test_fx_c2(void)
     CHECK("fx c2: running / fallback / recovery / barred: CPU2 takes jobs only while running", ok);
 }
 
+// the Clash stage's art: a frame change sends only its dirty rectangle, and the screen is what a full repaint gives
+static void test_art(void)
+{
+    static uint16_t scr[240 * 240], ref[240 * 240], cv[240 * 144];
+    const sc_art_rect all = { 0, 0, 240, 240 };
+    int same = 1, inside = 1, meter = 1, blobs = 1;
+    uint32_t most = 0, f, k, off = 0;
+    memset(scr, 0xA5, sizeof scr);
+    sc_art_bg(scr, all, SC_ART_PAL);
+    for (k = 26u * 240u; k < 32u * 240u; k++) meter &= scr[k] == 0xA5A5u;
+    sc_art_sprite(scr, all, 0);
+    for (f = 0; f < SC_ART_FRAMES; f++) {
+        uint32_t to = (f + 1u) % SC_ART_FRAMES, n;
+        sc_art_rect r = sc_art_dirty(f, to);
+        int32_t w = r.x1 - r.x0, y;
+        n = (uint32_t)(w * (r.y1 - r.y0));
+        if (n > most) most = n;
+        inside &= r.x0 >= 0 && r.x1 <= 240 && r.y0 >= SC_ART_MTR1 && r.y1 <= 198 && n <= 240u * 144u;
+        blobs &= SC_ART_FRAME[f].off == off;
+        off += (SC_ART_FRAME[f].w + 1u) / 2u * SC_ART_FRAME[f].h;
+        sc_art_bg(cv, r, SC_ART_PAL);
+        sc_art_sprite(cv, r, to);
+        for (y = r.y0; y < r.y1; y++) memcpy(scr + y * 240 + r.x0, cv + (y - r.y0) * w, (size_t)w * 2u);
+        memset(ref, 0xA5, sizeof ref);
+        sc_art_bg(ref, all, SC_ART_PAL);
+        sc_art_sprite(ref, all, to);
+        same &= !memcmp(scr, ref, sizeof scr);
+    }
+    printf("   art: %u B, largest dirty rect %u px\n", (unsigned)(sizeof SC_ART_BG + sizeof SC_ART_SPR), (unsigned)most);
+    CHECK("art: the meter's rows are never drawn", meter);
+    CHECK("art: dirty rects clear of the meter and the HUD band, inside the canvas", inside);
+    CHECK("art: the frames' offsets add up to the blob", blobs && off == sizeof SC_ART_SPR);
+    CHECK("art: 8 dirty-rect turns = 8 full repaints", same);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -3218,5 +3254,6 @@ int main(int argc, char **argv)
     test_usbroute();
     test_vcancel();
     test_fx_c2();
+    test_art();
     return fails ? 1 : 0;
 }

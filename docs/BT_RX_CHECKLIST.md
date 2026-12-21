@@ -179,6 +179,12 @@ iOS refused the command.
   and so is whose clock the ≈ −350..−450 ppm trim reflects.
 - **The 25–43 ms main-loop pass:** it accounts for the residual underruns. Look at dbgstats `pstage` for which stage
   it ends in. Open.
+- **NEXT: the occasional underrun (pre-existing, not the Clash stage view's).** 6A7FAA02, long before the stage view,
+  had 2 in 35 min. On 68423F61 (2026-12-20/21, one continuous mix, docs/BUDGETS.md "the Clash stage view") six 5 min
+  blocks gave ovrms / und / lost 0 / 1 / 0 in block 4 (stage view on) and 0 / 1 / 0 in block 5 (stage view off), and
+  0 / 0 / 0 in the rest. No audio dropouts, no lost packets. The longest main-loop pass in those blocks was 31.7 and
+  35.1 ms, and clean blocks had up to 40.7 ms, so the pass alone may not explain it: log the ring's lowest fill and
+  the time of each underrun. Also open: a burst of 73 / 2 / 3 once, with a looped song (its restart is a guess).
 - **`-fwrapv`:** it is on every o2 unit of the receiver build. Narrow it to the SBC / receiver files if timing or
   tests shift. Open.
 - **§3 (c) the CPU2 → ring barrier:** deferred until a build decodes on CPU2. Open.

@@ -13,6 +13,12 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
   staging script `.staging/gen_rewind_sfx.py` (stdlib Python, fixed seed, no source recordings). It is not
   committed: like the rest of the MC/riddim bank it is baked locally by `tools/bake_riddims.py`.
 
+## Artwork
+
+- **Clash stage background and the turning sound man** (`app/ui/clash_art.h`): generated with PixelLab
+  (<https://pixellab.ai>) for Soundclash by imijes, then cropped and mapped to one 15-colour palette by a local
+  script. The script and the source images are not committed.
+
 ## A2DP sink (receiver build only: `tools/rx_build.sh`, docs/BT_SBC_LIFT.md)
 
 - **FM-1 Audio Router** by MAX RAVE, `maxravedj/fm1-audio-router` v0.7.2 (`db71f370`), MPL-2.0. It is the source of

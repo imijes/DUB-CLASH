@@ -1,0 +1,55 @@
+# The clash page's stage view (ui/art.h; GLO): the art, the 8 rotation frames at 200 ms, the HUD band; the text HUD
+# is the default and comes back whole. Only what is drawn changes: the clash runs under it, the render never waits.
+wait 600
+tap GLO
+wait 30
+expect sc_stage 0
+tap SEQ
+wait 30
+expect sc_page 1
+expect sc_stage 0
+shot stage-hud-before.png
+tap GLO
+wait 60
+expect sc_stage 1
+expect sc_stage_frame 0
+wait 200
+expect sc_stage_frame 1
+shot stage-1.png
+wait 210
+shot stage-2.png
+wait 210
+shot stage-3.png
+wait 210
+shot stage-4.png
+wait 210
+shot stage-5.png
+wait 210
+shot stage-6.png
+wait 210
+shot stage-7.png
+wait 210
+shot stage-0.png
+tap PLAY
+wait 30
+expect sc_clash 1
+wait 4100
+expect sc_clash 2
+shot stage-play.png
+# off the page the art stops; back on it, it is painted whole again
+tap SEQ
+wait 30
+expect sc_page 0
+wait 600
+shot stage-main.png
+tap SEQ
+wait 2500
+expect sc_stage 1
+shot stage-back.png
+tap GLO
+wait 30
+expect sc_stage 0
+wait 2500
+shot stage-hud-after.png
+expect sc_drops 0
+expect sc_dry_clips 0

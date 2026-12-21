@@ -40,6 +40,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "midi/midi_route.h"
 #include "ui/status.h"
 #include "ui/meter.h"
+#include "ui/art.h"
 _Static_assert(sizeof(settings_t) == 12 && SC_TRACK_COUNT == 2, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (22.05 kHz, 1.49 s) */
 #define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
@@ -309,6 +310,10 @@ static struct {
     int32_t turns[NE];                   /* detents since boot, per encoder */
     uint32_t turned_at[NE];              /* when each was last turned: it shows lit for a moment */
     uint8_t page;                        /* SEQ: 1, the clash page (its HUD, the buttons bound to the clash) */
+    uint8_t stage;                       /* GLO on the clash page: 1, its stage view (the art, the sound man turning) */
+    uint8_t stage_up;                    /* ...its art is on the screen (0: paint it all, then only what changes) */
+    uint8_t stage_f;                     /* ...the rotation frame shown */
+    uint32_t stage_t;                    /* ...since when */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -726,6 +731,11 @@ static void input(void)
                 ui.home_t = plat_ms();           /* a press: acted on when held (or said on release) */
                 continue;
             }
+            if (k == B_GLO) {                    /* the stage view / the text HUD: only what is drawn changes */
+                ui.stage ^= 1u;
+                app_say("STAGE", ui.stage ? "ON" : "OFF");
+                continue;
+            }
             if (a < SC_HUD_ACTIONS) {
                 clash_post(a);
                 continue;
@@ -855,6 +865,8 @@ static void header(uint32_t now)
     char t[SC_STATUS_LEN];
     int32_t note = voice_note, x;
     cv_begin(240, 32, C_BLACK);
+    if (ui.page && ui.stage)                 /* the stage's sky, dimmed under the text (the meter's rows stay black) */
+        sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, 32}, SC_ART_PAL_DIM);
     if (now < ui.msg_until) {
         x = cv_text(10, 6, &FONT_B, ui.msg[0], C_WHITE);
         cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
@@ -894,12 +906,74 @@ static void header(uint32_t now)
     meter_strip(now);
 }
 
+/* The clash page's stage view (ui/art.h): the art from flash, unpacked into the canvas, never the whole screen at
+ * once. Painted whole when it comes up; then a frame's change redraws its dirty rectangle, a clash change the HUD band.
+ * Main loop only: the render never waits for it. */
+#define STAGE_HUD_Y (SC_ART_SPR_Y + 80)  /* the HUD band: rows 198..239, the art dimmed under it */
+static void stage_part(sc_art_rect r)    /* a rectangle above the band: the background, the frame over it */
+{
+    cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
+    sc_art_bg(cv_px, r, SC_ART_PAL);
+    sc_art_sprite(cv_px, r, ui.stage_f);
+    cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+}
+
+static void stage_hud(void)              /* round and phase, reloads and stamps left, the phase's progress */
+{
+    char t[SC_STATUS_LEN];
+    const sc_clash *c = &sc_eng.clash;
+    uint32_t den, at = sc_hud_progress(c, sc_eng.clock.tick, &den);
+    cv_begin(240, 240 - STAGE_HUD_Y, C_BLACK);
+    sc_art_bg(cv_px, (sc_art_rect){0, STAGE_HUD_Y, 240, 240}, SC_ART_PAL_DIM);
+    sc_hud_title(t, c);
+    cv_text(10, 1, &FONT_B, t, C_WHITE);
+    sc_hud_phase(t, c, sc_eng.clock.tick);
+    cv_text(10, 21, &FONT_XS, t, c->state == SC_CLASH_IDLE ? C_GRAY : C_HI);
+    sc_hud_limits(t, c);
+    cv_text(230 - text_w(&FONT_XS, t), 21, &FONT_XS, t, C_WHITE);
+    cv_rect(10, 36, 220, 4, C_LINE);
+    if (den)
+        cv_rect(10, 36, (int32_t)(den > 0xFFFFFFu ? at / (den / 220u) : 220u * at / den), 4, C_HI);   /* at <= den */
+    cv_blit(0, STAGE_HUD_Y);
+}
+
+static void stage_draw(uint32_t now)
+{
+    if (!ui.stage_up) {                      /* two strips: the canvas holds 144 rows */
+        ui.stage_up = 1;
+        ui.stage_t = now;
+        stage_part((sc_art_rect){0, SC_ART_MTR1, 240, SC_ART_SPR_Y});
+        stage_part((sc_art_rect){0, SC_ART_SPR_Y, 240, STAGE_HUD_Y});
+    }
+    stage_hud();
+}
+
+static void stage_turn(uint32_t now)     /* the next rotation frame, when due: a late one is not caught up */
+{
+    uint32_t f = (ui.stage_f + 1u) % SC_ART_FRAMES;
+    sc_art_rect r;
+    if (!ui.page || !ui.stage || !ui.stage_up || now - ui.stage_t < SC_ART_FRAME_MS)
+        return;
+    r = sc_art_dirty(ui.stage_f, f);
+    ui.stage_f = (uint8_t)f;
+    ui.stage_t = now;
+    stage_part(r);
+}
+
 static void draw(void)
 {
     char t[SC_STATUS_LEN];               /* >= 24: the status lines and the rest */
     uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
     header(now);
+    if (ui.page && ui.stage) {
+        stage_draw(now);
+        return;
+    }
+    if (ui.stage_up) {                       /* the stage gone: rows 32..35 are no other view's */
+        ui.stage_up = 0;
+        lcd_fill(0, SC_ART_MTR1, 240, 36 - SC_ART_MTR1, C_BLACK);
+    }
     cv_begin(240, 144, C_BLACK);
     if (ui.page) {                           /* the clash page: round, phase and its progress, limits, slot, buttons */
         const sc_clash *c = &sc_eng.clash;
@@ -1190,6 +1264,7 @@ void app_frame(void)
         header(now);                         /* the cores' load alone, at most 4 times a second */
     else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
         meter_strip(now);                    /* the strip alone, at most 20 times a second */
+    stage_turn(now);
 }
 
 /* ------------------------------------------------------------ companion --- */
@@ -1385,6 +1460,10 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.csrc.src;
     else if (!strcmp(what, "sc_clk_ignored"))
         *got = (int)sc_eng.csrc.ignored;
+    else if (!strcmp(what, "sc_stage"))      /* 1: the clash page's stage view (GLO) */
+        *got = ui.stage;
+    else if (!strcmp(what, "sc_stage_frame"))
+        *got = ui.stage_f;
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
     else if (!strcmp(what, "sc_clash_rej"))  /* the clash's refusals, its round (0-based), the wins and draws */
