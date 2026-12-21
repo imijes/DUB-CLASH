@@ -46,6 +46,11 @@ void sc_skank_set_level(sc_skank *k, int16_t q15);                     // the or
 void sc_skank_set_keys(sc_skank *k, int16_t q15);                      // the keys, ramped
 void sc_skank_release(sc_skank *k);                                    // a stop: the tones ramp out (SC_RAMP_LEN x 4)
 void sc_skank_silence(sc_skank *k);                                    // panic: all tones off at gain 0, now
-int  sc_skank_quiet(const sc_skank *k);
+SC_AI int sc_skank_quiet(const sc_skank *k)   // inline: the render (RAM, hot.h) and the groove (XIP) both ask
+{
+    for (uint32_t t = 0; t < SC_SKANK_TONES; t++) if (k->tone[t].stage != SC_TONE_IDLE) return 0;
+    for (uint32_t l = 0; l < SC_SKANK_LANES; l++) if (k->f[l].y) return 0;
+    return 1;                                    // and the low-passes settled (exactly 0: no dead band)
+}
 void sc_skank_render(sc_skank *k, int32_t *acc, uint32_t n);           // adds into acc (32-bit), n <= SC_BLOCK
 #endif

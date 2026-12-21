@@ -5,6 +5,36 @@ its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: synth silent-voice skip + the groove layers in RAM (plain 367E60BF vs 1CA30D47, receiver 9759FE11 vs ECF23D2F; hardware 2026-12-20)
+
+Two passes that leave the output bit-exact, both from a profile on hardware: a temporary build timed each render
+section with the BSP's `fm1_ticks`. The heaviest render was 3,675 us under the B4/B5 streaming load. The groove
+took ~1,200 of it (organ 670, drums 252, bass 115, siren ~100), all in XIP. The preamp took 730 when engaged, the
+spring 557 and the synth 415, the synth's cost the same with its voices silent. B4 took 63-78 us engaged and ~2
+off, so it stays un-gated.
+
+1. `synth.c render_chunk` skips a voice whose amp ramp has landed on 0 with no note pending. Such a voice would add
+   exactly 0 (`sc_mul_q15(x, 0)`); its phase still advances by `inc x n`.
+   `test_engine.c` checks it against a reference copy of the old voice loop, sample for sample, with phases and
+   ramps equal. The run covers chords, releases, steals with pending retriggers, wave crossfades, release-all and
+   odd block sizes. A deliberately broken skip (no phase advance) fails the check.
+2. `SC_HOT` now also covers the groove layers' renders `sc_bass_render`, `sc_drums_render`, `sc_skank_render` and
+   `sc_siren_render`, plus the helpers they reach (`take_wave`, `let_go`, `gain_next`, `tone_next`). The groove
+   calls them through `SC_FAR`. `sc_skank_quiet` moved to `skank.h` as `SC_AI`, since both the RAM render and the
+   XIP groove ask it. The guitar stays in XIP (4 us at the peak).
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 203,080 -> 203,748 B | 244,324 -> 244,988 B | +668 / +664 B |
+| RAM (`.data` + `.bss`), pool | ±0 | ±0 | ±0 |
+| RAM code (`.ram_text`) | 12,904 -> 15,208 B | 12,920 -> 15,220 B | +2,304 / +2,300 B: 17,548 B of 32,768 left |
+
+Hardware (9759FE11 on FM-1_2400, a fresh install and a single run, the B4/B5 streaming load: three heads + PUSH +
+spring at DECAY 127 + riddim, groove and isolator, B4 BP at Q 4 retuned every ~1.5 s, the route mixing the Mac's
+stream): `maxus` **3,503 us = 60.3%** (was 3,751 us = 64.6%), **270 us (4.7%) under the 3,773 us gate**. `gap`
+172 us; `late` 17 (boot only); BT ovrms / und / lost 0; no crashes. The load holds a 3-note chord, so the synth's
+saving here is one idle voice. With no keys held (most clash play) the skip saves up to ~415 us more.
+
 ## Measured: the synth voices and the bus sum in RAM (plain 1CA30D47 vs FAC95400, receiver ECF23D2F vs A69ACC2F; hardware 2026-12-20)
 
 `SC_HOT` now also covers the synth's `sc_synth_render`, `render_chunk`, `trigger`, `xf_begin` and its oscillators

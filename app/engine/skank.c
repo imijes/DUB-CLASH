@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "skank.h"
+#include "hot.h"
 
 void sc_skank_init(sc_skank *k, const uint32_t *tab)
 {
@@ -49,14 +50,8 @@ void sc_skank_silence(sc_skank *k)
     for (uint32_t l = 0; l < SC_SKANK_LANES; l++) k->f[l] = (sc_lp1){0};
 }
 
-int sc_skank_quiet(const sc_skank *k)
-{
-    for (uint32_t t = 0; t < SC_SKANK_TONES; t++) if (k->tone[t].stage != SC_TONE_IDLE) return 0;
-    for (uint32_t l = 0; l < SC_SKANK_LANES; l++) if (k->f[l].y) return 0;
-    return 1;                                    // and the low-passes settled (exactly 0: no dead band)
-}
 
-static int32_t tone_next(sc_organ_tone *t)   // 8' + 4' >> oct, |x| <= 49152; x env(<= 7800) fits 32 bits
+SC_AI int32_t tone_next(sc_organ_tone *t)   // 8' + 4' >> oct, |x| <= 49152; x env(<= 7800) fits 32 bits
 {
     if (t->stage == SC_TONE_IDLE) return 0;
     int32_t x = sc_osc_sine(t->phase) + (sc_osc_sine(t->phase << 1) >> t->oct);
@@ -65,7 +60,7 @@ static int32_t tone_next(sc_organ_tone *t)   // 8' + 4' >> oct, |x| <= 49152; x 
     return y;
 }
 
-void sc_skank_render(sc_skank *k, int32_t *acc, uint32_t n)
+SC_HOT void sc_skank_render(sc_skank *k, int32_t *acc, uint32_t n)
 {
     if (sc_skank_quiet(k)) return;               // nothing sounds, filters settled: no math
     for (uint32_t i = 0; i < n; i++) {

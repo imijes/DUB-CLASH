@@ -99,6 +99,10 @@ SC_HOT static void render_chunk(sc_synth *s, int16_t *out, uint32_t n)
     for (uint32_t i = 0; i < n; i++) { out[i] = 0; if (xf) g[i] = sc_ramp_next(&s->xf); }
     for (uint32_t k = 0; k < SC_VOICES; k++) {
         sc_voice *v = &s->v[k];
+        if (!v->pending && sc_ramp_done(&v->amp) && !v->amp.target && !v->amp.cur) {
+            v->phase += v->inc * n;   // silent, no note waiting: it would add exactly 0 (sc_mul_q15(x, 0)); the phase runs on
+            continue;
+        }
         for (uint32_t i = 0; i < n; i++) {
             if (v->pending && sc_ramp_done(&v->amp)) trigger(s, v, v->p_note, v->p_chan, v->p_vel);
             int32_t x = osc(s->wave, v->phase);

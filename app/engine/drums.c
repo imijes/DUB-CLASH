@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "drums.h"
+#include "hot.h"
 
 #define NONE 0xFFu                  // a mix shift: that part is off
 // per lane: peak (Q15, full velocity), decay shift (time constant 2^k samples), noise high-pass (Q15), the body's
@@ -57,7 +58,7 @@ int sc_drums_quiet(const sc_drums *k)
     return 1;
 }
 
-static inline int16_t gain_next(sc_drum *d)
+SC_AI int16_t gain_next(sc_drum *d)
 {
     int16_t g = (int16_t)(d->amp >> 12);
     d->amp -= d->amp >> d->shift;
@@ -65,7 +66,7 @@ static inline int16_t gain_next(sc_drum *d)
     return g;
 }
 
-void sc_drums_render(sc_drums *k, int32_t *acc, uint32_t n)
+SC_HOT void sc_drums_render(sc_drums *k, int32_t *acc, uint32_t n)
 {
     int32_t w[SC_BLOCK]; int noisy = 0;
     for (uint32_t l = 0; l < SC_DRUM_LANES; l++) if (k->d[l].amp && ns[l] != NONE) noisy = 1;

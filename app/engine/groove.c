@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "groove.h"
+#include "hot.h"
 
 #define B(n) ((uint8_t)(n))
 #define S(n) ((uint8_t)(SC_GB_SLIDE | (n)))
@@ -107,10 +108,10 @@ void sc_groove_mix(sc_groove *g, int16_t *dry, uint32_t n, uint32_t *clips)
     if (sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ) && sc_siren_quiet(&g->siren)
         && sc_guitar_quiet(&g->guitar)) return;   // nothing sounds
     for (uint32_t i = 0; i < n; i++) g->acc[i] = 0;
-    sc_bass_render(&g->bass, g->acc, n);
-    sc_drums_render(&g->drums, g->acc, n);
-    sc_skank_render(&g->organ, g->acc, n);
-    sc_siren_render(&g->siren, g->acc, n);
+    SC_FAR(sc_bass_render)(&g->bass, g->acc, n);     // the layers run from RAM (hot.h)
+    SC_FAR(sc_drums_render)(&g->drums, g->acc, n);
+    SC_FAR(sc_skank_render)(&g->organ, g->acc, n);
+    SC_FAR(sc_siren_render)(&g->siren, g->acc, n);
     sc_guitar_render(&g->guitar, g->acc, n);
     for (uint32_t i = 0; i < n; i++) {
         int16_t gain = sc_mul_q15(sc_ramp_next(&g->level), sc_ramp_next(&g->fader));

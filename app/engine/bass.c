@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "bass.h"
+#include "hot.h"
 
 #define SC_BASS_LP_SAW 3000         // Q15: ~650 Hz at 44.1 kHz, a round dub saw
 
@@ -10,7 +11,7 @@ void sc_bass_init(sc_bass *b, const uint32_t *tab)
     sc_bass_wave(b, SC_WAVE_SINE);
 }
 
-static void take_wave(sc_bass *b)   // only at gain 0: the saw is low-passed darker, sine and triangle pass open
+SC_HOT static void take_wave(sc_bass *b)   // only at gain 0: the saw is low-passed darker, sine and triangle pass open
 {
     b->wave = b->want; b->cut = b->wave == SC_WAVE_SAW ? SC_BASS_LP_SAW : SC_Q15_ONE;
 }
@@ -18,7 +19,7 @@ static void take_wave(sc_bass *b)   // only at gain 0: the saw is low-passed dar
 void sc_bass_wave(sc_bass *b, uint8_t wave)
 {
     b->want = wave < SC_WAVE_COUNT ? wave : (uint8_t)(SC_WAVE_COUNT - 1);
-    if (b->stage == SC_BASS_IDLE) take_wave(b);
+    if (b->stage == SC_BASS_IDLE) SC_FAR(take_wave)(b);
 }
 
 void sc_bass_note(sc_bass *b, uint8_t note, uint8_t vel, int slide)
@@ -40,9 +41,9 @@ void sc_bass_off(sc_bass *b)
     sc_ramp_to(&b->env, 0, SC_BASS_RELEASE); b->stage = SC_BASS_REL;
 }
 
-void sc_bass_silence(sc_bass *b) { sc_ramp_set(&b->env, 0); b->stage = SC_BASS_IDLE; b->f = (sc_lp1){0}; take_wave(b); }
+void sc_bass_silence(sc_bass *b) { sc_ramp_set(&b->env, 0); b->stage = SC_BASS_IDLE; b->f = (sc_lp1){0}; SC_FAR(take_wave)(b); }
 
-void sc_bass_render(sc_bass *b, int32_t *acc, uint32_t n)
+SC_HOT void sc_bass_render(sc_bass *b, int32_t *acc, uint32_t n)
 {
     if (b->stage == SC_BASS_IDLE) return;
     for (uint32_t i = 0; i < n; i++) {

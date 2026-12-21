@@ -2970,6 +2970,70 @@ static void test_usbroute(void)
       CHECK("usb route CC 3 (>= 64 on) on the one-shot channel; not quiet while routed", ok && !en.usbr.want); }
 }
 
+// ---- the synth's silent-voice skip (synth.c render_chunk) against the voice loop as it was (every voice, every sample)
+static void ref_trigger(sc_synth *s, sc_voice *v, uint8_t note, uint8_t chan, uint8_t vel)
+{
+    v->note = note; v->chan = chan; v->active = 1; v->pending = 0; v->age = ++s->age;
+    v->phase = 0; v->inc = sc_pitch_inc(s->inc_tab, note);
+    sc_ramp_to(&v->amp, (int16_t)(vel << 8), SC_RAMP_LEN);
+}
+static int32_t ref_osc(uint8_t w, uint32_t p)
+{
+    int32_t x = w == SC_WAVE_TRI ? sc_osc_tri(p) : w == SC_WAVE_SINE ? sc_osc_sine(p) : sc_osc_saw(p);
+    return sc_clamp32(x, -32768, 32767) >> SC_VOICE_HEADROOM_SHIFT;
+}
+static void ref_xf_begin(sc_synth *s)
+{
+    if (s->want == s->wave) return;
+    s->from = s->wave; s->wave = s->want; s->xfading = 1;
+    sc_ramp_set(&s->xf, 0); sc_ramp_to(&s->xf, SC_Q15_ONE, SC_RAMP_LEN);
+}
+#define REF_CHUNK 32u   // synth.c SC_SYNTH_CHUNK (private there): the crossfade gain row, chunk by chunk
+static void ref_render(sc_synth *s, int16_t *out, uint32_t n)
+{
+    while (n) {
+        const uint32_t c = n < REF_CHUNK ? n : REF_CHUNK;
+        int16_t g[REF_CHUNK];
+        const int xf = s->xfading;
+        for (uint32_t i = 0; i < c; i++) { out[i] = 0; if (xf) g[i] = sc_ramp_next(&s->xf); }
+        for (uint32_t k = 0; k < SC_VOICES; k++) {
+            sc_voice *v = &s->v[k];
+            for (uint32_t i = 0; i < c; i++) {
+                if (v->pending && sc_ramp_done(&v->amp)) ref_trigger(s, v, v->p_note, v->p_chan, v->p_vel);
+                int32_t x = ref_osc(s->wave, v->phase);
+                if (xf) { int32_t b = ref_osc(s->from, v->phase); x = b + (((x - b) * g[i]) >> 15); }
+                out[i] = sc_sat16(out[i] + sc_mul_q15((int16_t)x, sc_ramp_next(&v->amp)));
+                v->phase += v->inc;
+            }
+        }
+        if (xf && sc_ramp_done(&s->xf)) { s->xfading = 0; ref_xf_begin(s); }
+        out += c; n -= c;
+    }
+}
+static void test_synth_skip(void)
+{
+    static sc_synth a, b; int16_t oa[256], ob[256]; int same = 1, skipped = 0;
+    sc_synth_init(&a, 44100); sc_synth_init(&b, 44100);
+    for (int blk = 0; blk < 400; blk++) {
+        sc_event e = { 0, SC_EV_NOTE_ON, 0, 0, 0, 0, SC_TRACK_SYNTH };
+        const int r = blk % 40;
+        if (r == 1 || r == 3 || r == 5) { e.d1 = (uint8_t)(48 + blk % 24 + r); e.d2 = (uint8_t)(40 + r * 15); }     // a chord
+        else if (r == 9 || r == 11) { e.type = SC_EV_NOTE_OFF; e.d1 = (uint8_t)(48 + blk % 24 + r - 8); }        // releases
+        else if (r == 13) { for (int q = 0; q < 6; q++) { sc_event o = e; o.d1 = (uint8_t)(60 + q); o.d2 = 100;    // steals:
+              sc_synth_event(&a, &o); sc_synth_event(&b, &o); } e.type = 0xFF; }                                  // pending
+        else if (r == 20) { sc_synth_set_wave(&a, (uint8_t)(blk / 40 % SC_WAVE_COUNT)); sc_synth_set_wave(&b, (uint8_t)(blk / 40 % SC_WAVE_COUNT)); e.type = 0xFF; }
+        else if (r == 30) { sc_synth_release_all(&a); sc_synth_release_all(&b); e.type = 0xFF; }
+        else e.type = 0xFF;
+        if (e.type != 0xFF) { sc_synth_event(&a, &e); sc_synth_event(&b, &e); }
+        const uint32_t n = 1u + (uint32_t)(blk * 37 % 256);                                                         // odd sizes too
+        sc_synth_render(&a, oa, n); ref_render(&b, ob, n);
+        for (uint32_t i = 0; i < n; i++) same &= oa[i] == ob[i];
+        for (uint32_t k = 0; k < SC_VOICES; k++) { same &= a.v[k].phase == b.v[k].phase && a.v[k].amp.cur == b.v[k].amp.cur;
+            skipped += !a.v[k].amp.cur && !a.v[k].amp.target && !a.v[k].amp.left && !a.v[k].pending; }
+    }
+    CHECK("synth: skipping silent voices is bit-exact (output, phases, ramps) through chords, releases, steals, wave changes", same && skipped > 100);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -2993,6 +3057,7 @@ int main(int argc, char **argv)
     test_echo();
     test_spring();
     test_meter();
+    test_synth_skip();
     test_sweep();
     test_usbroute();
     return fails ? 1 : 0;

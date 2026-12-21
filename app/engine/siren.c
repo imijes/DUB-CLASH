@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "siren.h"
+#include "hot.h"
 
 void sc_siren_init(sc_siren *s, const uint32_t *tab, uint32_t rate)
 {
@@ -17,18 +18,18 @@ void sc_siren_fire(sc_siren *s, uint8_t vel)
     s->stage = SC_SIREN_ON; s->hits++;
 }
 
-static void let_go(sc_siren *s, uint16_t len)
+SC_HOT static void let_go(sc_siren *s, uint16_t len)
 {
     if (s->stage == SC_SIREN_IDLE) return;
     sc_ramp_to(&s->env, 0, len); s->stage = SC_SIREN_REL;
 }
-void sc_siren_release(sc_siren *s) { if (s->stage == SC_SIREN_ON) let_go(s, SC_SIREN_RELEASE); }
-void sc_siren_stop(sc_siren *s) { let_go(s, 4u * SC_RAMP_LEN); }
+void sc_siren_release(sc_siren *s) { if (s->stage == SC_SIREN_ON) SC_FAR(let_go)(s, SC_SIREN_RELEASE); }
+void sc_siren_stop(sc_siren *s) { SC_FAR(let_go)(s, 4u * SC_RAMP_LEN); }
 void sc_siren_silence(sc_siren *s) { sc_ramp_set(&s->env, 0); s->stage = SC_SIREN_IDLE; }
 void sc_siren_set_level(sc_siren *s, int16_t q15) { sc_ramp_to(&s->level, q15 < 0 ? 0 : q15, SC_RAMP_LEN); }
 int  sc_siren_quiet(const sc_siren *s) { return s->stage == SC_SIREN_IDLE; }
 
-void sc_siren_render(sc_siren *s, int32_t *acc, uint32_t n)
+SC_HOT void sc_siren_render(sc_siren *s, int32_t *acc, uint32_t n)
 {
     if (s->stage == SC_SIREN_IDLE) return;
     for (uint32_t i = 0; i < n; i++) {
