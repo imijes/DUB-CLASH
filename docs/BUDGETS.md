@@ -57,6 +57,9 @@ every verdict: three rounds, the crew knocked out, a rematch; the camera moving 
   wide and at rest first, the knock-out after it); the MC's attack on side B's bars 1, 5, 9, 13 (the camera on the
   crew, at rest). Never on a pass a move or cut draws; split steps banded as before. Flash +704 / +732 B, RAM +16 B.
   Hardware (EF2A87EA, 5 min load): `maxus` **3,231 us**, BT 0 / 0 / 0 at 5 and 10 min, dropouts 0, crashes 0.
+- Player1's walk-in (plain F208577B, receiver 1279C172): the stage up with no clash on, Player1 from 106 px right
+  (off the screen) to its place, 9 px every 100 ms, its idle on; the clash started midway snaps it in place. Largest
+  step 7,360 px in 2 bands. Flash about +740 B, RAM ±0.
 - Open: TIMER5 `gap` ~17,200 us in the first 5 min of each of the last three installs (134-141 us after); GLO toggles
   do not reproduce it (171-193 us). Probably the boot or the phone connecting; not audio (no dropouts).
 

@@ -3338,7 +3338,7 @@ static void test_art_cam(void)
     int same = 1, inworld = 1, fits = 1, seq = 1, grain = 0, off = 1;
     uint32_t i, j, k, e, t, n8 = 0, n16 = 0, frames = 0;
     for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0), sc.keep[i] = 16;
-    sc.dim = 0;
+    sc.dim = 0, sc.p1_dx = 0;
     for (k = 0; k < 2u + SC_ART_PLAYER1; k++) {   // each shot: its integer path = the sampler, band by band
         sc_art_view v = sc_art_shot(k, 0);
         sc_art_rect d = stage;
@@ -3432,6 +3432,28 @@ static void test_art_cam(void)
                 && !sc_art_crew_groove(1, 0, 1, 0, 0) && sc_art_crew_groove(1, 0, 1, 1, 0) && sc_art_crew_groove(1, 0, 2, 0, 0)
                 && !sc_art_crew_groove(1, 0, 2, 0, 1) && sc_art_crew_groove(1, 0, 2, 1, 1) && !sc_art_crew_groove(1, 0, 0, 1, 0);
         CHECK("art cam: crew groove on side B; side A holds frame 0 until stamps + pull-ups - penalty >= 2", g);
+    }
+    {                                             // Player1's walk-in: from off the screen to its place, each step in <= 7 bands
+        sc_art_rect p0 = sc_art_idle_box(SC_ART_PLAYER1);
+        uint32_t most = 0, bands = 0, dx = SC_ART_WALK_PX, walk = p0.x0 + (int32_t)SC_ART_WALK_PX >= 240;
+        sc_art_view w = sc_art_shot(SC_ART_SHOT_WIDE, 0);
+        while (dx) {
+            uint32_t nd = dx > SC_ART_WALK_STEP ? dx - SC_ART_WALK_STEP : 0, nb = 0;
+            sc_art_rect d = sc_art_on_screen(sc_art_join(sc_art_shift(p0, (int32_t)dx), sc_art_shift(p0, (int32_t)nd)), w);
+            uint32_t px = (uint32_t)((d.x1 - d.x0) * (d.y1 - d.y0));
+            while (d.y0 < d.y1) { sc_art_rect b = sc_art_band(d, d.y0); d.y0 = b.y1; nb++;
+                walk &= (uint32_t)((b.x1 - b.x0) * (b.y1 - b.y0)) <= SC_ART_REDRAW_PX; }
+            if (px > most) most = px;
+            if (nb > bands) bands = nb;
+            dx = nd;
+        }
+        sc.p1_dx = SC_ART_WALK_PX;                // off the screen: nothing of Player1 drawn
+        memset(a, 0, sizeof a), memset(b, 0, sizeof b);
+        sc_art_sprite_v(a, (sc_art_rect){0, 0, 240, 240}, sc.frame[SC_ART_PLAYER1], -(int32_t)sc.p1_dx, SC_ART_TOP, 0, SC_ART_PAL, 16);
+        for (k = 0; k < 240u * 240u; k++) walk &= a[k] == 0;
+        sc.p1_dx = 0;
+        printf("   art walk-in: %u steps, largest %u px in %u bands\n", (unsigned)((SC_ART_WALK_PX + SC_ART_WALK_STEP - 1u) / SC_ART_WALK_STEP), (unsigned)most, (unsigned)bands);
+        CHECK("art walk-in: from wholly off the right edge; each step's bands <= SC_ART_REDRAW_PX, <= 7 of them", walk && bands <= 7u);
     }
     CHECK("art cam: the KO dither keeps about half at 8, its grain finer than a 2x pixel", n8 * 10u > n16 * 4u && n8 * 10u < n16 * 6u && grain > 50);
 }

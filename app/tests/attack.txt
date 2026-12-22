@@ -11,8 +11,17 @@ wait 600
 expect sc_stage 1
 expect sc_stage_clip_p1 6
 expect sc_stage_clip_mc 4
+# re-entered with no clash on: Player1 walks in; the clash started midway snaps it to its place
+tap GLO
+wait 60
+tap GLO
+wait 450
+expect sc_stage_walk 70
 tap PLAY
-wait 2300
+wait 100
+expect sc_stage_walk 0
+expect sc_stage_pend 0
+wait 2200
 expect sc_clash 2
 # side A's 16 bars (32 s at 120 BPM), then judged
 wait 32000

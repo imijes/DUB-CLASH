@@ -14,6 +14,8 @@ wait 60
 expect sc_stage 1
 expect sc_stage_frame 0
 expect sc_stage_pend 0
+# no clash on: Player1 walks in from the right (106 px off, one step in by now; 9 px a step every 100 ms, its idle on at 200 ms), the crew grooving
+expect sc_stage_walk 97
 expect sc_stage_groove 1
 # side A: the wide shot, no one knocked out (the camera: art.h)
 expect sc_stage_shot 0
@@ -27,6 +29,8 @@ wait 130
 expect sc_stage_speaker 1
 expect sc_stage_selector 1
 expect sc_stage_mc 1
+wait 1200
+expect sc_stage_walk 0
 shot stage-1.png
 wait 210
 shot stage-2.png

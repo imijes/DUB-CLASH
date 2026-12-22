@@ -124,8 +124,14 @@ static inline void sc_art_cast(uint16_t *dst, sc_art_rect r, const uint8_t frame
 _Static_assert(SC_ART_WIN_W * 2 == SC_ART_W && SC_ART_WIN_H * 2 == SC_ART_STAGE_H, "a 2x window fills rows 32..197");
 _Static_assert(SC_ART_CREW_Y >= SC_ART_TOP && SC_ART_CREW_Y + SC_ART_WIN_H == (int32_t)SC_ART_HUD_Y, "the crew's window");
 typedef struct { int32_t x16, y16, step; } sc_art_view;
-typedef struct { uint8_t frame[SC_ART_CHARS], keep[SC_ART_CHARS], dim; } sc_art_scene;   // keep: 16 whole, 0 not
-                                                       // drawn, between: dithered; dim: a bit each, on SC_ART_PAL_DIM
+typedef struct { uint8_t frame[SC_ART_CHARS], keep[SC_ART_CHARS], dim; int8_t p1_dx; } sc_art_scene;   // keep: 16
+             // whole, 0 not drawn, between: dithered; dim: a bit each, on SC_ART_PAL_DIM; p1_dx: Player1 that far right
+/* Player1's walk-in: the stage put up with no clash on, Player1 from wholly off the screen's right edge (its idle's
+ * left at x 134) to its place, SC_ART_WALK_STEP px every SC_ART_WALK_MS, its idle playing on at its own pace */
+#define SC_ART_WALK_PX 106u
+#define SC_ART_WALK_STEP 9u
+#define SC_ART_WALK_MS 100u
+static inline sc_art_rect sc_art_shift(sc_art_rect r, int32_t dx) { r.x0 += dx, r.x1 += dx; return r; }
 enum { SC_ART_SHOT_WIDE, SC_ART_SHOT_CREW, SC_ART_SHOT_KO };   // SC_ART_SHOT_KO + i: locked on NPC i
 static inline int32_t sc_art_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 static inline sc_art_rect sc_art_idle_box(uint32_t chr)   // a character's idle frames, all of them
@@ -190,7 +196,8 @@ static inline void sc_art_scene_v(uint16_t *dst, sc_art_rect r, const sc_art_sce
     uint32_t i;
     sc_art_bg_v(dst, r, SC_ART_PAL, ox, oy, s);
     for (i = 0; i < SC_ART_CHARS; i++)
-        sc_art_sprite_v(dst, r, sc->frame[i], ox, oy, s, sc->dim >> i & 1u ? SC_ART_PAL_DIM : SC_ART_PAL, sc->keep[i]);
+        sc_art_sprite_v(dst, r, sc->frame[i], ox - (i == SC_ART_PLAYER1 ? (int32_t)sc->p1_dx : 0), oy, s,
+                        sc->dim >> i & 1u ? SC_ART_PAL_DIM : SC_ART_PAL, sc->keep[i]);
 }
 // screen rect r (stage rows) through any view by sampling: the world rect under it drawn 1:1 into tmp (room for
 // tmp_px, at least (w + 1) x (h + 1)), then each screen px read from it, 16.16 (after Bass Something 2's zoom_blow)

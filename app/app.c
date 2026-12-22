@@ -321,6 +321,7 @@ static struct {
     uint8_t stage_wins;                  /* ...side A's wins its Player1 has attacked for */
     uint8_t stage_p1;                    /* ...Player1's attack: 0 none, 1 due (the camera going wide), 2 playing */
     uint16_t stage_mc_key;               /* ...the MC's last attack beat (round, beat), so one each */
+    uint8_t stage_walk, stage_walk_n;    /* ...Player1's walk-in: px still to its place (0: there), its steps */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -921,12 +922,17 @@ static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.stage_cli
 #define STAGE_CV_PX (240u * 144u)        /* the canvas (gfx.c): a band at its start, a moving camera's world rect at its end */
 #define STAGE_TMP_PX (241u * 29u)        /* (a band is <= SC_ART_REDRAW_PX px, at most 240 x 27; its world rect 1 more each way) */
 _Static_assert(SC_ART_REDRAW_PX + STAGE_TMP_PX <= STAGE_CV_PX && SC_ART_REDRAW_PX / 240u + 2u <= 29u, "the stage's canvas");
+static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its walk-in */
+{
+    return (int32_t)ui.stage_walk;
+}
 static void stage_part(sc_art_rect r)    /* a rectangle of the stage: the background, the cast over it, through the camera */
 {
     sc_art_scene sc;
     uint32_t i;
     for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)stage_frame(i);
     sc_art_cam_scene(&ui.stage_cam, &sc);
+    sc.p1_dx = (int8_t)stage_p1_dx();
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
@@ -988,6 +994,10 @@ static void stage_draw(uint32_t now)
         }
         sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side);   /* the shot the clash is in, cut to */
         ui.stage_p1 = 0;                     /* (an attack under way is dropped: the idles from their first frame) */
+        ui.stage_walk_n = 0;                 /* no clash on: Player1 walks in from the right */
+        ui.stage_walk = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE ? SC_ART_WALK_PX : 0u;
+        if (ui.stage_walk)
+            ui.stage_due[SC_ART_PLAYER1] = now + SC_ART_WALK_MS;
         ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};   /* painted whole, a band a pass */
     }
     stage_hud();
@@ -1006,6 +1016,13 @@ static void stage_turn(uint32_t now)
         return;
     if (ui.stage_pend.y0 < ui.stage_pend.y1) {
         stage_band();
+        return;
+    }
+    if (ui.stage_walk && cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE) {   /* the clash on: snap to place */
+        const sc_art_rect b = sc_art_box(stage_frame(SC_ART_PLAYER1));
+        const int32_t dx = ui.stage_walk;
+        ui.stage_walk = 0;
+        stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(b, dx), b), sc_art_cam_view(m)));
         return;
     }
     if (cl->wins[0] < ui.stage_wins)         /* a rematch: no attack owed */
@@ -1050,6 +1067,16 @@ static void stage_turn(uint32_t now)
         return;
     c = sc_art_clip_of(i, ui.stage_clip[i]);
     from = stage_frame(i);
+    if (i == SC_ART_PLAYER1 && ui.stage_walk) {   /* walking in: a step left each SC_ART_WALK_MS, its idle every other */
+        const int32_t dx = ui.stage_walk;
+        if (++ui.stage_walk_n * SC_ART_WALK_MS % c->frame_ms == 0u)
+            ui.stage_pos[i] = (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
+        ui.stage_walk = (uint8_t)(dx > (int32_t)SC_ART_WALK_STEP ? dx - (int32_t)SC_ART_WALK_STEP : 0);
+        ui.stage_due[i] = now + (ui.stage_walk ? SC_ART_WALK_MS : c->frame_ms);
+        stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(sc_art_box(from), dx),
+                                                   sc_art_shift(sc_art_box(stage_frame(i)), ui.stage_walk)), sc_art_cam_view(m)));
+        return;
+    }
     if (i < SC_ART_PLAYER1 && !groove) {     /* held: back on its idle's frame 0 */
         ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
     } else if (ui.stage_clip[i] != SC_ART_IDLE[i] && ui.stage_pos[i] + 1u >= c->frame_count) {   /* an attack played */
@@ -1580,6 +1607,8 @@ int app_expect(const char *what, int *got)
         *got = ui.stage_clip[SC_ART_PLAYER1];
     else if (!strcmp(what, "sc_stage_clip_mc"))   /* the MC's clip (SC_ART_MC_ATTACK 5, its idle 4) */
         *got = ui.stage_clip[SC_ART_MC];
+    else if (!strcmp(what, "sc_stage_walk"))   /* Player1's walk-in: px still to go (0: in place) */
+        *got = ui.stage_walk;
     else if (!strcmp(what, "sc_stage_groove")) /* the crew's groove (1) or their stare-down (0) */
         *got = ui.stage_groove;
     else if (!strcmp(what, "sc_stage_ko"))     /* the NPCs knocked out, a bit each */
