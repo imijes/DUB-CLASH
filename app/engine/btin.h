@@ -31,7 +31,10 @@ typedef struct {
     sc_asrc  src;                   // reader: drift correction (history, phase, trim)
     sc_vcancel vc;                  // reader: B6 vocal cancel in the mono fold (vcancel.h); off by default
     uint32_t underruns;             // reader: underrun events (not frames)
+    uint32_t hush;                  // reader: samples in a row the stream read below SC_BTIN_HUSH_LSB (a paused phone's
+                                    // silent frames run clean but play nothing; saturating)
 } sc_btin;
+#define SC_BTIN_HUSH_LSB 8          // |mono| below this: silence (about -72 dBFS)
 
 #define SC_BTIN_HOLD_LEN 4096u   // samples: as the groove's fade, so a hand-back crossfades
 int  sc_btin_init(sc_btin *b, int16_t *buf, uint32_t frames);    // 0 on a bad buffer (NULL, frames not pow2 >= 2)

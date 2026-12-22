@@ -161,6 +161,13 @@ uint8_t sc_engine_source(const sc_engine *e)
     const int bt = e->bt && (e->clash.cfg.chain && clash_live(&e->clash) ? e->tune == SC_TUNE_BT : e->bt_live >= SC_TUNE_RECOVER(e->clock.rate));
     return sc_src_pick(e->usb_live, bt);
 }
+// Source priority for live MIDI notes: USB audio, or the BT stream while it is audible (2 s of silence: a paused
+// phone still sends clean, silent frames, and live notes play again)
+static int audio_over_live(const sc_engine *e)
+{
+    const uint8_t s = sc_engine_source(e);
+    return s == SC_SRC_USB || (s == SC_SRC_BT && e->bt->hush < 2u * e->clock.rate);
+}
 // v2 turn handoff (handoff.h): boundary 1, a chained volley boundary (Clash mode, PLAYING); 0, an explicit re-pull,
 // which counts as a boundary only between volleys. Reads the clash and the stream's ramps; changes neither (the
 // v1 fallback timing and the main page's PLAY / PAUSE turn are untouched).
@@ -267,7 +274,7 @@ static void dispatch(sc_engine *e, const sc_event *ev)
         return;
     }
     if (ev->type == SC_EV_TEMPO) { sc_clocksrc_tempo(&e->csrc, &e->clock, (uint32_t)ev->d1 << 8 | ev->d2); return; }
-    if (ev->type == SC_EV_NOTE_ON && ev->port != SC_PORT_LOCAL && ev->track < SC_TRACK_FX && sc_engine_source(e) != SC_SRC_SYNTH)
+    if (ev->type == SC_EV_NOTE_ON && ev->port != SC_PORT_LOCAL && ev->track < SC_TRACK_FX && audio_over_live(e))
         { e->live_muted++; return; }      // source priority: BT / USB audio over live MIDI notes (offs still pass)
     switch (ev->track) {
     case SC_TRACK_GLOBAL:
@@ -376,7 +383,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         uint32_t k = n < SC_BLOCK ? n : SC_BLOCK;
         sc_clocksrc_block(&e->csrc, &e->clock, k);   // INT: the sample clock; external: its ticks come as events
         if (e->live) {                    // BT / USB audio takes over (before this block's events): live notes cut out, as the riddims do (ramped)
-            const uint8_t cut = sc_engine_source(e) != SC_SRC_SYNTH;
+            const uint8_t cut = (uint8_t)audio_over_live(e);
             if (cut && !e->live_cut) { sc_synth_release_all(&e->synth); sc_bass_off(&e->groove.bass); sc_shot_stop(&e->shot); }
             e->live_cut = cut;
         } else e->live_cut = 0;

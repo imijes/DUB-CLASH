@@ -1992,6 +1992,19 @@ static void tune_run(sc_engine *e, int16_t *out, uint32_t blocks, int feed)
 {
     for (uint32_t i = 0; i < blocks; i++) { if (feed) bt_feed(e->bt, SC_BLOCK); sc_engine_render(e, out, SC_BLOCK); }
 }
+static void test_live_bt(void)   // hw 2026-12-21: a paused phone's silent frames must not keep live MIDI notes cut
+{
+    static sc_evq q; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
+    sc_evq_init(&q); sc_engine_init(&e, 44100, 12000, &q, 0, dub_buf, 1024); sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    bt_feed(&b, 2048); tune_run(&e, out, 1000, 1); sc_engine_live(&e, 1);
+    sc_event n = { e.clock.tick, SC_EV_NOTE_ON, 0, SC_PORT_USB, 60, 100, SC_TRACK_SYNTH }; sc_evq_push(&q, &n); tune_run(&e, out, 1, 1);
+    CHECK("live bt: the stream audible: live notes cut", sc_engine_source(&e) == SC_SRC_BT && e.live_muted == 1 && e.live_cut);
+    for (uint32_t i = 0; i < 3u * 44100u / SC_BLOCK; i++) { bt_fill(&b, 0, 0, SC_BLOCK); sc_engine_render(&e, out, SC_BLOCK); }   // 3 s: the ring's tone drains first
+    n.tick = e.clock.tick; sc_evq_push(&q, &n); bt_fill(&b, 0, 0, SC_BLOCK); sc_engine_render(&e, out, SC_BLOCK);
+    uint32_t act = 0; for (uint32_t k = 0; k < SC_VOICES; k++) act += e.synth.v[k].active | e.synth.v[k].pending;
+    CHECK("live bt: paused (silent clean frames) 2 s: still BT, live notes play", sc_engine_source(&e) == SC_SRC_BT && !e.live_cut
+          && e.live_muted == 1 && act == 1);
+}
 
 static void test_tune(void)   // Clash mode: the Bluetooth stream as the volley's tune, the synth groove's fallback
 {
@@ -3693,7 +3706,7 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
     test_spring();

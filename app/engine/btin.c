@@ -10,7 +10,7 @@
 int sc_btin_init(sc_btin *b, int16_t *buf, uint32_t frames)
 {
     if (!buf || frames < 2u || !sc_is_pow2(frames)) return 0;
-    b->buf = buf; b->mask = frames - 1u; b->wr = b->rd = 0; b->overruns = b->underruns = 0;
+    b->buf = buf; b->mask = frames - 1u; b->wr = b->rd = 0; b->overruns = b->underruns = b->hush = 0;
     sc_ramp_set(&b->gain, SC_BTIN_Q15); sc_ramp_set(&b->duck, SC_Q15_ONE); sc_ramp_set(&b->fade, 0);
     b->last = 0; b->starved = 1; b->prefill = frames / 2u;    // nothing yet: silent, the first frames fade in
     sc_asrc_init(&b->src, frames / 2u, frames / 4u);          // fill target half the ring, full trim a quarter off
@@ -59,8 +59,9 @@ void sc_btin_mix(sc_btin *b, int16_t *dry, uint32_t n, uint32_t *clips)
     uint32_t r = b->rd, avail = b->wr - r;
     SC_BTIN_BARRIER();                                // the index before the frames it covers
     if (b->starved && avail < b->prefill) avail = 0;  // starved: wait for the cushion before resuming
-    if (!avail && sc_btin_quiet(b)) return;           // nothing buffered, faded out: skip the math
+    if (!avail && sc_btin_quiet(b)) { b->hush = b->hush + n < b->hush ? 0xFFFFFFFFu : b->hush + n; return; }   // faded out: skip the math
     if (!b->starved) sc_asrc_servo(&b->src, avail);  // the fill at block start: drift trim (low-pass, per block)
+    int16_t pk = 0;
     for (uint32_t i = 0; i < n; i++) {
         if (b->starved) {
             if (avail) {                              // resume: history primed with the first frame (no edge), fade in
@@ -78,8 +79,10 @@ void sc_btin_mix(sc_btin *b, int16_t *dry, uint32_t n, uint32_t *clips)
                 sc_ramp_to(&b->fade, 0, SC_BTIN_FADE);    // hold the last sample, fade it out: no click
             }
         }
+        const int16_t a = b->last < 0 ? (int16_t)-(b->last + 1) : b->last; if (a > pk) pk = a;
         int16_t g = sc_ramp_next(&b->gain), c = sc_ramp_next(&b->duck);
         sc_add_sat(&dry[i], sc_mul_q15(sc_mul_q15(b->last, sc_ramp_next(&b->fade)), g < c ? g : c), clips);
     }
+    b->hush = pk >= SC_BTIN_HUSH_LSB ? 0 : b->hush + n < b->hush ? 0xFFFFFFFFu : b->hush + n;
     SC_BTIN_BARRIER(); b->rd = r;                     // the frames are read before the writer reuses them
 }
