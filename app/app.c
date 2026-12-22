@@ -824,13 +824,13 @@ static void kill_turn(uint32_t band, int32_t d)
     app_say(KILL_NAME[band % SC_ISO_BANDS], d > 0 ? "KILL" : "OPEN");
     ui.redraw = 1;
 }
-static void hpf_turn(uint32_t i, int32_t d)
+static void hpf_turn(uint32_t i, int32_t d)   /* said as its corner (preamp.h's positions), not the CC value */
 {
-    char t[8];
+    static const char *const HZ[SC_HPF_STEPS] = {"FLAT", "70HZ", "100HZ", "150HZ", "250HZ", "500HZ", "1KHZ", "2KHZ",
+                                                 "3KHZ", "5KHZ", "7.5KHZ"};
     ui.hpf[i] = (uint8_t)sc_art_clamp((int32_t)ui.hpf[i] + d * 4, 0, 127);
     fx_cc(i ? SC_CC_SPRING_HPF : SC_CC_HPF, ui.hpf[i]);
-    int_text(ui.hpf[i], t);
-    app_say(i ? "REVERB HPF" : "ECHO HPF", t);
+    app_say(i ? "REVERB HPF" : "ECHO HPF", HZ[sc_hpf_step_of(ui.hpf[i])]);
     ui.redraw = 1;
 }
 /* the header's bank: K1..K4's context now: SIREN (LFO held), KILL and the bands killed (S B M T, '.' open), the

@@ -236,11 +236,11 @@ said PREAMP ON
 expect sc_fx 0
 turn PRESET 6
 wait 60
-said ECHO HPF 24
+said ECHO HPF 100HZ
 expect sc_hpf 2
 turn ALGO 6
 wait 60
-said REVERB HPF 24
+said REVERB HPF 100HZ
 expect sc_spring_hpf 2
 turn PRESET -6
 turn ALGO -6
