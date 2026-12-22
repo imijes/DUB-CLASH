@@ -32,6 +32,7 @@ typedef struct { uint16_t lane[SC_DRUM_LANES]; uint8_t wave; uint8_t bass[SC_GRO
                  uint16_t keys; uint8_t keys_chord[2][SC_SKANK_NOTES]; uint8_t keys_vel;
                  uint16_t gtr; uint8_t gtr_chord[2][SC_GUITAR_NOTES]; uint8_t line[SC_GROOVE_STEPS]; } sc_groove_pat;
 enum { SC_GROOVE_ONE_DROP, SC_GROOVE_STEPPERS, SC_GROOVE_PATS };
+#define SC_GROOVE_REC SC_GROOVE_PATS          // pat: the dub plate loaded (patrec.h), its bars in turn
 enum { SC_GROOVE_AUTO, SC_GROOVE_ON };        // AUTO: only when the bank has no riddim; ON: always
 // MIDI: CCs on the one-shot track's channel, after the riddim's 107/108: level, pattern (v >> 6), mode (v >= 64: ON),
 // the organ's level inside the groove (0 off, 127 unity), the keys' level, the siren's, the guitar's (the same)
@@ -47,6 +48,10 @@ typedef struct {
     sc_ramp  level, fader;
     uint32_t t0, next;            // the tick step 0 fell on; the next step number due
     uint8_t  pat, mode, playing;  // playing: steps fire (the fader may still be fading after a stop)
+    uint8_t  rec_bars;          // the plate's bars (0: none)
+    const sc_groove_pat *rec;     // its bars (a RAM slot the main loop fills: patrec.h), the audio thread's
+    const sc_groove_pat *volatile rec_req;   // the main loop's: a filled slot to take at the next bar line
+    volatile uint8_t rec_req_bars;           // (set before rec_req; the audio thread clears rec_req)
     uint32_t starts, steps, fills;
     int32_t  acc[SC_BLOCK];
 } sc_groove;
@@ -54,7 +59,10 @@ void sc_groove_init(sc_groove *g, const uint32_t *pitch_tab, uint32_t rate);
 void sc_groove_start(sc_groove *g, uint32_t tick);  // from step 0 at tick (declicked)
 void sc_groove_stop(sc_groove *g);                  // steps stop, bass released, fader to 0
 void sc_groove_silence(sc_groove *g);               // panic: hard stop, settings kept
-void sc_groove_set_pat(sc_groove *g, uint8_t pat);  // clamped; takes effect at the next step
+void sc_groove_set_pat(sc_groove *g, uint8_t pat);  // clamped (SC_GROOVE_REC with a plate in); at the next step
+// main loop: hand the audio thread a filled plate slot (bars 1..8), taken at the next bar line (at once when the
+// groove is still) and selected; 0 while an earlier one is still waiting (the slot it named is not to be touched)
+int  sc_groove_rec(sc_groove *g, const sc_groove_pat *bars, uint8_t n);
 void sc_groove_set_level(sc_groove *g, int16_t q15);   // ramped
 int  sc_groove_quiet(const sc_groove *g);
 void sc_groove_tick(sc_groove *g, uint32_t tick);   // audio thread, once a block: fires the steps due by tick

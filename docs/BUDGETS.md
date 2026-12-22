@@ -78,6 +78,24 @@ every verdict: three rounds, the crew knocked out, a rematch; the camera moving 
   is owed.
 - The ~17,200 us TIMER5 `gap` (88E65B51's snapshots): absent while nothing streamed (167 / 1,987 us), there in the
   window the phone connected (`ppm` 0 -> 365) and the next, gone after (132 us): the phone connecting, not the stage.
+- Dub plates (plain BF23D05C, receiver 71E30F6C; host and Node only): a pattern record (engine/patrec.h, 26 + 66 a
+  bar + 4 B, 8 bars at most: 558 B) sent over SysEx (APP_SYSEX: app.c, main loop, chunked, CRC-32, replies only with
+  queue room), decoded into the RAM slot the audio thread is not playing, handed over at a bar line by one word
+  (sc_groove_rec); the groove's voices play it (SC_GROOVE_REC). No heap, no store writes, no render (DSP) code
+  changed: the sequencer step picks the plate's bar. RAM +2,016 B (.bss: the record 558 B and two 8-bar slots),
+  flash +2,556 B (plain) / +2,764 B (receiver); `.ram_text`, pool, art (296 B spare) and `SC_FLASH_DATA_CAP`
+  unchanged. ELF (llvm-size -A): plain .text 303,060, .ram_text 15,488, .data 2,956, .bss 46,364, .pool 245,848,
+  .noinit 2,236; receiver .text 344,076, .ram_text 15,504, .data 3,180, .bss 53,868, .pool 261,912, .noinit 2,236.
+- Record crate (plain C9A59959, receiver 90790063; host and Node only): engine/plate.* renamed engine/patrec.*
+  (`sc_patrec_*`, `SC_GROOVE_REC`) so "plate" stays the clash's dub stamps. A fixed RAM crate of 4 records
+  (`sc_patrec_crate`, 2,260 B .bss) keeps each received plate as its checked record (encoded: an 8-bar plate 558 B,
+  not the 730 B it decodes to), beside the active/staging decoded pair; SysEx END [slot] keeps it (none/7F: first
+  empty, else the oldest), 05 RECALL slot decodes it into staging for the bar-line handoff (at once when still),
+  06 CLEAR slot (7F: all). Main loop only: no heap, store writes, logging or audio-thread work; no DSP changed.
+  RAM +2,272 B (plain .data+.bss 51,612) / +2,292 B (receiver 59,340); flash +476 B (plain 321,980; receiver
+  363,236); pool, `.ram_text`, art (296 B spare) and `SC_FLASH_DATA_CAP` unchanged. No CC recall: CCs 102-119 are
+  all taken. Deferred: a shared voicing table for 8-bar plates (chords as indices) needs a record v2 and the
+  page's encoder; the encoded crate already saves 172 B a full slot.
 - Open: TIMER5 `gap` ~17,200 us in the first 5 min of each of the last three installs (134-141 us after); GLO toggles
   do not reproduce it (171-193 us). Probably the boot or the phone connecting; not audio (no dropouts).
 

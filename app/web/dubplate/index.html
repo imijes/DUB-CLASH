@@ -1,0 +1,249 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0
+     The dub-plate press: a MIDI file, or a bass-and-drums part and a chord chart, made into a Soundclash dub plate
+     (app/engine/plate.h) here in the browser, then sent to an FM-1 over Web MIDI (SysEx) or saved as a
+     .dubplate.json package. The work is dubplate.js's (tests/dubplate_test.mjs); this page is its controls. It finds
+     the FM-1 with the site's fm1ports.js (fm1-base's, at the site's top). Added to the site by tools/make_site.py. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dub-plate press · SOUNDCLASH</title>
+<meta name="description" content="Make a dub plate for an FM-1 running SOUNDCLASH from a MIDI file or a chord chart. It works in Chrome or Edge.">
+<link rel="stylesheet" href="../fonts/fonts.css">
+<style>
+:root { --ground: #faf4e8; --ink: #48392f; --muted: #725f4c; --rule: #e6dccb; --accent: #e0683a; --teal: #1f8a80; --card: #fffaf1;
+        --accent-ink: #b4481c; --on-accent: #2a140a; color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root { --ground: #1c1814; --ink: #f2e8d8; --muted: #b3a28e; --rule: #3a322a; --accent: #f28a5a; --teal: #4cc3b6; --card: #26201b;
+          --accent-ink: #f28a5a; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { background: var(--ground); color: var(--ink); margin: 0; padding: 32px 16px 64px; font: 17px/1.5 "Barlow", system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; }
+h1 { font-size: 30px; margin: 0 0 4px; } h2 { font-size: 20px; margin: 28px 0 8px; }
+p.lede, .muted { color: var(--muted); }
+section { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; margin-top: 14px; }
+label { display: block; margin: 8px 0 2px; font-weight: 600; }
+input[type=text], select, textarea { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px;
+  background: var(--ground); color: var(--ink); }
+textarea { min-height: 56px; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; } td, th { padding: 4px 6px; border-bottom: 1px solid var(--rule); text-align: left; }
+button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent);
+  color: var(--on-accent); cursor: pointer; margin: 6px 8px 0 0; }
+button.quiet { background: transparent; color: var(--accent-ink); }
+button:disabled { opacity: .45; cursor: default; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; } .row > * { flex: 1 1 160px; }
+.chords { font-family: ui-monospace, Menlo, monospace; font-size: 15px; white-space: pre-wrap; }
+#status { margin-top: 10px; font-weight: 600; } #status.bad { color: var(--accent-ink); } #status.good { color: var(--teal); }
+.check { display: flex; align-items: center; gap: 8px; font-weight: 400; } .check input { width: auto; }
+</style>
+</head>
+<body>
+<main>
+<h1>Dub-plate press</h1>
+<p class="lede">Make a dub plate for SOUNDCLASH: up to 8 bars of drums, bass, organ, piano skank and an optional backing
+line, which the FM-1 plays with its own groove voices. Start from a MIDI file, or from a bass-and-drums part plus a
+chord chart, or from a chart alone. Everything happens in this browser: only the finished plate goes to the FM-1.</p>
+
+<section>
+  <h2>1. The source</h2>
+  <label for="file">A MIDI file (optional)</label>
+  <input id="file" type="file" accept=".mid,.midi,audio/midi">
+  <p class="muted">Use files you made, or ones whose terms let you use them. The terms you give below travel with
+  the plate's package. Nothing from the file is kept but the notes made from it.</p>
+  <div id="partsBox" hidden>
+    <table><thead><tr><th>Part</th><th>Channel</th><th>Program</th><th>Notes</th><th>Plays as</th></tr></thead><tbody id="parts"></tbody></table>
+    <label class="check"><input id="melodica" type="checkbox"> Let a melodica-like part (accordion, harmonica) play the backing line.
+      Normally these are left for the FM-1's live melodica, played from its keys.</label>
+  </div>
+</section>
+
+<section>
+  <h2>2. Chords and key</h2>
+  <label for="chart">Chords, a bar between each | (two in a bar: half a bar each)</label>
+  <input id="chart" type="text" placeholder="Am | G | F | G">
+  <p class="muted" id="chartNote">A file with piano, organ or guitar parts gets its chords heard, and they show here to
+  change. With only bass and drums (or no file), type the chords.</p>
+  <div class="row">
+    <div><label for="key">Key and mode</label><select id="key"></select></div>
+    <div><label for="wave">Bass sound</label><select id="wave"><option value="sine">round (sine)</option><option value="saw">driving (saw)</option></select></div>
+  </div>
+  <p class="chords" id="heard"></p>
+</section>
+
+<section>
+  <h2>3. Backing line</h2>
+  <p class="muted">A light line on the guitar voice, made from the chords (the melodica stays yours, live).</p>
+  <div class="row">
+    <div><label for="density">How busy: <span id="densityV">40%</span></label><input id="density" type="range" min="0" max="100" value="40"></div>
+    <div><label for="seed">Another take</label><input id="seed" type="text" value="1"></div>
+  </div>
+  <label class="check"><input id="mute" type="checkbox"> No backing line</label>
+</section>
+
+<section>
+  <h2>4. Where it came from</h2>
+  <div class="row">
+    <div><label for="title">Title</label><input id="title" type="text" placeholder="untitled"></div>
+    <div><label for="author">Made by</label><input id="author" type="text"></div>
+  </div>
+  <label for="source">Source</label><input id="source" type="text" placeholder="the file, or 'typed in'">
+  <label for="license">Its terms</label><select id="license"><option value="">(choose one)</option></select>
+  <label for="notes">Notes</label><textarea id="notes"></textarea>
+</section>
+
+<section>
+  <h2>5. The plate</h2>
+  <button id="send" disabled>Send to the FM-1</button>
+  <button id="save" class="quiet" disabled>Save .dubplate.json</button>
+  <label class="quiet" style="display:inline"><button class="quiet" id="openBtn" type="button">Open a .dubplate.json</button></label>
+  <input id="open" type="file" accept=".json,application/json" hidden>
+  <p id="status" role="status"></p>
+  <p class="muted">On the FM-1 the plate plays as the groove's pattern when no riddim from the bank is playing. It is
+  held until the FM-1 is switched off. A plate sent while one plays takes over at the next bar line.</p>
+</section>
+</main>
+<script type="module">
+import * as D from "./dubplate.js";
+import { pairs, usualName } from "../fm1ports.js";
+const $ = (id) => document.getElementById(id);
+let midi = null, ps = [], plate = null, loaded = null;   // loaded: an opened package's record
+const say = (t, cls = "") => { const s = $("status"); s.textContent = t; s.className = cls; };
+D.LICENSES.forEach((l) => $("license").append(new Option(l, l)));
+const PROG = (p) => ["piano", "chromatic perc.", "organ", "guitar", "bass", "strings", "ensemble", "brass", "reed", "pipe", "synth lead",
+  "synth pad", "synth fx", "ethnic", "percussive", "sfx"][p >> 3] + ` (${p})`;
+
+$("file").onchange = async () => {
+  const f = $("file").files[0];
+  if (!f) return;
+  try {
+    midi = D.parseMidi(new Uint8Array(await f.arrayBuffer()));
+    loaded = null;
+    $("source").value = f.name;
+    if (!$("title").value) $("title").value = f.name.replace(/\.midi?$/i, "");
+    ps = D.parts(midi, { melodicaOverride: $("melodica").checked });
+    drawParts();
+    $("chart").value = "";
+    update(true);
+  } catch (e) { say(`That file: ${e.message}`, "bad"); }
+};
+function drawParts() {
+  const tb = $("parts");
+  tb.textContent = "";
+  for (const p of ps) {
+    const tr = tb.insertRow(), sel = document.createElement("select");
+    D.ROLES.forEach((r) => sel.append(new Option(r, r)));
+    sel.value = p.role;
+    sel.onchange = () => { p.role = sel.value; update(true); };
+    [p.name, p.ch === 9 ? "10 (drums)" : p.ch + 1, p.ch === 9 ? "-" : PROG(p.prog), p.notes.length].forEach((v) => { tr.insertCell().textContent = v; });
+    tr.insertCell().append(sel);
+  }
+  $("partsBox").hidden = !ps.length;
+}
+$("melodica").onchange = () => { if (midi) { ps = D.parts(midi, { melodicaOverride: $("melodica").checked }); drawParts(); update(true); } };
+["chart", "wave", "seed", "mute"].forEach((id) => { $(id).oninput = () => update(false); });
+$("density").oninput = () => { $("densityV").textContent = `${$("density").value}%`; update(false); };
+$("key").onchange = () => update(false);
+["license", "title"].forEach((id) => { $(id).oninput = () => ready(); });
+
+function chosenKey() {
+  const v = $("key").value;
+  if (!v || v === "auto") return null;
+  const [tonic, mode] = v.split(":");
+  return { tonic: +tonic, mode, name: `${D.NAMES[+tonic]} ${mode}` };
+}
+function update(fresh) {   // fresh: a new file or new roles: the key list and the heard chords anew
+  try {
+    loaded = null;
+    const harm = ps.some((p) => ["keys", "organ", "lead"].includes(p.role));
+    if (!midi && !$("chart").value.trim()) { plate = null; $("heard").textContent = ""; ready(); return; }
+    if (midi && !harm && !$("chart").value.trim()) {
+      plate = null; $("heard").textContent = "Only bass and drums: type the chords above."; ready(); return;
+    }
+    plate = D.makePlate({ midi, ps, chart: $("chart").value, key: fresh ? null : chosenKey(), wave: $("wave").value,
+                          line: { density: $("density").value / 100, mute: $("mute").checked, seed: parseInt($("seed").value, 10) || 1 } });
+    if (fresh || !$("key").options.length) {
+      const k = $("key");
+      k.textContent = "";
+      k.append(new Option(`${plate.key.name} (heard)`, "auto"));
+      plate.candidates.slice(1).forEach((c) => k.append(new Option(c.name, `${c.tonic}:${c.mode}`)));
+      for (let t = 0; t < 12; t++) for (const m of Object.keys(D.MODES)) {
+        const v = `${t}:${m}`;
+        if (![...k.options].some((o) => o.value === v)) k.append(new Option(`${D.NAMES[t]} ${m}`, v));
+      }
+    }
+    const chart = plate.chords.map((pr) => pr[0].name === pr[1].name ? pr[0].name : `${pr[0].name} ${pr[1].name}`).join(" | ");
+    if (fresh && midi && harm) $("chart").value = chart;
+    $("heard").textContent = `${plate.bars} bar${plate.bars > 1 ? "s" : ""} at ${plate.bpm} BPM in ${plate.key.name}:  ${chart}`;
+    say("");
+  } catch (e) { plate = null; say(e.message, "bad"); }
+  ready();
+}
+function ready() {
+  const ok = (plate || loaded) && $("license").value;
+  $("send").disabled = $("save").disabled = !ok;
+  if ((plate || loaded) && !$("license").value) say("Say the source's terms (4) to send or save it.");
+}
+const manifest = () => ({ title: $("title").value, author: $("author").value, source: $("source").value || "typed in",
+                          license: $("license").value, notes: $("notes").value });
+
+$("save").onclick = () => {
+  const pkg = loaded ? { ...loaded.pkg, manifest: { ...loaded.pkg.manifest, ...manifest() } } : D.makePackage(plate, manifest());
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(pkg, null, 1)], { type: "application/json" }));
+  a.download = `${(pkg.manifest.title || "plate").replace(/[^\w .-]+/g, "_")}.dubplate.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+$("openBtn").onclick = () => $("open").click();
+$("open").onchange = async () => {
+  try {
+    const pkg = JSON.parse(await $("open").files[0].text()), got = D.readPackage(pkg);
+    loaded = { pkg, record: got.record };
+    plate = null;
+    const m = got.manifest;
+    $("title").value = m.title || "", $("author").value = m.author || "", $("source").value = m.source || "", $("notes").value = m.notes || "";
+    if (D.LICENSES.includes(m.license)) $("license").value = m.license;
+    $("heard").textContent = `${m.bars} bars at ${m.bpm} BPM in ${m.key}:  ${m.chords}`;
+    say(`Opened "${m.title}".`, "good");
+    ready();
+  } catch (e) { say(`That package: ${e.message}`, "bad"); }
+};
+
+// --------------------------------------------------------------------------- to the FM-1 (Web MIDI, SysEx)
+let access = null;
+async function fm1() {
+  access = access || await navigator.requestMIDIAccess({ sysex: true });
+  const ps2 = pairs(access).filter((p) => !/bluetooth/i.test(p.name));
+  return ps2.find((p) => usualName(p.name)) || ps2[0] || null;
+}
+function exchange(port, frame, ms = 1500) {   // send a frame, wait for its answer
+  return new Promise((res) => {
+    const t = setTimeout(() => { port.input.removeEventListener("midimessage", on); res(null); }, ms);
+    const on = (ev) => { const r = D.parseReply(ev.data); if (r && r.cmd === frame[5]) { clearTimeout(t); port.input.removeEventListener("midimessage", on); res(r); } };
+    port.input.addEventListener("midimessage", on);
+    port.output.send(frame);
+  });
+}
+$("send").onclick = async () => {
+  if (!navigator.requestMIDIAccess) return say("This browser has no Web MIDI: use Chrome or Edge.", "bad");
+  $("send").disabled = true;
+  try {
+    const port = await fm1();
+    if (!port) throw new Error("no FM-1 found: connect it by USB and switch it on");
+    const rec = loaded ? loaded.record : D.encodeRecord(plate), frames = D.sysexFrames(rec);
+    for (let i = 0; i < frames.length; i++) {
+      say(`Sending to ${port.name}: ${i + 1} of ${frames.length}`);
+      const r = await exchange(port, frames[i]);
+      if (!r) throw new Error("the FM-1 didn't answer: is it running SOUNDCLASH?");
+      if (r.status) throw new Error(`the FM-1 said: ${r.said}`);
+    }
+    say("The FM-1 has the plate. Start a clash (or its groove) to hear it.", "good");
+  } catch (e) { say(e.message, "bad"); }
+  ready();
+};
+ready();
+</script>
+</body>
+</html>

@@ -37,6 +37,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
  * delay lines live in the pool (docs/BUDGETS.md). voice_note is only what the screen and the checks show. */
 #include "engine/engine.h"
 #include "engine/btin_feed.h"
+#include "engine/patrec.h"
 #include "midi/midi_route.h"
 #include "ui/status.h"
 #include "ui/meter.h"
@@ -1465,6 +1466,85 @@ void app_frame(void)
 /* the computer's side (fm1.toml companion = true: docs/COMPANION.md): the saved settings are a file a page can
  * download and send back (app.h APP_FILE_OBJS); the platform checks a file whole before it saves it */
 int app_file_busy(void) { return sc_ok && !sc_engine_quiet(&sc_eng); }   /* a safe boundary: nothing sounding */
+
+/* Dub plates (engine/patrec.h): a record in SysEx chunks into rx, checked whole, decoded into the slot the audio thread
+ * is not playing (staging; the other is active), handed over at its next bar line (sc_groove_rec), and kept in the RAM
+ * crate for recall. Main loop; RAM only (no store writes) */
+static struct {
+    uint8_t rx[SC_PATREC_MAX];           /* the record as it comes */
+    uint16_t len, got;                   /* its announced length; the bytes in so far, in order */
+    uint8_t err, slot, kept;             /* the last answer's status; the slot filled last; the crate slot last kept */
+    uint32_t loads, recalls;             /* records loaded; crate recalls handed over */
+    sc_patrec slots[2];                  /* active / staging */
+    sc_patrec_crate crate;
+} plate;
+static void plate_reply(uint8_t cmd, uint8_t st)   /* F0 7D 53 43 50 10 cmd status F7, if the queue has room */
+{
+    const uint8_t f[] = { 0xF0, 0x7D, 0x53, 0x43, 0x50, 0x10, cmd, st, 0xF7 };
+    plate.err = st;
+    if (plat_sysex_room() >= sizeof f)
+        (void)plat_sysex_send(f, sizeof f);
+}
+static int plate_stage(const uint8_t *rec, uint32_t n)   /* decode into the staging slot and hand it over */
+{
+    sc_groove *g = &sc_eng.groove;
+    if (g->rec_req) return SC_PATREC_E_BUSY;           /* (the last one not yet taken: its slot is not to be touched) */
+    const uint8_t slot = g->rec == &plate.slots[0].bar[0] ? 1u : 0u;
+    const int st = sc_patrec_decode(rec, n, &plate.slots[slot]);
+    if (st == SC_PATREC_OK) {
+        (void)sc_groove_rec(g, plate.slots[slot].bar, plate.slots[slot].bars);
+        plate.slot = slot;
+    }
+    return st;
+}
+static uint32_t get21(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 7 | (uint32_t)p[2] << 14; }
+int app_sysex(const uint8_t *p, uint32_t n)
+{
+    if (n < 5u || p[0] != 0x7Du || p[1] != 0x53u || p[2] != 0x43u || p[3] != 0x50u)
+        return 0;                            /* not a plate's: the platform's others */
+    const uint8_t cmd = p[4], arg = n >= 6u ? p[5] : (uint8_t)SC_PATREC_ANY;   /* END, RECALL, CLEAR: a crate slot */
+    const int slot_ok = arg < SC_PATREC_CRATE || arg == SC_PATREC_ANY;
+    if (!sc_ok) { plate_reply(cmd, SC_PATREC_E_BUSY); return 1; }
+    if (cmd == 1u && n >= 8u) {              /* BEGIN */
+        const uint32_t len = get21(p + 5);
+        plate.got = 0, plate.len = (uint16_t)(len <= SC_PATREC_MAX ? len : 0u);
+        plate_reply(cmd, plate.len ? SC_PATREC_OK : SC_PATREC_E_SIZE);
+    } else if (cmd == 2u && n >= 8u) {       /* DATA: in order, no gaps */
+        const uint32_t at = get21(p + 5);
+        if (!plate.len || at != plate.got) { plate_reply(cmd, SC_PATREC_E_ORDER); return 1; }
+        const uint32_t k = sc_patrec_unpack7(p + 8, n - 8u, plate.rx + at, plate.len - at);
+        if (!k) { plate.len = 0; plate_reply(cmd, SC_PATREC_E_SIZE); return 1; }
+        plate.got = (uint16_t)(at + k);
+        plate_reply(cmd, SC_PATREC_OK);
+    } else if (cmd == 3u) {                  /* END [slot]: check, stage and hand over, keep in the crate */
+        if (!plate.len || plate.got != plate.len) { plate_reply(cmd, SC_PATREC_E_SIZE); return 1; }
+        if (!slot_ok) { plate_reply(cmd, SC_PATREC_E_FIELD); return 1; }
+        const int st = plate_stage(plate.rx, plate.len);
+        if (st == SC_PATREC_E_BUSY) { plate_reply(cmd, (uint8_t)st); return 1; }   /* the record kept: END again */
+        if (st == SC_PATREC_OK) {
+            plate.kept = (uint8_t)sc_patrec_crate_put(&plate.crate, arg, plate.rx, plate.len);
+            plate.loads++;
+        }
+        plate.len = 0;
+        plate_reply(cmd, (uint8_t)st);
+    } else if (cmd == 4u) {                  /* SELECT: the plate in, again (after the pattern CC chose another) */
+        sc_groove_set_pat(&sc_eng.groove, SC_GROOVE_REC);
+        plate_reply(cmd, sc_eng.groove.rec ? SC_PATREC_OK : SC_PATREC_E_NONE);
+    } else if (cmd == 5u && n >= 6u) {       /* RECALL slot: the crate's record in, at the next bar line (at once when still) */
+        uint32_t len = 0;
+        const uint8_t *r = sc_patrec_crate_get(&plate.crate, arg, &len);
+        if (arg >= SC_PATREC_CRATE) { plate_reply(cmd, SC_PATREC_E_FIELD); return 1; }
+        if (!r) { plate_reply(cmd, SC_PATREC_E_NONE); return 1; }
+        const int st = plate_stage(r, len);
+        if (st == SC_PATREC_OK) plate.recalls++;
+        plate_reply(cmd, (uint8_t)st);
+    } else if (cmd == 6u && n >= 6u && slot_ok) {   /* CLEAR slot (7F: all); a plate playing plays on (its own copy) */
+        sc_patrec_crate_clear(&plate.crate, arg);
+        plate_reply(cmd, SC_PATREC_OK);
+    } else
+        plate_reply(cmd, SC_PATREC_E_FIELD);
+    return 1;
+}
 void app_file_changed(uint32_t obj)      /* the computer replaced the settings: use them */
 {
     if (obj != OBJ_SETTINGS)
@@ -1648,6 +1728,20 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.scrub.sfx_miss;
     else if (!strcmp(what, "sc_btin_duck"))   /* slice 4: the stream's duck ramp target, Q15 */
         *got = sc_bt.duck.target;
+    else if (!strcmp(what, "sc_patrec_bars"))  /* the dub plate the groove holds: its bars (0: none) */
+        *got = sc_eng.groove.rec_bars;
+    else if (!strcmp(what, "sc_patrec_loads")) /* plates loaded */
+        *got = (int)plate.loads;
+    else if (!strcmp(what, "sc_crate_used"))  /* the record crate: bit i, slot i holds a record */
+        *got = sc_patrec_crate_used(&plate.crate);
+    else if (!strcmp(what, "sc_crate_kept"))  /* the crate slot the last plate loaded was kept in */
+        *got = plate.kept;
+    else if (!strcmp(what, "sc_crate_recalls"))   /* crate recalls handed to the groove */
+        *got = (int)plate.recalls;
+    else if (!strcmp(what, "sc_patrec_err"))   /* the last plate answer's status (patrec.h SC_PATREC_OK ..) */
+        *got = plate.err;
+    else if (!strcmp(what, "sc_groove_pat"))  /* the groove's pattern (2: the plate) */
+        *got = sc_eng.groove.pat;
     else if (!strcmp(what, "sc_groove_on"))  /* the synth groove is playing now */
         *got = sc_eng.groove.playing;
     else if (!strcmp(what, "sc_clk_src"))    /* the clock's source (clocksrc.h SC_CLK_*), ticks from other ports */

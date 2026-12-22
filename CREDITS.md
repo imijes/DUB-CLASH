@@ -55,3 +55,12 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
   Kingston dub mixing (King Tubby's); no code, schematic or recording is taken from anyone.
 
 Nothing GPL-only is used. FM-Dub, Felucca GPL code and Ableton Link are not used.
+
+## The dub-plate press (app/web/dubplate/) and dub plates (app/engine/patrec.h)
+
+Written for SOUNDCLASH (MPL-2.0). The page's MIDI reading, General MIDI roles, chord hearing and completion, key and
+mode inference (diatonic fit, circle-of-fifths proximity), voicings and backing line are its own; it finds the FM-1
+with fm1-base's `web/fm1ports.js` (Charles Vestal, Chris Farrell; MPL-2.0), imported as the site serves it, not
+copied. No MIDI file is part of SOUNDCLASH: the tests write their own. A plate made from someone's file carries the
+terms its maker gives in the package's manifest (`.dubplate.json`), never in the firmware or this repository.
+

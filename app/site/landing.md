@@ -13,6 +13,8 @@ This is version {{VERSION}}. You install it at your own risk, and the installer 
   need one.
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.
 - The [Manual](manual/) explains the screen, the controls, saving and MIDI.
+- The [Dub-plate press](dubplate/) makes a riddim for the clash from a MIDI file or a chord chart, and sends it
+  to the FM-1 from Chrome or Edge.
 - [Download {{PKG}}](firmware/{{PKG}}) to use the command-line installer: `python3 tools/fm1_install.py {{PKG}}`.
 - The [Source](https://github.com/charlesvestal/fm1-base) is under MPL-2.0. It's built on fm1-base and
   felucca-bsp, which come from Felucca by Leo Kuroshita, Hügelton Instruments.

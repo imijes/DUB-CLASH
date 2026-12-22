@@ -21,6 +21,7 @@
                                           * negative; audio dropped on a full ring (ms); underruns; packets lost before
                                           * the ring (gaps, bad, RX drops); |trim| ppm (all saturating) */
 #endif
+#define APP_SYSEX                        /* dub plates from the site's page (engine/patrec.h; app.c app_sysex) */
 #define APP_BLE_AT_BOOT (!template_ble_off())   /* Bluetooth at power-on: as the player left it (REC held) */
 int template_ble_off(void);
 

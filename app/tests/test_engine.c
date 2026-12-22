@@ -8,6 +8,7 @@
 #include "../engine/cpu2.h"
 #include "../engine/engine.h"
 #include "../engine/btin_feed.h"
+#include "../engine/patrec.h"
 #include "../engine/asrc_fir.h"
 #include <math.h>
 #include "../midi/midi_route.h"
@@ -1882,40 +1883,40 @@ static void test_crate(void)
 {
     static sc_crate c, d;
     sc_crate_fill(&c, 0, 1);
-    CHECK("crate: no bank, empty: NONE", c.n == 0 && sc_crate_pull(&c) == SC_CRATE_NONE);
+    CHECK("patrec crate: no bank, empty: NONE", c.n == 0 && sc_crate_pull(&c) == SC_CRATE_NONE);
     c.n = 5; for (uint8_t i = 0; i < 5; i++) c.idx[i] = (uint8_t)(10 + i);
     c.last = SC_CRATE_NONE; sc_crate_seed(&c, 1234);
     d = c; const uint32_t deals = c.deals;
     uint32_t seen = 0; uint8_t first[5]; int ok = 1;
     for (int i = 0; i < 5; i++) { uint8_t x = sc_crate_pull(&c); first[i] = x; ok &= x >= 10 && x < 15 && !(seen >> (x - 10) & 1u); seen |= 1u << (x - 10); }
-    CHECK("crate: a deal pulls every riddim once, none repeated", ok && seen == 0x1Fu && sc_crate_left(&c) == 0 && c.deals == deals);
+    CHECK("patrec crate: a deal pulls every riddim once, none repeated", ok && seen == 0x1Fu && sc_crate_left(&c) == 0 && c.deals == deals);
     int same = 1; for (int i = 0; i < 5; i++) same &= sc_crate_pull(&d) == first[i];
-    CHECK("crate: the same seed deals the same order (deterministic)", same);
+    CHECK("patrec crate: the same seed deals the same order (deterministic)", same);
     int back2back = 0, full = 1; uint8_t prev = first[4];
     for (int deal = 0; deal < 50; deal++) {
         seen = 0;
         for (int i = 0; i < 5; i++) { uint8_t x = sc_crate_pull(&c); if (i == 0 && x == prev) back2back++; seen |= 1u << (x - 10); prev = x; }
         full &= seen == 0x1Fu;
     }
-    CHECK("crate: exhausted, it reshuffles: 50 deals, each complete, never a repeat across the seam", full && !back2back && c.deals == deals + 50u);
+    CHECK("patrec crate: exhausted, it reshuffles: 50 deals, each complete, never a repeat across the seam", full && !back2back && c.deals == deals + 50u);
     sc_crate_seed(&d, 99); int diff = 0; sc_crate e2 = d; sc_crate_seed(&e2, 1234);
     for (int i = 0; i < 5; i++) diff |= sc_crate_pull(&d) != sc_crate_pull(&e2);
-    CHECK("crate: another seed, another order", diff);
+    CHECK("patrec crate: another seed, another order", diff);
     c.n = 1; c.idx[0] = 7; c.last = 7; sc_crate_seed(&c, 5);
-    CHECK("crate: a crate of one plays it every time", sc_crate_pull(&c) == 7 && sc_crate_pull(&c) == 7);
+    CHECK("patrec crate: a crate of one plays it every time", sc_crate_pull(&c) == 7 && sc_crate_pull(&c) == 7);
     sc_bank ok2; sc_bank_load(&ok2, bank_raw, SC_RIDDIM_BYTES); sc_crate_fill(&c, &ok2, 3);
     unsigned loops = 0; sc_sample x;
     for (uint32_t i = 0; i < ok2.count; i++) loops += sc_bank_get(&ok2, i, &x) && (x.flags & SC_BANK_LOOP);
-    CHECK("crate: filled with the bank's loops only", c.n == loops && loops >= 1 && !c.skipped);
+    CHECK("patrec crate: filled with the bank's loops only", c.n == loops && loops >= 1 && !c.skipped);
     // the engine: a pull before each volley's start, so the start plays and tracks it
     static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok2); e.clash.cfg.chain = 1;
     CC10X(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
-    CHECK("crate: the engine pulls the volley's riddim off the crate", e.crate.pos == 1 && e.riddim.idx == e.crate.last && e.clash.cfg.riddim == e.crate.last
+    CHECK("patrec crate: the engine pulls the volley's riddim off the crate", e.crate.pos == 1 && e.riddim.idx == e.crate.last && e.clash.cfg.riddim == e.crate.last
           && e.riddim.missing == 0);
     for (int b = 0; b < 100000 && e.clash.round == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("crate: the next volley pulls the next (one loop: reshuffled, repeats counted)", e.crate.deals >= 2 || e.crate.pos == 2);
+    CHECK("patrec crate: the next volley pulls the next (one loop: reshuffled, repeats counted)", e.crate.deals >= 2 || e.crate.pos == 2);
 }
 
 static void bt_feed(sc_btin *b, uint32_t n) { bt_fill(b, 8000, 8000, n); }
@@ -3514,6 +3515,98 @@ static void test_art_cam(void)
     CHECK("art cam: the KO dither keeps about half at 8, its grain finer than a 2x pixel", n8 * 10u > n16 * 4u && n8 * 10u < n16 * 6u && grain > 50);
 }
 
+static void test_patrec_crate(void)   // the record crate (patrec.h): fill, the oldest overwritten, slot, clear
+{
+    static sc_patrec_crate c; static sc_patrec a, b; static uint8_t r[SC_PATREC_MAX]; uint32_t n = 0;
+    memset(&a, 0, sizeof a); a.bars = 1, a.bpm = 80;
+    for (uint32_t s = 0; s < SC_GROOVE_STEPS; s++) a.bar[0].bass[s] = SC_GB_REST;
+    sc_patrec_crate_init(&c);
+    CHECK("patrec crate: empty at start; RAM fixed", !sc_patrec_crate_used(&c) && !sc_patrec_crate_get(&c, 0, &n)
+          && sizeof c <= 2304u && SC_PATREC_CRATE == 4u);
+    int ok = 1;
+    for (uint8_t i = 0; i < SC_PATREC_CRATE; i++) {
+        a.bpm = (uint8_t)(80 + i); n = sc_patrec_encode(&a, r, sizeof r);
+        ok &= sc_patrec_crate_put(&c, SC_PATREC_ANY, r, n) == i;
+    }
+    CHECK("patrec crate: ANY fills the empty slots in turn", ok && sc_patrec_crate_used(&c) == 0x0Fu);
+    a.bpm = 99; n = sc_patrec_encode(&a, r, sizeof r);
+    CHECK("patrec crate: full: ANY overwrites the oldest", sc_patrec_crate_put(&c, SC_PATREC_ANY, r, n) == 0);
+    CHECK("patrec crate: then the next oldest", sc_patrec_crate_put(&c, SC_PATREC_ANY, r, n) == 1);
+    a.bpm = 120; n = sc_patrec_encode(&a, r, sizeof r);
+    CHECK("patrec crate: a slot named is overwritten", sc_patrec_crate_put(&c, 2, r, n) == 2);
+    const uint8_t *g = sc_patrec_crate_get(&c, 2, &n);
+    CHECK("patrec crate: recall decodes what was kept", g && sc_patrec_decode(g, n, &b) == SC_PATREC_OK && b.bpm == 120u && b.bars == 1u);
+    CHECK("patrec crate: bad slot or size refused", sc_patrec_crate_put(&c, 4, r, n) < 0 && sc_patrec_crate_put(&c, 0, r, 0) < 0
+          && sc_patrec_crate_put(&c, 0, r, SC_PATREC_MAX + 1u) < 0 && !sc_patrec_crate_get(&c, 9, &n));
+    sc_patrec_crate_clear(&c, 1);
+    CHECK("patrec crate: clear one", sc_patrec_crate_used(&c) == 0x0Du && !sc_patrec_crate_get(&c, 1, &n));
+    CHECK("patrec crate: ANY after a clear fills the hole", sc_patrec_crate_put(&c, SC_PATREC_ANY, r, n ? n : 1u) == 1);
+    sc_patrec_crate_clear(&c, SC_PATREC_ANY);
+    CHECK("patrec crate: clear all", !sc_patrec_crate_used(&c));
+}
+
+static void test_plate(void)   // dub plates (patrec.h): the record, its checks, SysEx packing, the groove's handoff
+{
+    static sc_synth sy; static sc_groove g; static sc_patrec a, b; static uint8_t rec[SC_PATREC_MAX + 8], pk[700], un[SC_PATREC_MAX];
+    memset(&a, 0, sizeof a);
+    a.bars = 4, a.bpm = 76;
+    for (uint32_t i = 0; i < a.bars; i++) {           // an original test plate: a minor i - VII - VI - VII, one drop
+        static const uint8_t root[4] = { 33, 31, 29, 31 };
+        sc_groove_pat *p = &a.bar[i];
+        p->lane[SC_DRUM_KICK] = 0x0100, p->lane[SC_DRUM_SNARE] = 0x0100, p->lane[SC_DRUM_HAT] = 0x5555;
+        p->wave = SC_WAVE_SINE, p->skank = 0x1010, p->keys = 0x4444, p->keys_vel = 92, p->gtr = 0x2020;
+        for (uint32_t s = 0; s < SC_GROOVE_STEPS; s++) p->bass[s] = SC_GB_REST;
+        p->bass[2] = root[i], p->bass[3] = SC_GB_TIE, p->bass[6] = (uint8_t)(root[i] + 7), p->bass[10] = (uint8_t)(SC_GB_SLIDE | (root[i] + 12));
+        for (uint32_t h = 0; h < 2u; h++)
+            for (uint32_t k = 0; k < 3u; k++)
+                p->chord[h][k] = (uint8_t)(root[i] + 24 + 3 * k + (k > 0)), p->keys_chord[h][k] = (uint8_t)(p->chord[h][k] + 12),
+                p->gtr_chord[h][k] = (uint8_t)(p->chord[h][k] + 7);
+        p->bubble[3] = (uint8_t)(root[i] + 12), p->line[9] = (uint8_t)(root[i] + 24);
+    }
+    uint32_t n = sc_patrec_encode(&a, rec, sizeof rec);
+    CHECK("plate: a 4-bar record is 26 + 4 x 66 + 4 bytes", n == sc_patrec_size(4) && n == 294u && sc_patrec_size(8) == SC_PATREC_MAX && SC_PATREC_MAX == 558u);
+    memset(&b, 0, sizeof b);   // (padding alike, for the compare)
+    CHECK("plate: decodes back to what was encoded", sc_patrec_decode(rec, n, &b) == SC_PATREC_OK && b.bars == 4u && b.bpm == 76u
+          && !memcmp(b.bar, a.bar, 4 * sizeof a.bar[0]));
+    CHECK("plate: CRC-32 as zlib's", sc_patrec_crc((const uint8_t *)"123456789", 9) == 0xCBF43926u);
+    rec[40] ^= 1u;
+    CHECK("plate: a byte changed: refused by the CRC, nothing written", sc_patrec_decode(rec, n, &b) == SC_PATREC_E_CRC && b.bpm == 76u);
+    rec[40] ^= 1u;
+    CHECK("plate: a short or long record refused", sc_patrec_decode(rec, n - 1, &b) == SC_PATREC_E_SIZE && sc_patrec_decode(rec, 10, &b) == SC_PATREC_E_SIZE);
+    a.bar[2].bass[5] = 12;                            // a bass note under 24: refused whole
+    n = sc_patrec_encode(&a, rec, sizeof rec);
+    CHECK("plate: a field out of range refused, nothing written", sc_patrec_decode(rec, n, &b) == SC_PATREC_E_FIELD && b.bar[2].bass[5] == SC_GB_REST);
+    a.bar[2].bass[5] = SC_GB_REST, a.bar[1].chord[1][2] = 0;   // a chord missing a note while the organ plays
+    n = sc_patrec_encode(&a, rec, sizeof rec);
+    CHECK("plate: a chord short of notes refused", sc_patrec_decode(rec, n, &b) == SC_PATREC_E_FIELD);
+    a.bar[1].chord[1][2] = b.bar[1].chord[1][2];
+    n = sc_patrec_encode(&a, rec, sizeof rec);
+    uint32_t m = sc_patrec_pack7(rec, n, pk), ok7 = 1;
+    for (uint32_t i = 0; i < m; i++) ok7 &= pk[i] < 128u;
+    CHECK("plate: 7-in-8 packing round trips, every byte under 128", ok7 && m == n + (n + 6u) / 7u
+          && sc_patrec_unpack7(pk, m, un, sizeof un) == n && !memcmp(un, rec, n) && !sc_patrec_unpack7(pk, m, un, n - 1));
+    sc_synth_init(&sy, 44100); sc_groove_init(&g, sy.inc_tab, 44100);
+    CHECK("plate: none in: the plate pattern not taken", (sc_groove_set_pat(&g, SC_GROOVE_REC), g.pat == SC_GROOVE_PATS - 1u));
+    sc_groove_set_pat(&g, SC_GROOVE_ONE_DROP);
+    CHECK("plate: the groove still: taken at once, selected", sc_groove_rec(&g, b.bar, b.bars) && (sc_groove_tick(&g, 0), g.rec == b.bar)
+          && g.rec_bars == 4u && g.pat == SC_GROOVE_REC && !g.rec_req);
+    sc_groove_start(&g, 1000);
+    uint32_t t, bass_at_bar[4] = {0}, ok = 1;
+    for (t = 1000; t < 1000 + 4u * SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
+        sc_groove_tick(&g, t);
+        const uint32_t st = (t - 1000) / SC_GROOVE_STEP_TICKS;
+        if (st % SC_GROOVE_STEPS == 2u && (t - 1000) % SC_GROOVE_STEP_TICKS == 0u) bass_at_bar[st / SC_GROOVE_STEPS] = g.bass.note;
+    }
+    for (uint32_t i = 0; i < 4u; i++) ok &= bass_at_bar[i] == b.bar[i].bass[2];
+    CHECK("plate: its bars in turn (each bar's own bass)", ok);
+    CHECK("plate: a second request while one waits is refused", sc_groove_rec(&g, a.bar, 2) && !sc_groove_rec(&g, b.bar, 4));
+    for (; (t - 1000) % (SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS) != SC_GROOVE_STEP_TICKS; t++) sc_groove_tick(&g, t);
+    CHECK("plate: playing, taken at the bar line", g.rec == a.bar && g.rec_bars == 2u && !g.rec_req);
+    sc_groove_set_pat(&g, SC_GROOVE_STEPPERS);
+    CHECK("plate: the pattern CC chooses a built-in; the plate is kept", g.pat == SC_GROOVE_STEPPERS && g.rec == a.bar
+          && (sc_groove_set_pat(&g, SC_GROOVE_REC), g.pat == SC_GROOVE_REC));
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -3543,6 +3636,8 @@ int main(int argc, char **argv)
     test_vcancel();
     test_fx_c2();
     test_art();
+    test_plate();
+    test_patrec_crate();
     test_art_cam();
     return fails ? 1 : 0;
 }

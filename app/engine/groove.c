@@ -41,6 +41,7 @@ void sc_groove_init(sc_groove *g, const uint32_t *pitch_tab, uint32_t rate)
     sc_siren_init(&g->siren, pitch_tab, rate); sc_guitar_init(&g->guitar, pitch_tab);
     sc_ramp_set(&g->level, SC_GROOVE_LEVEL_Q15); sc_ramp_set(&g->fader, 0);
     g->t0 = g->next = 0; g->pat = SC_GROOVE_ONE_DROP; g->mode = SC_GROOVE_AUTO; g->playing = 0;
+    g->rec = 0; g->rec_req = 0; g->rec_bars = g->rec_req_bars = 0;
     g->starts = g->steps = g->fills = 0;
 }
 
@@ -63,7 +64,28 @@ void sc_groove_silence(sc_groove *g)
     sc_ramp_set(&g->fader, 0);
 }
 
-void sc_groove_set_pat(sc_groove *g, uint8_t pat) { g->pat = pat < SC_GROOVE_PATS ? pat : (uint8_t)(SC_GROOVE_PATS - 1); }
+void sc_groove_set_pat(sc_groove *g, uint8_t pat)
+{
+    g->pat = pat < SC_GROOVE_PATS || (pat == SC_GROOVE_REC && g->rec) ? pat : (uint8_t)(SC_GROOVE_PATS - 1);
+}
+
+int sc_groove_rec(sc_groove *g, const sc_groove_pat *bars, uint8_t n)
+{
+    if (g->rec_req || !bars || !n) return 0;
+    g->rec_req_bars = n;
+    __asm__ volatile("" ::: "memory");        // the slot and its count before the request (the audio thread's IRQ, one core)
+    g->rec_req = bars;
+    return 1;
+}
+
+static void take_rec(sc_groove *g)         // audio thread: at a bar line, or the groove still
+{
+    const sc_groove_pat *p = g->rec_req;
+    if (!p) return;
+    g->rec_bars = g->rec_req_bars, g->rec = p, g->pat = SC_GROOVE_REC;
+    __asm__ volatile("" ::: "memory");
+    g->rec_req = 0;
+}
 void sc_groove_set_level(sc_groove *g, int16_t q15) { sc_ramp_to(&g->level, q15 < 0 ? 0 : q15, SC_RAMP_LEN); }
 
 int sc_groove_quiet(const sc_groove *g) { return !g->playing && sc_bass_quiet(&g->bass) && sc_drums_quiet(&g->drums) && sc_skank_quiet(&g->organ) && sc_siren_quiet(&g->siren)
@@ -71,8 +93,11 @@ int sc_groove_quiet(const sc_groove *g) { return !g->playing && sc_bass_quiet(&g
 
 static void step(sc_groove *g, uint32_t abs)   // abs: steps since the round's step 0
 {
-    const sc_groove_pat *p = &pats[g->pat];
-    uint32_t s = abs % SC_GROOVE_STEPS, fill = abs / SC_GROOVE_STEPS % SC_GROOVE_FILL_BARS == SC_GROOVE_FILL_BARS - 1u
+    uint32_t s = abs % SC_GROOVE_STEPS;
+    if (s == 0u) take_rec(g);
+    const sc_groove_pat *p = g->pat == SC_GROOVE_REC && g->rec ? &g->rec[abs / SC_GROOVE_STEPS % g->rec_bars]
+                                                                    : &pats[g->pat < SC_GROOVE_PATS ? g->pat : 0u];
+    uint32_t fill = abs / SC_GROOVE_STEPS % SC_GROOVE_FILL_BARS == SC_GROOVE_FILL_BARS - 1u
                                               && s >= SC_GROOVE_FILL_STEP;
     for (uint8_t l = 0; l < SC_DRUM_LANES; l++)
         if (p->lane[l] >> s & 1u) sc_drums_hit(&g->drums, l, (l == SC_DRUM_HAT || l == SC_DRUM_SHAKER) && (s & 3u) ? 88 : 112);   // accents
@@ -97,7 +122,7 @@ static void step(sc_groove *g, uint32_t abs)   // abs: steps since the round's s
 
 void sc_groove_tick(sc_groove *g, uint32_t tick)
 {
-    if (!g->playing) return;
+    if (!g->playing) { take_rec(g); return; }
     uint32_t due = (tick - g->t0) / SC_GROOVE_STEP_TICKS;   // steps whose tick has come
     if (due >= g->next + SC_GROOVE_STEPS) g->next = due;    // fell behind a bar or more: resync, no burst
     while (g->next <= due) step(g, g->next++);

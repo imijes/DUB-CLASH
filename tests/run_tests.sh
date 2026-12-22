@@ -35,6 +35,9 @@ for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tes
     echo "== $t"
     "$host" "$t" app/build/host
 done
+echo "== tests/dubplate_test.mjs: the dub-plate press (app/web/dubplate/), then its frames into the FM-1 (app/build/host/plate.txt)"
+node tests/dubplate_test.mjs
+"$host" app/build/host/plate.txt app/build/host
 echo "== render path: btin + asrc + clocksrc + crate call nothing outside the engine (no heap, logging, waits, locks or store writes)"
 mkdir -p app/build/host
 for f in asrc btin clocksrc crate; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
