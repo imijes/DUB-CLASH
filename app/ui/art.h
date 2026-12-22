@@ -369,10 +369,10 @@ static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // 
     }
 }
 
-/* The Home scene (home_art.h): the bedroom backdrop (opaque, rows SC_ART_TOP .. SC_ART_HUD_Y - 1) and Player1 at the
+/* The Home scene (home_art.h): the bedroom backdrop (opaque, rows SC_ART_TOP .. 239: its 200 x 200 scale 1.2x) and Player1 at the
  * desk, its idle stepping only while audio plays (app.c home_turn). 1:1, no camera; the same frame coding. */
 static const sc_art_frame SC_HOME_BG_FRAME = { 0, SC_ART_TOP, SC_ART_W, SC_HOME_BG_H, 0 };
-_Static_assert(SC_ART_TOP + SC_HOME_BG_H == SC_ART_HUD_Y, "the Home backdrop fills the stage's rows");
+_Static_assert(SC_ART_TOP + SC_HOME_BG_H == 240u, "the Home backdrop fills the screen under the header");
 static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];

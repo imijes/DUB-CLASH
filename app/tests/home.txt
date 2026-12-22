@@ -1,6 +1,7 @@
 # The main page's Home scene (ui/art.h, home_art.h): it comes up after the boot, painted whole in bands. Player1 at the
 # desk holds frame 0 in silence and steps its idle (200 ms) only while audio plays (sc_engine_audible: the BT / USB
-# stream past its silence gate, or the engine's own sound). GLO and FX put their pages over it; closed, it comes back.
+# stream past its silence gate, or the engine's own sound). GLO's settings subpages cover it; the top row (FX, SEL, ENV, LFO) only
+# changes the knobs' bank, shown in the header. HOME returns to it from any screen outside a round.
 wait 600
 expect sc_page 0
 expect sc_home 1
@@ -21,11 +22,36 @@ expect sc_home_pos 0
 tap FX
 wait 30
 expect sc_fx 1
-expect sc_home 0
-shot fx-siren.png
+expect sc_home 1
+tap ENV
+wait 30
+expect sc_kill 1
+expect sc_fx 0
+expect sc_home 1
+shot home-bank.png
+tap ENV
+press LFO
+wait 60
+expect sc_home 1
+release LFO
 tap GLO
 wait 30
-expect sc_fx 0
+expect sc_glo 1
+expect sc_home 0
+tap HOME
+wait 1200
+expect sc_glo 0
+expect sc_home 1
+tap SEQ
+wait 60
+expect sc_page 1
+tap HOME
+wait 1200
+expect sc_page 0
+expect sc_stage 0
+expect sc_home 1
+tap GLO
+wait 30
 expect sc_glo 1
 tap GLO
 tap GLO

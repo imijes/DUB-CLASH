@@ -77,10 +77,10 @@ expect sc_clash 1
 # the bank is empty: no riddim, so round starts are not tracked as repeats (no hype penalty)
 expect sc_clash_rpt 0
 expect sc_clash_pen1 0
-# HOME tapped: only the hint, the clash goes on; held a second: ABORT
+# HOME tapped in a round: nothing (the page and the clash stay); held a second: ABORT
 tap HOME
 wait 30
-said HOLD HOME
+expect sc_page 1
 expect sc_clash 1
 press HOME
 wait 1100

@@ -139,15 +139,21 @@ one-shots and bass on one channel together; it has no OMNI, and shows OFF while 
 share a channel each hear it. With FX CH OFF, the FX CCs follow the one-shots' channel. SAVE keeps the channels. On
 the clash page, GLO leaves for the main page and its first subpage.
 
-**Home, SEQ and FX.** After the startup screen, the FM-1 opens on the Home scene: the bedroom sound system, with the
-player at the desk. The player stands still in silence and moves while audio plays: the riddims, the synth, or a
-Bluetooth or USB stream that isn't silent (the 2 s silence gate, as below). OCT, PRESET, VOL and the last MIDI in sit
-under it. SEQ goes straight to the clash page's stage view, and back.
+**Home, SEQ and HOME.** After the startup screen, the FM-1 opens on the Home scene: the bedroom sound system, with
+the player at the desk, filling the screen under the header. The player stands still in silence and moves while
+audio plays: the riddims, the synth, or a Bluetooth or USB stream that isn't silent (the 2 s silence gate, as
+below). SEQ goes straight to the clash page's stage view, and back. HOME goes back to the Home scene from any screen
+when no round is on. In a round, a tap does nothing, and holding HOME for a second aborts the clash.
+
+**The top row.** FX, SEL, ENV and LFO never change the screen. They only change what K1 to K4 control, and the
+header shows it: the knobs' bank on top (the FX page's name, KILL with the bands killed, or SIREN), SEL's deck
+trick under it, and each knob's turn with its value for a moment. GLO is the exception: its settings subpages fill
+the screen.
 
 **FX and SEL (either page).** Tap FX to step through ECHO (send, rate, intensity), REVERB (spring send, decay,
 tone), HPF (the big knob's stepped high-pass) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
-ABORT, all-notes-off and panic. Tap ENV to open the kill page, and tap it again to close it. K1 to K4 kill SUB, BASS, MIDS and
+ABORT, all-notes-off and panic. Tap ENV to put the band kills on the knobs, and tap it again to take them off. K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), on the mix
 itself, so they cut the synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click.
 K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the

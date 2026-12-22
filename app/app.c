@@ -700,26 +700,7 @@ static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engin
     sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted */
 }
 static uint32_t q15_pct(int16_t q) { return q > 0 ? (uint32_t)q * 100u / 32767u : 0u; }
-static void fx_live(uint32_t i, char *t)  /* control i's state in the engine (main loop: read only) */
-{
-    const uint8_t cc = FX_CTL[i].cc;
-    uint32_t pct = 0;
-    t[0] = 0;
-    if (cc == SC_CC_PHASER_STAGES) { text_cat(t, sc_eng.phaser.six ? "6 ST" : "4 ST"); return; }
-    if (cc == SC_CC_PHASER_RATE) { text_cat(t, sc_eng.phaser.on ? "RUN" : "BYP"); return; }
-    if (cc == SC_CC_SPRING_SET) { text_cat(t, ui.fxv[i] < 64u ? "DARK" : "BRIGHT"); return; }
-    if (cc == SC_CC_HPF) {                   /* the stepped HPF's position: FLAT, then its corners */
-        if (!sc_eng.pre.step) text_cat(t, "FLAT");
-        else int_text(sc_eng.pre.step, t);
-        return;
-    }
-    if (cc == SC_CC_ECHO_RATE || cc == SC_CC_ECHO_FB || cc == SC_CC_SPRING_DECAY) { int_text(ui.fxv[i], t); return; }
-    pct = cc == SC_CC_PHASER_DEPTH ? q15_pct(sc_eng.phaser.depth.target)
-        : cc == SC_CC_ECHO_SEND ? q15_pct(sc_eng.echo.send.target) : q15_pct(sc_eng.spring.send.target);
-    int_text((int32_t)pct, t);
-    text_cat(t, "%");
-}
-static uint32_t fx_sig(void)             /* the engine's FX state, as fx_live shows it: a change redraws */
+static uint32_t fx_sig(void)             /* the engine's FX state: a change redraws (the header's bank) */
 {
     return (uint32_t)!sc_siren_quiet(&sc_eng.dsiren) | (uint32_t)sc_eng.phaser.six << 1 | (uint32_t)sc_eng.phaser.on << 2
            | (q15_pct(sc_eng.dsiren.level.target) ^ q15_pct(sc_eng.phaser.depth.target) << 7
@@ -779,7 +760,22 @@ static void kill_turn(uint32_t band, int32_t d)
     app_say(KILL_NAME[band % SC_ISO_BANDS], d > 0 ? "KILL" : "OPEN");
     ui.redraw = 1;
 }
-static const char *kill_state(uint32_t band) { return sc_eng.pre.kill >> band & 1u ? "KILL" : "ON"; }
+/* the header's bank: K1..K4's context now: SIREN (LFO held), KILL and the bands killed (S B M T, '.' open), the
+ * FX subpage's name; empty with none */
+static void bank_text(char *t)
+{
+    t[0] = 0;
+    if (ui.siren)
+        text_cat(t, "SIREN");
+    else if (ui.kill) {
+        static const char L[SC_ISO_BANDS] = {'S', 'B', 'M', 'T'};
+        uint32_t i;
+        text_cat(t, "KILL ");
+        for (i = 0; i < SC_ISO_BANDS; i++) t[5 + i] = sc_eng.pre.kill >> i & 1u ? L[i] : '.';
+        t[5 + SC_ISO_BANDS] = 0;
+    } else if (ui.fx)
+        text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
+}
 
 /* REC held a second: Bluetooth off or on (kept with the settings, so it stays so at the next power-on) */
 static void ble_toggle(void)
@@ -918,9 +914,9 @@ static void input(void)
             app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
             continue;
         }
-        if (k == B_FX) {                     /* either page: tap to cycle the FX subpages, then closed */
+        if (k == B_FX) {                     /* either page: K1..K3 to the next FX bank, then none */
             ui.fx = (uint8_t)((ui.fx + 1u) % (FX_PAGES + 1u));
-            ui.glo = ui.kill = 0;
+            ui.kill = 0;                         /* one bank on the knobs at a time; no screen changes */
             if (ui.fx)
                 fx_say();
             else
@@ -928,11 +924,15 @@ static void input(void)
             ui.redraw = 1;
             continue;
         }
-        if (k == B_ENV) {                    /* either page: the band-kill page, open / closed */
+        if (k == B_ENV) {                    /* either page: K1..K4 to the band kills, or back */
             ui.kill ^= 1u;
-            ui.fx = ui.glo = 0;
+            ui.fx = 0;
             app_say("KILL", ui.kill ? "BANDS" : "DONE");
             ui.redraw = 1;
+            continue;
+        }
+        if (k == B_HOME) {                   /* any screen: acted on at release (a tap) or a second's hold */
+            ui.home_t = plat_ms();
             continue;
         }
         if (k == B_LFO) {                    /* either page: the dub siren, held (K1 its level while held) */
@@ -949,10 +949,6 @@ static void input(void)
             uint8_t a;
             for (a = 0; a < SC_HUD_ACTIONS && HUD_BTN[a] != k; a++)
                 ;
-            if (a == SC_HUD_ABORT) {
-                ui.home_t = plat_ms();           /* a press: acted on when held (or said on release) */
-                continue;
-            }
             if (k == B_GLO)                      /* GLO is the settings': the main page, its first subpage */
                 ui.page = ui.stage = 0;
             if (a < SC_HUD_ACTIONS) {
@@ -962,7 +958,6 @@ static void input(void)
         }
         if (k == B_GLO) {                    /* the main page: tap to cycle the MIDI-channel subpages, then closed */
             ui.glo = (uint8_t)((ui.glo + 1u) % (GLO_PAGES + 1u));
-            ui.fx = ui.kill = 0;
             if (ui.glo)
                 glo_say();
             else
@@ -1019,15 +1014,21 @@ static void input(void)
             ui.redraw = 1;
         }
     }
-    if (ui.home_t) {                         /* HOME on the clash page: held a second, ABORT; a tap, the hint */
+    if (ui.home_t) {                         /* HOME: in a round, a second's hold ABORTs (a tap does nothing); out of
+                                                one, a tap goes to the Home Screen from any screen */
+        const int round = sc_eng.clash.state != SC_CLASH_IDLE && sc_eng.clash.state != SC_CLASH_DONE;
         if (btn >> B_HOME & 1u) {
-            if (plat_ms() - ui.home_t >= 1000u) {
+            if (round && plat_ms() - ui.home_t >= 1000u) {
                 ui.home_t = 0;
                 clash_post(SC_HUD_ABORT);
             }
         } else {
             ui.home_t = 0;
-            app_say("HOLD HOME", "TO ABORT");
+            if (!round && (ui.page || ui.glo)) {
+                ui.page = ui.stage = ui.glo = 0;
+                app_say("HOME", "");
+                ui.redraw = 1;
+            }
         }
     }
     for (k = 0; k < NE; k++) {               /* an encoder turned: its count; PRESET also changes the wave */
@@ -1141,10 +1142,17 @@ static void header(uint32_t now)
                 cv_text(x + 5, 11, &FONT_XS, n, C_GRAY);
             }
         } else {
-            if (FM1B_BLE)                    /* Bluetooth: grey while it waits, lit while a computer is connected */
-                x = cv_text(x + 8, 10, &FONT_XS, "BLE", plat_ble_connected() ? C_HI : C_DIM);
-            if (FM1B_BLE_CENTRAL)            /* a Bluetooth MIDI device: lit while connected */
-                cv_text(x + 6, 10, &FONT_XS, "DEV", plat_ble_device() == BLE_DEV_READY ? C_HI : C_DIM);
+            const int32_t x0 = x;
+            bank_text(t);                    /* the top row: K1..K4's bank (FX / ENV / LFO) over SEL's trick */
+            if (t[0])
+                cv_text(x0 + 8, 0, &FONT_XS, t, C_HI);
+            else {
+                if (FM1B_BLE)                /* Bluetooth: grey while it waits, lit while a computer is connected */
+                    x = cv_text(x + 8, 0, &FONT_XS, "BLE", plat_ble_connected() ? C_HI : C_DIM);
+                if (FM1B_BLE_CENTRAL)        /* a Bluetooth MIDI device: lit while connected */
+                    cv_text(x + 6, 0, &FONT_XS, "DEV", plat_ble_device() == BLE_DEV_READY ? C_HI : C_DIM);
+            }
+            cv_text(x0 + 8, 11, &FONT_XS, TRICK_NAME[ui.trick % DECK_TRICKS], C_GRAY);
         }
         t[0] = 0;
         text_cat(t, "C0 ");
@@ -1214,34 +1222,8 @@ static void stage_hud(void)              /* round and phase, reloads and stamps 
     uint32_t den, at = sc_hud_progress(c, sc_eng.clock.tick, &den);
     cv_begin(240, 240 - STAGE_HUD_Y, C_BLACK);
     sc_art_bg(cv_px, (sc_art_rect){0, STAGE_HUD_Y, 240, 240}, SC_ART_PAL_DIM);
-    if (ui.kill) {                           /* the kill page open: each band's state (K1..K4) */
-        uint32_t i;
-        cv_text(10, 1, &FONT_B, "KILL BANDS", C_WHITE);
-        for (i = 0; i < SC_ISO_BANDS; i++) {
-            cv_text(10 + (int32_t)i * 56, 21, &FONT_XS, KILL_NAME[i], C_GRAY);
-            cv_text(10 + (int32_t)i * 56, 31, &FONT_XS, kill_state(i), sc_eng.pre.kill >> i & 1u ? C_HI : C_DIM);
-        }
-        cv_blit(0, STAGE_HUD_Y);
-        return;
-    }
-    if (ui.fx) {                             /* an FX subpage open: its title, its controls' values (K1..K3) */
-        const uint32_t p = (ui.fx - 1u) % FX_PAGES;
-        uint32_t i;
-        fx_title(t);
-        cv_text(10, 1, &FONT_B, t, C_WHITE);
-        for (i = FX_FIRST[p]; i < FX_FIRST[p + 1u]; i++) {
-            const int32_t x = 10 + (int32_t)(i - FX_FIRST[p]) * 74;
-            cv_text(x, 21, &FONT_XS, FX_CTL[i].name, C_GRAY);
-            fx_live(i, t);
-            cv_text(x, 31, &FONT_XS, t, C_HI);
-        }
-        cv_text(230 - text_w(&FONT_XS, TRICK_NAME[ui.trick % DECK_TRICKS]), 5, &FONT_XS, TRICK_NAME[ui.trick % DECK_TRICKS], C_GRAY);
-        cv_blit(0, STAGE_HUD_Y);
-        return;
-    }
     sc_hud_title(t, c);
     cv_text(10, 1, &FONT_B, t, C_WHITE);
-    cv_text(230 - text_w(&FONT_XS, TRICK_NAME[ui.trick % DECK_TRICKS]), 5, &FONT_XS, TRICK_NAME[ui.trick % DECK_TRICKS], C_GRAY);
     sc_hud_phase(t, c, sc_eng.clock.tick);
     cv_text(10, 21, &FONT_XS, t, c->state == SC_CLASH_IDLE ? C_GRAY : C_HI);
     sc_hud_limits(t, c);
@@ -1452,11 +1434,11 @@ static void status_lines(int32_t y, uint32_t pct)
     cv_text(204, y, &FONT_XS, t, C_HI);
 }
 
-/* The main page's Home scene (ui/art.h, home_art.h): the bedroom backdrop and Player1 at the desk, laid out as the
- * clash page's stage (rows 32..197, a band under it). Painted whole in bands when it comes up; then Player1's idle
+/* The main page's Home scene (ui/art.h, home_art.h): the bedroom backdrop and Player1 at the desk, rows 32..239
+ * under the header (which carries the top row's state and the knobs' feedback). Painted whole in bands when it comes up; then Player1's idle
  * steps only while audio plays (sc_engine_audible: a BT / USB stream past its silence gate, or the engine's own),
  * and holds frame 0 in silence. GLO (settings) and FX put their pages over it. Main loop only. */
-static int home_on(void) { return !ui.page && !ui.glo && !ui.fx && !ui.kill; }
+static int home_on(void) { return !ui.page && !ui.glo; }   /* the top row's banks never leave it */
 static void home_band(void)              /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.home_pend, ui.home_pend.y0);
@@ -1486,19 +1468,15 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or the id
     } else if ((int32_t)(now - ui.home_due) >= 0)
         home_step(ui.home_pos + 1u, now);
 }
-static void home_draw(uint32_t now, uint32_t pct)
+static void home_draw(uint32_t now)       /* the scene fills the screen under the header (its state up there) */
 {
     if (!ui.home_up) {                       /* frame 0, painted whole, a band a pass */
         ui.home_up = 1;
         ui.home_pos = 0;
         ui.home_due = now + SC_HOME_FRAME_MS;
-        ui.home_pend = (sc_art_rect){0, SC_ART_TOP, 240, (int32_t)SC_ART_HUD_Y};
+        ui.home_pend = (sc_art_rect){0, SC_ART_TOP, 240, SC_ART_TOP + (int32_t)SC_HOME_BG_H};
         home_band();
     }
-    cv_begin(240, 240 - SC_ART_HUD_Y, C_BLACK);   /* the band under it: the settings, the last MIDI in, the hints */
-    status_lines(4, pct);
-    cv_text(4, 28, &FONT_XS, "GLO SETUP   FX DUB FX   SEQ CLASH", C_DIM);
-    cv_blit(0, SC_ART_HUD_Y);
 }
 
 static void draw(void)
@@ -1514,7 +1492,7 @@ static void draw(void)
     }
     if (home_on()) {
         ui.stage_up = 0;
-        home_draw(now, pct);
+        home_draw(now);
         return;
     }
     if (ui.stage_up || ui.home_up) {         /* the art gone: rows 32..35 are no other view's */
@@ -1554,39 +1532,6 @@ static void draw(void)
         for (i = 0; i < SC_HUD_ACTIONS; i++)
             cell(4 + (int32_t)(i % 4u) * 58, 102 + (int32_t)(i / 4u) * 21, 56, HUD_LABEL[i],
                  (allowed >> i & 1u) || (ui.btn >> HUD_BTN[i] & 1u));
-        cv_blit(0, 36);
-    } else if (ui.kill) {                    /* the kill page: K1..K4, each band's state on the bus */
-        cv_text(10, 0, &FONT_B, "KILL BANDS", C_WHITE);
-        cv_text(230 - text_w(&FONT_XS, "ENV EXIT"), 4, &FONT_XS, "ENV EXIT", C_GRAY);
-        for (i = 0; i < SC_ISO_BANDS; i++) {
-            const int32_t y = 30 + (int32_t)i * 26;
-            t[0] = 'K', t[1] = (char)('1' + i), t[2] = ' ', t[3] = 0;
-            text_cat(t, KILL_NAME[i]);
-            cv_text(10, y, &FONT_XS, t, C_WHITE);
-            cell(150, y - 2, 80, kill_state(i), sc_eng.pre.kill >> i & 1u);
-        }
-        cv_blit(0, 36);
-    } else if (ui.fx) {                      /* an FX subpage: K1..K3, each its CC, its knob, the engine's own */
-        const uint32_t p = (ui.fx - 1u) % FX_PAGES;
-        char n[8];
-        fx_title(t);
-        cv_text(10, 0, &FONT_B, t, C_WHITE);
-        cv_text(230 - text_w(&FONT_XS, "FX NEXT"), 4, &FONT_XS, "FX NEXT", C_GRAY);
-        for (i = FX_FIRST[p]; i < FX_FIRST[p + 1u]; i++) {
-            const int32_t y = 30 + (int32_t)(i - FX_FIRST[p]) * 36;
-            t[0] = 'K', t[1] = (char)('1' + i - FX_FIRST[p]), t[2] = ' ', t[3] = 0;
-            text_cat(t, FX_CTL[i].name);
-            cv_text(10, y, &FONT_XS, t, C_WHITE);
-            t[0] = 0;
-            text_cat(t, "CC ");
-            int_text(FX_CTL[i].cc, n);
-            text_cat(t, n);
-            cv_text(110, y, &FONT_XS, t, C_GRAY);
-            fx_live(i, t);
-            cv_text(230 - text_w(&FONT_XS, t), y, &FONT_XS, t, C_HI);
-            cv_rect(10, y + 16, 220, 4, C_LINE);
-            cv_rect(10, y + 16, (int32_t)ui.fxv[i] * 220 / 127, 4, C_HI);
-        }
         cv_blit(0, 36);
     } else {
     /* the buttons, 4 to a row, lit while held; the encoders and their counts, lit for a moment after a turn */
