@@ -61,7 +61,7 @@ can recover an FM-1 that doesn't start, too. For details, see felucca-bsp's `too
 | OCT− · OCT+ | Set the octave, from −2 to +2. |
 | PRESET | Picks the wave: sine or triangle. |
 | MASTER | Sets the volume. |
-| SAVE | Saves the octave, the wave and whether Bluetooth is on or off. SAVE lights while there's something to save. |
+| SAVE | Saves the octave, the wave, whether Bluetooth is on or off, the GLO channels and every FX, PREAMP and MIXER knob, at once (even while audio plays). SAVE lights while there's something to save. |
 | REC | Press it to find and connect a Bluetooth MIDI device. Hold it for a second to switch Bluetooth off or on. For details, see MIDI and audio. |
 | Every other button and knob | Shows its name on the screen, and does nothing else. This is where you wire up your own firmware. |
 
@@ -69,7 +69,9 @@ can recover an FM-1 that doesn't start, too. For details, see felucca-bsp's `too
 
 ## 4. Saving
 
-Press SAVE to keep the octave, the wave and whether Bluetooth is on. They come back the next time the FM-1 starts. SAVE stays lit while
+Press SAVE to keep the octave, the wave, whether Bluetooth is on, the GLO channels and every FX, PREAMP and MIXER knob
+(not the mutes, PUSH, HOLD or THROW). It writes at once, even while audio plays (the sound may drop out for a moment).
+They come back the next time the FM-1 starts. SAVE stays lit while
 there are changes to save.
 
 ![After OCT+ and PRESET: OCT +1 and PRESET TRIANGLE, SAVE waiting](img/screen-settings.png "OCT+ and PRESET changed, not saved yet")

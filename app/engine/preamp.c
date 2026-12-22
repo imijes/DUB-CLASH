@@ -185,10 +185,24 @@ SC_HOT void sc_preamp_iso_dry(sc_preamp *p, int16_t *dry, uint32_t n, uint32_t *
 {
     int32_t a[SC_BLOCK];
     if (!p->iso_on) return;                  // every band open, settled: the dry block untouched
+    uint32_t z = 0;
+    for (uint32_t i = 0; i < n; i++) z |= (uint16_t)dry[i];
+    if (z) p->hush = 0;
+    else if (p->hush) {                      // silent, its tail already cut: exact silence (the engine can tell it is quiet)
+        for (uint32_t b = 0; b < SC_ISO_BANDS; b++) sc_ramp_set(&p->band[b], p->band[b].target);   // (nothing to hear: snapped)
+        sc_ramp_set(&p->iso_mix, p->iso_mix.target);
+        if (!p->active) p->iso_on = 0;       // nothing muted or off 0 dB any more: at rest
+        return;
+    }
     for (uint32_t i = 0; i < n; i++) a[i] = dry[i];
     stages(p, a, n, 0, 1);
     for (uint32_t i = 0; i < n; i++) {       // the crossovers' overshoot, saturated (counted)
         if (a[i] > 32767 || a[i] < -32768) { (*clips)++; a[i] = a[i] > 0 ? 32767 : -32768; }
         dry[i] = (int16_t)a[i];
+    }
+    if (!z) {                                // a silent input: its tail cut once it is all but gone
+        int32_t m = 0;
+        for (uint32_t i = 0; i < n; i++) m |= a[i] > SC_ISO_HUSH || a[i] < -SC_ISO_HUSH;
+        if (!m) { svf_clear(p->iso, 11); p->hush = 1; }   // (this block's last LSBs out; the next ones the input's zeros)
     }
 }

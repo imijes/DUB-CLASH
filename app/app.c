@@ -7,7 +7,9 @@
  * gfx.c and announce.c are in scope. */
 #include "fastmath.h"
 
-#define SET_MAGIC 0x32534353u            /* "SCS2": the settings record, version 2 (four tracks); another magic loads defaults */
+#define SET_MAGIC 0x33534353u            /* "SCS3": the settings record, version 3 (+ the FX / mixer knobs); another magic loads defaults */
+#define SET_MAGIC_SCS2 0x32534353u       /* "SCS2": version 2's 16 bytes (four tracks), migrated (the knobs defaulted) */
+#define SET_SCS2_BYTES 16
 #define SET_MAGIC_SCS1 0x31534353u       /* "SCS1": version 1's 12 bytes (two tracks), migrated (bass / FX channels OFF) */
 #define SET_SCS1_BYTES 12
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
@@ -24,6 +26,15 @@ typedef struct {
     uint8_t chan[4];                     /* MIDI channel per track (SC_TRACK_*): 0..15, SC_CHAN_OFF, SC_CHAN_OMNI */
     uint8_t follow_chan, follow_track;   /* the follow channel (0..15 or SC_CHAN_OFF) and the track it plays */
     uint8_t rsv[3];
+    struct {                             /* SCS3: every mapped FX / mixer knob, CC scale (0..127), as SAVE found them */
+        uint8_t fxv[10];                 /* ECHO K1-K4, REVERB K1-K3, PHASER K1-K3 (FX_CTL's order) */
+        uint8_t se_mode, rv_type;        /* ECHO MODE (0..11), REVERB TYPE (0..SC_RV_NTYPE - 1) */
+        uint8_t bp[2][2];                /* the send band-passes: [echo, reverb][Q, centre] */
+        uint8_t se_send, rv_send;        /* MIXER SENDS */
+        uint8_t mx_ext, mx_echo, rv_lvl, siren_lvl, mx_int;   /* MIXER LEVELS: SELECT, K1-K4 */
+        uint8_t hpf[2], eq[4];           /* PREAMP: the send HPFs, the bands' EQ levels */
+        uint8_t rsv[3];
+    } fx;
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
 static settings_t set;
@@ -49,7 +60,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/status.h"
 #include "ui/meter.h"
 #include "ui/art.h"
-_Static_assert(sizeof(settings_t) == 16 && SC_TRACK_COUNT == 4, "settings record SCS2: 16 bytes");
+_Static_assert(sizeof(settings_t) == 48 && SC_TRACK_COUNT == 4, "settings record SCS3: SCS2's 16 bytes, then the knobs' 32");
 _Static_assert(sizeof(settings1_t) == SET_SCS1_BYTES, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (44.1 kHz, 743 ms) */
 #define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
@@ -269,6 +280,10 @@ void app_panic(void)
 }
 
 /* --------------------------------------------------------------- settings --- */
+static void fx_defaults(void);
+static int fx_ok(void);
+static void fx_snap(void);
+static int fx_unsaved(void);
 static void settings_defaults(void)
 {
     set.magic = SET_MAGIC;
@@ -281,6 +296,7 @@ static void settings_defaults(void)
     set.follow_chan = SC_CHAN_OFF;
     set.follow_track = SC_TRACK_SYNTH;
     set.rsv[0] = set.rsv[1] = set.rsv[2] = 0;
+    fx_defaults();
 }
 
 static void settings_load(void)          /* the saved settings, or the defaults when there are none or they are wrong */
@@ -293,6 +309,9 @@ static void settings_load(void)          /* the saved settings, or the defaults 
         set.octave = o.octave; set.wave = o.wave; set.ble_off = o.ble_off;
         set.chan[SC_TRACK_SYNTH] = o.chan[0]; set.chan[SC_TRACK_SHOT] = o.chan[1];
         set.follow_chan = o.follow_chan; set.follow_track = o.follow_track;
+    } else if (n == SET_SCS2_BYTES && set.magic == SET_MAGIC_SCS2) {   /* version 2: its fields kept, the knobs defaulted */
+        fx_defaults();
+        set.magic = SET_MAGIC;
     } else if (n == SET_TPL1_BYTES && set.magic == SET_MAGIC_TPL1) {   /* the old record: keep its fields, channels default */
         settings_t old = set;
         settings_defaults();
@@ -304,7 +323,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     for (t = 0; t < SC_TRACK_COUNT; t++)
         bad |= !sc_midi_chan_ok(set.chan[t], 1);
     if (bad || set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u
-        || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT)
+        || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT || !fx_ok())
     {
         reset = 1;
         settings_defaults();                 /* any field out of range: all defaults (saw omni, shots ch 10, no follow) */
@@ -1121,6 +1140,7 @@ static void input(void)
             bt_transport_tap();                  /* the main page: the source's PLAY / PAUSE (AVRCP) */
 #endif
         else if (k == B_SAVE) {
+            fx_snap();                           /* every mapped knob too, at once (audio or not) */
             if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
                 set_dirty = 0;
                 app_say("SAVED", "");
@@ -1244,7 +1264,7 @@ static void input(void)
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);                            /* the unlit buttons glow, readable in the dark */
-    plat_leds(btn | (set_dirty ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
+    plat_leds(btn | (set_dirty || fx_unsaved() ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
 }
 
 void app_input_only(void) { input(); }
@@ -1731,14 +1751,76 @@ static void draw(void)
     cv_blit(0, 180);
 }
 
+/* SAVE's knobs (settings_t.fx): their defaults, a check, the UI's values to and from the record, and every one posted
+ * to the engine as its CC (at power-on and when the computer writes the settings) */
+typedef __typeof__(set.fx) fx_rec_t;
+static void fx_defaults_to(fx_rec_t *f)
+{
+    memset(f, 0, sizeof *f);
+    memcpy(f->fxv, FX_INIT, sizeof f->fxv);
+    f->bp[0][1] = f->bp[1][1] = f->mx_echo = f->rv_lvl = 64u;
+    memset(f->eq, 64, sizeof f->eq);
+    f->mx_ext = f->mx_int = f->siren_lvl = 127u;   /* (the siren at unity: siren.h's default) */
+}
+static void fx_defaults(void) { fx_defaults_to(&set.fx); }
+static int fx_ok(void)
+{
+    const uint8_t *b = (const uint8_t *)&set.fx;
+    for (uint32_t i = 0; i < sizeof set.fx; i++) if (b[i] > 127u) return 0;
+    return set.fx.se_mode < SC_ECHO_MODES && set.fx.rv_type < SC_RV_NTYPE;
+}
+static void fx_snap(void)                /* the UI's knobs into the record (SAVE) */
+{
+    memcpy(set.fx.fxv, ui.fxv, sizeof set.fx.fxv);
+    set.fx.se_mode = ui.se_mode; set.fx.rv_type = ui.rv_type;
+    memcpy(set.fx.bp, ui.bp, sizeof set.fx.bp);
+    set.fx.se_send = ui.se_send; set.fx.rv_send = ui.rv_send;
+    set.fx.mx_ext = ui.mx_ext; set.fx.mx_echo = ui.mx_echo; set.fx.rv_lvl = ui.rv_lvl;
+    set.fx.siren_lvl = ui.siren_lvl; set.fx.mx_int = ui.mx_int;
+    memcpy(set.fx.hpf, ui.hpf, sizeof set.fx.hpf); memcpy(set.fx.eq, ui.eq, sizeof set.fx.eq);
+}
+static int fx_unsaved(void)              /* a knob moved since the record was saved or loaded: SAVE lit */
+{
+    const settings_t was = set;
+    int d;
+    fx_snap();
+    d = memcmp(&was.fx, &set.fx, sizeof set.fx) != 0;
+    set.fx = was.fx;
+    return d;
+}
+static void fx_load(void)                /* the record's knobs into the UI, each posted as its CC */
+{
+    fx_rec_t d;
+    uint32_t i;
+    memcpy(ui.fxv, set.fx.fxv, sizeof ui.fxv);
+    ui.se_mode = set.fx.se_mode; ui.rv_type = set.fx.rv_type;
+    memcpy(ui.bp, set.fx.bp, sizeof ui.bp);
+    ui.se_send = set.fx.se_send; ui.rv_send = set.fx.rv_send;
+    ui.mx_ext = set.fx.mx_ext; ui.mx_echo = set.fx.mx_echo; ui.rv_lvl = set.fx.rv_lvl;
+    ui.siren_lvl = set.fx.siren_lvl; ui.mx_int = set.fx.mx_int;
+    memcpy(ui.hpf, set.fx.hpf, sizeof ui.hpf); memcpy(ui.eq, set.fx.eq, sizeof ui.eq);
+    fx_defaults_to(&d);                  /* (only those off their defaults: the engine starts at those) */
+#define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
+    for (i = 0; i < FX_CTLS; i++) FX_POST(FX_CTL[i].cc, ui.fxv[i], d.fxv[i]);
+    FX_POST(SC_CC_ECHO_MODE, sc_echo_mode_cc(ui.se_mode), sc_echo_mode_cc(d.se_mode));
+    FX_POST(SC_CC_REVERB_TYPE, (ui.rv_type * 128u + 64u) / SC_RV_NTYPE, (d.rv_type * 128u + 64u) / SC_RV_NTYPE);
+    FX_POST(SC_CC_ECHO_BPQ, ui.bp[0][0], d.bp[0][0]); FX_POST(SC_CC_ECHO_BPF, ui.bp[0][1], d.bp[0][1]);
+    FX_POST(SC_CC_REVERB_BPQ, ui.bp[1][0], d.bp[1][0]); FX_POST(SC_CC_REVERB_BPF, ui.bp[1][1], d.bp[1][1]);
+    FX_POST(SC_CC_ECHO_SEND, ui.se_send, d.se_send); FX_POST(SC_CC_REVERB_SEND, ui.rv_send, d.rv_send);
+    FX_POST(SC_CC_EXT_LEVEL, ui.mx_ext, d.mx_ext); FX_POST(SC_CC_ECHO_VOL, ui.mx_echo, d.mx_echo);
+    FX_POST(SC_CC_REVERB_LEVEL, ui.rv_lvl, d.rv_lvl); FX_POST(SC_CC_DSIREN_LEVEL, ui.siren_lvl, d.siren_lvl);
+    FX_POST(SC_CC_INT_LEVEL, ui.mx_int, d.mx_int);
+    FX_POST(SC_CC_HPF, ui.hpf[0], d.hpf[0]); FX_POST(SC_CC_SPRING_HPF, ui.hpf[1], d.hpf[1]);
+    for (i = 0; i < SC_ISO_BANDS; i++) FX_POST(SC_CC_ISO_LVL + i, ui.eq[i], d.eq[i]);
+#undef FX_POST
+}
+_Static_assert(FX_CTLS == 10u, "settings_t.fx.fxv: FX_CTL's ten (a new knob: a new record version)");
+
 void app_ui_init(void)
 {
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
-    memcpy(ui.fxv, FX_INIT, sizeof ui.fxv);
-    ui.rv_lvl = ui.mx_echo = ui.bp[0][1] = ui.bp[1][1] = 64u;
-    memset(ui.eq, 64, sizeof ui.eq); ui.mx_ext = ui.mx_int = 127u;
-    ui.siren_lvl = 127;                      /* the siren's level at unity (siren.h's default) */
+    fx_load();                               /* the knobs as saved (or their defaults), posted to the engine */
     ui.redraw = 1;
 }
 
@@ -2035,6 +2117,7 @@ void app_file_changed(uint32_t obj)      /* the computer replaced the settings: 
     settings_load();
     wave_post();
     route_post();
+    fx_load();
     set_dirty = 0;
     ui.redraw = 1;
 }
@@ -2364,7 +2447,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sc_quiet"))
         *got = sc_engine_quiet(&sc_eng);
     else if (!strcmp(what, "dirty"))
-        *got = set_dirty;
+        *got = set_dirty || fx_unsaved();
     else if (!strcmp(what, "vel"))           /* the last key's velocity and pressure */
         *got = ui.vel[ui.last_key];
     else if (!strcmp(what, "prs"))

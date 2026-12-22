@@ -25,6 +25,19 @@ press FX
 wait 30
 shot controls.png
 release FX
+# SAVE keeps every mapped knob too: the reverb's LEVEL (MIXER K2) and SUB's EQ level (PREAMP EQ LEVELS K1), back after a reboot
+tap EDIT
+wait 30
+turn K2 -2
+wait 30
+tap ENV
+tap ENV
+wait 30
+turn K1 -1
+wait 60
+expect dirty 1
+tap HOME
+wait 30
 tap SAVE
 wait 30
 expect dirty 0
@@ -33,6 +46,9 @@ reboot
 wait 600
 expect octave 1
 expect wave 1
+expect sc_rv_level 56
+expect sc_eq_lvl 1638412230
+expect dirty 0
 midi 90 3C 64
 wait 30
 expect note 60

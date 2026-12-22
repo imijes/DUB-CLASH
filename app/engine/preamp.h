@@ -25,6 +25,7 @@ enum { SC_CC_ISO_SUB = 20, SC_CC_ISO_BASS, SC_CC_ISO_MIDS, SC_CC_ISO_TOPS, SC_CC
 // 0 dB (as before, bit for bit while every band is there and none killed) .. 127 +6 dB; a kill still cuts the band
 #define SC_CC_ISO_LVL 54u
 #define SC_ISO_UNITY  16384     // a band's level at 0 dB (Q14)
+#define SC_ISO_HUSH   2         // LSB (-84 dBFS): a silent input's tail this small is cut (no fixed-point residue rings on)
 SC_AI int32_t sc_iso_db10(uint8_t v) { v &= 127u; return v >= 64u ? ((int32_t)v - 64) * 60 / 63 : ((int32_t)v - 64) * 400 / 63; }   // dB x 10 (v > 0)
 
 typedef struct {                // a stepped HPF: one in front of each send
@@ -50,6 +51,7 @@ typedef struct {
     uint8_t  mode, held, latch, solo;   // solo: a band, or SC_ISO_BANDS for none
     uint8_t  kill;              // bands killed now (bit per band)
     uint8_t  active;            // a band killed or off 0 dB: the isolator engaged
+    uint8_t  hush;              // ...silent input, its tail under SC_ISO_HUSH: states cleared, silence out exactly
     uint8_t  iso_on;            // processing (else bypassed, states clear)
     sc_hpf   hpf;               // the Space Echo send's HPF (CC 25)
     uint32_t clamps;            // insert samples clamped at SC_PRE_LIMIT
