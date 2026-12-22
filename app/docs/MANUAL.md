@@ -147,13 +147,15 @@ under it. SEQ goes straight to the clash page's stage view, and back.
 **FX and SEL (either page).** Tap FX to step through ECHO (send, rate, intensity), REVERB (spring send, decay,
 tone), HPF (the big knob's stepped high-pass) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
-ABORT, all-notes-off and panic.
+ABORT, all-notes-off and panic. Tap ENV to open the kill page, and tap it again to close it. K1 to K4 kill SUB, LOW, MIDS and
+TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), on the mix
+itself, so they cut the synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click.
 K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the
 engine's own value beside it, or the knob's value where the engine keeps none. Tap SEL to step through the deck
 tricks: REWIND, NEXT, BACK and PULL-UP. Hold SEL for half a second to fire the one shown. The clash's usual rules
 apply: no trick mid-volley (PULL-UP only in one), NEXT held back under live MIDI, and nothing during a reload. On the
-clash page, FX, SEL and LFO no longer reload, stamp or judge: PULL-UP reloads, CC 104 stamps, and CC 105 judges
-(1 gives side B the round).
+clash page, FX, SEL, ENV and LFO no longer reload, stamp or judge: PULL-UP reloads, CC 104 stamps, and CC 105
+judges (0 gives side A the round, 1 side B).
 
 **FX-channel CCs.** These are taken only on the FX channel (or the one-shots' channel, with FX CH OFF):
 

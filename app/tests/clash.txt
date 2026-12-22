@@ -61,7 +61,7 @@ expect sc_riddim_miss 2
 expect sc_cues_missing 2
 expect sc_stabs 0
 # a verdict out of turn is refused: the round goes on
-tap ENV
+midi B9 69 00
 wait 30
 expect sc_clash 2
 expect sc_clash_wins0 0
@@ -164,5 +164,30 @@ expect sc_siren_lvl 115
 release LFO
 wait 2000
 expect sc_fx_siren 0
+# ENV: the band kills on the bus (the preamp's isolator, CC 20-23): K2 right kills LOW, left opens it
+tap ENV
+wait 30
+expect sc_kill 1
+said KILL BANDS
+turn K2 1
+wait 60
+expect sc_iso_kill 2
+turn K4 1
+wait 60
+expect sc_iso_kill 10
+turn K2 -1
+turn K4 -1
+wait 60
+expect sc_iso_kill 0
+tap FX
+wait 30
+expect sc_kill 0
+expect sc_fx 1
+tap FX
+tap FX
+tap FX
+tap FX
+wait 30
+expect sc_fx 0
 expect sc_clash 0
 expect sc_drops 0

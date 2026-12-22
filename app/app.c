@@ -337,6 +337,7 @@ static struct {
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
+    uint8_t kill;                        /* ENV: 1, the band-kill page (K1..K4 SUB, LOW, MIDS, TOPS) */
     uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
     uint8_t trick;                       /* SEL: the deck trick shown (a tap the next, a 0.5 s hold fires it) */
     uint32_t sel_t;                      /* SEL went down (0: not held, or its hold already fired) */
@@ -375,8 +376,8 @@ static struct {
  * name themselves. Nothing here is destructive: ABORT (HOME) needs a second's hold, a verdict only lands in JUDGE,
  * and the clash refuses the rest out of turn (counted, said). SEQ leaves the page; the keys play throughout. ARP (v2)
  * re-pulls: the stream's next track, between volleys only (the engine's handoff gate, CC 119 the same). */
-static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, NB, NB, B_ENV, NB, B_EDIT, B_HOME, B_ARP};   /* NB: no button
-              (RELOAD is SEL's PULL-UP, STAMP CC 104, side B's verdict CC 105 1: FX, SEL, LFO are the top row's tricks) */
+static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, NB, NB, NB, NB, B_EDIT, B_HOME, B_ARP};   /* NB: no button
+              (RELOAD is SEL's PULL-UP, STAMP CC 104, a verdict CC 105: FX, SEL, ENV, LFO are the top row's tricks) */
 static const char *const HUD_LABEL[SC_HUD_ACTIONS] = {"PLAY GO", "FX RLD", "SEL STP", "ENV A", "LFO B", "EDIT DRW",
                                                       "HOME ABT", "ARP NXT"};
 static void text_cat(char *d, const char *s);
@@ -768,6 +769,18 @@ static void trick_fire(void)
     app_say(TRICK_NAME[ui.trick % DECK_TRICKS], "GO");
 }
 
+/* ENV's kill switches (either page): the preamp's 4-band isolator, the bus insert every source passes (the synth,
+ * riddims, BT, USB routed): K1..K4 SUB / LOW / MIDS / TOPS, right a kill (the band key pressed, CC 20-23 127),
+ * left open (released, 0), on the FX track as FX-channel CCs; the isolator ramps each over 10 ms (preamp.h) */
+static const char *const KILL_NAME[SC_ISO_BANDS] = {"SUB", "LOW", "MIDS", "TOPS"};
+static void kill_turn(uint32_t band, int32_t d)
+{
+    fx_cc((uint8_t)(SC_CC_ISO_SUB + band), d > 0 ? 127 : 0);
+    app_say(KILL_NAME[band % SC_ISO_BANDS], d > 0 ? "KILL" : "OPEN");
+    ui.redraw = 1;
+}
+static const char *kill_state(uint32_t band) { return sc_eng.pre.kill >> band & 1u ? "KILL" : "ON"; }
+
 /* REC held a second: Bluetooth off or on (kept with the settings, so it stays so at the next power-on) */
 static void ble_toggle(void)
 {
@@ -907,11 +920,18 @@ static void input(void)
         }
         if (k == B_FX) {                     /* either page: tap to cycle the FX subpages, then closed */
             ui.fx = (uint8_t)((ui.fx + 1u) % (FX_PAGES + 1u));
-            ui.glo = 0;
+            ui.glo = ui.kill = 0;
             if (ui.fx)
                 fx_say();
             else
                 app_say("FX", "DONE");
+            ui.redraw = 1;
+            continue;
+        }
+        if (k == B_ENV) {                    /* either page: the band-kill page, open / closed */
+            ui.kill ^= 1u;
+            ui.fx = ui.glo = 0;
+            app_say("KILL", ui.kill ? "BANDS" : "DONE");
             ui.redraw = 1;
             continue;
         }
@@ -942,7 +962,7 @@ static void input(void)
         }
         if (k == B_GLO) {                    /* the main page: tap to cycle the MIDI-channel subpages, then closed */
             ui.glo = (uint8_t)((ui.glo + 1u) % (GLO_PAGES + 1u));
-            ui.fx = 0;
+            ui.fx = ui.kill = 0;
             if (ui.glo)
                 glo_say();
             else
@@ -1023,6 +1043,8 @@ static void input(void)
             fx_cc(SC_CC_DSIREN_LEVEL, ui.siren_lvl);
             int_text(ui.siren_lvl, t2);
             app_say("SIREN LVL", t2);
+        } else if (ui.kill && k >= EN_K1 && k < EN_K1 + SC_ISO_BANDS) {   /* the kill page (either page) */
+            kill_turn(k - EN_K1, e);
         } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 3u) {   /* an FX subpage open (either page): its controls */
             fx_turn(k - EN_K1, e);
         } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
@@ -1192,6 +1214,16 @@ static void stage_hud(void)              /* round and phase, reloads and stamps 
     uint32_t den, at = sc_hud_progress(c, sc_eng.clock.tick, &den);
     cv_begin(240, 240 - STAGE_HUD_Y, C_BLACK);
     sc_art_bg(cv_px, (sc_art_rect){0, STAGE_HUD_Y, 240, 240}, SC_ART_PAL_DIM);
+    if (ui.kill) {                           /* the kill page open: each band's state (K1..K4) */
+        uint32_t i;
+        cv_text(10, 1, &FONT_B, "KILL BANDS", C_WHITE);
+        for (i = 0; i < SC_ISO_BANDS; i++) {
+            cv_text(10 + (int32_t)i * 56, 21, &FONT_XS, KILL_NAME[i], C_GRAY);
+            cv_text(10 + (int32_t)i * 56, 31, &FONT_XS, kill_state(i), sc_eng.pre.kill >> i & 1u ? C_HI : C_DIM);
+        }
+        cv_blit(0, STAGE_HUD_Y);
+        return;
+    }
     if (ui.fx) {                             /* an FX subpage open: its title, its controls' values (K1..K3) */
         const uint32_t p = (ui.fx - 1u) % FX_PAGES;
         uint32_t i;
@@ -1424,7 +1456,7 @@ static void status_lines(int32_t y, uint32_t pct)
  * clash page's stage (rows 32..197, a band under it). Painted whole in bands when it comes up; then Player1's idle
  * steps only while audio plays (sc_engine_audible: a BT / USB stream past its silence gate, or the engine's own),
  * and holds frame 0 in silence. GLO (settings) and FX put their pages over it. Main loop only. */
-static int home_on(void) { return !ui.page && !ui.glo && !ui.fx; }
+static int home_on(void) { return !ui.page && !ui.glo && !ui.fx && !ui.kill; }
 static void home_band(void)              /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.home_pend, ui.home_pend.y0);
@@ -1522,6 +1554,17 @@ static void draw(void)
         for (i = 0; i < SC_HUD_ACTIONS; i++)
             cell(4 + (int32_t)(i % 4u) * 58, 102 + (int32_t)(i / 4u) * 21, 56, HUD_LABEL[i],
                  (allowed >> i & 1u) || (ui.btn >> HUD_BTN[i] & 1u));
+        cv_blit(0, 36);
+    } else if (ui.kill) {                    /* the kill page: K1..K4, each band's state on the bus */
+        cv_text(10, 0, &FONT_B, "KILL BANDS", C_WHITE);
+        cv_text(230 - text_w(&FONT_XS, "ENV EXIT"), 4, &FONT_XS, "ENV EXIT", C_GRAY);
+        for (i = 0; i < SC_ISO_BANDS; i++) {
+            const int32_t y = 30 + (int32_t)i * 26;
+            t[0] = 'K', t[1] = (char)('1' + i), t[2] = ' ', t[3] = 0;
+            text_cat(t, KILL_NAME[i]);
+            cv_text(10, y, &FONT_XS, t, C_WHITE);
+            cell(150, y - 2, 80, kill_state(i), sc_eng.pre.kill >> i & 1u);
+        }
         cv_blit(0, 36);
     } else if (ui.fx) {                      /* an FX subpage: K1..K3, each its CC, its knob, the engine's own */
         const uint32_t p = (ui.fx - 1u) % FX_PAGES;
@@ -1771,8 +1814,8 @@ void app_frame(void)
                             sc_meter_peak(&sc_eng.bus.pre), sc_eng.echo.held, now, MTR_W) && ann_on())
             ann_say("CLIP", 0, ANN_NOW);     /* a hard clip: said at most every SC_CLIP_SAY_MS */
     }
-    if (sc_ok && ui.fx && fx_sig() != ui.fx_sig) {   /* an FX subpage: the engine's state moved */
-        ui.fx_sig = fx_sig();
+    if (sc_ok && (ui.fx || ui.kill) && (fx_sig() ^ (uint32_t)sc_eng.pre.kill << 28) != ui.fx_sig) {   /* an FX subpage: the engine's state moved */
+        ui.fx_sig = fx_sig() ^ (uint32_t)sc_eng.pre.kill << 28;
         ui.redraw = 1;
     }
     if (ui.redraw) {
@@ -2034,6 +2077,10 @@ int app_expect(const char *what, int *got)
         *got = !sc_siren_quiet(&sc_eng.dsiren);
     else if (!strcmp(what, "sc_fx_depth"))
         *got = (int)q15_pct(sc_eng.phaser.depth.target);
+    else if (!strcmp(what, "sc_kill"))       /* ENV's kill page open; the isolator's killed bands (a bit each) */
+        *got = ui.kill;
+    else if (!strcmp(what, "sc_iso_kill"))
+        *got = sc_eng.pre.kill;
     else if (!strcmp(what, "sc_siren_lvl"))  /* LFO's siren: its level knob (CC scale) */
         *got = ui.siren_lvl;
     else if (!strcmp(what, "sc_trick"))      /* SEL's deck trick shown: 0 REWIND, 1 NEXT, 2 BACK, 3 PULL-UP */

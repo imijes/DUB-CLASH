@@ -40,7 +40,7 @@ expect sc_clash_side 1
 expect sc_clash_round 1
 expect sc_tune 1
 # a verdict out of turn is refused (only after side B's volley)
-tap ENV
+midi B9 69 00
 wait 30
 expect sc_clash 2
 # the external clock's seam: CC 117 picks TRS mid-clash; with no ticks from it the volley holds where it is
