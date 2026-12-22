@@ -433,12 +433,6 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_riddim_mix(&e->riddim, e->dry, k, &e->dry_clips);   // the riddim joins the dry block: the dub send hears it
         sc_groove_mix(&e->groove, e->dry, k, &e->dry_clips);   // and the groove
         sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)
-        if (!sc_siren_quiet(&e->dsiren)) {   // and the dub siren (Stage C): in the dry block, so the sends carry it
-            int32_t sa[SC_BLOCK];
-            for (uint32_t i = 0; i < k; i++) sa[i] = 0;
-            SC_FAR(sc_siren_render)(&e->dsiren, sa, k);
-            for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], sa[i], &e->dry_clips);
-        }
         if (e->bt) {                 // and the Bluetooth input: -6 dB nominal, under the same groove duck as the riddim
             sc_btin_duck(e->bt, e->tune == SC_TUNE_SYNTH ? SC_BTIN_HOLD                // fallen back: held silent
                               : e->scrub.duck && !e->usb_live ? SC_BTIN_SCRUB : e->groove.playing);   // scrubbed: -18 dB
@@ -448,6 +442,13 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src ? e->usb_src + e->usb_off : 0, e->dry, k, &e->dry_clips);   // B5: -6 dB
         e->usb_off += k;
         SC_FAR(sc_preamp_iso_dry)(&e->pre, e->dry, k, &e->dry_clips);   // the band kills: every source, before the FX chain
+        if (!sc_siren_quiet(&e->dsiren)) {   // the dub siren (Stage C): after the band kills (they never cut it),
+                                             // in the dry block, so the sends carry it
+            int32_t sa[SC_BLOCK];
+            for (uint32_t i = 0; i < k; i++) sa[i] = 0;
+            SC_FAR(sc_siren_render)(&e->dsiren, sa, k);
+            for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], sa[i], &e->dry_clips);
+        }
         if (on2 && sc_cpu2_wait(e->cpu2) != 0) { on2 = 0; e->fx_drops++; }   // dropped (given up): redo it here
         if (on2) e->fx_jobs++;
         else { SC_FAR(sc_engine_fx_job)(e); e->fallback_blocks++; }

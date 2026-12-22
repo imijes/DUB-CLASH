@@ -2077,6 +2077,10 @@ static void test_kill_pre_fx(void)
     for (uint32_t i = 0; i < SC_BLOCK; i++) { const int32_t a = e.dry[i] < 0 ? -e.dry[i] : e.dry[i]; if (a > big) big = a; ret |= e.fx_ret[i]; }
     CHECK("kill pre-FX: every band killed: the dry block (the sends' input) silent, the echo's tail rings on",
           e.pre.kill == 15u && big <= 2 && ret);
+    { CC10X(SC_CC_DSIREN, 127); int32_t sp = 0;   // the dub siren comes in after the band kills: never cut by them
+      for (int b = 0; b < 60; b++) { sc_engine_render(&e, out, SC_BLOCK); for (uint32_t i = 0; i < SC_BLOCK; i++) { int32_t a = e.dry[i] < 0 ? -e.dry[i] : e.dry[i]; if (a > sp) sp = a; } }
+      CHECK("kill pre-FX: every band killed, the dub siren still sounds (in the dry block: the sends carry it)", e.pre.kill == 15u && sp > 2000);
+      CC10X(SC_CC_DSIREN, 0); for (int b = 0; b < 4000 && !sc_siren_quiet(&e.dsiren); b++) sc_engine_render(&e, out, SC_BLOCK); }
     for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 0);
     tune_run(&e, out, 200, 0);
     CHECK("kill pre-FX: opened, the isolator settles out (bypassed again)", !e.pre.kill && !e.pre.iso_on);

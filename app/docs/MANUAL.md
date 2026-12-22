@@ -157,7 +157,7 @@ dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (
 ABORT, all-notes-off and panic. Tap ENV to put the band kills on the knobs, and tap it again to take them off. K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
 synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click, while the Space Echo and
-reverb tails ring on. The mixer's order: the band kills on every source, then two parallel
+reverb tails ring on. The mixer's order: the band kills on every source (the dub siren joins after them, so they never cut it), then two parallel
 sends, each through its own stepped HPF (Flat, then 70 Hz to 7.5 kHz) into the Space Echo or the reverb, and the
 sweep and the phaser last, on the whole mix.
 K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the
