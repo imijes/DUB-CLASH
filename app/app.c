@@ -740,10 +740,10 @@ static void echo_enc(uint32_t k, int32_t d)
     ui.redraw = 1;
 }
 /* the REVERB subpage: SELECT its TYPE; K1..K3 the type's own three (Bass Something 2's names), K4 the send */
-static const char *const RV_TYPE[SC_RV_NTYPE] = {"ROOM", "PLATE", "HALL", "CHAMBER", "GATED"};
+static const char *const RV_TYPE[SC_RV_NTYPE] = {"ROOM", "PLATE", "HALL", "CHAMBER", "GATED", "SPRING"};
 static const char *const RV_PN[SC_RV_NTYPE][3] = {{"DECAY", "TONE", "INPUT TONE"}, {"DECAY", "DAMPING", "PRE-DELAY"},
                                                 {"DECAY", "SIZE", "PRE-DELAY"}, {"DECAY", "TONE", "EARLY"},
-                                                {"LENGTH", "TONE", "DENSITY"}};
+                                                {"LENGTH", "TONE", "DENSITY"}, {"DECAY", "TONE", "DISPERSION"}};
 static void rv_type_turn(int32_t d)
 {
     ui.rv_type = (uint8_t)sc_art_clamp((int32_t)ui.rv_type + (d > 0 ? 1 : -1), 0, SC_RV_NTYPE - 1);

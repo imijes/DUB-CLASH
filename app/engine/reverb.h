@@ -6,12 +6,16 @@
 // share), a wider sweep, both after a pre-delay; CHAMBER a darker room with its early reflections out too; GATED a
 // dense short space held long, its tail cut by a gate each hit opens for its LENGTH. It runs at half the rate (a
 // pair's average in, straight lines between its outputs). The types share one pool buffer, each laid out to fill it;
-// a change of type clears it, in the FX job. Asleep (exact zeros) twice its time after its input stops.
+// a change of type clears it, in the FX job. Asleep (exact zeros) twice its time after its input stops. SPRING: a
+// second RE-201 tank (tank.h: the engine the Space Echo's spring runs, its own instance and voicing) on the same
+// lines (no pool of its own): DECAY its RT60 (0.7 .. 5 s, 2.9 s at 64), TONE its output band's top, the third its
+// dispersion; asleep 4 s after its input stops.
 // Levels: the room's units are BS2's sends' (int16 x 64: its pre-delay's 16 bits and its gate's threshold as there).
 #ifndef SC_REVERB_H
 #define SC_REVERB_H
 #include <stdint.h>
 #include "fmath.h"
+#include "tank.h"
 #include "ramp.h"
 
 #define SC_RV_NRL     4u          // the delay lines
@@ -20,11 +24,12 @@
 #define SC_RV_PRE_N   2205u       // int16 (4,410 B): the pre-delay's most, 100 ms at half the rate
 #define SC_RV_POOL_BYTES (SC_RV_BUF * 4u + SC_RV_PRE_N * 2u)
 #define SC_RV_RAMP    441u        // samples: 10 ms (the send)
-enum { SC_RV_ROOM, SC_RV_PLATE, SC_RV_HALL, SC_RV_CHAMBER, SC_RV_GATED, SC_RV_NTYPE };
+enum { SC_RV_ROOM, SC_RV_PLATE, SC_RV_HALL, SC_RV_CHAMBER, SC_RV_GATED, SC_RV_SPRING, SC_RV_NTYPE };
+_Static_assert(SC_TANK_FLOATS <= SC_RV_BUF, "SPRING's tank runs on the reverb's own lines");
 
 // One-shot channel CCs (engine.c clash_cc): 87 send, 89 DECAY (GATED: LENGTH), 90 TONE (PLATE: DAMPING, HALL: SIZE),
-// 81 TYPE (v * 5 / 128: ROOM PLATE HALL CHAMBER GATED), 82 the type's third (ROOM: INPUT TONE, PLATE and HALL:
-// PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY); 64 as modelled; 84 LEVEL (its return: 64 as modelled, 127 +6 dB),
+// 81 TYPE (v * 6 / 128: ROOM PLATE HALL CHAMBER GATED SPRING), 82 the type's third (ROOM: INPUT TONE, PLATE and
+// HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DISPERSION); 64 as modelled; 84 LEVEL (its return: 64 as modelled, 127 +6 dB),
 // 12 THROW (>= 64 held: the send to unity in 10 ms, back on release), 13 KILL TAIL (>= 64: the output faded out over
 // 10 ms, then the lines cleared). 86 SPACE is the engine's (it reaches the echo too).
 enum { SC_CC_SPACE = 86, SC_CC_REVERB_SEND = 87, SC_CC_REVERB_DECAY = 89, SC_CC_REVERB_TONE = 90 };
@@ -39,6 +44,7 @@ typedef struct { uint16_t at, len, i; } sc_rv_ring;
 typedef struct {
     float   *buf; int16_t *pre;   // the pool's (0: detached, adds nothing)
     sc_rv_ring ring[SC_RV_NRL + SC_RV_NAP];
+    sc_tank  tank;                // SPRING (its lines: buf)
     float    in, lp[SC_RV_NRL], g[SC_RV_NRL];   // the input's filter, the walls', each line's feedback
     sc_rv_cfg c;                  // as set
     uint32_t type;                // the type laid out (SC_RV_NTYPE: none yet)

@@ -2913,6 +2913,32 @@ static void test_reverb(void)
       sc_reverb_set_type(&rv, SC_RV_GATED); memset(ec_in, 0, 64 * sizeof *ec_in); rv_run(ec_in, blk, SC_BLOCK);
       int clr = 1; for (uint32_t i = 0; i < SC_RV_BUF; i++) clr &= rv.buf[i] == 0.0f;
       CHECK("reverb: a new TYPE lays its lines out cleared (in the FX job)", clr && rv.type == SC_RV_GATED); }
+    // SPRING: a second RE-201 tank on the reverb's own lines, apart from the Space Echo's
+    { static sc_echo ee; memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000;
+      sc_echo_init(&ee, dub_buf, SC_DUB_SEND_BYTES / 2, SC_DUB_SEND_BYTES); sc_echo_attach_spring(&ee, fx_buf);
+      sc_echo_cc(&ee, SC_CC_ECHO_MODE, 127); sc_echo_cc(&ee, SC_CC_ECHO_SPRING, 64); sc_echo_set_send(&ee, SC_Q15_ONE);
+      ec_run(&ee, ec_in, ec_out, 22050); static int16_t eref[22050]; memcpy(eref, ec_out, sizeof eref);
+      rv_fresh(SC_RV_SPRING, 64, 64, 64); rv_run(ec_in, ec_out, 22050);
+      const double re = ec_rms(eref, 1000, 22050), rr = ec_rms(ec_out, 1000, 22050);
+      const int early = ec_absmax(ec_out, 0, 1000 + 250), first = ec_absmax(ec_out, 1000 + 250, 1000 + 2000);
+      const int at_e = (int)ec_peak_near(eref, 1000, 22050), at_r = (int)ec_peak_near(ec_out, 1000, 22050);
+      int same;
+      CHECK("reverb SPRING: at 64 it is the Space Echo's spring at REVERB VOLUME 64 (one engine, two tanks: level +-0.5 dB, same arrivals)",
+            fabs(20.0 * log10(rr / re)) < 0.5 && (at_e > at_r ? at_e - at_r : at_r - at_e) <= 2 && !early && first > 50 && rv.tank.l == rv.buf);
+      sc_echo_init(&ee, dub_buf, SC_DUB_SEND_BYTES / 2, SC_DUB_SEND_BYTES); sc_echo_attach_spring(&ee, fx_buf);
+      sc_echo_cc(&ee, SC_CC_ECHO_MODE, 127); sc_echo_cc(&ee, SC_CC_ECHO_SPRING, 64); sc_echo_set_send(&ee, SC_Q15_ONE);
+      rv_fresh(SC_RV_SPRING, 127, 20, 127);
+      ec_run(&ee, ec_in, ec_out, 22050); same = !memcmp(eref, ec_out, sizeof eref);
+      CHECK("reverb SPRING: its K1-K3 leave the Space Echo's spring as it was", same && ee.sp.a == SC_TANK_A && ee.sp.g == SC_TANK_G);
+      double t[2]; for (int k = 0; k < 2; k++) {
+          rv_fresh(SC_RV_SPRING, k ? 127 : 0, 64, 64); rv_run(ec_in, ec_out, 44100 * 2); t[k] = ec_rms(ec_out, 44100, 44100 * 2); }
+      printf("   reverb SPRING: tail rms 1-2 s: DECAY 0 %.3f, DECAY 127 %.2f\n", t[0], t[1]);
+      CHECK("reverb SPRING: DECAY 127 rings far longer than DECAY 0", t[1] > 20.0 * t[0] + 0.5);
+      rv_fresh(SC_RV_SPRING, 127, 127, 0); ec_sine(ec_in, 44100 * 2, 900, 32000, 0); rv_run(ec_in, ec_out, 44100 * 2);
+      const double loud = ec_rms(ec_out, 44100, 88200); memset(ec_in, 0, sizeof ec_in); rv_run(ec_in, ec_out, 44100 * 3);
+      const double left = ec_rms(ec_out, 44100 * 2, 44100 * 3);
+      printf("   reverb SPRING: DECAY 127 on full scale: %.0f rms, %.1f rms 2 s after\n", loud, left);
+      CHECK("reverb SPRING: DECAY 127 on a full-scale tone stays stable (the tail dies away)", left < loud * 0.3); }
     // LEVEL, THROW, KILL TAIL
     { memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000;
       rv_fresh(SC_RV_HALL, 64, 64, 64); rv_run(ec_in, ec_out, 44100); const double a = ec_rms(ec_out, 1000, 44100);
@@ -2939,14 +2965,14 @@ static void test_reverb(void)
     { static sc_midi_router r; static sc_engine en;
       sc_midi_init(&r, 0x07, 0, 0xFFFF);
       sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
-      int ok = sc_engine_attach_reverb(&en, fx_buf, rv_pre) && !sc_engine_attach_reverb(&en, fx_buf, rv_pre) && en.echo.sp == fx_buf;
+      int ok = sc_engine_attach_reverb(&en, fx_buf, rv_pre) && !sc_engine_attach_reverb(&en, fx_buf, rv_pre) && en.echo.sp.l == fx_buf;
       ok &= !sc_reverb_cc(&en.reverb, 86, 1) && !sc_reverb_cc(&en.reverb, 88, 1) && !sc_reverb_cc(&en.reverb, 85, 1);
       ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_SEND, 127) && en.reverb.send_set == 32766;
       ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_DECAY, 100) && en.reverb.par[0] == 100 && sc_reverb_cc(&en.reverb, SC_CC_REVERB_TONE, 10) && en.reverb.par[1] == 10;
       ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_K3, 99) && en.reverb.par[2] == 99;
-      ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 127) && en.reverb.sel == SC_RV_GATED && sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 26) && en.reverb.sel == SC_RV_PLATE;
+      ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 127) && en.reverb.sel == SC_RV_SPRING && sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 100) && en.reverb.sel == SC_RV_GATED && sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 26) && en.reverb.sel == SC_RV_PLATE;
       ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 0) && en.reverb.sel == SC_RV_ROOM;
-      CHECK("reverb CCs: 87 send, 89 DECAY, 90 TONE, 82 the third, 81 TYPE (ROOM .. GATED); 85, 86, 88 not its; attached once", ok);
+      CHECK("reverb CCs: 87 send, 89 DECAY, 90 TONE, 82 the third, 81 TYPE (ROOM .. GATED, SPRING); 85, 86, 88 not its; attached once", ok);
       int16_t out[SC_BLOCK];
       #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
       CC10(SC_CC_SPACE, 127); sc_engine_render(&en, out, SC_BLOCK);

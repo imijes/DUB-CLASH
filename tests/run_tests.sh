@@ -53,10 +53,10 @@ if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/preamp.c app/en
 fi
 echo "ok   preamp + bus: no external calls, 32-bit only"
 echo "== render path: the Space Echo, the reverb, sweep, phaser and usbroute call nothing outside the engine (bar the compiler's zeroing)"
-for f in echo reverb; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -Wall -Wextra -Wdouble-promotion -Werror -Ibase/include -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+for f in echo reverb tank; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -Wall -Wextra -Wdouble-promotion -Werror -Ibase/include -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
 for f in sweep phaser usbroute fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
-for f in echo reverb sweep phaser usbroute; do
-    ext=$(nm -u "app/build/host/rp_$f.o" | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(sc_delay_init|sc_tanh_tab|sc_hb_tab|memset|bzero)?$' || true)
+for f in echo reverb tank sweep phaser usbroute; do
+    ext=$(nm -u "app/build/host/rp_$f.o" | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(sc_delay_init|sc_tanh_tab|sc_hb_tab|sc_tank_[a-z]+|sc_bq_set|memset|bzero)?$' || true)
     if [ -n "$ext" ]; then echo "FAIL $f render path calls out: $ext"; exit 1; fi
 done
 if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/sweep.c app/engine/sweep.h app/engine/phaser.c app/engine/phaser.h \
@@ -65,7 +65,7 @@ if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/sweep.c app/eng
     echo "FAIL a 64-bit or floating type in the sweep / phaser / usbroute hot path"; exit 1
 fi
 # the float FX (ported from Bass Something 2): single precision only, f-suffixed literals; no heap, locks or logging
-fl="app/engine/echo.c app/engine/echo.h app/engine/reverb.c app/engine/reverb.h app/engine/fmath.h"
+fl="app/engine/echo.c app/engine/echo.h app/engine/reverb.c app/engine/reverb.h app/engine/tank.c app/engine/tank.h app/engine/fmath.h"
 if grep -nE 'int64_t|uint64_t|long long|double|malloc|calloc|realloc|(^|[^a-z_])(free|printf|puts|sem_[a-z]+) *\(|mutex|_lock' $fl; then
     echo "FAIL a 64-bit / double type, heap, lock or log in the float FX"; exit 1
 fi

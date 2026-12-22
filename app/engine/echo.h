@@ -18,6 +18,7 @@
 #define SC_ECHO_H
 #include <stdint.h>
 #include "fmath.h"
+#include "tank.h"
 #include "ramp.h"
 
 #define SC_ECHO_FS       44100.0f
@@ -37,16 +38,7 @@
 #define SC_ECHO_WOW_MAX  0.04f     // the speed's wobble at most
 #define SC_ECHO_MIN_LEN  23120u    // the tape at least: head 3 at its slowest (504 ms), WOW's 4 %, the interpolation's
 #define SC_ECHO_STEP     32u       // the motor, the wobble and the filters worked out every this many samples
-#define SC_ECHO_SPRINGS  3u        // the RE-201's spring tank, at half rate
-#define SC_ECHO_SP_LEN   880u      // a spring's loop at most (half-rate samples)
-#define SC_ECHO_SP_FLOATS (SC_ECHO_SPRINGS * SC_ECHO_SP_LEN)   // its pool lines (10,560 B)
-#define SC_ECHO_SP_AP    12u       // the stretched all-passes before the springs
-#define SC_ECHO_SP_A     0.6f      // their coefficient (and the loops')
-#define SC_ECHO_SP_G     1.059f    // a round trip's gain (with the loop's filters, 0.912 at 1 kHz)
-#define SC_ECHO_SP_DAMP  0.5775f   // the loops' damping, a one-pole's step (3 kHz)
-#define SC_ECHO_SP_LOW_HZ 400.0f   // and their low cut
-#define SC_ECHO_SP_GAIN  1.9f      // REVERB VOLUME 127's level
-#define SC_ECHO_SP_IDLE  176400u   // the spring asleep 4 s after its input stops (its tail out)
+#define SC_ECHO_SP_FLOATS SC_TANK_FLOATS   // its spring's pool lines (tank.h)
 #define SC_ECHO_FB_ONE   16384     // the loop's gain is Q14: 1.0
 #define SC_ECHO_FB_MAX   22938     // INTENSITY 127: 1.4 (unity near 90: the tape's filters lose the rest)
 #define SC_ECHO_FB_PUSH  17203     // 1.05
@@ -69,7 +61,6 @@ enum { SC_CC_ECHO_VOL = 75, SC_CC_ECHO_INPUT, SC_CC_ECHO_BASS, SC_CC_ECHO_TREBLE
 
 typedef struct {
     int16_t *tape; uint32_t len, w;   // the tape (pool, 44.1 kHz), the record head
-    float   *sp;                      // the spring's lines (pool, SC_ECHO_SP_FLOATS; 0: no spring)
     float    rate, vol, bass, treble, wow, spring, ig;   // the knobs 0..1 (bs2_se.c's), INPUT's gain
     uint8_t  heads, sync, push, held, clearing, asleep;
     uint8_t  mode, sp_on;             // MODE 0..11 (1..12 shown); the spring in it (modes 5..12)
@@ -79,10 +70,8 @@ typedef struct {
     float    h1, h2, hx, hx2;         // the low cut's two one-poles and their inputs' last
     sc_bq    lp, lo, hi, nw, nf, nw2, nf2;   // the tape's high cut; BASS, TREBLE; the wobble's two noises
     uint32_t step, rng, quiet;        // samples to the next tick; the noise; samples since the tape last took anything
-    float    ap[SC_ECHO_SP_AP], lap[SC_ECHO_SPRINGS][2], damp[SC_ECHO_SPRINGS], low[SC_ECHO_SPRINGS], lowx[SC_ECHO_SPRINGS];
-    float    sx0, sy0;                // the spring's pair: its first input, its last output
-    sc_bq    shp, slp, sohp, solp;    // its band passes in and out
-    uint32_t sw, sidle, sodd;         // its write; samples since its input; the pair's first taken
+    sc_tank  sp;                      // its spring (tank.h; lines from the pool, 0: none)
+    uint32_t sidle;                   // samples since the spring's input
     sc_ramp  send;                    // Q15, per sample
     sc_ramp  fb;                      // Q14 loop gain, per sample
     sc_ramp  hold;                    // Q15 record crossfade: 0 records, full copies
@@ -110,7 +99,7 @@ void sc_echo_panic(sc_echo *e);                      // send and intensity 0 now
 uint32_t sc_echo_clear_samples(const sc_echo *e);    // output samples a panic's clear takes (the master's hold)
 float sc_echo_target(const sc_echo *e);              // head 1's time the motor heads for, samples
 int  sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v);  // 1 when cc was the echo's
-SC_AI int sc_echo_spring_idle(const sc_echo *e) { return !e->sp || !e->sp_on || e->spring <= 0.0f || e->sidle >= SC_ECHO_SP_IDLE; }
+SC_AI int sc_echo_spring_idle(const sc_echo *e) { return !e->sp.l || !e->sp_on || e->spring <= 0.0f || e->sidle >= SC_TANK_IDLE; }
 SC_AI int sc_echo_tape_idle(const sc_echo *e) { return !e->heads || e->quiet >= e->len; }
 SC_AI int sc_echo_idle(const sc_echo *e) { return e->asleep; }
 // Silent: asleep, or awake with a send but the tape and the spring both asleep (the engine's quiet: no tail rings)

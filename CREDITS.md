@@ -42,7 +42,7 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
 - `platform/receiver/bt_receiver_pcm.c`, `app/engine/btin.*`, `asrc.*` and `btin_feed.*` are Soundclash's own
   (MPL-2.0).
 - `app/engine/preamp.*` (Stage A HPF + isolator) and its `fx.h` filter/meter helpers are Soundclash's own (MPL-2.0).
-- `app/engine/echo.*` (Stage B1 Space Echo: tape and its spring tank), `reverb.*` (Stage B2 MIX REVERB) and `fmath.h`
+- `app/engine/echo.*` (Stage B1 Space Echo: tape), `tank.*` (the RE-201 spring tank: the echo's and the reverb's SPRING), `reverb.*` (Stage B2 MIX REVERB) and `fmath.h`
   are ported 1:1 from Bass Something 2 (John Brown, MPL-2.0): `bs2/bs2_se.c` (Space Something 201, after the Roland
   RE-201) and `bs2/bs2_fx.c` / `bs2/app.c` (the reverb's five types). Its sources, as there: V. Välimäki, J. Parker and
   J. S. Abel, "Parametric spring reverberation effect", JAES 58(7/8), 2010, and the RE-201 measurement notes in its

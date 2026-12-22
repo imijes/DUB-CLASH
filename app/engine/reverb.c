@@ -15,8 +15,9 @@ static const uint16_t RV_RL[SC_RV_NTYPE][SC_RV_NRL + SC_RV_NAP] = {   // lines, 
     {1117, 1301, 1559, 1747, 211, 157, 293, 199},   // PLATE
     {1259, 1451, 1621, 1831, 97, 113, 131, 79},     // HALL
     {1201, 1409, 1597, 1789, 113, 79, 197, 191},    // CHAMBER
-    {557, 683, 797, 911, 127, 97, 233, 181}};       // GATED
-static const float RV_GAIN[SC_RV_NTYPE] = {1.0f, 1.0f, 0.85f, 0.42f, 0.2f};   // each type's level, to the room's
+    {557, 683, 797, 911, 127, 97, 233, 181},        // GATED
+    {557, 683, 797, 911, 127, 97, 233, 181}};       // (SPRING: the tank on the lines, no rings)
+static const float RV_GAIN[SC_RV_NTYPE] = {1.0f, 1.0f, 0.85f, 0.42f, 0.2f, 1.0f};   // each type's level, to the room's
 
 // the knobs to the engine (dr_apply), then to its half rate (fx_room_cfg): the setters', between FX jobs
 static void apply(sc_reverb *r)
@@ -42,6 +43,14 @@ static void apply(sc_reverb *r)
     case SC_RV_CHAMBER:
         c.rt = x[0] * 1.2f, c.damp = fm_minf(0.2f * x[1], 1.0f), c.in_k = 0.15f, c.ap = 0.55f, c.early = u[2];
         break;
+    case SC_RV_SPRING: {              // the RE-201 tank, voiced: RT60 from DECAY (its loop's gain at 1 kHz), TONE, dispersion
+        const float rt = fm_clampf(2.9f * x[0], 0.7f, 5.0f);
+        c.rt = 2.0f;                  // (its sleep: 4 s, twice this)
+        sc_tank_voice(&r->tank, fm_clampf(SC_TANK_A + ((float)r->par[2] - 64.0f) * (0.25f / 64.0f), 0.35f, 0.85f),
+                      SC_TANK_G / 0.912f * fm_exp2f(-3.0f * 3.321928f * 0.0385f / rt),
+                      fm_clampf(SC_TANK_TONE_HZ * x[1], 800.0f, 4000.0f));
+        break;
+    }
     default:                          // GATED: a long dense tail, cut
         c.rt = 2.5f, c.damp = fm_minf(0.3f * x[1], 1.0f), c.in_k = 0.4f, c.ap = 0.4f + 0.35f * u[2];
         c.glen = (uint32_t)(gate_ms * (FS / 1000.0f));
@@ -67,6 +76,7 @@ void sc_reverb_init(sc_reverb *r)
     *r = (sc_reverb){0};
     r->type = SC_RV_NTYPE; r->sel = SC_RV_ROOM; r->par[0] = r->par[1] = r->par[2] = r->level = 64u;
     sc_ramp_set(&r->send, 0); sc_ramp_set(&r->out, SC_Q15_ONE);
+    sc_tank_init(&r->tank, 0);
     apply(r);
     r->idle = r->idle_n;
 }
@@ -76,6 +86,7 @@ static void clear(sc_reverb *r)
     if (r->pre) for (uint32_t i = 0; i < SC_RV_PRE_N; i++) r->pre[i] = 0;
     for (uint32_t i = 0; i < SC_RV_NRL; i++) r->lp[i] = 0.0f;
     r->in = r->x0 = r->y0 = r->gate = r->gs = 0.0f; r->ghold = r->pre_i = r->odd = 0;
+    SC_FAR(sc_tank_clear)(&r->tank);
     r->idle = r->idle_n;
 }
 int sc_reverb_attach(sc_reverb *r, float *buf, int16_t *pre)
@@ -134,6 +145,7 @@ SC_HOT static void lay(sc_reverb *r)
         for (uint32_t i = 0; i < SC_RV_NRL; i++) r->lp[i] = 0.0f;
         r->in = r->x0 = r->y0 = 0.0f; r->pre_i = 0;
     }
+    if (t == SC_RV_SPRING) { r->tank.l = r->buf; sc_tank_clear(&r->tank); r->type = t; r->size_at = r->c.size; return; }
     for (uint32_t i = 0; i < SC_RV_NRL + SC_RV_NAP; i++) {
         uint32_t len = RV_RL[t][i];
         if (i < SC_RV_NRL) len = (uint32_t)((float)len * r->c.size);
@@ -213,6 +225,18 @@ SC_HOT void sc_reverb_process(sc_reverb *r, const int16_t *dry, int16_t *io, uin
 {
     if (!r->buf) return;
     if (r->c.type != r->type || r->c.size != r->size_at) lay(r);
+    if (r->type == SC_RV_SPRING) {    // the second spring: int16 units, the tank at REVERB VOLUME 64's level
+        if (r->idle >= r->idle_n && !r->send.target && sc_ramp_done(&r->send) && !r->killing) return;
+        const float k = 0.25f * SC_TANK_GAIN * r->c.wet / WET * (1.0f / 32768.0f);
+        for (uint32_t i = 0; i < n; i++) {
+            const int16_t s = sc_mul_q15(dry[i], sc_ramp_next(&r->send));
+            if (s) r->idle = 0; else if (r->idle < r->idle_n) r->idle++;
+            if (r->idle >= r->idle_n) continue;
+            io[i] = sc_f16((float)io[i] + sc_tank_next(&r->tank, (float)s) * k * (float)sc_ramp_next(&r->out));
+        }
+        if (r->killing && (sc_ramp_done(&r->out) || r->idle >= r->idle_n)) { sc_tank_clear(&r->tank); r->killing = 0; sc_ramp_set(&r->out, SC_Q15_ONE); }
+        return;
+    }
     if (r->idle >= r->idle_n && !r->send.target && sc_ramp_done(&r->send) && !r->killing) return;   // asleep: adds exact zeros
     for (uint32_t i = 0; i < n; i++) {
         const int16_t s = sc_mul_q15(dry[i], sc_ramp_next(&r->send));
