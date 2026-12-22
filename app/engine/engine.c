@@ -57,6 +57,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     e->slam_lo = 0; e->combo_armed = e->combo_pending = 0; e->slam_lo_at = e->combo_rw_at = e->combos = 0;
     sc_sweep_init(&e->sweep); sc_usbroute_init(&e->usbr); e->usb_src = 0; e->usb_off = 0;
     sc_ramp_set(&e->master, SC_Q15_ONE);
+    sc_ramp_set(&e->ext, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
     e->in = in; e->cpu2 = cpu2; e->bt = 0; e->hold = e->fallback_blocks = e->dry_clips = 0;
@@ -257,6 +258,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (sc_phaser_cc(&e->phaser, cc, v)) return;   // CC 93-95: the phaser (phaser.h)
     if (cc == SC_CC_DSIREN) { if (v >= 64u) sc_siren_fire(&e->dsiren, v); else sc_siren_release(&e->dsiren); return; }
     if (cc == SC_CC_REWIND) { if (v >= 64u) clash_cmd(e, SC_CLASH_REWIND, 0); return; }   // CC 92: REWIND (a press; FX-gated)
+    if (cc == SC_CC_EXT_LEVEL) { sc_ramp_to(&e->ext, v >= 127u ? SC_Q15_ONE : (int16_t)(v * 258), SC_RAMP_LEN); return; }   // CC 9: BT + USB
     if (cc == SC_CC_DSIREN_LEVEL) { sc_siren_set_level(&e->dsiren, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_RIDDIM_PRE) {                // the riddim's fader; slammed open after a REWIND: the combo
         const uint32_t t = e->clock.tick;
@@ -433,13 +435,21 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_riddim_mix(&e->riddim, e->dry, k, &e->dry_clips);   // the riddim joins the dry block: the dub send hears it
         sc_groove_mix(&e->groove, e->dry, k, &e->dry_clips);   // and the groove
         sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)
-        if (e->bt) {                 // and the Bluetooth input: -6 dB nominal, under the same groove duck as the riddim
-            sc_btin_duck(e->bt, e->tune == SC_TUNE_SYNTH ? SC_BTIN_HOLD                // fallen back: held silent
-                              : e->scrub.duck && !e->usb_live ? SC_BTIN_SCRUB : e->groove.playing);   // scrubbed: -18 dB
-            sc_btin_mix(e->bt, e->dry, k, &e->dry_clips);
-            tune_block(e, k);
+        {   // the external sources, summed apart and joined through their level (CC 9: the MIXER page's SELECT)
+            int16_t xb[SC_BLOCK];
+            for (uint32_t i = 0; i < k; i++) xb[i] = 0;
+            if (e->bt) {             // the Bluetooth input: -6 dB nominal, under the same groove duck as the riddim
+                sc_btin_duck(e->bt, e->tune == SC_TUNE_SYNTH ? SC_BTIN_HOLD                // fallen back: held silent
+                                  : e->scrub.duck && !e->usb_live ? SC_BTIN_SCRUB : e->groove.playing);   // scrubbed: -18 dB
+                sc_btin_mix(e->bt, xb, k, &e->dry_clips);
+                tune_block(e, k);
+            }
+            SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src ? e->usb_src + e->usb_off : 0, xb, k, &e->dry_clips);   // B5: -6 dB
+            if (sc_ramp_done(&e->ext) && e->ext.target == SC_Q15_ONE)   // at unity: as it was, bit for bit
+                for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], xb[i], &e->dry_clips);
+            else
+                for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], sc_mul_q15(xb[i], sc_ramp_next(&e->ext)), &e->dry_clips);
         }
-        SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src ? e->usb_src + e->usb_off : 0, e->dry, k, &e->dry_clips);   // B5: -6 dB
         e->usb_off += k;
         SC_FAR(sc_preamp_iso_dry)(&e->pre, e->dry, k, &e->dry_clips);   // the band kills: every source, before the FX chain
         if (!sc_siren_quiet(&e->dsiren)) {   // the dub siren (Stage C): after the band kills (they never cut it),

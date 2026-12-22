@@ -2979,6 +2979,9 @@ static void test_reverb(void)
       ok = en.reverb.send_set == 25400 && en.reverb.par[0] == 127 && en.echo.tone == 33 && en.echo.treble < 0.5f;
       CC10(SC_CC_SPACE, 0); sc_engine_render(&en, out, SC_BLOCK);
       ok &= en.reverb.send_set == 0 && en.reverb.par[0] == 32 && en.echo.tone == 64;
+      CC10(SC_CC_EXT_LEVEL, 64); sc_engine_render(&en, out, SC_BLOCK); int xl = en.ext.target == 64 * 258;
+      CC10(SC_CC_EXT_LEVEL, 127); sc_engine_render(&en, out, SC_BLOCK); xl &= en.ext.target == SC_Q15_ONE && sc_cc_fx(SC_CC_EXT_LEVEL);
+      CHECK("EXT LEVEL (CC 9): the external sources' level, 127 unity (bit for bit), FX-gated", xl);
       CHECK("SPACE (CC 86): reverb send 0 .. 0.78, DECAY 32 .. 127, the echo's TREBLE 64 .. 33 (darker)", ok);
       // the engine: parallel sends; nothing is quiet while either rings; JUDGE / ABORT ring, PANIC clears
       sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2); sc_engine_attach_reverb(&en, fx_buf, rv_pre);

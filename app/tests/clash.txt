@@ -129,11 +129,11 @@ tap FX
 wait 30
 said FX ECHO
 expect sc_fx 1
-turn K4 10
+turn PRESET 10
 wait 60
-expect sc_fxv3 40
+said SEND 40
 expect sc_fx_echo 31
-turn K4 -10
+turn PRESET -10
 turn K1 -4
 wait 30
 expect sc_fxv0 48
@@ -151,10 +151,10 @@ turn SELECT 1
 wait 30
 expect sc_echo_mode 6
 expect sc_echo_heads 12
-turn PRESET 2
 turn ALGO -2
 wait 30
-expect sc_echo_bass 14408
+said TILT -8
+expect sc_echo_bass 14407
 press OCT-
 wait 30
 expect sc_echo_push 1
@@ -167,7 +167,6 @@ expect sc_echo_push 2
 tap OCT+
 wait 30
 expect sc_echo_push 0
-turn PRESET -2
 turn ALGO 2
 turn SELECT -1
 turn SELECT -1
@@ -188,26 +187,23 @@ expect sc_rv_type 1
 turn K3 1
 wait 30
 said PRE-DELAY 68
-expect sc_fxv6 68
-turn K4 5
+expect sc_fxv5 68
+turn PRESET 5
 wait 30
-expect sc_fxv7 20
-turn K4 -5
-turn PRESET 2
-wait 30
-said LEVEL 72
-expect sc_rv_level 72
+said SEND 20
+expect sc_fx_rvsend 15
+turn PRESET -5
+expect sc_rv_level 64
 press OCT-
 wait 30
 said THROW ON
-expect sc_rv_level 200
+expect sc_rv_level 192
 release OCT-
 wait 30
-expect sc_rv_level 72
+expect sc_rv_level 64
 tap OCT+
 wait 30
 said KILL TAIL
-turn PRESET -2
 turn K3 -1
 turn SELECT -1
 wait 30
@@ -218,11 +214,11 @@ wait 30
 said FX HPF
 turn K1 6
 wait 60
-expect sc_fxv8 24
+expect sc_fxv6 24
 expect sc_hpf 2
 turn K2 6
 wait 60
-expect sc_fxv9 24
+expect sc_fxv7 24
 expect sc_spring_hpf 2
 turn K1 -6
 turn K2 -6
@@ -231,11 +227,40 @@ wait 30
 expect sc_fx 4
 turn K3 5
 wait 60
-expect sc_fxv12 20
+expect sc_fxv10 20
 expect sc_fx_depth 15
 tap FX
 wait 30
 expect sc_fx 0
+tap EDIT
+wait 30
+said MIXER LEVELS
+expect sc_mix 1
+turn SELECT -5
+wait 30
+said EXT LEVEL 107
+expect sc_ext_level 84
+turn K1 1
+wait 30
+said ECHO LEVEL 68
+turn K2 -1
+wait 30
+said REVERB LEVEL 60
+expect sc_rv_level 60
+turn K3 -1
+wait 30
+said SIREN LEVEL 123
+expect sc_siren_lvl 123
+turn SELECT 5
+turn K1 -1
+turn K2 1
+turn K3 1
+wait 30
+expect sc_ext_level 100
+tap EDIT
+wait 30
+said MIXER DONE
+expect sc_mix 0
 # LFO: the dub siren, held (K1 its level while held); let go, it releases
 press LFO
 wait 60

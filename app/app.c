@@ -14,7 +14,7 @@
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, REVERB, HPF, PHASER (the siren is LFO's) */
-#define FX_CTLS 13u                      /* ...their controls, K1..K4 each at most */
+#define FX_CTLS 11u                      /* ...their controls, K1..K4 each at most */
 #define DECK_TRICKS 4u                   /* SEL's deck tricks: REWIND, NEXT, BACK, PULL-UP */
 typedef struct {
     uint32_t magic;
@@ -337,8 +337,9 @@ static struct {
     uint8_t glo;                         /* GLO on the main page: 0 closed, 1..GLO_PAGES a MIDI-channel subpage (SELECT sets) */
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
-    uint8_t se_mode, se_bass, se_treb, se_push;   /* the ECHO subpage's SELECT / PRESET / ALGO, OCT- held */
-    uint8_t rv_type, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (its TYPE), PRESET (LEVEL), OCT- held */
+    uint8_t se_mode, se_send, se_tilt, se_push;   /* the ECHO subpage's SELECT / PRESET / ALGO, OCT- held */
+    uint8_t mix, mx_ext;                 /* EDIT: the MIXER page (K1..K4 and the encoders its levels); SELECT's level */
+    uint8_t rv_type, rv_send, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (TYPE), PRESET (SEND); its LEVEL (MIXER K2); OCT- */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
     uint8_t kill;                        /* ENV: 1, the band-kill page (K1..K4 SUB, BASS, MIDS, TOPS) */
     uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
@@ -379,7 +380,7 @@ static struct {
  * name themselves. Nothing here is destructive: ABORT (HOME) needs a second's hold, a verdict only lands in JUDGE,
  * and the clash refuses the rest out of turn (counted, said). SEQ leaves the page; the keys play throughout. ARP (v2)
  * re-pulls: the stream's next track, between volleys only (the engine's handoff gate, CC 119 the same). */
-static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, NB, NB, NB, NB, B_EDIT, B_HOME, B_ARP};   /* NB: no button
+static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, NB, NB, NB, NB, NB, B_HOME, B_ARP};   /* (DRAW: CC 105 = 2; EDIT is the MIXER) */   /* NB: no button
               (RELOAD is SEL's PULL-UP, STAMP CC 104, a verdict CC 105: FX, SEL, ENV, LFO are the top row's tricks) */
 static const char *const HUD_LABEL[SC_HUD_ACTIONS] = {"PLAY GO", "FX RLD", "SEL STP", "ENV A", "LFO B", "EDIT DRW",
                                                       "HOME ABT", "ARP NXT"};
@@ -690,12 +691,12 @@ static void glo_turn(int32_t d)
  * state where it keeps one (MIDI may move it too), else the knob's value */
 static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "HPF", "PHASER"};
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
-    {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"}, {SC_CC_ECHO_VOL, "VOLUME"}, {SC_CC_ECHO_SEND, "SEND"},
-    {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"}, {SC_CC_REVERB_K3, "INPUT TONE"}, {SC_CC_REVERB_SEND, "SEND"},
+    {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"}, {SC_CC_ECHO_VOL, "VOLUME"},
+    {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"}, {SC_CC_REVERB_K3, "INPUT TONE"},
     {SC_CC_HPF, "ECHO HPF"}, {SC_CC_SPRING_HPF, "SPRING HPF"},
     {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"}};
-static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 4, 8, 10, FX_CTLS};   /* each subpage's first control */
-static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 0, 64, 64, 64, 0, 0, 0, 0, 64, 0};
+static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 3, 6, 8, FX_CTLS};   /* each subpage's first control */
+static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 64, 64, 64, 0, 0, 0, 64, 0};
 static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES; }
 static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
 {
@@ -720,8 +721,18 @@ static void fx_title(char *t)            /* "FX 2/5 REVERB" */
     text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
 }
 static void fx_say(void) { app_say("FX", FX_NAME[(ui.fx - 1u) % FX_PAGES]); }
-/* the ECHO subpage's other controls, as Bass Something 2's Space Echo: SELECT its MODE (1..12), PRESET BASS, ALGO
- * TREBLE; OCT- PUSH (held), OCT+ HOLD (a tap toggles it) */
+/* the ECHO subpage's other controls, as Bass Something 2's Space Echo: SELECT its MODE (1..12), PRESET the SEND, ALGO
+ * the TILT (BASS and TREBLE on one knob: 0 all bass, 64 both flat, 127 all treble); OCT- PUSH (held), OCT+ HOLD (a tap
+ * toggles it). The REVERB subpage's PRESET is its SEND too */
+static void send_turn(uint8_t *v, uint8_t cc, int32_t d)
+{
+    char t[8];
+    *v = (uint8_t)sc_art_clamp((int32_t)*v + d * 4, 0, 127);
+    fx_cc(cc, *v);
+    int_text(*v, t);
+    app_say("SEND", t);
+    ui.redraw = 1;
+}
 static void echo_enc(uint32_t k, int32_t d)
 {
     char t[8];
@@ -730,12 +741,14 @@ static void echo_enc(uint32_t k, int32_t d)
         fx_cc(SC_CC_ECHO_MODE, sc_echo_mode_cc(ui.se_mode));
         int_text(ui.se_mode + 1, t);
         app_say("MODE", t);
+    } else if (k == EN_PRESET) {
+        send_turn(&ui.se_send, SC_CC_ECHO_SEND, d);
     } else {
-        uint8_t *v = k == EN_PRESET ? &ui.se_bass : &ui.se_treb;
-        *v = (uint8_t)sc_art_clamp((int32_t)*v + d * 4, 0, 127);
-        fx_cc(k == EN_PRESET ? SC_CC_ECHO_BASS : SC_CC_ECHO_TREBLE, *v);
-        int_text(*v, t);
-        app_say(k == EN_PRESET ? "BASS" : "TREBLE", t);
+        ui.se_tilt = (uint8_t)sc_art_clamp((int32_t)ui.se_tilt + d * 4, 0, 127);
+        fx_cc(SC_CC_ECHO_BASS, (uint8_t)(127u - ui.se_tilt));
+        fx_cc(SC_CC_ECHO_TREBLE, ui.se_tilt);
+        int_text((int32_t)ui.se_tilt - 64, t);
+        app_say("TILT", t);
     }
     ui.redraw = 1;
 }
@@ -749,6 +762,22 @@ static void rv_type_turn(int32_t d)
     ui.rv_type = (uint8_t)sc_art_clamp((int32_t)ui.rv_type + (d > 0 ? 1 : -1), 0, SC_RV_NTYPE - 1);
     fx_cc(SC_CC_REVERB_TYPE, (uint8_t)((ui.rv_type * 128u + 64u) / SC_RV_NTYPE));
     app_say("TYPE", RV_TYPE[ui.rv_type]);
+    ui.redraw = 1;
+}
+/* EDIT's MIXER page (either page): each sound path's level. SELECT the external audio (Bluetooth + routed USB, CC 9),
+ * K1 the Space Echo's return (its VOLUME, CC 75: as the ECHO page's K3), K2 the reverb's (its LEVEL, CC 84), K3 the
+ * dub siren's (CC 19, as LFO held + K1); K4, PRESET, ALGO and OCT- / OCT+ free */
+static void mix_turn(uint32_t k, int32_t d)
+{
+    static const char *const NAME[4] = {"EXT LEVEL", "ECHO LEVEL", "REVERB LEVEL", "SIREN LEVEL"};
+    static const uint8_t CC[4] = {SC_CC_EXT_LEVEL, SC_CC_ECHO_VOL, SC_CC_REVERB_LEVEL, SC_CC_DSIREN_LEVEL};
+    const uint32_t i = k == EN_SELECT ? 0u : k - EN_K1 + 1u;
+    uint8_t *v = i == 0u ? &ui.mx_ext : i == 1u ? &ui.fxv[2] : i == 2u ? &ui.rv_lvl : &ui.siren_lvl;
+    char t[8];
+    *v = (uint8_t)sc_art_clamp((int32_t)*v + d * 4, 0, 127);
+    fx_cc(CC[i], *v);
+    int_text(*v, t);
+    app_say(NAME[i], t);
     ui.redraw = 1;
 }
 static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the control's CC, posted */
@@ -809,6 +838,8 @@ static void bank_text(char *t)
         t[5 + SC_ISO_BANDS] = 0;
     } else if (ui.fx)
         text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
+    else if (ui.mix)
+        text_cat(t, "MIXER");
 }
 
 /* REC held a second: Bluetooth off or on (kept with the settings, so it stays so at the next power-on) */
@@ -944,13 +975,20 @@ static void input(void)
             ui.page ^= 1u;
             ui.stage = ui.page;
             ui.home_t = 0;
-            ui.glo = ui.fx = 0;
+            ui.glo = ui.fx = ui.mix = 0;
             app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
+            continue;
+        }
+        if (k == B_EDIT) {                   /* either page: K1..K4 and the encoders to the MIXER's levels, or back */
+            ui.mix ^= 1u;
+            ui.fx = ui.kill = 0;
+            app_say("MIXER", ui.mix ? "LEVELS" : "DONE");
+            ui.redraw = 1;
             continue;
         }
         if (k == B_FX) {                     /* either page: K1..K3 to the next FX bank, then none */
             ui.fx = (uint8_t)((ui.fx + 1u) % (FX_PAGES + 1u));
-            ui.kill = 0;                         /* one bank on the knobs at a time; no screen changes */
+            ui.kill = ui.mix = 0;                         /* one bank on the knobs at a time; no screen changes */
             if (ui.fx)
                 fx_say();
             else
@@ -960,7 +998,7 @@ static void input(void)
         }
         if (k == B_ENV) {                    /* either page: K1..K4 to the band kills, or back */
             ui.kill ^= 1u;
-            ui.fx = 0;
+            ui.fx = ui.mix = 0;
             app_say("KILL", ui.kill ? "BANDS" : "DONE");
             ui.redraw = 1;
             continue;
@@ -1115,18 +1153,16 @@ static void input(void)
             app_say("SIREN LVL", t2);
         } else if (ui.kill && k >= EN_K1 && k < EN_K1 + SC_ISO_BANDS) {   /* the kill page (either page) */
             kill_turn(k - EN_K1, e);
+        } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K3))) {   /* the MIXER page */
+            mix_turn(k, e);
         } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 4u) {   /* an FX subpage open (either page): its controls */
             fx_turn(k - EN_K1, e);
         } else if (ui.fx == 1u && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
             echo_enc(k, e);
         } else if (ui.fx == 2u && !ui.glo && k == EN_SELECT) {
             rv_type_turn(e);
-        } else if (ui.fx == 2u && !ui.glo && k == EN_PRESET) {   /* the REVERB subpage: PRESET its LEVEL */
-            char t2[8];
-            ui.rv_lvl = (uint8_t)sc_art_clamp((int32_t)ui.rv_lvl + e * 4, 0, 127);
-            fx_cc(SC_CC_REVERB_LEVEL, ui.rv_lvl);
-            int_text(ui.rv_lvl, t2);
-            app_say("LEVEL", t2);
+        } else if (ui.fx == 2u && !ui.glo && k == EN_PRESET) {   /* the REVERB subpage: PRESET its SEND */
+            send_turn(&ui.rv_send, SC_CC_REVERB_SEND, e);
         } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
             if (k == EN_K1)
                 clash_select(SC_CLASH_SEL_RIDDIM, sc_eng.riddim.idx, e);
@@ -1646,7 +1682,7 @@ void app_ui_init(void)
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
     memcpy(ui.fxv, FX_INIT, sizeof ui.fxv);
-    ui.se_bass = ui.se_treb = ui.rv_lvl = 64u;
+    ui.se_tilt = ui.rv_lvl = 64u; ui.mx_ext = 127u;
     ui.siren_lvl = 127;                      /* the siren's level at unity (siren.h's default) */
     ui.redraw = 1;
 }
@@ -2098,6 +2134,12 @@ int app_expect(const char *what, int *got)
         *got = ui.fxv[atoi(what + 6) % FX_CTLS];
     else if (!strcmp(what, "sc_rv_type"))    /* the reverb's TYPE (0 ROOM .. 4 GATED) */
         *got = sc_eng.reverb.sel;
+    else if (!strcmp(what, "sc_ext_level"))  /* the external sources' level (% of unity) */
+        *got = (int)q15_pct(sc_eng.ext.target);
+    else if (!strcmp(what, "sc_fx_rvsend"))  /* the reverb's send (% of unity) */
+        *got = (int)q15_pct(sc_eng.reverb.send.target);
+    else if (!strcmp(what, "sc_mix"))
+        *got = ui.mix;
     else if (!strcmp(what, "sc_rv_level"))   /* its LEVEL (CC scale), THROW held (+128) */
         *got = sc_eng.reverb.level | sc_eng.reverb.thrown << 7;
     else if (!strcmp(what, "sc_echo_mode"))  /* the echo's MODE (0..11), its heads, its spring in */

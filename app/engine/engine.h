@@ -61,6 +61,7 @@ typedef struct {
     sc_bus   bus;
     sc_preamp pre;                // Stage A preamp (preamp.h): the isolator on the dry block, the echo send's HPF
     sc_ramp  master;              // mute/unmute is ramped
+    sc_ramp  ext;                 // the external sources' level (BT + routed USB, CC 9): Q15, unity by default
     sc_ramp  tail;                // panic declick: the last output sample, ramped to 0 over SC_RAMP_LEN (no step)
     int16_t  last;                // the last output sample rendered (the tail's start)
     int16_t  dry[SC_BLOCK];
@@ -135,6 +136,7 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_COMBO_TICKS 96u   // a bar after the REWIND
 #define SC_CC_DSIREN 18u      // >= 64 fires the dub siren, < 64 releases it
 #define SC_CC_DSIREN_LEVEL 19u
+#define SC_CC_EXT_LEVEL 9u     // the external sources' level (Bluetooth + routed USB audio), v * 258, 127 unity (FX-gated)
 #define SC_CC_SPRING_HPF 91u  // the reverb send's HPF position (v * 11 / 128, 0 Flat), as CC 25 the echo's (FX-gated)
 #define SC_CC_REWIND 92u      // >= 64: SC_CLASH_REWIND (as the SysEx / page command; arms the CC 107 slam combo)
 void sc_engine_mute(sc_engine *e, int mute);
