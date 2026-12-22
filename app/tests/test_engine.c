@@ -500,6 +500,8 @@ static void test_live_routing(void)   // GLO's channels: bass / FX tracks, group
     CHECK("fx: on ch 4, FX CCs from it alone; other CCs and notes as before", route(&r, 0xB3, 26) == SC_TRACK_FX
           && route(&r, 0xB9, 26) == SC_TRACK_NONE && r.filtered == f + 1 && route(&r, 0xB9, 102) == SC_TRACK_SHOT
           && route(&r, 0xB3, 74) == SC_TRACK_SYNTH && route(&r, 0x93, 60) == SC_TRACK_SYNTH);
+    f = r.filtered;
+    CHECK("fx: CC 92 REWIND is FX-gated (ch 4 only)", route(&r, 0xB3, 92) == SC_TRACK_FX && route(&r, 0xB9, 92) == SC_TRACK_NONE && r.filtered == f + 1);
     sc_midi_set_track_chan(&r, SC_TRACK_SYNTH, 0); sc_midi_set_track_chan(&r, SC_TRACK_BASS, 0);
     while (sc_evq_pop(&r.in, &e)) {}
     sc_event a, b;
@@ -531,7 +533,7 @@ static void test_live_routing(void)   // GLO's channels: bass / FX tracks, group
     sc_event off = on; off.type = SC_EV_NOTE_OFF; sc_evq_push(&q, &off);
     for (int i = 0; i < 200; i++) sc_engine_render(&en, out, SC_BLOCK);
     CHECK("bass track: its note-off releases it", sc_bass_quiet(&en.groove.bass));
-    sc_engine_usb_in(&en, 1); sc_engine_live(&en, 1);   // priority: USB / BT audio over live MIDI notes over the crate
+    sc_engine_usb_in(&en, 1); en.usbr.route = 1; sc_engine_live(&en, 1);   // priority: USB (routed) / BT audio over live MIDI notes over the crate
     sc_event sn = { 0, SC_EV_NOTE_ON, 0, SC_PORT_USB, 60, 100, SC_TRACK_SYNTH }, kn = sn; kn.port = SC_PORT_LOCAL; kn.d1 = 64;
     sc_evq_push(&q, &on); sc_evq_push(&q, &sn); sc_evq_push(&q, &kn); sc_engine_render(&en, out, SC_BLOCK);
     uint32_t act = 0; for (uint32_t k = 0; k < SC_VOICES; k++) act += en.synth.v[k].active | en.synth.v[k].pending;
@@ -2103,9 +2105,9 @@ static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fade
     CC10X(SC_CC_DSIREN, 0); tune_run(&e, out, 200, 1);
     CHECK("dub siren: CC 18 released: quiet", sc_siren_quiet(&e.dsiren));
     const uint32_t rq = e.handoff.req;
-    ho_cmd(&r, &e, SC_CLASH_REWIND); tune_run(&e, out, 2, 1);
+    CC10X(SC_CC_REWIND, 127); CC10X(SC_CC_REWIND, 0); tune_run(&e, out, 2, 1);   // CC 92 (FX CCs follow the shots)
     CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
-    CHECK("combo: REWIND then a fader slam between volleys: one NEXT now", e.scrub.rewinds == 1 && e.combos == 1 && !e.combo_pending
+    CHECK("combo: CC 92 REWIND then a fader slam between volleys: one NEXT now", e.scrub.rewinds == 1 && e.combos == 1 && !e.combo_pending
           && e.handoff.req == rq + 1u);
     ho_cmd(&r, &e, SC_CLASH_REWIND); tune_run(&e, out, 2, 1); sc_engine_live(&e, 1);
     const uint32_t hl = e.handoff.held[SC_HO_LIVE];
@@ -2125,11 +2127,16 @@ static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fade
     static sc_evq q; static sc_engine u; static int32_t z[2 * SC_BLOCK]; int16_t mono[SC_BLOCK]; sc_evq_init(&q);
     sc_engine_init(&u, 44100, 12000, &q, 0, dub_buf, 1024); sc_engine_usb_in(&u, 1); sc_engine_live(&u, 1);
     sc_event n = { 0, SC_EV_NOTE_ON, 0, SC_PORT_USB, 60, 100, SC_TRACK_SYNTH }; sc_evq_push(&q, &n); sc_engine_render(&u, out, SC_BLOCK);
-    CHECK("usb hush: a fresh USB stream cuts live notes", u.live_muted == 1);
+    uint32_t act0 = 0; for (uint32_t k = 0; k < SC_VOICES; k++) act0 += u.synth.v[k].active | u.synth.v[k].pending;
+    CHECK("usb hush: route off, USB streaming: live notes play (no ducking)", u.live_muted == 0 && act0 == 1);
+    sc_event off = n; off.type = SC_EV_NOTE_OFF; off.tick = u.clock.tick; sc_evq_push(&q, &off); sc_engine_render(&u, out, SC_BLOCK);
+    sc_usbroute_want(&u.usbr, 1); for (int i = 0; i < 64 && !u.usbr.route; i++) { sc_usbroute_block(&u.usbr, SC_BLOCK); sc_engine_render(&u, out, SC_BLOCK); }
+    n.tick = u.clock.tick; sc_evq_push(&q, &n); sc_engine_render(&u, out, SC_BLOCK);
+    CHECK("usb hush: route on, a fresh USB stream cuts live notes", u.usbr.route && u.live_muted == 1);
     for (uint32_t i = 0; i < 3u * 44100u / SC_BLOCK; i++) { sc_usbroute_fold(&u.usbr, z, mono, SC_BLOCK); sc_engine_usb_block(&u, mono); sc_engine_render(&u, out, SC_BLOCK); }
     n.tick = u.clock.tick; sc_evq_push(&q, &n); sc_engine_render(&u, out, SC_BLOCK);
     uint32_t act = 0; for (uint32_t k = 0; k < SC_VOICES; k++) act += u.synth.v[k].active | u.synth.v[k].pending;
-    CHECK("usb hush: 2 s of USB silence: live notes play", u.live_muted == 1 && !u.live_cut && act == 1 && u.usbr.hush >= 2u * 44100u);
+    CHECK("usb hush: 2 s of USB silence: live notes play", u.live_muted == 1 && !u.live_cut && act >= 1 && u.usbr.hush >= 2u * 44100u);
 }
 static void test_handoff(void)
 {

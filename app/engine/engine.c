@@ -166,11 +166,12 @@ uint8_t sc_engine_source(const sc_engine *e)
     return sc_src_pick(e->usb_live, bt);
 }
 // Source priority for live MIDI notes: USB audio or the BT stream while audible (2 s of silence: a paused
-// phone still sends clean, silent frames, and live notes play again)
+// phone still sends clean, silent frames, and live notes play again). USB only with the route on: off, the
+// platform plays it after the render and no frames are folded, so the silence gate could never open
 static int audio_over_live(const sc_engine *e)
 {
     const uint8_t s = sc_engine_source(e);
-    return (s == SC_SRC_USB && e->usbr.hush < 2u * e->clock.rate) || (s == SC_SRC_BT && e->bt->hush < 2u * e->clock.rate);
+    return (s == SC_SRC_USB && e->usbr.route && e->usbr.hush < 2u * e->clock.rate) || (s == SC_SRC_BT && e->bt->hush < 2u * e->clock.rate);
 }
 // v2 turn handoff (handoff.h): boundary 1, a chained volley boundary (Clash mode, PLAYING); 0, an explicit re-pull,
 // which counts as a boundary only between volleys. Reads the clash and the stream's ramps; changes neither (the
@@ -247,6 +248,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_CLASH_VERDICT) { clash_cmd(e, SC_CLASH_VERDICT, v); return; }
     if (sc_phaser_cc(&e->phaser, cc, v)) return;   // CC 93-95: the phaser (phaser.h)
     if (cc == SC_CC_DSIREN) { if (v >= 64u) sc_siren_fire(&e->dsiren, v); else sc_siren_release(&e->dsiren); return; }
+    if (cc == SC_CC_REWIND) { if (v >= 64u) clash_cmd(e, SC_CLASH_REWIND, 0); return; }   // CC 92: REWIND (a press; FX-gated)
     if (cc == SC_CC_DSIREN_LEVEL) { sc_siren_set_level(&e->dsiren, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_RIDDIM_PRE) {                // the riddim's fader; slammed open after a REWIND: the combo
         const uint32_t t = e->clock.tick;

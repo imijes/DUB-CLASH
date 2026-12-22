@@ -12,8 +12,8 @@ typedef struct { uint32_t tick; uint8_t type, chan, port, d1, d2, track; } sc_ev
 enum { SC_TRACK_SYNTH = 0, SC_TRACK_SHOT = 1, SC_TRACK_BASS = 2, SC_TRACK_FX = 3, SC_TRACK_COUNT = 4,
        SC_TRACK_GLOBAL = 0xFE, SC_TRACK_NONE = 0xFF };
 // the preamp / FX CCs: sweep 14-16, vcancel 17, dub siren 18-19, preamp 20-25, echo 26-31 + 85, SPACE 86, spring 87-90,
-// phaser 93-95 (engine.c clash_cc)
-static inline int sc_cc_fx(uint8_t cc) { return (cc >= 14u && cc <= 31u) || (cc >= 85u && cc <= 90u) || (cc >= 93u && cc <= 95u); }
+// REWIND 92, phaser 93-95 (engine.c clash_cc)
+static inline int sc_cc_fx(uint8_t cc) { return (cc >= 14u && cc <= 31u) || (cc >= 85u && cc <= 90u) || (cc >= 92u && cc <= 95u); }
 enum { SC_CC_ALL_SOUND_OFF = 120, SC_CC_ALL_NOTES_OFF = 123, SC_CC_MODE_FIRST = 120 };   // global (channel mode)
 enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK = 0xF8,
        SC_EV_TRIG = 0x01,     // internal (never a MIDI status): one-shot, d1 bank index, d2 velocity

@@ -31,7 +31,7 @@ void sc_usbroute_block(sc_usbroute *r, uint32_t n)
         if (!r->want) { r->state = SC_USBR_PLAY_UP; r->left = SC_USBR_FADE - r->left; }
         else {
             r->left = r->left > n ? r->left - n : 0;
-            if (!r->left) { r->state = SC_USBR_IN_UP; r->route = 1; r->ons++; sc_ramp_to(&r->in, SC_USBR_LEVEL, SC_USBR_FADE); }
+            if (!r->left) { r->state = SC_USBR_IN_UP; r->route = 1; r->ons++; r->hush = 0; sc_ramp_to(&r->in, SC_USBR_LEVEL, SC_USBR_FADE); }
         }
     }
     if (r->state == SC_USBR_PLAY_UP) {         // and rises again once the route has closed
