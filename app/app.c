@@ -14,7 +14,7 @@
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, REVERB, HPF, PHASER (the siren is LFO's) */
-#define FX_CTLS 12u                      /* ...their controls, K1..K4 each at most */
+#define FX_CTLS 13u                      /* ...their controls, K1..K4 each at most */
 #define DECK_TRICKS 4u                   /* SEL's deck tricks: REWIND, NEXT, BACK, PULL-UP */
 typedef struct {
     uint32_t magic;
@@ -338,6 +338,7 @@ static struct {
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint8_t se_mode, se_bass, se_treb, se_push;   /* the ECHO subpage's SELECT / PRESET / ALGO, OCT- held */
+    uint8_t rv_type;                     /* the REVERB subpage's SELECT: its TYPE */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
     uint8_t kill;                        /* ENV: 1, the band-kill page (K1..K4 SUB, BASS, MIDS, TOPS) */
     uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
@@ -690,11 +691,11 @@ static void glo_turn(int32_t d)
 static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "HPF", "PHASER"};
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
     {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"}, {SC_CC_ECHO_VOL, "VOLUME"}, {SC_CC_ECHO_SEND, "SEND"},
-    {SC_CC_REVERB_SEND, "SEND"}, {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"},
+    {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"}, {SC_CC_REVERB_K3, "INPUT TONE"}, {SC_CC_REVERB_SEND, "SEND"},
     {SC_CC_HPF, "ECHO HPF"}, {SC_CC_SPRING_HPF, "SPRING HPF"},
     {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"}};
-static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 4, 7, 9, FX_CTLS};   /* each subpage's first control */
-static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 0, 0, 64, 64, 0, 0, 0, 64, 0};
+static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 4, 8, 10, FX_CTLS};   /* each subpage's first control */
+static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 0, 64, 64, 64, 0, 0, 0, 0, 64, 0};
 static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES; }
 static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
 {
@@ -738,6 +739,18 @@ static void echo_enc(uint32_t k, int32_t d)
     }
     ui.redraw = 1;
 }
+/* the REVERB subpage: SELECT its TYPE; K1..K3 the type's own three (Bass Something 2's names), K4 the send */
+static const char *const RV_TYPE[SC_RV_NTYPE] = {"ROOM", "PLATE", "HALL", "CHAMBER", "GATED"};
+static const char *const RV_PN[SC_RV_NTYPE][3] = {{"DECAY", "TONE", "INPUT TONE"}, {"DECAY", "DAMPING", "PRE-DELAY"},
+                                                {"DECAY", "SIZE", "PRE-DELAY"}, {"DECAY", "TONE", "EARLY"},
+                                                {"LENGTH", "TONE", "DENSITY"}};
+static void rv_type_turn(int32_t d)
+{
+    ui.rv_type = (uint8_t)sc_art_clamp((int32_t)ui.rv_type + (d > 0 ? 1 : -1), 0, SC_RV_NTYPE - 1);
+    fx_cc(SC_CC_REVERB_TYPE, (uint8_t)((ui.rv_type * 128u + 64u) / SC_RV_NTYPE));
+    app_say("TYPE", RV_TYPE[ui.rv_type]);
+    ui.redraw = 1;
+}
 static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the control's CC, posted */
 {
     const uint32_t i = FX_FIRST[ui.fx - 1u] + knob;
@@ -752,7 +765,7 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
     ui.fxv[i] = (uint8_t)v;
     fx_cc(FX_CTL[i].cc, (uint8_t)v);
     int_text(v, t);
-    app_say(FX_CTL[i].name, t);
+    app_say(ui.fx == 2u && knob < 3u ? RV_PN[ui.rv_type][knob] : FX_CTL[i].name, t);
     ui.redraw = 1;
 }
 
@@ -1089,6 +1102,8 @@ static void input(void)
             fx_turn(k - EN_K1, e);
         } else if (ui.fx == 1u && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
             echo_enc(k, e);
+        } else if (ui.fx == 2u && !ui.glo && k == EN_SELECT) {
+            rv_type_turn(e);
         } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
             if (k == EN_K1)
                 clash_select(SC_CLASH_SEL_RIDDIM, sc_eng.riddim.idx, e);
@@ -2058,6 +2073,8 @@ int app_expect(const char *what, int *got)
         *got = ui.fx;
     else if (!strncmp(what, "sc_fxv", 6))    /* sc_fxv0..6: an FX knob's value (CC scale) */
         *got = ui.fxv[atoi(what + 6) % FX_CTLS];
+    else if (!strcmp(what, "sc_rv_type"))    /* the reverb's TYPE (0 ROOM .. 4 GATED) */
+        *got = sc_eng.reverb.sel;
     else if (!strcmp(what, "sc_echo_mode"))  /* the echo's MODE (0..11), its heads, its spring in */
         *got = sc_eng.echo.mode;
     else if (!strcmp(what, "sc_echo_heads"))

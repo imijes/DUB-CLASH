@@ -179,16 +179,35 @@ wait 30
 expect sc_echo_mode 0
 expect sc_echo_heads 1
 tap FX
+wait 30
+said FX REVERB
+turn SELECT 1
+wait 30
+said TYPE PLATE
+expect sc_rv_type 1
+turn K3 1
+wait 30
+said PRE-DELAY 68
+expect sc_fxv6 68
+turn K4 5
+wait 30
+expect sc_fxv7 20
+turn K4 -5
+turn K3 -1
+turn SELECT -1
+wait 30
+said TYPE ROOM
+expect sc_rv_type 0
 tap FX
 wait 30
 said FX HPF
 turn K1 6
 wait 60
-expect sc_fxv7 24
+expect sc_fxv8 24
 expect sc_hpf 2
 turn K2 6
 wait 60
-expect sc_fxv8 24
+expect sc_fxv9 24
 expect sc_spring_hpf 2
 turn K1 -6
 turn K2 -6
@@ -197,7 +216,7 @@ wait 30
 expect sc_fx 4
 turn K3 5
 wait 60
-expect sc_fxv11 20
+expect sc_fxv12 20
 expect sc_fx_depth 15
 tap FX
 wait 30
