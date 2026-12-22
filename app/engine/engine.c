@@ -298,10 +298,13 @@ static int clash_live(const sc_clash *c)
 static void clash_cues(sc_engine *e)
 {
     const int due = e->clash.cfg.chain && sc_clash_volley_due(&e->clash, e->clock.tick);
-    if (due && e->crate.n)
-        sc_engine_riddim(e, sc_crate_pull(&e->crate));   // Clash mode: the next riddim off the crate, before its start
-    if (due && e->clash.state == SC_CLASH_PLAYING)   // a turn handoff (not the first volley: the stream already plays it)
-        handoff(e, 1);                               // the stream's crate pull: NEXT, if the gate lets it
+    // Clash mode round lock: a pair's A volley (its arm ending) takes deal slot round / 2 (wrapping), before its
+    // start; side B's volley answers on the same riddim. An empty crate keeps the riddim selected.
+    if (due && e->crate.n && e->clash.state == SC_CLASH_ARMED)
+        sc_engine_riddim(e, sc_crate_slot(&e->crate, e->clash.round / 2u));
+    if (due && e->clash.state == SC_CLASH_PLAYING)   // the A-to-B side handoff (not the first volley: the stream plays it)
+        handoff(e, 1);                               // NEXT, if the gate lets it (never mid-volley, reload or fade)
+    // TODO(preamp slice): a combo-trick override (REWIND + fader slam) asking NEXT, queued to a boundary via gate()
     sc_clash_step(&e->clash, e->clock.tick);
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }

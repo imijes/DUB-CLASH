@@ -44,7 +44,7 @@ static int  mask_has(const uint32_t *m, uint8_t i) { return (m[i >> 5] >> (i & 3
 static void fresh(sc_clash *c)    // a new clash: no riddim played, no plates stamped, no penalties
 {
     mask_clear(c->played); mask_clear(c->plates[0]); mask_clear(c->plates[1]);
-    c->repeats = c->pen[0] = c->pen[1] = 0; c->ndub = 0; c->dub = (sc_clash_dub){0, 0, 0, 0, 0, 0};
+    c->repeats = c->pen[0] = c->pen[1] = 0; c->a_riddim = SC_CLASH_NO_RIDDIM; c->ndub = 0; c->dub = (sc_clash_dub){0, 0, 0, 0, 0, 0};
 }
 
 void sc_clash_reset(sc_clash *c)
@@ -81,7 +81,9 @@ static void arm(sc_clash *c, uint32_t tick)
 
 static void round_start(sc_clash *c, uint32_t tick)   // a fresh volley: repeat tracking, the cue, PLAYING
 {
-    if (c->cfg.riddim != SC_CLASH_NO_RIDDIM && mask_take(c->played, c->cfg.riddim)) {
+    const int answer = c->cfg.chain && c->side == 1u && c->cfg.riddim == c->a_riddim;   // round lock: B on A's riddim
+    if (c->side == 0u) c->a_riddim = c->cfg.riddim;
+    if (!answer && c->cfg.riddim != SC_CLASH_NO_RIDDIM && mask_take(c->played, c->cfg.riddim)) {
         if (c->repeats < 255u) c->repeats++;
         c->pen[c->side] = (uint8_t)(c->pen[c->side] + c->cfg.repeat_pen < 255u ? c->pen[c->side] + c->cfg.repeat_pen : 255u);
     }

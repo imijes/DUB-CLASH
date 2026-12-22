@@ -69,7 +69,7 @@ typedef struct {
     uint32_t fx_n;                // the job's length (this block's k)
     uint32_t fx_jobs, fx_drops;   // jobs CPU2 did; jobs it dropped (wait -1), redone on CPU0
     uint32_t dry_clips;           // dry-block samples saturated summing the riddim, the groove and the section cues (before the bus)
-    sc_crate crate;               // Clash mode's riddim pulls (crate.h): one per volley when it holds any
+    sc_crate crate;               // Clash mode's riddims (crate.h): round-locked, deal slot round / 2 for both sides
     uint32_t crate_seed, starts;  // the crate's seed (sc_engine_crate_seed); clashes started (mixed into it)
     uint8_t  tune;                // SC_TUNE_*
     uint32_t tune_at;             // tick a pending fallback (beat) or hand-back (bar) lands; 0: none pending

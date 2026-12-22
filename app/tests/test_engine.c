@@ -1913,10 +1913,17 @@ static void test_crate(void)
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok2); e.clash.cfg.chain = 1;
     CC10X(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
-    CHECK("patrec crate: the engine pulls the volley's riddim off the crate", e.crate.pos == 1 && e.riddim.idx == e.crate.last && e.clash.cfg.riddim == e.crate.last
-          && e.riddim.missing == 0);
+    CHECK("round lock: round 1's A volley plays deal slot 0", e.crate.idx[0] == e.riddim.idx && e.clash.cfg.riddim == e.crate.idx[0]
+          && e.crate.last == e.crate.idx[0] && e.riddim.missing == 0 && !e.clash.repeats);
     for (int b = 0; b < 100000 && e.clash.round == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("patrec crate: the next volley pulls the next (one loop: reshuffled, repeats counted)", e.crate.deals >= 2 || e.crate.pos == 2);
+    CHECK("round lock: side B answers on slot 0, no repeat penalty", e.clash.side == 1 && e.clash.state == SC_CLASH_PLAYING
+          && e.clash.cfg.riddim == e.crate.idx[0] && !e.clash.repeats && !e.clash.pen[1]);
+    play_until(&e, SC_CLASH_JUDGE, out); CC10X(SC_CC_CLASH_VERDICT, 2); play_until(&e, SC_CLASH_PLAYING, out);
+    CHECK("round lock: round 2 plays slot 1 (wrapping)", e.clash.round == 2 && e.clash.side == 0 && e.clash.cfg.riddim == e.crate.idx[1u % e.crate.n]
+          && e.clash.repeats == (e.crate.n == 1u));
+    { static sc_engine z; sc_bank none; sc_bank_load(&none, 0, 0);
+      sc_engine_init(&z, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&z, &none); z.clash.cfg.chain = 1;
+      sc_crate zc = z.crate; CHECK("round lock: an empty crate slots NONE", sc_crate_slot(&zc, 3) == SC_CRATE_NONE); }
 }
 
 static void bt_feed(sc_btin *b, uint32_t n) { bt_fill(b, 8000, 8000, n); }

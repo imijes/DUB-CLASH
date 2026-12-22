@@ -60,6 +60,7 @@ typedef struct {
     // repeat-riddim tracking (cleared by START and reset): riddims started this clash, slots each sound stamped
     uint32_t played[SC_CLASH_MASK_WORDS], plates[SC_CLASH_SIDES][SC_CLASH_MASK_WORDS];
     uint8_t  repeats, pen[SC_CLASH_SIDES];   // repeated round starts; each sound's hype penalty (saturating)
+    uint8_t  a_riddim;                       // chain: the riddim side A's volley started on (B answers it, no repeat)
     uint32_t ndub;                           // stamps accepted this clash (dub is the last; 0: none yet)
     sc_clash_dub dub;
 } sc_clash;

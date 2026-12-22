@@ -21,5 +21,8 @@ typedef struct {
 void    sc_crate_fill(sc_crate *c, const sc_bank *bank, uint32_t seed);   // the bank's loops, shuffled
 void    sc_crate_seed(sc_crate *c, uint32_t seed);   // reshuffle now from seed (the order restarts)
 uint8_t sc_crate_pull(sc_crate *c);                  // the next riddim; SC_CRATE_NONE when the crate is empty
+// Clash mode round lock: round k (from 0) plays deal slot k, wrapping past n; SC_CRATE_NONE when empty (the caller
+// keeps its riddim). Both sides of a round share it. Sets last (the next reshuffle avoids it); pos unchanged.
+uint8_t sc_crate_slot(sc_crate *c, uint32_t k);
 static inline uint8_t sc_crate_left(const sc_crate *c) { return (uint8_t)(c->n - c->pos); }
 #endif

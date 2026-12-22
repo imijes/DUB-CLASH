@@ -47,3 +47,9 @@ uint8_t sc_crate_pull(sc_crate *c)
     if (c->pos >= c->n) deal(c);                   // exhausted: reshuffle
     return c->last = c->idx[c->pos++];
 }
+
+uint8_t sc_crate_slot(sc_crate *c, uint32_t k)
+{
+    if (!c->n) return SC_CRATE_NONE;
+    return c->last = c->idx[k % c->n];
+}
