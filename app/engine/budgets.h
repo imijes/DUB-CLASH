@@ -36,9 +36,9 @@
 #define SC_POOL_IN_USE        SC_KIB(64 + 64 + 32 + 6)
 
 /* Flash/ROM (read-only at runtime): template leaves about 372 KB; code growth needs the rest. */
-#define SC_FLASH_DATA_CAP     SC_KIB(212)
+#define SC_FLASH_DATA_CAP     SC_KIB(231)
 #define SC_MC_BANK_BYTES      SC_KIB(128)     // placeholder: MC sample bank (tools/bake_riddims.py's max)
-#define SC_ART_BYTES          SC_KIB(84)      // the Clash stage's art (ui/clash_art.h): 84,800 B in use (run-length sprites 56,238 B), asserted in ui/art.h
+#define SC_ART_BYTES          SC_KIB(102)     // the Clash stage's art (ui/clash_art.h): 104,152 B in use (run-length sprites 75,516 B), asserted in ui/art.h
 #define SC_FLASH_DATA_TOTAL   (SC_MC_BANK_BYTES + SC_ART_BYTES)
 
 _Static_assert(SC_RAM_TOTAL <= SC_RAM_CAP, "Soundclash RAM (.bss) caps exceed SC_RAM_CAP");

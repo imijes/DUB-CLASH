@@ -66,6 +66,18 @@ every verdict: three rounds, the crew knocked out, a rematch; the camera moving 
   +1 KB, RAM ±0. Hardware (7F5E5631, 5 min load): `maxus` **3,043 us**, BT 0 / 0 / 0, crashes 0; one audio dropout
   about 12 s in, likely the iPhone stream paused then (the user paused it around then); not seen again in a
   repro of 8 pull-ups over 4 clashes, a pause included.
+- Player1's combo attacks (plain AEAAEE6F, receiver 88E65B51): Attack2 and Attack3 baked (run-length 9,462 + 9,816
+  B, tables +74 B: art 104,152 B of `SC_ART_BYTES` 102 KiB = 104,448 B; flash data 230 KiB of `SC_FLASH_DATA_CAP` 231
+  KiB). Side A's hype tiers, once each a round: 1 / 2 / 3 without a riddim bank (stamps refused: three pull-ups are
+  all a round has; seen refused on the FM-1 too), 3 / 4 / 5 with one. Each: a 2x integer zoom on Player1 (window x
+  113..233, y 109..192), the attack once the camera rests, then wide; side A's round over (JUDGE, side B, abort):
+  its idle first, a pass of its own. A step at 2x: <= 6 bands. Flash +19,928 B (plain) / +19,972 B (receiver), of
+  it art 19,352 B; RAM, `.ram_text`, pool ±0. Hardware (88E65B51): the load ran before the phone had reconnected
+  after the install (`ppm` 0: no stream): dropouts 0 over 102 readings, crashes 0, all three zoomed tiers each
+  round 1; streaming later (snapshots 3..5, no load): `maxus` **3,263 us**, BT 0 / 0 / 0. A load while streaming
+  is owed.
+- The ~17,200 us TIMER5 `gap` (88E65B51's snapshots): absent while nothing streamed (167 / 1,987 us), there in the
+  window the phone connected (`ppm` 0 -> 365) and the next, gone after (132 us): the phone connecting, not the stage.
 - Open: TIMER5 `gap` ~17,200 us in the first 5 min of each of the last three installs (134-141 us after); GLO toggles
   do not reproduce it (171-193 us). Probably the boot or the phone connecting; not audio (no dropouts).
 

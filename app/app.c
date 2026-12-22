@@ -118,7 +118,9 @@ static const _Alignas(4) uint8_t sc_bank_blob[] = {
 _Static_assert(sizeof sc_bank_blob <= SC_MC_BANK_BYTES, "riddims.inc over SC_MC_BANK_BYTES");
 #define SC_BANK_BLOB sc_bank_blob
 #define SC_BANK_LEN ((uint32_t)sizeof sc_bank_blob)
+#define STAGE_COMBO_HYPE SC_ART_COMBO_BANK   /* (ui/art.h: Player1's combo tiers, by whether stamps can land) */
 #else
+#define STAGE_COMBO_HYPE SC_ART_COMBO_NO_BANK
 #define SC_BANK_BLOB ((const uint8_t *)0)
 #define SC_BANK_LEN 0u
 #endif
@@ -323,6 +325,8 @@ static struct {
     uint16_t stage_mc_key;               /* ...the MC's last attack beat (round, beat), so one each */
     uint8_t stage_walk, stage_walk_n;    /* ...Player1's walk-in: px still to its place (0: there), its steps */
     uint8_t stage_sway;                  /* ...Player1's footwork phase at home (art.h: 0 still, 1..6 under way) */
+    uint8_t stage_combo, stage_tier;     /* ...its combo: 0 none, 1 zooming in, 2 playing; the highest tier played in
+                                            side A's round (0 outside one) */
     uint32_t stage_sway_due, stage_rng;  /* ...when the next may start (a random dwell), or leave an end (a random
                                             hold); its random state */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
@@ -996,7 +1000,7 @@ static void stage_draw(uint32_t now)
             ui.stage_due[i] = now + c->frame_ms + (i + 1u) % SC_ART_CHARS * c->frame_ms / SC_ART_CHARS;
         }
         sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side);   /* the shot the clash is in, cut to */
-        ui.stage_p1 = 0;                     /* (an attack under way is dropped: the idles from their first frame) */
+        ui.stage_p1 = ui.stage_combo = 0;    /* (an attack under way is dropped: the idles from their first frame) */
         ui.stage_walk_n = 0;                 /* no clash on: Player1 walks in from the right */
         ui.stage_sway = 0, ui.stage_rng ^= now;
         ui.stage_sway_due = now + sc_art_sway_dwell(&ui.stage_rng);
@@ -1019,6 +1023,9 @@ static void stage_turn(uint32_t now)
     const sc_clash *cl = &sc_eng.clash;
     if (!ui.page || !ui.stage || !ui.stage_up)
         return;
+    groove = sc_art_crew_groove(cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE, cl->side, cl->stamps,
+                                cl->reloads, cl->pen[0]);
+    ui.stage_groove = (uint8_t)groove;
     if (ui.stage_pend.y0 < ui.stage_pend.y1) {
         stage_band();
         return;
@@ -1034,7 +1041,26 @@ static void stage_turn(uint32_t now)
         ui.stage_wins = cl->wins[0], ui.stage_p1 = 0;
     else if (cl->wins[0] > ui.stage_wins && !ui.stage_p1 && !m->fade && m->wins == ui.stage_wins)
         ui.stage_wins++, ui.stage_p1 = 1;    /* side A won a round: Player1 attacks, then the knock-out */
-    if (ui.stage_sway && (cl->side || m->fade || ui.stage_p1 || m->from != m->to
+    const int live_a = !cl->side && (cl->state == SC_CLASH_PLAYING || cl->state == SC_CLASH_RELOAD);   /* side A's round */
+    if (ui.stage_combo && !live_a) {     /* the round over (judged, or side B's): the combo dropped */
+        const uint32_t was = stage_frame(SC_ART_PLAYER1);
+        ui.stage_combo = 0;
+        if (ui.stage_clip[SC_ART_PLAYER1] != SC_ART_IDLE[SC_ART_PLAYER1]) {   /* its idle again, a pass of its own */
+            ui.stage_clip[SC_ART_PLAYER1] = SC_ART_IDLE[SC_ART_PLAYER1], ui.stage_pos[SC_ART_PLAYER1] = 0;
+            stage_pending(sc_art_on_screen(sc_art_dirty(was, stage_frame(SC_ART_PLAYER1)), sc_art_cam_view(m)));
+            return;
+        }
+    }
+    if (!live_a)                             /* outside side A's round: its combo tiers anew (a rematch too) */
+        ui.stage_tier = 0;
+    if (!ui.stage_combo && !ui.stage_p1 && !ui.stage_walk && !m->fade && live_a && m->to == SC_ART_SHOT_WIDE && m->from == m->to
+        && ui.stage_clip[SC_ART_PLAYER1] == SC_ART_IDLE[SC_ART_PLAYER1]) {
+        const uint32_t up = (uint32_t)cl->stamps + cl->reloads, hype = up > cl->pen[0] ? up - cl->pen[0] : 0u;
+        const uint32_t tier = sc_art_combo_tier(hype, STAGE_COMBO_HYPE);
+        if (tier > ui.stage_tier)            /* a combo: the camera on Player1 first (its footwork home first) */
+            ui.stage_tier = (uint8_t)tier, ui.stage_combo = 1;
+    }
+    if (ui.stage_sway && (cl->side || m->fade || ui.stage_p1 || ui.stage_combo || m->from != m->to
                           || ui.stage_clip[SC_ART_PLAYER1] != SC_ART_IDLE[SC_ART_PLAYER1])) {
         const sc_art_rect b = sc_art_box(stage_frame(SC_ART_PLAYER1));   /* footwork stopped: home, a pass of its own */
         const int32_t dx = stage_p1_dx();
@@ -1043,7 +1069,8 @@ static void stage_turn(uint32_t now)
         stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(b, dx), b), sc_art_cam_view(m)));
         return;
     }
-    k = sc_art_cam_tick(&ui.stage_cam, cl->side, cl->wins[0], ui.stage_p1 != 0u, now);
+    k = sc_art_cam_tick(&ui.stage_cam, cl->side, cl->wins[0],
+                        ui.stage_p1 ? SC_ART_HOLD_WIDE : ui.stage_combo ? SC_ART_HOLD_P1 : SC_ART_HOLD_NONE, now);
     if (k == SC_ART_CAM_FRAME) {
         stage_pending((sc_art_rect){0, SC_ART_TOP, 240, STAGE_HUD_Y});
         return;
@@ -1054,6 +1081,11 @@ static void stage_turn(uint32_t now)
     }
     if (m->from != m->to)
         return;
+    if (ui.stage_combo == 1u && m->to == SC_ART_SHOT_P1) {   /* the camera on Player1, at rest: its combo attack */
+        ui.stage_combo = 2;
+        stage_attack(SC_ART_PLAYER1, SC_ART_PLAYER1_ATTACK1 + ui.stage_tier - 1u, now);
+        return;
+    }
     if (ui.stage_p1 == 1u && m->to == SC_ART_SHOT_WIDE && !m->fade) {   /* the camera wide, at rest: Player1 attacks */
         ui.stage_p1 = 2;
         stage_attack(SC_ART_PLAYER1, SC_ART_PLAYER1_ATTACK1, now);
@@ -1069,9 +1101,6 @@ static void stage_turn(uint32_t now)
             return;
         }
     }
-    groove = sc_art_crew_groove(cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE, cl->side, cl->stamps,
-                                cl->reloads, cl->pen[0]);
-    ui.stage_groove = (uint8_t)groove;
     for (i = 0; i < SC_ART_CHARS; i++) {     /* an NPC held: due at once while off its frame 0, then not at all */
         const int held = i < SC_ART_PLAYER1 && !groove;
         if (!(m->ko >> i & 1u) && m->fade != i + 1u && (held ? ui.stage_pos[i] != 0u : (int32_t)(now - ui.stage_due[i]) >= 0))
@@ -1096,7 +1125,7 @@ static void stage_turn(uint32_t now)
     } else if (ui.stage_clip[i] != SC_ART_IDLE[i] && ui.stage_pos[i] + 1u >= c->frame_count) {   /* an attack played */
         ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
         if (i == SC_ART_PLAYER1)
-            ui.stage_p1 = 0;                 /* (the knock-out it was for, next) */
+            ui.stage_p1 = ui.stage_combo = 0;   /* (the knock-out it was for, or the camera back, next) */
     } else {
         ui.stage_pos[i] = (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
         if (i == SC_ART_PLAYER1) {           /* footwork: a phase a step, at home in the wide shot only */
@@ -1105,7 +1134,7 @@ static void stage_turn(uint32_t now)
                 ui.stage_sway = (uint8_t)((ui.stage_sway + 1u) % SC_ART_SWAY_PHASES);   /* (held at an end till due) */
                 ui.stage_sway_due = now + (!ui.stage_sway ? sc_art_sway_dwell(&ui.stage_rng)    /* home: a random dwell */
                                            : sc_art_sway_hold(&ui.stage_rng));                  /* (used at an end) */
-            } else if (!ui.stage_sway && !cl->side && m->to == SC_ART_SHOT_WIDE && !m->fade
+            } else if (!ui.stage_sway && !ui.stage_combo && !cl->side && m->to == SC_ART_SHOT_WIDE && !m->fade
                        && (int32_t)(now - ui.stage_sway_due) >= 0) {
                 ui.stage_sway = 1;
                 ui.stage_sway_due = now + sc_art_sway_hold(&ui.stage_rng);
@@ -1641,6 +1670,8 @@ int app_expect(const char *what, int *got)
         *got = ui.stage_clip[SC_ART_PLAYER1];
     else if (!strcmp(what, "sc_stage_clip_mc"))   /* the MC's clip (SC_ART_MC_ATTACK 5, its idle 4) */
         *got = ui.stage_clip[SC_ART_MC];
+    else if (!strcmp(what, "sc_stage_combo"))  /* Player1's combo: 0 none, 1 zooming in, 2 playing; + 16 x its tier */
+        *got = ui.stage_combo + 16u * ui.stage_tier;
     else if (!strcmp(what, "sc_stage_sway"))   /* Player1's footwork phase (0 still, 1..6) */
         *got = ui.stage_sway;
     else if (!strcmp(what, "sc_stage_walk"))   /* Player1's walk-in: px still to go (0: in place) */

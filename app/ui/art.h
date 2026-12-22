@@ -158,14 +158,31 @@ static inline uint32_t sc_art_sway_end(uint32_t phase) { return sc_art_sway_dx(p
 static inline uint32_t sc_art_sway_hold(uint32_t *rng) { return SC_ART_HOLD_MS + (sc_art_rand(rng) & (SC_ART_HOLD_RND - 1u)); }
 static inline sc_art_rect sc_art_shift(sc_art_rect r, int32_t dx) { r.x0 += dx, r.x1 += dx; return r; }
 enum { SC_ART_SHOT_WIDE, SC_ART_SHOT_CREW, SC_ART_SHOT_KO };   // SC_ART_SHOT_KO + i: locked on NPC i
+#define SC_ART_SHOT_P1 (SC_ART_SHOT_KO + SC_ART_PLAYER1)         // ...and on Player1's combo attacks
 static inline int32_t sc_art_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
-static inline sc_art_rect sc_art_idle_box(uint32_t chr)   // a character's idle frames, all of them
+static inline sc_art_rect sc_art_clip_box(uint32_t clip)   // a baked clip's frames, all of them
 {
-    const sc_art_clip *c = &SC_ART_CLIP[SC_ART_IDLE[chr % SC_ART_CHARS]];
+    const sc_art_clip *c = &SC_ART_CLIP[clip % SC_ART_CLIPS];
     sc_art_rect r = sc_art_box(SC_ART_SEQ[c->seq]);
     uint32_t k;
     for (k = 1; k < c->frame_count; k++) r = sc_art_join(r, sc_art_box(SC_ART_SEQ[c->seq + k]));
     return r;
+}
+static inline sc_art_rect sc_art_idle_box(uint32_t chr) { return sc_art_clip_box(SC_ART_IDLE[chr % SC_ART_CHARS]); }
+/* Player1's combo attacks, a zoom (2x) on it each: Attack1..3 by side A's hype tier in an active round (base + 0,
+ * 1, 2 and up: SC_ART_COMBO_BANK with a riddim bank; without one stamps are refused and three pull-ups are all a round
+ * has, so SC_ART_COMBO_NO_BANK), each tier once a round, one combo at a time, from the wide shot at rest (a jump in
+ * hype plays the tier it reached); the window on all three's frames */
+#define SC_ART_COMBO_BANK 3u
+#define SC_ART_COMBO_NO_BANK 1u
+static inline uint32_t sc_art_combo_tier(uint32_t hype, uint32_t base)   // 0: none, 1..3: Attack1..3
+{
+    return hype < base ? 0u : hype - base >= 2u ? 3u : hype - base + 1u;
+}
+static inline sc_art_rect sc_art_combo_box(void)
+{
+    return sc_art_join(sc_art_join(sc_art_clip_box(SC_ART_PLAYER1_ATTACK1), sc_art_clip_box(SC_ART_PLAYER1_ATTACK2)),
+                       sc_art_clip_box(SC_ART_PLAYER1_ATTACK3));
 }
 // a shot's view; ko: the NPCs knocked out (the crew's window left on the first one standing, Player1 kept out of it)
 static inline sc_art_view sc_art_shot(uint32_t shot, uint32_t ko)
@@ -178,7 +195,7 @@ static inline sc_art_view sc_art_shot(uint32_t shot, uint32_t ko)
             v.x16 = sc_art_clamp(sc_art_idle_box(i).x0, 0, sc_art_idle_box(SC_ART_PLAYER1).x0 - SC_ART_WIN_W) << 16;
         v.y16 = SC_ART_CREW_Y << 16, v.step = 32768;
     } else if (shot >= SC_ART_SHOT_KO) {    // the window centred on the NPC, inside the world's stage rows
-        sc_art_rect b = sc_art_idle_box(shot - SC_ART_SHOT_KO);
+        sc_art_rect b = shot == SC_ART_SHOT_P1 ? sc_art_combo_box() : sc_art_idle_box(shot - SC_ART_SHOT_KO);
         v.x16 = sc_art_clamp((b.x0 + b.x1) / 2 - SC_ART_WIN_W / 2, 0, SC_ART_W - SC_ART_WIN_W) << 16;
         v.y16 = sc_art_clamp((b.y0 + b.y1) / 2 - SC_ART_WIN_H / 2, SC_ART_TOP, SC_ART_CREW_Y) << 16;
         v.step = 32768;
@@ -273,9 +290,11 @@ static inline sc_art_view sc_art_cam_view(const sc_art_cam *c)
     return c->from == c->to ? sc_art_shot(c->to, c->ko)
                             : sc_art_tween(sc_art_shot(c->from, c->ko), sc_art_shot(c->to, c->ko), sc_art_ease(c->u));
 }
-static inline uint32_t sc_art_cam_want(const sc_art_cam *c, uint32_t side, uint32_t hold)   // hold: wide, for Player1
+enum { SC_ART_HOLD_NONE, SC_ART_HOLD_WIDE, SC_ART_HOLD_P1 };   // Player1's attacks: wide (a round win), on it (a combo)
+static inline uint32_t sc_art_cam_want(const sc_art_cam *c, uint32_t side, uint32_t hold)
 {
-    return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : hold || !side ? SC_ART_SHOT_WIDE : SC_ART_SHOT_CREW;
+    return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : hold == SC_ART_HOLD_P1 ? SC_ART_SHOT_P1
+                   : hold || !side ? SC_ART_SHOT_WIDE : SC_ART_SHOT_CREW;
 }
 static inline void sc_art_cam_cut(sc_art_cam *c, uint32_t side)   // the stage put up: no move, a fade done
 {
@@ -283,7 +302,7 @@ static inline void sc_art_cam_cut(sc_art_cam *c, uint32_t side)   // the stage p
     c->from = c->to = (uint8_t)sc_art_cam_want(c, side, 0);
 }
 // a pass with nothing pending: FRAME (draw the stage whole: a move's frame, or its end), FADE (the NPC's box), IDLE.
-// hold: Player1's attack, pending or playing: the camera wide, and a new knock-out waits for it to end
+// hold (SC_ART_HOLD_*): Player1's attack, pending or playing: the camera wide or on it; a new knock-out waits for it
 static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wins_a, uint32_t hold, uint32_t now)
 {
     uint32_t i, want;

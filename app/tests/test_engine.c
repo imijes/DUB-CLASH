@@ -3477,6 +3477,40 @@ static void test_art_cam(void)
         }
         CHECK("art walk-in: from wholly off the right edge; each step's bands <= SC_ART_REDRAW_PX, <= 7 of them", walk && bands <= 7u);
     }
+    {                                             // Player1's combo zoom: tiers, its 2x shot, an attack step's bands there
+        sc_art_view v = sc_art_shot(SC_ART_SHOT_P1, 0);
+        sc_art_rect cb = sc_art_combo_box(), win;
+        sc_art_cam c = {0};
+        uint32_t clip, pos, bands = 0, ok = sc_art_view_shift(v) == 1;   // an integer 2x: runs doubled, no sampling
+        win.x0 = (int32_t)(v.x16 >> 16), win.y0 = (int32_t)(v.y16 >> 16);
+        win.x1 = win.x0 + SC_ART_WIN_W, win.y1 = win.y0 + SC_ART_WIN_H;
+        ok &= win.x0 <= cb.x0 && win.x1 >= cb.x1 && win.y0 >= SC_ART_TOP && win.y1 <= (int32_t)SC_ART_HUD_Y;   // all its swing across
+        ok &= sc_art_combo_tier(0, 1) == 0 && sc_art_combo_tier(1, 1) == 1 && sc_art_combo_tier(2, 1) == 2
+              && sc_art_combo_tier(3, 1) == 3 && sc_art_combo_tier(9, 1) == 3;                      // no bank: 1 / 2 / 3
+        ok &= sc_art_combo_tier(2, 3) == 0 && sc_art_combo_tier(3, 3) == 1 && sc_art_combo_tier(4, 3) == 2
+              && sc_art_combo_tier(5, 3) == 3;                                                       // a bank: 3 / 4 / 5
+        ok &= sc_art_cam_want(&c, 0, SC_ART_HOLD_P1) == SC_ART_SHOT_P1 && sc_art_cam_want(&c, 1, SC_ART_HOLD_P1) == SC_ART_SHOT_P1;
+        c.fade = 1;
+        ok &= sc_art_cam_want(&c, 0, SC_ART_HOLD_P1) == SC_ART_SHOT_KO;                              // a knock-out first
+        for (clip = SC_ART_PLAYER1_IDLE; clip <= SC_ART_PLAYER1_ATTACK3; clip++) {
+            const sc_art_clip *cl = &SC_ART_CLIP[clip];
+            if (cl->seq == 65535u) continue;      // not baked
+            for (pos = 0; pos < cl->frame_count; pos++) {
+                const uint32_t a0 = sc_art_frame_of(SC_ART_PLAYER1, clip, pos);
+                const uint32_t a1 = sc_art_frame_of(SC_ART_PLAYER1, clip, (pos + 1u) % cl->frame_count);
+                sc_art_rect d = sc_art_on_screen(sc_art_dirty(a0, a1), v);
+                uint32_t nb;
+                ok &= d.y0 >= SC_ART_TOP && d.y1 <= (int32_t)SC_ART_HUD_Y;              // rows 26..31 and >= 198 left alone
+                for (nb = 0; d.y0 < d.y1; nb++) { sc_art_rect b = sc_art_band(d, d.y0); d.y0 = b.y1;
+                    ok &= (uint32_t)((b.x1 - b.x0) * (b.y1 - b.y0)) <= SC_ART_REDRAW_PX; }
+                if (nb > bands) bands = nb;
+            }
+        }
+        printf("   art combo zoom: window x %d..%d y %d..%d on Player1's swing x %d..%d y %d..%d; most bands a step %u\n",
+               (int)win.x0, (int)win.x1, (int)win.y0, (int)win.y1, (int)cb.x0, (int)cb.x1, (int)cb.y0, (int)cb.y1, (unsigned)bands);
+        CHECK("art combo: tiers 1/2/3 (no bank), 3/4/5 (bank); 2x integer shot on Player1; steps <= 7 bands of <= SC_ART_REDRAW_PX",
+              ok && bands <= 7u);
+    }
     CHECK("art cam: the KO dither keeps about half at 8, its grain finer than a 2x pixel", n8 * 10u > n16 * 4u && n8 * 10u < n16 * 6u && grain > 50);
 }
 
