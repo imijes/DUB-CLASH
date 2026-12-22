@@ -1,0 +1,44 @@
+# The stage's attacks (ui/art.h; app.c stage_turn): Player1's Attack1 on a side A round win, the camera wide and at
+# rest first, the knock-out after it; the MC's attack on side B's attack beats (every 4 bars, the camera on the crew).
+# Per-round verdicts (CC 118 off) so a win comes after one round.
+wait 600
+midi B9 76 00
+wait 30
+tap SEQ
+wait 30
+tap GLO
+wait 600
+expect sc_stage 1
+expect sc_stage_clip_p1 6
+expect sc_stage_clip_mc 4
+tap PLAY
+wait 2300
+expect sc_clash 2
+# side A's 16 bars (32 s at 120 BPM), then judged
+wait 32000
+expect sc_clash 4
+expect sc_stage_shot 0
+# side A wins the round: Player1 attacks (9 frames, 200 ms each), the camera wide though side B is up next
+midi B9 69 00
+wait 300
+expect sc_stage_clip_p1 8
+expect sc_stage_shot 0
+expect sc_stage_ko 0
+wait 800
+shot attack-p1.png
+wait 1200
+expect sc_stage_clip_p1 6
+# then the knock-out: the camera on the Speaker, its fade, then the crew's shot for side B
+wait 1500
+expect sc_stage_ko 1
+# side B's round (armed a bar after the verdict): the MC's attack beat on its bar 5 (2 + 8 s after the verdict)
+wait 6600
+expect sc_clash 2
+expect sc_stage_shot 1
+expect sc_stage_clip_mc 5
+wait 600
+shot attack-mc.png
+wait 1400
+expect sc_stage_clip_mc 4
+expect sc_drops 0
+expect sc_dry_clips 0

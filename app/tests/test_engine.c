@@ -3380,15 +3380,15 @@ static void test_art_cam(void)
     }
     off &= sc_art_shot(SC_ART_SHOT_CREW, 0).x16 == 0;   // the crew whole: the window agreed, the MC's edge cut
     memset(&c, 0, sizeof c);                      // the shots and knock-outs, by the clash
-    seq &= sc_art_cam_tick(&c, 0, 0, 1000) == SC_ART_CAM_IDLE && c.to == SC_ART_SHOT_WIDE;
-    seq &= sc_art_cam_tick(&c, 1, 0, 1000) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_CREW && c.from == SC_ART_SHOT_WIDE;
-    for (t = 1000; c.from != c.to && t < 3000; t += 20) frames += sc_art_cam_tick(&c, 1, 0, t) == SC_ART_CAM_FRAME;
+    seq &= sc_art_cam_tick(&c, 0, 0, 0, 1000) == SC_ART_CAM_IDLE && c.to == SC_ART_SHOT_WIDE;
+    seq &= sc_art_cam_tick(&c, 1, 0, 0, 1000) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_CREW && c.from == SC_ART_SHOT_WIDE;
+    for (t = 1000; c.from != c.to && t < 3000; t += 20) frames += sc_art_cam_tick(&c, 1, 0, 0, t) == SC_ART_CAM_FRAME;
     seq &= c.from == SC_ART_SHOT_CREW && t - 1000 >= SC_ART_CAM_MS && t - 1000 <= SC_ART_CAM_MS + 40u;
     for (k = 0; k < 3u; k++) {                    // side B loses three rounds: Speaker, Selector, MC, in order
         uint32_t fades = 0;
-        seq &= sc_art_cam_tick(&c, 1, k + 1u, t) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_KO + k && c.fade == k + 1u;
+        seq &= sc_art_cam_tick(&c, 1, k + 1u, 0, t) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_KO + k && c.fade == k + 1u;
         for (; c.fade && t < 60000u; t += 20) {
-            uint32_t r = sc_art_cam_tick(&c, 1, k + 1u, t);
+            uint32_t r = sc_art_cam_tick(&c, 1, k + 1u, 0, t);
             fades += r == SC_ART_CAM_FADE;
             if (r == SC_ART_CAM_FADE && c.lvl == 1u) {   // the dim step: the fading NPC on SC_ART_PAL_DIM, whole
                 sc_art_cam_scene(&c, &sc);
@@ -3398,10 +3398,14 @@ static void test_art_cam(void)
         seq &= fades == SC_ART_FADE_GONE && (c.ko >> k & 1u);
         sc_art_cam_scene(&c, &sc);
         seq &= sc.keep[k] == 0u && sc.keep[SC_ART_PLAYER1] == 16u;
-        for (; c.to != SC_ART_SHOT_CREW || c.from != c.to; t += 20) sc_art_cam_tick(&c, 1, k + 1u, t);   // back on the crew
+        for (; c.to != SC_ART_SHOT_CREW || c.from != c.to; t += 20) sc_art_cam_tick(&c, 1, k + 1u, 0, t);   // back on the crew
     }
-    seq &= c.ko == 7u && sc_art_cam_tick(&c, 1, 4, t) == SC_ART_CAM_IDLE && c.fade == 0u;   // none left to knock out
-    seq &= sc_art_cam_tick(&c, 0, 0, t) == SC_ART_CAM_FRAME && c.ko == 0u && c.to == SC_ART_SHOT_WIDE && c.from == c.to;
+    seq &= c.ko == 7u && sc_art_cam_tick(&c, 1, 4, 0, t) == SC_ART_CAM_IDLE && c.fade == 0u;   // none left to knock out
+    seq &= sc_art_cam_tick(&c, 0, 0, 0, t) == SC_ART_CAM_FRAME && c.ko == 0u && c.to == SC_ART_SHOT_WIDE && c.from == c.to;
+    // Player1's attack holds the camera wide and the knock-out back: side B's turn, a win, wide until it ends
+    seq &= sc_art_cam_tick(&c, 1, 0, 1, t) == SC_ART_CAM_IDLE && c.to == SC_ART_SHOT_WIDE;
+    seq &= sc_art_cam_tick(&c, 1, 1, 1, t + 20) == SC_ART_CAM_IDLE && c.fade == 0u && c.wins == 0u;
+    seq &= sc_art_cam_tick(&c, 1, 1, 0, t + 40) == SC_ART_CAM_FRAME && c.fade == 1u && c.to == SC_ART_SHOT_KO;
     {                                             // the dither at 2x: about half the pixels at 8, mixed inside 2x2 blocks
         sc_art_view v = sc_art_shot(SC_ART_SHOT_CREW, 0);
         uint32_t f = sc_art_frame_of(SC_ART_SPEAKER, SC_ART_IDLE[SC_ART_SPEAKER], 0);

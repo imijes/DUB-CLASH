@@ -14,6 +14,7 @@ wait 60
 expect sc_stage 1
 expect sc_stage_frame 0
 expect sc_stage_pend 0
+expect sc_stage_groove 1
 # side A: the wide shot, no one knocked out (the camera: art.h)
 expect sc_stage_shot 0
 expect sc_stage_ko 0

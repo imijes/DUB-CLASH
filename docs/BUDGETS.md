@@ -53,6 +53,10 @@ every verdict: three rounds, the crew knocked out, a rematch; the camera moving 
   Hardware (C8732B67, iPhone streaming, a 4.5 min load with two pull-ups in each round 1): `maxus` **3,263 us**, BT
   0 / 0 / 0, dropouts 0, crashes 0, TIMER5 `gap` 128 us (no first-window spike this time). Seen on the screen: the
   stare-down, the unlock on the second pull-up, side B's groove, the knocked out hidden.
+- The stage's attacks (plain DAD8EC04, receiver EF2A87EA): Player1's Attack1 on each side A round win (the camera
+  wide and at rest first, the knock-out after it); the MC's attack on side B's bars 1, 5, 9, 13 (the camera on the
+  crew, at rest). Never on a pass a move or cut draws; split steps banded as before. Flash +704 / +732 B, RAM +16 B.
+  Hardware (EF2A87EA, 5 min load): `maxus` **3,231 us**, BT 0 / 0 / 0 at 5 and 10 min, dropouts 0, crashes 0.
 - Open: TIMER5 `gap` ~17,200 us in the first 5 min of each of the last three installs (134-141 us after); GLO toggles
   do not reproduce it (171-193 us). Probably the boot or the phone connecting; not audio (no dropouts).
 

@@ -318,6 +318,9 @@ static struct {
     sc_art_rect stage_pend;              /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX from stage_pend.y0 */
     sc_art_cam stage_cam;                /* ...its camera: the shot by the clash's side, the crew's knock-outs (zero: wide) */
     uint8_t stage_groove;                /* ...the crew grooving (1) or held on frame 0 (side A, under the hype unlock) */
+    uint8_t stage_wins;                  /* ...side A's wins its Player1 has attacked for */
+    uint8_t stage_p1;                    /* ...Player1's attack: 0 none, 1 due (the camera going wide), 2 playing */
+    uint16_t stage_mc_key;               /* ...the MC's last attack beat (round, beat), so one each */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -942,6 +945,14 @@ static void stage_pending(sc_art_rect r)  /* r to be drawn, its first band now (
     else
         ui.stage_pend.y0 = ui.stage_pend.y1 = 0;
 }
+static void stage_attack(uint32_t i, uint32_t clip, uint32_t now)   /* character i's attack from its first frame, now */
+{
+    const uint32_t from = stage_frame(i);
+    ui.stage_clip[i] = (uint8_t)clip;
+    ui.stage_pos[i] = 0;
+    ui.stage_due[i] = now + sc_art_clip_of(i, clip)->frame_ms;
+    stage_pending(sc_art_on_screen(sc_art_dirty(from, stage_frame(i)), sc_art_cam_view(&ui.stage_cam)));
+}
 
 static void stage_hud(void)              /* round and phase, reloads and stamps left, the phase's progress */
 {
@@ -976,6 +987,7 @@ static void stage_draw(uint32_t now)
             ui.stage_due[i] = now + c->frame_ms + (i + 1u) % SC_ART_CHARS * c->frame_ms / SC_ART_CHARS;
         }
         sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side);   /* the shot the clash is in, cut to */
+        ui.stage_p1 = 0;                     /* (an attack under way is dropped: the idles from their first frame) */
         ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};   /* painted whole, a band a pass */
     }
     stage_hud();
@@ -996,7 +1008,11 @@ static void stage_turn(uint32_t now)
         stage_band();
         return;
     }
-    k = sc_art_cam_tick(&ui.stage_cam, sc_eng.clash.side, sc_eng.clash.wins[0], now);
+    if (cl->wins[0] < ui.stage_wins)         /* a rematch: no attack owed */
+        ui.stage_wins = cl->wins[0], ui.stage_p1 = 0;
+    else if (cl->wins[0] > ui.stage_wins && !ui.stage_p1 && !m->fade && m->wins == ui.stage_wins)
+        ui.stage_wins++, ui.stage_p1 = 1;    /* side A won a round: Player1 attacks, then the knock-out */
+    k = sc_art_cam_tick(&ui.stage_cam, cl->side, cl->wins[0], ui.stage_p1 != 0u, now);
     if (k == SC_ART_CAM_FRAME) {
         stage_pending((sc_art_rect){0, SC_ART_TOP, 240, STAGE_HUD_Y});
         return;
@@ -1007,6 +1023,21 @@ static void stage_turn(uint32_t now)
     }
     if (m->from != m->to)
         return;
+    if (ui.stage_p1 == 1u && m->to == SC_ART_SHOT_WIDE && !m->fade) {   /* the camera wide, at rest: Player1 attacks */
+        ui.stage_p1 = 2;
+        stage_attack(SC_ART_PLAYER1, SC_ART_PLAYER1_ATTACK1, now);
+        return;
+    }
+    if (cl->state == SC_CLASH_PLAYING && cl->side && m->to == SC_ART_SHOT_CREW && !(m->ko >> SC_ART_MC & 1u)
+        && m->fade != SC_ART_MC + 1u && ui.stage_clip[SC_ART_MC] == SC_ART_IDLE[SC_ART_MC]) {   /* side B: the MC's beat */
+        const uint32_t bar = (sc_eng.clock.tick - cl->t0) / SC_CLASH_BAR;
+        const uint16_t key = (uint16_t)(cl->round * 16u + bar / SC_ART_MC_BARS + 1u);
+        if (bar % SC_ART_MC_BARS == 0u && key != ui.stage_mc_key) {
+            ui.stage_mc_key = key;
+            stage_attack(SC_ART_MC, SC_ART_MC_ATTACK, now);
+            return;
+        }
+    }
     groove = sc_art_crew_groove(cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE, cl->side, cl->stamps,
                                 cl->reloads, cl->pen[0]);
     ui.stage_groove = (uint8_t)groove;
@@ -1019,7 +1050,14 @@ static void stage_turn(uint32_t now)
         return;
     c = sc_art_clip_of(i, ui.stage_clip[i]);
     from = stage_frame(i);
-    ui.stage_pos[i] = i < SC_ART_PLAYER1 && !groove ? 0u : (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
+    if (i < SC_ART_PLAYER1 && !groove) {     /* held: back on its idle's frame 0 */
+        ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
+    } else if (ui.stage_clip[i] != SC_ART_IDLE[i] && ui.stage_pos[i] + 1u >= c->frame_count) {   /* an attack played */
+        ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
+        if (i == SC_ART_PLAYER1)
+            ui.stage_p1 = 0;                 /* (the knock-out it was for, next) */
+    } else
+        ui.stage_pos[i] = (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
     ui.stage_due[i] += c->frame_ms;          /* keeps the quarter-frame stagger; after a stall, restart from now */
     if ((int32_t)(now - ui.stage_due[i]) >= 0)
         ui.stage_due[i] = now + c->frame_ms;
@@ -1538,6 +1576,10 @@ int app_expect(const char *what, int *got)
         *got = ui.stage_pos[SC_ART_MC];
     else if (!strcmp(what, "sc_stage_shot"))   /* the camera's shot (0 wide, 1 crew, 2 + i: on NPC i); moving: 16 + it */
         *got = ui.stage_cam.to + (ui.stage_cam.from != ui.stage_cam.to ? 16u : 0u);
+    else if (!strcmp(what, "sc_stage_clip_p1"))   /* Player1's clip (clash_art.h: SC_ART_PLAYER1_ATTACK1 8, its idle 6) */
+        *got = ui.stage_clip[SC_ART_PLAYER1];
+    else if (!strcmp(what, "sc_stage_clip_mc"))   /* the MC's clip (SC_ART_MC_ATTACK 5, its idle 4) */
+        *got = ui.stage_clip[SC_ART_MC];
     else if (!strcmp(what, "sc_stage_groove")) /* the crew's groove (1) or their stare-down (0) */
         *got = ui.stage_groove;
     else if (!strcmp(what, "sc_stage_ko"))     /* the NPCs knocked out, a bit each */

@@ -241,30 +241,31 @@ static inline sc_art_view sc_art_cam_view(const sc_art_cam *c)
     return c->from == c->to ? sc_art_shot(c->to, c->ko)
                             : sc_art_tween(sc_art_shot(c->from, c->ko), sc_art_shot(c->to, c->ko), sc_art_ease(c->u));
 }
-static inline uint32_t sc_art_cam_want(const sc_art_cam *c, uint32_t side)
+static inline uint32_t sc_art_cam_want(const sc_art_cam *c, uint32_t side, uint32_t hold)   // hold: wide, for Player1
 {
-    return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : side ? SC_ART_SHOT_CREW : SC_ART_SHOT_WIDE;
+    return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : hold || !side ? SC_ART_SHOT_WIDE : SC_ART_SHOT_CREW;
 }
 static inline void sc_art_cam_cut(sc_art_cam *c, uint32_t side)   // the stage put up: no move, a fade done
 {
     if (c->fade) c->ko |= (uint8_t)(1u << (c->fade - 1u)), c->fade = 0;
-    c->from = c->to = (uint8_t)sc_art_cam_want(c, side);
+    c->from = c->to = (uint8_t)sc_art_cam_want(c, side, 0);
 }
-// a pass with nothing pending: FRAME (draw the stage whole: a move's frame, or its end), FADE (the NPC's box), IDLE
-static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wins_a, uint32_t now)
+// a pass with nothing pending: FRAME (draw the stage whole: a move's frame, or its end), FADE (the NPC's box), IDLE.
+// hold: Player1's attack, pending or playing: the camera wide, and a new knock-out waits for it to end
+static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wins_a, uint32_t hold, uint32_t now)
 {
     uint32_t i, want;
     if (wins_a < c->wins) {                  // a new clash: the crew back, a cut
         c->wins = (uint8_t)wins_a, c->ko = 0, c->fade = 0;
-        c->from = c->to = (uint8_t)sc_art_cam_want(c, side);
+        c->from = c->to = (uint8_t)sc_art_cam_want(c, side, 0);
         return SC_ART_CAM_FRAME;
     }
-    if (!c->fade && wins_a > c->wins) {      // side B lost a round: the next one standing goes
+    if (!c->fade && !hold && wins_a > c->wins) {   // side B lost a round: the next one standing goes
         c->wins++;
         for (i = 0; i < SC_ART_PLAYER1 && (c->ko >> i & 1u); i++) {}
         if (i < SC_ART_PLAYER1) c->fade = (uint8_t)(i + 1u), c->lvl = 0;
     }
-    want = sc_art_cam_want(c, side);
+    want = sc_art_cam_want(c, side, hold);
     if (want != c->to) {                     // a new shot: from the last one (a move cut short goes on from its end)
         c->from = c->to, c->to = (uint8_t)want, c->t = now, c->u = 0;
         if (!SC_ART_CAM_MS) c->from = c->to;
@@ -290,6 +291,10 @@ static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wi
  * 0 (a stare-down) until side A's hype this round (stamps + pull-ups, less its repeat penalty) reaches
  * SC_ART_HYPE_UNLOCK. No clash on (idle, done): they groove. Player1 always plays. */
 #define SC_ART_HYPE_UNLOCK 2u
+/* The attacks: Player1's Attack1 on each side A round win (the camera wide first, at rest; the knock-out after it),
+ * the MC's attack on side B's attack beats (a bar every SC_ART_MC_BARS from the round's first, the MC standing, the
+ * camera at rest on the crew). Each plays once, then the idle again: never started on a pass a move or cut draws. */
+#define SC_ART_MC_BARS 4u
 static inline uint32_t sc_art_crew_groove(uint32_t live, uint32_t side, uint32_t stamps, uint32_t reloads, uint32_t pen)
 {
     return !live || side || stamps + reloads >= pen + SC_ART_HYPE_UNLOCK;
