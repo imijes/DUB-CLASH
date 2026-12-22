@@ -45,6 +45,7 @@ wait 6600
 expect sc_clash 2
 expect sc_stage_shot 1
 expect sc_stage_clip_mc 5
+expect sc_stage_sway 0
 wait 600
 shot attack-mc.png
 wait 1400

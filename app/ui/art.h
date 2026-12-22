@@ -131,6 +131,31 @@ typedef struct { uint8_t frame[SC_ART_CHARS], keep[SC_ART_CHARS], dim; int8_t p1
 #define SC_ART_WALK_PX 106u
 #define SC_ART_WALK_STEP 9u
 #define SC_ART_WALK_MS 100u
+/* Player1's footwork at home (the camera wide, at rest; no walk, attack or fade): 0, -L, 0, then out to +R (the room
+ * it has on the right, in two steps) and back, a phase each of its idle's steps, then a dwell of SC_ART_SWAY_MS + a
+ * random part up to SC_ART_SWAY_RND before the next */
+#define SC_ART_SWAY_L 4
+#define SC_ART_SWAY_R 12
+#define SC_ART_SWAY_PHASES 7u
+#define SC_ART_SWAY_MS 1500u
+#define SC_ART_SWAY_RND 2048u                    // a power of two
+static inline int32_t sc_art_sway_dx(uint32_t phase)   // phase 0 (still) .. SC_ART_SWAY_PHASES - 1
+{
+    static const int8_t DX[SC_ART_SWAY_PHASES] = {0, -SC_ART_SWAY_L, 0, SC_ART_SWAY_R / 2, SC_ART_SWAY_R, SC_ART_SWAY_R / 2, 0};
+    return DX[phase < SC_ART_SWAY_PHASES ? phase : 0u];
+}
+static inline uint32_t sc_art_rand(uint32_t *rng)   // xorshift32
+{
+    uint32_t x = *rng ? *rng : 0x9E3779B9u;
+    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+    return *rng = x;
+}
+static inline uint32_t sc_art_sway_dwell(uint32_t *rng) { return SC_ART_SWAY_MS + (sc_art_rand(rng) & (SC_ART_SWAY_RND - 1u)); }
+/* at each end (-L, +R) a random hold, SC_ART_HOLD_MS + up to SC_ART_HOLD_RND, its idle playing on */
+#define SC_ART_HOLD_MS 400u
+#define SC_ART_HOLD_RND 512u                     // a power of two
+static inline uint32_t sc_art_sway_end(uint32_t phase) { return sc_art_sway_dx(phase) == -SC_ART_SWAY_L || sc_art_sway_dx(phase) == SC_ART_SWAY_R; }
+static inline uint32_t sc_art_sway_hold(uint32_t *rng) { return SC_ART_HOLD_MS + (sc_art_rand(rng) & (SC_ART_HOLD_RND - 1u)); }
 static inline sc_art_rect sc_art_shift(sc_art_rect r, int32_t dx) { r.x0 += dx, r.x1 += dx; return r; }
 enum { SC_ART_SHOT_WIDE, SC_ART_SHOT_CREW, SC_ART_SHOT_KO };   // SC_ART_SHOT_KO + i: locked on NPC i
 static inline int32_t sc_art_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }

@@ -31,6 +31,24 @@ expect sc_stage_selector 1
 expect sc_stage_mc 1
 wait 1200
 expect sc_stage_walk 0
+# at home, the wide shot: Player1's footwork after its dwell (1.5 s + up to 2 s), then still again
+wait 1600
+expect sc_stage_sway 1
+# held at -4 (a random 0.4..0.9 s), then out to +12, held there too, and home
+wait 400
+expect sc_stage_sway 1
+wait 200
+expect sc_stage_sway 2
+wait 400
+expect sc_stage_sway 4
+wait 800
+expect sc_stage_sway 4
+wait 400
+expect sc_stage_sway 6
+wait 200
+expect sc_stage_sway 0
+wait 1400
+expect sc_stage_sway 0
 shot stage-1.png
 wait 210
 shot stage-2.png

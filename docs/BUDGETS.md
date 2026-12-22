@@ -60,6 +60,12 @@ every verdict: three rounds, the crew knocked out, a rematch; the camera moving 
 - Player1's walk-in (plain F208577B, receiver 1279C172): the stage up with no clash on, Player1 from 106 px right
   (off the screen) to its place, 9 px every 100 ms, its idle on; the clash started midway snaps it in place. Largest
   step 7,360 px in 2 bands. Flash about +740 B, RAM ±0.
+- Player1's footwork (plain 303E618E, receiver 7F5E5631): at home in the wide shot, at rest, 0 / -4 / 0 / +6 / +12 /
+  +6 / 0 px a step, a random hold of 0.4-0.9 s at each end, a random dwell of 1.5-3.5 s between; off in side B's
+  shot, walks, attacks and fades (home first, a pass of its own). Largest step 7,360 px in 2 bands. Flash about
+  +1 KB, RAM ±0. Hardware (7F5E5631, 5 min load): `maxus` **3,043 us**, BT 0 / 0 / 0, crashes 0; one audio dropout
+  about 12 s in, likely the iPhone stream paused then (the user paused it around then); not seen again in a
+  repro of 8 pull-ups over 4 clashes, a pause included.
 - Open: TIMER5 `gap` ~17,200 us in the first 5 min of each of the last three installs (134-141 us after); GLO toggles
   do not reproduce it (171-193 us). Probably the boot or the phone connecting; not audio (no dropouts).
 

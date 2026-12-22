@@ -322,6 +322,9 @@ static struct {
     uint8_t stage_p1;                    /* ...Player1's attack: 0 none, 1 due (the camera going wide), 2 playing */
     uint16_t stage_mc_key;               /* ...the MC's last attack beat (round, beat), so one each */
     uint8_t stage_walk, stage_walk_n;    /* ...Player1's walk-in: px still to its place (0: there), its steps */
+    uint8_t stage_sway;                  /* ...Player1's footwork phase at home (art.h: 0 still, 1..6 under way) */
+    uint32_t stage_sway_due, stage_rng;  /* ...when the next may start (a random dwell), or leave an end (a random
+                                            hold); its random state */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -922,9 +925,9 @@ static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.stage_cli
 #define STAGE_CV_PX (240u * 144u)        /* the canvas (gfx.c): a band at its start, a moving camera's world rect at its end */
 #define STAGE_TMP_PX (241u * 29u)        /* (a band is <= SC_ART_REDRAW_PX px, at most 240 x 27; its world rect 1 more each way) */
 _Static_assert(SC_ART_REDRAW_PX + STAGE_TMP_PX <= STAGE_CV_PX && SC_ART_REDRAW_PX / 240u + 2u <= 29u, "the stage's canvas");
-static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its walk-in */
+static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its walk-in, its footwork */
 {
-    return (int32_t)ui.stage_walk;
+    return (int32_t)ui.stage_walk + sc_art_sway_dx(ui.stage_sway);
 }
 static void stage_part(sc_art_rect r)    /* a rectangle of the stage: the background, the cast over it, through the camera */
 {
@@ -995,6 +998,8 @@ static void stage_draw(uint32_t now)
         sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side);   /* the shot the clash is in, cut to */
         ui.stage_p1 = 0;                     /* (an attack under way is dropped: the idles from their first frame) */
         ui.stage_walk_n = 0;                 /* no clash on: Player1 walks in from the right */
+        ui.stage_sway = 0, ui.stage_rng ^= now;
+        ui.stage_sway_due = now + sc_art_sway_dwell(&ui.stage_rng);
         ui.stage_walk = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE ? SC_ART_WALK_PX : 0u;
         if (ui.stage_walk)
             ui.stage_due[SC_ART_PLAYER1] = now + SC_ART_WALK_MS;
@@ -1029,6 +1034,15 @@ static void stage_turn(uint32_t now)
         ui.stage_wins = cl->wins[0], ui.stage_p1 = 0;
     else if (cl->wins[0] > ui.stage_wins && !ui.stage_p1 && !m->fade && m->wins == ui.stage_wins)
         ui.stage_wins++, ui.stage_p1 = 1;    /* side A won a round: Player1 attacks, then the knock-out */
+    if (ui.stage_sway && (cl->side || m->fade || ui.stage_p1 || m->from != m->to
+                          || ui.stage_clip[SC_ART_PLAYER1] != SC_ART_IDLE[SC_ART_PLAYER1])) {
+        const sc_art_rect b = sc_art_box(stage_frame(SC_ART_PLAYER1));   /* footwork stopped: home, a pass of its own */
+        const int32_t dx = stage_p1_dx();
+        ui.stage_sway = 0;
+        ui.stage_sway_due = now + sc_art_sway_dwell(&ui.stage_rng);
+        stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(b, dx), b), sc_art_cam_view(m)));
+        return;
+    }
     k = sc_art_cam_tick(&ui.stage_cam, cl->side, cl->wins[0], ui.stage_p1 != 0u, now);
     if (k == SC_ART_CAM_FRAME) {
         stage_pending((sc_art_rect){0, SC_ART_TOP, 240, STAGE_HUD_Y});
@@ -1083,8 +1097,28 @@ static void stage_turn(uint32_t now)
         ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
         if (i == SC_ART_PLAYER1)
             ui.stage_p1 = 0;                 /* (the knock-out it was for, next) */
-    } else
+    } else {
         ui.stage_pos[i] = (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
+        if (i == SC_ART_PLAYER1) {           /* footwork: a phase a step, at home in the wide shot only */
+            const int32_t dx = stage_p1_dx();
+            if (ui.stage_sway && (!sc_art_sway_end(ui.stage_sway) || (int32_t)(now - ui.stage_sway_due) >= 0)) {
+                ui.stage_sway = (uint8_t)((ui.stage_sway + 1u) % SC_ART_SWAY_PHASES);   /* (held at an end till due) */
+                ui.stage_sway_due = now + (!ui.stage_sway ? sc_art_sway_dwell(&ui.stage_rng)    /* home: a random dwell */
+                                           : sc_art_sway_hold(&ui.stage_rng));                  /* (used at an end) */
+            } else if (!ui.stage_sway && !cl->side && m->to == SC_ART_SHOT_WIDE && !m->fade
+                       && (int32_t)(now - ui.stage_sway_due) >= 0) {
+                ui.stage_sway = 1;
+                ui.stage_sway_due = now + sc_art_sway_hold(&ui.stage_rng);
+            }
+            ui.stage_due[i] += c->frame_ms;
+            if ((int32_t)(now - ui.stage_due[i]) >= 0)
+                ui.stage_due[i] = now + c->frame_ms;
+            stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(sc_art_box(from), dx),
+                                                       sc_art_shift(sc_art_box(stage_frame(i)), stage_p1_dx())),
+                                           sc_art_cam_view(m)));
+            return;
+        }
+    }
     ui.stage_due[i] += c->frame_ms;          /* keeps the quarter-frame stagger; after a stall, restart from now */
     if ((int32_t)(now - ui.stage_due[i]) >= 0)
         ui.stage_due[i] = now + c->frame_ms;
@@ -1607,6 +1641,8 @@ int app_expect(const char *what, int *got)
         *got = ui.stage_clip[SC_ART_PLAYER1];
     else if (!strcmp(what, "sc_stage_clip_mc"))   /* the MC's clip (SC_ART_MC_ATTACK 5, its idle 4) */
         *got = ui.stage_clip[SC_ART_MC];
+    else if (!strcmp(what, "sc_stage_sway"))   /* Player1's footwork phase (0 still, 1..6) */
+        *got = ui.stage_sway;
     else if (!strcmp(what, "sc_stage_walk"))   /* Player1's walk-in: px still to go (0: in place) */
         *got = ui.stage_walk;
     else if (!strcmp(what, "sc_stage_groove")) /* the crew's groove (1) or their stare-down (0) */

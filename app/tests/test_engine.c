@@ -3453,6 +3453,28 @@ static void test_art_cam(void)
         for (k = 0; k < 240u * 240u; k++) walk &= a[k] == 0;
         sc.p1_dx = 0;
         printf("   art walk-in: %u steps, largest %u px in %u bands\n", (unsigned)((SC_ART_WALK_PX + SC_ART_WALK_STEP - 1u) / SC_ART_WALK_STEP), (unsigned)most, (unsigned)bands);
+        {                                         // footwork: 0 -L 0 +R/2 +R +R/2 0, on the screen; a step's dirty in <= 7 bands
+            uint32_t ph, rng = 1, lo = ~0u, hi = 0, sway = 1, nb;
+            for (ph = 0; ph < SC_ART_SWAY_PHASES; ph++) {
+                sc_art_rect d = sc_art_on_screen(sc_art_join(sc_art_shift(p0, sc_art_sway_dx(ph)),
+                                                             sc_art_shift(p0, sc_art_sway_dx((ph + 1u) % SC_ART_SWAY_PHASES))), w);
+                uint32_t px = (uint32_t)((d.x1 - d.x0) * (d.y1 - d.y0));
+                if (px > most) most = px;
+                for (nb = 0; d.y0 < d.y1; nb++) { sc_art_rect b = sc_art_band(d, d.y0); d.y0 = b.y1;
+                    sway &= (uint32_t)((b.x1 - b.x0) * (b.y1 - b.y0)) <= SC_ART_REDRAW_PX; }
+                sway &= nb <= 7u;
+            }
+            sway &= sc_art_sway_dx(0) == 0 && sc_art_sway_dx(1) < 0 && sc_art_sway_dx(2) == 0 && sc_art_sway_dx(4) == SC_ART_SWAY_R
+                    && sc_art_sway_dx(SC_ART_SWAY_PHASES - 1u) == 0 && p0.x1 + SC_ART_SWAY_R <= 240;   // still on the screen
+            printf("   art footwork: Player1 x %d..%d, -%d / +%d px; largest step (or walk) %u px\n", (int)p0.x0, (int)p0.x1,
+                   SC_ART_SWAY_L, SC_ART_SWAY_R, (unsigned)most);
+            for (ph = 0; ph < 64u; ph++) { uint32_t d = sc_art_sway_dwell(&rng); if (d < lo) lo = d; if (d > hi) hi = d; }
+            sway &= lo >= SC_ART_SWAY_MS && hi < SC_ART_SWAY_MS + SC_ART_SWAY_RND && hi > lo;
+            for (lo = ~0u, hi = 0, ph = 0; ph < 64u; ph++) { uint32_t d = sc_art_sway_hold(&rng); if (d < lo) lo = d; if (d > hi) hi = d; }
+            sway &= lo >= SC_ART_HOLD_MS && hi < SC_ART_HOLD_MS + SC_ART_HOLD_RND && hi > lo && lo > 200u;   // longer than a step
+            sway &= sc_art_sway_end(1) && sc_art_sway_end(4) && !sc_art_sway_end(0) && !sc_art_sway_end(2) && !sc_art_sway_end(3);
+            CHECK("art footwork: 0 -L 0 +R/2 +R +R/2 0 on the screen, a randomized dwell; each step's bands <= SC_ART_REDRAW_PX, <= 7", sway);
+        }
         CHECK("art walk-in: from wholly off the right edge; each step's bands <= SC_ART_REDRAW_PX, <= 7 of them", walk && bands <= 7u);
     }
     CHECK("art cam: the KO dither keeps about half at 8, its grain finer than a 2x pixel", n8 * 10u > n16 * 4u && n8 * 10u < n16 * 6u && grain > 50);
