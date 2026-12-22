@@ -51,16 +51,17 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/art.h"
 _Static_assert(sizeof(settings_t) == 16 && SC_TRACK_COUNT == 4, "settings record SCS2: 16 bytes");
 _Static_assert(sizeof(settings1_t) == SET_SCS1_BYTES, "settings record SCS1: 12 bytes (companion.txt)");
-#define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (22.05 kHz, 1.49 s) */
+#define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (44.1 kHz, 743 ms) */
 #define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
 _Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES && SC_OVERDUB_LEN * 2u <= SC_OVERDUB_RING_BYTES, "pool caps");
 #define SC_BTIN_FRAMES 8192u             /* stereo frames: SC_BTIN_RING_BYTES (power of two) */
 _Static_assert(SC_BTIN_FRAMES * 4u == SC_BTIN_RING_BYTES, "btin ring fills its cap");
-_Static_assert(SC_SPRING_LEN * 2u <= SC_SPRING_BYTES, "the spring tank fits its cap");
-_Static_assert((SC_DUB_LEN + SC_OVERDUB_LEN + SC_SPRING_LEN) * 2u + SC_BTIN_FRAMES * 4u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
+_Static_assert(SC_FX_FLOATS * 4u + SC_RV_PRE_N * 2u <= SC_REVERB_BYTES, "the float FX pool fits its cap");
+_Static_assert((SC_DUB_LEN + SC_OVERDUB_LEN + SC_RV_PRE_N) * 2u + SC_BTIN_FRAMES * 4u + SC_FX_FLOATS * 4u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
 static int16_t sc_dub_buf[SC_DUB_LEN] PLAT_POOL, sc_overdub_buf[SC_OVERDUB_LEN] PLAT_POOL;
 static int16_t sc_btin_buf[2u * SC_BTIN_FRAMES] PLAT_POOL;
-static int16_t sc_spring_buf[SC_SPRING_LEN] PLAT_POOL;   /* the spring tank: three 1024-sample lines (22.05 kHz) */
+static float sc_fx_buf[SC_FX_FLOATS] PLAT_POOL;          /* the echo's spring and the reverb's lines */
+static int16_t sc_rv_pre[SC_RV_PRE_N] PLAT_POOL;         /* the reverb's pre-delay */
 /* Bluetooth audio in (A2DP sink seam): the ring (btin.h; the render reads it) and its one writer (btin_feed.h),
  * polled in app_frame on CPU0 after sc_cpu2_poll, or by CPU2 when it runs. No source is bound on the device yet
  * (the SBC lift: docs/BT_SBC_LIFT.md); the host simulator binds a paced tone (app_host_cmd "btin"). */
@@ -153,7 +154,7 @@ static void engine_init(void)
     sc_cpu2_init(&sc_cpu2_st, plat_cpu2_set(1) == 0 ? &sc_c2_ops : 0);   /* at power-on only: else one core (barred) */
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
                       sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN) &&
-                      sc_engine_attach_spring(&sc_eng, sc_spring_buf, SC_SPRING_LEN));
+                      sc_engine_attach_reverb(&sc_eng, sc_fx_buf, sc_rv_pre));
     { sc_clip_counts cc = mtr_counts(); sc_clipmon_init(&sc_mon, &cc, sc_eng.bus.soft); }
     if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
         sc_engine_attach_btin(&sc_eng, &sc_bt);
@@ -688,12 +689,12 @@ static void glo_turn(int32_t d)
 static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "HPF", "PHASER"};
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
     {SC_CC_ECHO_SEND, "SEND"}, {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"},
-    {SC_CC_SPRING_SEND, "SEND"}, {SC_CC_SPRING_DECAY, "DECAY"}, {SC_CC_SPRING_SET, "TONE"},
+    {SC_CC_REVERB_SEND, "SEND"}, {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"},
     {SC_CC_HPF, "ECHO HPF"}, {SC_CC_SPRING_HPF, "SPRING HPF"},
     {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"}};
 static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 3, 6, 8, FX_CTLS};   /* each subpage's first control */
-static const uint8_t FX_INIT[FX_CTLS] = {0, 64, 64, 0, 64, 127, 0, 0, 0, 64, 0};
-static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES || cc == SC_CC_SPRING_SET; }
+static const uint8_t FX_INIT[FX_CTLS] = {0, 64, 64, 0, 64, 64, 0, 0, 0, 64, 0};
+static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES; }
 static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
 {
     sc_event e = {0, SC_EV_CC, 0, SC_PORT_LOCAL, cc, v, SC_TRACK_FX};
@@ -704,7 +705,7 @@ static uint32_t fx_sig(void)             /* the engine's FX state: a change redr
 {
     return (uint32_t)!sc_siren_quiet(&sc_eng.dsiren) | (uint32_t)sc_eng.phaser.six << 1 | (uint32_t)sc_eng.phaser.on << 2
            | (q15_pct(sc_eng.dsiren.level.target) ^ q15_pct(sc_eng.phaser.depth.target) << 7
-              ^ q15_pct(sc_eng.echo.send.target) << 14 ^ q15_pct(sc_eng.spring.send.target) << 21 ^ (uint32_t)sc_eng.pre.hpf.step << 25 ^ (uint32_t)sc_eng.spring_hpf.step << 20) << 3;
+              ^ q15_pct(sc_eng.echo.send.target) << 14 ^ q15_pct(sc_eng.reverb.send.target) << 21 ^ (uint32_t)sc_eng.pre.hpf.step << 25 ^ (uint32_t)sc_eng.spring_hpf.step << 20) << 3;
 }
 static void fx_title(char *t)            /* "FX 2/5 REVERB" */
 {

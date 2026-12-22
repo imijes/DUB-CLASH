@@ -52,25 +52,34 @@ if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/preamp.c app/en
     echo "FAIL a 64-bit or floating type in the preamp / bus / fx.h hot path"; exit 1
 fi
 echo "ok   preamp + bus: no external calls, 32-bit only"
-echo "== render path: the Space Echo and the spring call only the engine's delay init and fx tables (and the compiler's zeroing); 32-bit only"
-for f in echo spring sweep phaser usbroute fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
-for f in echo spring sweep phaser usbroute; do
+echo "== render path: the Space Echo, the reverb, sweep, phaser and usbroute call nothing outside the engine (bar the compiler's zeroing)"
+for f in echo reverb; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -Wall -Wextra -Wdouble-promotion -Werror -Ibase/include -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+for f in sweep phaser usbroute fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+for f in echo reverb sweep phaser usbroute; do
     ext=$(nm -u "app/build/host/rp_$f.o" | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(sc_delay_init|sc_tanh_tab|sc_hb_tab|memset|bzero)?$' || true)
     if [ -n "$ext" ]; then echo "FAIL $f render path calls out: $ext"; exit 1; fi
 done
-if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/echo.c app/engine/echo.h app/engine/spring.c app/engine/spring.h app/engine/sweep.c app/engine/sweep.h app/engine/phaser.c app/engine/phaser.h \
+if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/sweep.c app/engine/sweep.h app/engine/phaser.c app/engine/phaser.h \
         app/engine/usbroute.c app/engine/usbroute.h app/engine/hot.h \
         app/engine/hb.h app/engine/fx_tab.c app/engine/delay.c app/engine/delay.h; then
-    echo "FAIL a 64-bit or floating type in the echo / spring hot path"; exit 1
+    echo "FAIL a 64-bit or floating type in the sweep / phaser / usbroute hot path"; exit 1
+fi
+# the float FX (ported from Bass Something 2): single precision only, f-suffixed literals; no heap, locks or logging
+fl="app/engine/echo.c app/engine/echo.h app/engine/reverb.c app/engine/reverb.h app/engine/fmath.h"
+if grep -nE 'int64_t|uint64_t|long long|double|malloc|calloc|realloc|(^|[^a-z_])(free|printf|puts|sem_[a-z]+) *\(|mutex|_lock' $fl; then
+    echo "FAIL a 64-bit / double type, heap, lock or log in the float FX"; exit 1
+fi
+if sed 's://.*$::' $fl | grep -nE '[0-9]\.[0-9]*([eE][-+]?[0-9]+)?([^0-9eEfF.]|$)'; then
+    echo "FAIL an unsuffixed (double) literal in the float FX"; exit 1
 fi
 tab=$(nm app/build/host/rp_fx_tab.o | grep -cE ' [RS] _*sc_(tanh|hb)_tab$' || true)
 if [ "$tab" != 2 ]; then echo "FAIL sc_tanh_tab / sc_hb_tab are not read-only data"; exit 1; fi
-sets=$(nm app/build/host/rp_spring.o | grep -E ' [a-zA-Z] _*SETS$' | awk '{print $2}')
-case "$sets" in r|R|s|S) ;; *) echo "FAIL the spring's SETS table is not read-only data ($sets)"; exit 1;; esac
-echo "ok   echo + spring: no external calls, 32-bit only, tanh / half-band / spring tables in flash (read-only)"
+rl=$(nm app/build/host/rp_reverb.o | grep -E ' [a-zA-Z] _*RV_RL$' | awk '{print $2}')
+case "$rl" in r|R|s|S) ;; *) echo "FAIL the reverb's RV_RL table is not read-only data ($rl)"; exit 1;; esac
+echo "ok   echo + reverb: no external calls, single float only (f literals), tables in flash (read-only)"
 echo "== app/tests/test_engine.c"
 mkdir -p app/build/host
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bk" -o app/build/host/test_engine \
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bk" -Ibase/include -o app/build/host/test_engine \
     app/tests/test_engine.c app/engine/*.c app/midi/*.c -lm
 app/build/host/test_engine "$bk/riddims.bin"
 echo "== the A2DP sink build (tools/rx_build.sh: base export + platform/*.patch + platform/receiver, receiver host sim)"

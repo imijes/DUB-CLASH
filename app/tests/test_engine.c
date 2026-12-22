@@ -2703,8 +2703,9 @@ static void test_preamp(void)
       CHECK("tail accounting: saturating adds after the clip are counted", c == 2 && d == 32767); }
 }
 
-// ---- Stage B1: the Space Echo (echo.h)
+// ---- Stage B1: the Space Echo (echo.h: Bass Something 2's Space Something 201, ported)
 static int16_t ec_in[44100 * 4], ec_out[44100 * 4];
+static float fx_buf[SC_FX_FLOATS]; static int16_t rv_pre[SC_RV_PRE_N];   // stand in for the float FX pool
 static void ec_run(sc_echo *e, const int16_t *in, int16_t *out, uint32_t n)
 {
     for (uint32_t i = 0; i < n; i += SC_BLOCK) sc_echo_process(e, in + i, out + i, n - i < SC_BLOCK ? n - i : SC_BLOCK);
@@ -2728,93 +2729,100 @@ static uint32_t ec_peak_near(const int16_t *y, uint32_t from, uint32_t to)
     for (uint32_t i = from; i < to; i++) { int32_t a = y[i] < 0 ? -y[i] : y[i]; if (a > best) { best = a; at = i; } }
     return at;
 }
-
+static int32_t ec_absmax(const int16_t *y, uint32_t from, uint32_t to)
+{
+    int32_t m = 0; for (uint32_t i = from; i < to; i++) { int32_t a = y[i] < 0 ? -y[i] : y[i]; if (a > m) m = a; }
+    return m;
+}
+static double ec_rms(const int16_t *y, uint32_t from, uint32_t to)
+{
+    double s = 0; for (uint32_t i = from; i < to; i++) s += (double)y[i] * y[i];
+    return sqrt(s / (double)(to - from));
+}
+static void ec_fresh(sc_echo *e, uint32_t len)   // a fresh echo, WOW off (an exact motor), the send up
+{
+    sc_echo_init(e, dub_buf, len, SC_DUB_SEND_BYTES); sc_echo_cc(e, SC_CC_ECHO_WOW, 0); sc_echo_set_send(e, SC_Q15_ONE);
+}
 static void test_echo(void)
 {
-    static sc_echo e;
-    _Static_assert(sizeof(sc_echo) <= 384u, "sc_echo past its 384 B share of SC_STATE_RAM_BYTES");
-    const uint32_t len = SC_DUB_SEND_BYTES / 2u;
-    CHECK("echo: refuses an over-cap or non-pow2 tape", !sc_echo_init(&e, dub_buf, len * 2u, SC_DUB_SEND_BYTES)
-          && !sc_echo_init(&e, dub_buf, 3000, SC_DUB_SEND_BYTES) && sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES));
-    // at rest: exact zeros, asleep (the bus sum stays bit-exact)
-    { ec_sine(ec_in, 4096, 440, 20000, 0); ec_run(&e, ec_in, ec_out, 4096); int z = 1;
-      for (uint32_t i = 0; i < 4096; i++) z &= !ec_out[i];
-      CHECK("echo: no send, a silent tape: exact zeros and asleep", z && sc_echo_idle(&e)); }
-    // head timing, free (1 : 1.91 : 2.88) and synced (1 : 2 : 3): an impulse's three repeats
-    for (int synced = 0; synced < 2; synced++) {
-        sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES);
-        sc_echo_set_rate(&e, 0); sc_echo_set_heads(&e, 7); sc_echo_set_fb(&e, 0);
-        if (synced) sc_echo_set_sync(&e, SC_ECHO_D8);
-        memset(ec_in, 0, sizeof ec_in); ec_run(&e, ec_in, ec_out, 256);             // asleep: the motor snaps to rate
-        sc_echo_set_send(&e, SC_Q15_ONE); ec_run(&e, ec_in, ec_out, 1024);          // the send's ramp done
-        ec_in[100] = 20000; ec_run(&e, ec_in, ec_out, 44100 * 2);
-        int ok = 1; uint32_t p[3];
-        for (uint32_t h = 0; h < 3; h++) {
-            uint32_t d = (uint32_t)((sc_echo_head_q8(&e, h, e.d1) * 2 + 128) >> 8), want = 100u + d + SC_ECHO_LAT;
-            p[h] = ec_peak_near(ec_out, want - 40u, want + 40u);
-            ok &= p[h] + 2u >= want && p[h] <= want + 2u;
-            printf("     head %u: delay %u + %u, repeat at %u (want %u)\n", h + 1, d, SC_ECHO_LAT, p[h], want);
-        }
-        if (synced) ok &= p[1] - p[0] >= 11023u && p[1] - p[0] <= 11027u && p[2] - p[0] >= 22048u && p[2] - p[0] <= 22052u;
-        CHECK(synced ? "echo: synced heads 1 : 2 : 3 at 1/8 (120 BPM): 250 / 500 / 750 ms, to 2 samples"
-                     : "echo: free heads 1 : 1.91 : 2.88 at the slow end (175 ms), to 2 samples", ok);
-    }
-    // past unity (INTENSITY 1.1, PUSH, three heads): bounded by the tanh, no wrap, not stuck at the rails
-    { sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES);
-      sc_echo_set_rate(&e, 127); sc_echo_set_heads(&e, 7); sc_echo_set_fb(&e, SC_ECHO_FB_MAX); sc_echo_set_send(&e, SC_Q15_ONE);
-      sc_echo_push(&e, 1);
-      uint32_t s = 1; for (uint32_t i = 0; i < 22050; i++) { s = s * 1664525u + 1013904223u; ec_in[i] = (int16_t)(s >> 16); }
-      memset(ec_in + 22050, 0, sizeof(int16_t) * (44100 * 4 - 22050));
-      ec_run(&e, ec_in, ec_out, 44100 * 4);
-      int32_t tape = 0; uint32_t rails = 0; double ms = 0;
-      for (uint32_t i = 0; i < len; i++) { int32_t a = dub_buf[i] < 0 ? -dub_buf[i] : dub_buf[i]; if (a > tape) tape = a; }
-      for (uint32_t i = 0; i < 44100 * 4; i++) { rails += ec_out[i] == 32767 || ec_out[i] == -32768; if (i >= 44100 * 3) ms += (double)ec_out[i] * ec_out[i]; }
-      printf("     feedback 1.1 + PUSH: tape peak %d, rail samples %u, last second %.1f dBFS rms\n", tape, rails, 10 * log10(ms / 44100 / 1073741824.0 + 1e-12));
-      CHECK("echo: past unity feedback stays bounded (tape <= tanh's 32745, rails < 0.1%)", tape <= 32745 && rails < 44100 * 4 / 1000); }
-    // clicks: the motor's glide, PUSH and HOLD on a 440 Hz tone (a pure tone's d2/peak is 0.0039; a click is far past)
-    { const double tone = 0.00393;
-      sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES);
-      sc_echo_set_rate(&e, 0); sc_echo_set_heads(&e, 1); sc_echo_set_fb(&e, 0); sc_echo_set_send(&e, SC_Q15_ONE);
-      ec_sine(ec_in, 44100 * 4, 440, 12000, 0);
-      ec_run(&e, ec_in, ec_out, 44100);
-      double steady = ec_d2_ratio(ec_out + 22050, 22050);
-      sc_echo_set_rate(&e, 127); ec_run(&e, ec_in + 44100, ec_out, 44100);
-      double glide = ec_d2_ratio(ec_out, 44100);
-      printf("     d2/peak: steady %.5f, motor glide %.5f (tone %.5f)\n", steady, glide, tone);
-      CHECK("echo: REPEAT RATE glides (pitch bends, up to ~1.4x), no click", steady < tone * 1.2 && glide < tone * 2.2);
-      { double left = (double)(e.d1 - e.tau_to) / (SC_ECHO_SLOW_Q8 - e.tau_to);   // exp(-1 / 0.33) = 4.8% of the step
-        printf("     motor: %.2f%% of the step left after 1 s (0.33 s lag: 4.83%%)\n", 100 * left);
-        CHECK("echo: the motor follows a 0.33 s first-order lag (4.8% left after 1 s, +-0.5%)", fabs(left - 0.0483) < 0.005); }
-      sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES);
-      sc_echo_set_rate(&e, 64); sc_echo_set_heads(&e, 1); sc_echo_set_fb(&e, 6000); sc_echo_set_send(&e, 8192);
-      ec_run(&e, ec_in, ec_out, 44100);
-      sc_echo_push(&e, 1); ec_run(&e, ec_in + 44100, ec_out, 22050);
-      double push = ec_d2_ratio(ec_out, 22050);
-      CHECK("echo: PUSH: send to unity, no click", push < tone * 1.3 && e.send.target == SC_Q15_ONE);
-      ec_run(&e, ec_in + 66150, ec_out, 22050);
+    static sc_echo e; const uint32_t len = SC_DUB_SEND_BYTES / 2;
+    CHECK("echo: refuses an over-cap or under-64 tape; the pool's holds the full range",
+          !sc_echo_init(&e, dub_buf, len * 2u, SC_DUB_SEND_BYTES) && !sc_echo_init(&e, dub_buf, 63, SC_DUB_SEND_BYTES)
+          && sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES) && len >= SC_ECHO_MIN_LEN);
+    { memset(ec_in, 0, sizeof ec_in); ec_sine(ec_in, 4410, 440, 20000, 0); ec_run(&e, ec_in, ec_out, 4410);
+      CHECK("echo: no send: exact zeros and asleep", !ec_absmax(ec_out, 0, 4410) && sc_echo_idle(&e)); }
+    // the heads: an impulse, INTENSITY 0 (one repeat each): head 1 at the motor's time, heads 2 and 3 at 1.91 and 2.88
+    { int ok = 1; const double ratio[3] = { 1.0, 1.91, 2.88 };
+      for (uint32_t h = 0; h < 3u; h++) {
+          ec_fresh(&e, len); sc_echo_set_fb(&e, 0); sc_echo_set_heads(&e, (uint8_t)(1u << h));
+          memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000; ec_run(&e, ec_in, ec_out, 44100);
+          const double want = 1000.0 + sc_echo_target(&e) * ratio[h]; const uint32_t at = ec_peak_near(ec_out, 1100, 44100);
+          ok &= fabs((double)at - want) <= 4.0 && ec_absmax(ec_out, 0, 1100) == 0;
+          if (!h) ok &= fabs(sc_echo_target(&e) - 117.5 * 44.1) < 0.5;
+      }
+      CHECK("echo: heads 1 : 1.91 : 2.88 of head 1 (117.5 ms at REPEAT RATE 64), to 4 samples", ok); }
+    { ec_fresh(&e, len); sc_echo_set_fb(&e, 0); sc_echo_set_sync(&e, SC_ECHO_D8); e.bpm_x100 = 12000;
+      memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000; ec_run(&e, ec_in, ec_out, 44100);
+      const uint32_t at = ec_peak_near(ec_out, 1100, 44100);
+      CHECK("echo: synced 1/8 at 120 BPM: 250 ms folded into the motor's range, head 1 at 125 ms",
+            fabs(e.sync_ms - 125.0f) < 0.01 && fabs((double)at - (1000.0 + 125.0 * 44.1)) <= 4.0); }
+    // past unity (INTENSITY 127, PUSH, three heads) on a full-scale tone: the tape held under the tanh's knee
+    { ec_fresh(&e, len); sc_echo_cc(&e, SC_CC_ECHO_FB, 127); sc_echo_set_heads(&e, 7); sc_echo_push(&e, 1);
+      ec_sine(ec_in, 44100 * 2, 220, 32000, 0); ec_run(&e, ec_in, ec_out, 44100 * 2);
+      int32_t tape = 0; for (uint32_t i = 0; i < len; i++) { int32_t a = dub_buf[i] < 0 ? -dub_buf[i] : dub_buf[i]; if (a > tape) tape = a; }
+      printf("   echo: past unity, tape peak %d\n", tape);
+      CHECK("echo: past unity the tape stays bounded (<= the tanh's 20000, saturating)", tape <= 20000 && tape > 15000); }
+    // REPEAT RATE: the motor's lag bends the pitch, no click
+    { ec_fresh(&e, len); sc_echo_set_fb(&e, 0); sc_echo_set_rate(&e, 0);
+      ec_sine(ec_in, 44100 * 3, 1000, 8000, 0); ec_run(&e, ec_in, ec_out, 44100);
+      const double tone = pow(2.0 * 3.14159265358979323846 * 1000.0 / 44100.0, 2.0), steady = ec_d2_ratio(ec_out + 22050, 22050);
+      const float m0 = e.m, to = 60.0f * 44.1f; sc_echo_set_rate(&e, 127); ec_run(&e, ec_in + 44100, ec_out, 44100);
+      const double glide = ec_d2_ratio(ec_out, 44100), left = (e.m - to) / (m0 - to);
+      printf("   echo: rate glide d2 %.2fx a pure tone's (steady %.2fx), motor %.4f left after 1 s\n", glide / tone, steady / tone, left);
+      CHECK("echo: REPEAT RATE glides (pitch bends, up to ~1.5x), no click", steady < tone * 1.2 && glide < tone * 2.6);
+      CHECK("echo: the motor follows a 0.33 s first-order lag (4.8% left after 1 s, +-0.5%)", fabs(left - 0.0483) < 0.005); }
+    // PUSH and HOLD
+    { ec_fresh(&e, len); sc_echo_set_send(&e, 8192); sc_echo_set_fb(&e, 6000);
+      ec_sine(ec_in, 44100 * 2, 300, 8000, 0); ec_run(&e, ec_in, ec_out, 22050);
+      sc_echo_push(&e, 1); ec_run(&e, ec_in + 22050, ec_out, 441);
+      CHECK("echo: PUSH: send to unity", e.send.target == SC_Q15_ONE && sc_ramp_done(&e.send));
+      ec_run(&e, ec_in + 22491, ec_out, 6615);
       CHECK("echo: PUSH glides INTENSITY to 1.05 in 150 ms", sc_ramp_done(&e.fb) && sc_ramp_gain(&e.fb) == SC_ECHO_FB_PUSH);
-      sc_echo_push(&e, 0); ec_run(&e, ec_in + 88200, ec_out, 22050);
-      CHECK("echo: PUSH released: back to the set send and INTENSITY", e.send.target == 8192 && sc_ramp_gain(&e.fb) == 6000 && ec_d2_ratio(ec_out, 22050) < tone * 1.3);
-      // HOLD: the tape repeats what it holds, sample for sample; the input no longer reaches it
-      sc_echo_hold(&e, 1); ec_run(&e, ec_in + 110250, ec_out, 22050);
-      double hold = ec_d2_ratio(ec_out, 22050);
-      memset(ec_in, 0, sizeof ec_in); ec_run(&e, ec_in, ec_out, 44100 * 2);
-      uint32_t L = (uint32_t)(e.d1 >> 8); int periodic = 1;
-      for (uint32_t i = 1; i < 4000; i++) periodic &= sc_delay_tap(&e.line, i) == sc_delay_tap(&e.line, i + L);
-      double a = 0, b = 0; for (uint32_t i = 0; i < 22050; i++) { a += (double)ec_out[22050 + i] * ec_out[22050 + i]; b += (double)ec_out[66150 + i] * ec_out[66150 + i]; }
-      printf("     HOLD: d2/peak %.5f, loop %u tape samples, level 0.5 s vs 1.5 s in: %.2f dB\n", hold, L, 10 * log10(b / a));
-      CHECK("echo: HOLD engages without a click, the tape loops exactly (period = head 1), the level holds (+-0.5 dB)",
-            hold < tone * 1.3 && periodic && fabs(10 * log10(b / a)) < 0.5);
-      sc_echo_release(&e); ec_run(&e, ec_in, ec_out, 44100 * 2);
+      sc_echo_push(&e, 0); ec_run(&e, ec_in + 29106, ec_out, 8000);
+      CHECK("echo: PUSH released: back to the set send and INTENSITY", e.send.target == 8192 && sc_ramp_gain(&e.fb) == 6000); }
+    { ec_fresh(&e, len); sc_echo_set_fb(&e, 8000);
+      ec_sine(ec_in, 44100 * 3, 300, 8000, 0); ec_run(&e, ec_in, ec_out, 22050);
+      sc_echo_hold(&e, 1); ec_run(&e, ec_in + 22050, ec_out, 44100);
+      const uint32_t P = (uint32_t)e.d; int exact = 1;
+      for (uint32_t k = 0; k < 4000u; k++) { uint32_t a = (e.w + len - 1u - k) % len, b = (a + len - P) % len; exact &= dub_buf[a] == dub_buf[b]; }
+      const double r1 = ec_rms(ec_out, 0, 22050), r2 = ec_rms(ec_out, 22050, 44100);
+      CHECK("echo: HOLD: the tape loops exactly (period = head 1), the level holds (+-0.5 dB)",
+            exact && r1 > 100 && fabs(20.0 * log10(r2 / r1)) < 0.5);
+      sc_echo_release(&e); ec_run(&e, ec_in, ec_out, 44100);
       CHECK("echo: release (JUDGE / ABORT): HOLD and PUSH let go, the tail decays on its own", !e.held && !e.push && sc_ramp_gain(&e.hold) == 0); }
+    // the RE-201's own spring (REVERB VOLUME), beside the tape: fed the input only
+    { ec_fresh(&e, len); sc_echo_attach_spring(&e, fx_buf); sc_echo_set_heads(&e, 0); sc_echo_cc(&e, SC_CC_ECHO_SPRING, 127);
+      memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000; ec_run(&e, ec_in, ec_out, 44100);
+      const int32_t early = ec_absmax(ec_out, 0, 1000 + 250), first = ec_absmax(ec_out, 1000 + 250, 1000 + 2000);
+      const double tail = ec_rms(ec_out, 1000 + 22050, 1000 + 30000);
+      printf("   echo spring: first %d, tail rms %.1f at 0.5 s\n", first, tail);
+      CHECK("echo spring: nothing before its first spring (~7 ms), then a chirping tail still sounding at 0.5 s",
+            !early && first > 50 && tail > 1.0);
+      ec_run(&e, ec_in + 44100, ec_out, 44100 * 3); ec_run(&e, ec_in + 44100, ec_out, 44100 * 2);
+      CHECK("echo spring: asleep 4 s after its input stops (exact zeros)", sc_echo_spring_idle(&e) && !ec_absmax(ec_out, 44100, 88200));
+      sc_echo_attach_spring(&e, 0); }
     // CCs on the one-shot channel
-    { sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES); int ok = !sc_echo_cc(&e, 25, 1) && !sc_echo_cc(&e, 32, 1);
+    { sc_echo_init(&e, dub_buf, len, SC_DUB_SEND_BYTES); int ok = !sc_echo_cc(&e, 25, 1) && !sc_echo_cc(&e, 32, 1) && !sc_echo_cc(&e, 81, 1);
       ok &= sc_echo_cc(&e, SC_CC_ECHO_SEND, 127) && e.send_set == 32766 && sc_echo_cc(&e, SC_CC_ECHO_FB, 127) && e.fb_set == SC_ECHO_FB_MAX;
-      ok &= sc_echo_cc(&e, SC_CC_ECHO_HEADS, 0x50) && e.heads == 5 && sc_echo_cc(&e, SC_CC_ECHO_RATE, 127) && e.rate == 127;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_HEADS, 0x50) && e.heads == 5 && sc_echo_cc(&e, SC_CC_ECHO_RATE, 127) && e.rate == 1.0f;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_SYNC, 0) && e.sync == SC_ECHO_FREE && sc_echo_cc(&e, SC_CC_ECHO_SYNC, 127) && e.sync == SC_ECHO_D2;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_PUSH, 127) && e.push && sc_echo_cc(&e, SC_CC_ECHO_PUSH, 0) && !e.push;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_HOLD, 64) && e.held && sc_echo_cc(&e, SC_CC_ECHO_HOLD, 63) && !e.held;
-      CHECK("echo CCs: 26 send, 27 rate, 28 intensity, 29 heads, 30 PUSH, 31 HOLD, 85 sync; 25 and 32 not the echo's", ok); }
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_VOL, 127) && e.vol == 1.0f && sc_echo_cc(&e, SC_CC_ECHO_INPUT, 127) && fabsf(e.ig - 4.0f) < 1e-4f;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_BASS, 0) && e.bass == 0.0f && sc_echo_cc(&e, SC_CC_ECHO_TREBLE, 127) && e.tone == 127 && e.treble == 1.0f;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_WOW, 127) && e.wow == 1.0f && sc_echo_cc(&e, SC_CC_ECHO_SPRING, 127) && e.spring == 1.0f;
+      ok &= sc_cc_fx(SC_CC_ECHO_VOL) && sc_cc_fx(SC_CC_ECHO_SPRING) && sc_cc_fx(SC_CC_REVERB_TYPE) && sc_cc_fx(SC_CC_REVERB_K3) && !sc_cc_fx(74) && !sc_cc_fx(83);
+      CHECK("echo CCs: 26 send, 27 rate, 28 intensity, 29 heads, 30 PUSH, 31 HOLD, 85 sync, 75-80 VOLUME INPUT BASS TREBLE WOW REVERB; FX-gated", ok); }
     // the engine: panic clears the tape; JUDGE and ABORT let the tails ring
     { static sc_midi_router r; static sc_engine en; int16_t out[SC_BLOCK];
       sc_midi_init(&r, 0x07, 0, 0xFFFF);
@@ -2842,167 +2850,113 @@ static void test_echo(void)
     }
 }
 
-// ---- Stage B2: the spring tank (spring.h) and the SPACE macro
-static int16_t spring_buf[SC_SPRING_BYTES / 2];   // stands in for its pool buffer
-static int16_t sp_io[44100 * 6];
-static void sp_run(sc_spring *s, const int16_t *dry, int16_t *io, uint32_t n)
+// ---- Stage B2: the reverb (reverb.h: Bass Something 2's MIX REVERB, ported) and the SPACE macro
+static sc_reverb rv;
+static void rv_fresh(uint8_t type, uint8_t p0, uint8_t p1, uint8_t p2)
 {
-    for (uint32_t i = 0; i < n; i += SC_BLOCK) sc_spring_process(s, dry + i, io + i, n - i < SC_BLOCK ? n - i : SC_BLOCK);
+    sc_reverb_init(&rv); sc_reverb_attach(&rv, fx_buf + SC_ECHO_SP_FLOATS, rv_pre);
+    sc_reverb_set_type(&rv, type); sc_reverb_set(&rv, 0, p0); sc_reverb_set(&rv, 1, p1); sc_reverb_set(&rv, 2, p2);
+    sc_reverb_set_send(&rv, SC_Q15_ONE);
 }
-static double sp_gd(const int16_t *h, uint32_t from, uint32_t len, double f)   // group delay (samples) at f over h[from..]
+static void rv_run(const int16_t *in, int16_t *out, uint32_t n)   // the reverb alone (added into zeros)
 {
-    double xr = 0, xi = 0, yr = 0, yi = 0, w = 2.0 * 3.14159265358979323846 * f / 44100.0;
-    for (uint32_t n = 0; n < len; n++) {
-        double c = cos(w * n), s = -sin(w * n), v = h[from + n];
-        xr += v * c; xi += v * s; yr += n * v * c; yi += n * v * s;
-    }
-    return (yr * xr + yi * xi) / (xr * xr + xi * xi);
+    memset(out, 0, n * sizeof *out);
+    for (uint32_t i = 0; i < n; i += SC_BLOCK) sc_reverb_process(&rv, in + i, out + i, n - i < SC_BLOCK ? n - i : SC_BLOCK);
 }
-static double sp_ap_gd(double a, double f)   // one stretched all-pass (K = 2) at 22.05 kHz, in 44.1 kHz samples
+static void test_reverb(void)
 {
-    double w = 2.0 * 2.0 * 3.14159265358979323846 * f / 22050.0;
-    return 2.0 * 2.0 * (1 - a * a) / (1 + a * a + 2 * a * cos(w));
-}
-static uint32_t sp_rms_db_cross(const int16_t *y, uint32_t n, uint32_t win, double ref_db, double drop)   // first window under ref - drop
-{
-    for (uint32_t i = 0; i + win <= n; i += win) {
-        double e = 0; for (uint32_t j = 0; j < win; j++) e += (double)y[i + j] * y[i + j];
-        if (10 * log10(e / win + 1e-9) < ref_db - drop) return i;
-    }
-    return n;
-}
-
-static void test_spring(void)
-{
-    static sc_spring s;
-    _Static_assert(sizeof(sc_spring) <= 640u, "sc_spring past its 640 B share of SC_STATE_RAM_BYTES");
-    _Static_assert(SC_SPRING_LEN * 2u <= SC_SPRING_BYTES, "the tank fits its cap");
-    CHECK("spring: refuses a wrong length or an over-cap buffer; detached it adds nothing",
-          !sc_spring_init(&s, spring_buf, SC_SPRING_LEN - 1u, SC_SPRING_BYTES) && !sc_spring_init(&s, spring_buf, SC_SPRING_LEN, 4096)
-          && !sc_spring_init(&s, 0, SC_SPRING_LEN, SC_SPRING_BYTES) && sc_spring_silent(&s));
-    { int16_t io[SC_BLOCK]; for (uint32_t i = 0; i < SC_BLOCK; i++) io[i] = (int16_t)(i * 77);
-      sc_spring_process(&s, io, io, SC_BLOCK); int ok = 1; for (uint32_t i = 0; i < SC_BLOCK; i++) ok &= io[i] == (int16_t)(i * 77);
-      CHECK("spring: detached, the echo's return passes bit-exact", ok); }
-    CHECK("spring: init on its pool lines", sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES) && sc_spring_idle(&s));
-    { for (uint32_t i = 0; i < 44100; i++) { ec_in[i] = (int16_t)((i * 2654435761u) >> 20); sp_io[i] = (int16_t)(i * 13); }
-      sp_run(&s, ec_in, sp_io, 44100); int ok = 1; for (uint32_t i = 0; i < 44100; i++) ok &= sp_io[i] == (int16_t)(i * 13);
-      CHECK("spring: no send: asleep, the bus sum bit-exact", ok && sc_spring_idle(&s)); }
-    // first arrivals and the dispersion: an impulse, each set
-    for (uint8_t set = 0; set < SC_SPRING_NSET; set++) {
-        sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_set(&s, set); sc_spring_set_send(&s, SC_Q15_ONE);
-        memset(ec_in, 0, sizeof ec_in); memset(sp_io, 0, sizeof sp_io);
-        sp_run(&s, ec_in, sp_io, 1024); memset(sp_io, 0, 1024 * 2);   // the send's ramp done
-        ec_in[1024] = 16384; sp_run(&s, ec_in + 1024, sp_io, 44100);
-        const uint32_t d = sc_spring_delay(&s, 2), at = 2u * d, gate = at - 8u;
-        int32_t early = 0; for (uint32_t i = 0; i < gate; i++) early |= sp_io[i];
-        int32_t pk = 0; for (uint32_t i = gate; i < at + 120u; i++) { int32_t v = sp_io[i] < 0 ? -sp_io[i] : sp_io[i]; if (v > pk) pk = v; }
-        CHECK(set ? "spring BRIGHT: nothing before the shortest spring (24.5 ms), its first return then"
-                  : "spring DARK: nothing before the shortest spring (33.2 ms), its first return then", !early && pk > 100);
-        const double a = set ? 0.55 : 0.70, want = SC_SPRING_AP * (sp_ap_gd(a, 4000) - sp_ap_gd(a, 1000));
-        // estimated over 150 samples from each trip's start (the next spring's return is >= 152 samples on)
-        const double g1 = sp_gd(sp_io, at, 150u, 4000) - sp_gd(sp_io, at, 150u, 1000);
-        const double g2 = sp_gd(sp_io, 2u * at, 150u, 4000) - sp_gd(sp_io, 2u * at, 150u, 1000);
-        printf("   spring %s: 4k - 1k group delay, trip 1 %.1f (all-passes %.1f), trip 2 %.1f samples\n", set ? "BRIGHT" : "DARK", g1, want, g2);
-        CHECK(set ? "spring BRIGHT: dispersion: 4 kHz arrives after 1 kHz by the all-passes' group delay (+-30%), about twice on trip 2"
-                  : "spring DARK: dispersion: 4 kHz arrives after 1 kHz by the all-passes' group delay (+-30%), about twice on trip 2",
-              fabs(g1 - want) < 0.3 * want && fabs(g2 - 2 * want) < 0.3 * 2 * want);
-    }
-    // DECAY: RT60 from a noise burst's tail (-5 .. -35 dB, x2), the shortest and the longest
-    for (int k = 0; k < 2; k++) {
-        sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_decay(&s, k ? 127 : 0); sc_spring_set_send(&s, SC_Q15_ONE);
-        memset(ec_in, 0, sizeof ec_in); memset(sp_io, 0, sizeof sp_io);
-        uint32_t r = 1; for (uint32_t i = 0; i < 22050; i++) { r = r * 1664525u + 1013904223u; ec_in[i] = (int16_t)((int32_t)(r >> 16) - 32768) / 4; }
-        sp_run(&s, ec_in, sp_io, 22050);
-        memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in + 22050, sp_io, 44100 * 4);   // the tail (input 0)
-        double e = 0; for (uint32_t j = 0; j < 2205; j++) e += (double)sp_io[j] * sp_io[j];
-        const double ref = 10 * log10(e / 2205);
-        const uint32_t t5 = sp_rms_db_cross(sp_io, 44100 * 4, 441, ref, 5), t35 = sp_rms_db_cross(sp_io, 44100 * 4, 441, ref, 35);
-        const double rt = 2.0 * (double)(t35 - t5) / 44100.0, want = k ? 3.5 : 0.4;
-        printf("   spring DECAY %d: RT60 %.2f s (design %.1f s at DC)\n", k ? 127 : 0, rt, want);
-        CHECK(k ? "spring: DECAY 127 rings ~3.5 s (RT60 within -45% / +15%: the damping shortens the highs)"
-                : "spring: DECAY 0 rings ~0.4 s (RT60 within -45% / +15%)", rt > 0.55 * want && rt < 1.15 * want);
-    }
-    // bounded: full-scale square into the dry and the echo's return at the longest DECAY
-    { sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_decay(&s, 127); sc_spring_set_send(&s, SC_Q15_ONE);
-      for (uint32_t i = 0; i < 44100 * 2; i++) { ec_in[i] = (i / 50u) & 1u ? 32767 : -32768; sp_io[i] = ec_in[i]; }
-      sp_run(&s, ec_in, sp_io, 44100 * 2);
-      int32_t line = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) { int32_t v = spring_buf[i] < 0 ? -spring_buf[i] : spring_buf[i]; if (v > line) line = v; }
-      CHECK("spring: full-scale dry + echo at DECAY 127 stays bounded (springs <= tanh's 32745)", line <= 32745 && !sc_spring_silent(&s)); }
-    // settling: the tail runs down to exact zeros, a send held; asleep once the send closes
-    { sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_decay(&s, 127); sc_spring_set_send(&s, SC_Q15_ONE);
-      ec_sine(ec_in, 22050, 440, 12000, 0); memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in, sp_io, 22050);
-      memset(ec_in, 0, sizeof ec_in); uint32_t at = 0;
-      for (uint32_t b = 0; b < 44100 * 8 / SC_BLOCK && !sc_spring_silent(&s); b++) { memset(sp_io, 0, SC_BLOCK * 2); sc_spring_process(&s, ec_in, sp_io, SC_BLOCK); at = b; }
-      int32_t z = 0; memset(sp_io, 0, 44100 * 2); sp_run(&s, ec_in, sp_io, 44100); for (uint32_t i = 0; i < 44100; i++) z |= sp_io[i];
-      for (uint32_t i = 0; i < SC_SPRING_LEN; i++) z |= spring_buf[i];
-      printf("   spring: settled %.2f s after the input stopped (DECAY 127)\n", (double)(at + 1) * SC_BLOCK / 44100.0);
-      CHECK("spring: with the send up, the DECAY 127 tail settles to exact zeros (<= 5.3 s)", sc_spring_silent(&s) && !z && (at + 1) * SC_BLOCK <= 44100u * 53 / 10);
-      sc_spring_set_send(&s, 0); sp_run(&s, ec_in, sp_io, 1024);
-      CHECK("spring: the send closed, settled: asleep", sc_spring_idle(&s)); }
-    // a set change while ringing: faded 10 ms, a clear tank, no click
-    { sc_spring_init(&s, spring_buf, SC_SPRING_LEN, SC_SPRING_BYTES); sc_spring_set_decay(&s, 127); sc_spring_set_send(&s, SC_Q15_ONE);
-      ec_sine(ec_in, 44100, 300, 12000, 0); memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in, sp_io, 44100);
-      memset(ec_in, 0, sizeof ec_in); memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in, sp_io, 4410);
-      const double before = ec_d2_ratio(sp_io, 4410);
-      sc_spring_set_set(&s, SC_SPRING_BRIGHT); memset(sp_io, 0, sizeof sp_io); sp_run(&s, ec_in, sp_io, 4410);
-      const double during = ec_d2_ratio(sp_io, 1000);
-      int32_t z = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) z |= spring_buf[i];
-      CHECK("spring: DARK -> BRIGHT while ringing: faded out (no click), then a clear tank on the new set",
-            s.set == SC_SPRING_BRIGHT && s.pend == SC_SPRING_NSET && !z && during < before * 1.5 + 0.01); }
+    int16_t io[SC_BLOCK], ref[SC_BLOCK];
+    for (uint32_t i = 0; i < SC_BLOCK; i++) io[i] = ref[i] = (int16_t)(i * 97 - 1500);
+    sc_reverb_init(&rv); sc_reverb_set_send(&rv, SC_Q15_ONE);
+    for (int b = 0; b < 30; b++) sc_reverb_process(&rv, ref, io, SC_BLOCK);
+    CHECK("reverb: detached it adds nothing (the echo's return passes bit-exact)", !memcmp(io, ref, sizeof io));
+    CHECK("reverb: attached once on its pool lines", sc_reverb_attach(&rv, fx_buf + SC_ECHO_SP_FLOATS, rv_pre)
+          && !sc_reverb_attach(&rv, fx_buf + SC_ECHO_SP_FLOATS, rv_pre) && SC_FX_FLOATS * 4u + SC_RV_PRE_N * 2u <= SC_REVERB_BYTES);
+    { rv_fresh(SC_RV_ROOM, 64, 64, 64); sc_reverb_set_send(&rv, 0);
+      for (uint32_t i = 0; i < SC_BLOCK; i++) io[i] = ref[i];
+      for (int b = 0; b < 100; b++) sc_reverb_process(&rv, ref, io, SC_BLOCK);
+      CHECK("reverb: no send: asleep, the bus sum bit-exact", !memcmp(io, ref, sizeof io) && sc_reverb_idle(&rv)); }
+    // every type: an impulse's tail; HALL longer than ROOM; PLATE's pre-delay; GATED cut
+    { const uint32_t N = 44100 * 2; double tail[SC_RV_NTYPE]; int ok = 1;
+      memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000;
+      for (uint8_t t = 0; t < SC_RV_NTYPE; t++) {
+          rv_fresh(t, t == SC_RV_GATED ? 0 : 64, 64, 64); rv_run(ec_in, ec_out, N);   // (GATED: LENGTH 60 ms)
+          tail[t] = ec_rms(ec_out, 1000 + 13230, 1000 + 26460);   // 0.3 .. 0.6 s after the hit
+          ok &= ec_absmax(ec_out, 1000, 1000 + 4410) > 20 && !ec_absmax(ec_out, 0, 1000);
+      }
+      printf("   reverb: tail rms 0.3-0.6 s: ROOM %.2f PLATE %.2f HALL %.2f CHAMBER %.2f GATED %.3f\n",
+             tail[0], tail[1], tail[2], tail[3], tail[4]);
+      CHECK("reverb: every type answers a hit (nothing before it)", ok);
+      CHECK("reverb: HALL rings longer than ROOM; GATED's tail is cut (>40 dB under the hall)",
+            tail[SC_RV_HALL] > 3.0 * tail[SC_RV_ROOM] && tail[SC_RV_GATED] * 100.0 < tail[SC_RV_HALL]);
+      rv_fresh(SC_RV_PLATE, 64, 64, 127); rv_run(ec_in, ec_out, N);
+      CHECK("reverb: PLATE's PRE-DELAY 127 (100 ms): exact zeros for 95 ms, then its tail",
+            !ec_absmax(ec_out, 0, 1000 + 4190) && ec_absmax(ec_out, 1000 + 4410, 1000 + 8820) > 20); }
+    // bounded: HALL at DECAY 127 (~12 s) on a full-scale tone; then asleep twice its time after
+    { rv_fresh(SC_RV_HALL, 127, 127, 64); ec_sine(ec_in, 44100 * 2, 150, 32000, 0); rv_run(ec_in, ec_out, 44100 * 2);
+      float bmax = 0; int fin = 1; for (uint32_t i = 0; i < SC_RV_BUF; i++) { fin &= isfinite(rv.buf[i]); bmax = fmaxf(bmax, fabsf(rv.buf[i])); }
+      printf("   reverb: HALL 127 on a full-scale tone: line peak %.0f (int16 x 64), out peak %d\n", bmax, ec_absmax(ec_out, 0, 44100 * 2));
+      CHECK("reverb: a long HALL on a full-scale tone stays bounded (finite, lines under 16x full scale)", fin && bmax < 16.0f * 32768.0f * 64.0f);
+      rv_fresh(SC_RV_ROOM, 64, 64, 64); memset(ec_in, 0, sizeof ec_in); ec_in[0] = 30000; rv_run(ec_in, ec_out, 64);
+      const uint32_t need = rv.idle_n; uint32_t at = 0; int16_t blk[SC_BLOCK];
+      for (; at < 44100u * 10 && !sc_reverb_idle(&rv); at += SC_BLOCK) rv_run(ec_in + 100, blk, SC_BLOCK);
+      rv_run(ec_in + 100, blk, SC_BLOCK); int z = !ec_absmax(blk, 0, SC_BLOCK);
+      CHECK("reverb: asleep (exact zeros) twice its time after its input stops", z && at + 64 >= need && at <= need + SC_BLOCK);
+      rv_fresh(SC_RV_HALL, 64, 64, 64); ec_sine(ec_in, 8820, 440, 12000, 0); rv_run(ec_in, ec_out, 8820);
+      sc_reverb_set_type(&rv, SC_RV_GATED); memset(ec_in, 0, 64 * sizeof *ec_in); rv_run(ec_in, blk, SC_BLOCK);
+      int clr = 1; for (uint32_t i = 0; i < SC_RV_BUF; i++) clr &= rv.buf[i] == 0.0f;
+      CHECK("reverb: a new TYPE lays its lines out cleared (in the FX job)", clr && rv.type == SC_RV_GATED); }
     // CCs and the SPACE macro
     { static sc_midi_router r; static sc_engine en;
       sc_midi_init(&r, 0x07, 0, 0xFFFF);
       sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
-      int ok = sc_engine_attach_spring(&en, spring_buf, SC_SPRING_LEN) && !sc_engine_attach_spring(&en, spring_buf, SC_SPRING_LEN);
-      ok &= !sc_spring_cc(&en.spring, 86, 1) && !sc_spring_cc(&en.spring, 88, 1) && !sc_spring_cc(&en.spring, 85, 1);
-      ok &= sc_spring_cc(&en.spring, SC_CC_SPRING_SEND, 127) && en.spring.send_set == 32766;
-      ok &= sc_spring_cc(&en.spring, SC_CC_SPRING_DECAY, 100) && en.spring.decay == 100;
-      ok &= sc_spring_cc(&en.spring, SC_CC_SPRING_SET, 64) && en.spring.set == SC_SPRING_BRIGHT && sc_spring_cc(&en.spring, SC_CC_SPRING_SET, 63) && en.spring.set == SC_SPRING_DARK;
-      CHECK("spring CCs: 87 send, 89 DECAY, 90 set (>= 64 BRIGHT); 85, 86 and 88 not the spring's; attached once", ok);
-      int16_t out[SC_BLOCK]; const int32_t g64 = en.echo.lpG;
+      int ok = sc_engine_attach_reverb(&en, fx_buf, rv_pre) && !sc_engine_attach_reverb(&en, fx_buf, rv_pre) && en.echo.sp == fx_buf;
+      ok &= !sc_reverb_cc(&en.reverb, 86, 1) && !sc_reverb_cc(&en.reverb, 88, 1) && !sc_reverb_cc(&en.reverb, 85, 1);
+      ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_SEND, 127) && en.reverb.send_set == 32766;
+      ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_DECAY, 100) && en.reverb.par[0] == 100 && sc_reverb_cc(&en.reverb, SC_CC_REVERB_TONE, 10) && en.reverb.par[1] == 10;
+      ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_K3, 99) && en.reverb.par[2] == 99;
+      ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 127) && en.reverb.sel == SC_RV_GATED && sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 26) && en.reverb.sel == SC_RV_PLATE;
+      ok &= sc_reverb_cc(&en.reverb, SC_CC_REVERB_TYPE, 0) && en.reverb.sel == SC_RV_ROOM;
+      CHECK("reverb CCs: 87 send, 89 DECAY, 90 TONE, 82 the third, 81 TYPE (ROOM .. GATED); 85, 86, 88 not its; attached once", ok);
+      int16_t out[SC_BLOCK];
       #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
       CC10(SC_CC_SPACE, 127); sc_engine_render(&en, out, SC_BLOCK);
-      ok = en.spring.send_set == 25400 && en.spring.decay == 127 && en.echo.tone == 33 && en.echo.lpG < g64;
+      ok = en.reverb.send_set == 25400 && en.reverb.par[0] == 127 && en.echo.tone == 33 && en.echo.treble < 0.5f;
       CC10(SC_CC_SPACE, 0); sc_engine_render(&en, out, SC_BLOCK);
-      ok &= en.spring.send_set == 0 && en.spring.decay == 32 && en.echo.tone == 64 && en.echo.lpG == g64;
-      CHECK("SPACE (CC 86): spring send 0 .. 0.78, DECAY 32 .. 127, echo tone 64 .. 33 (its high cut darker)", ok);
-      // the engine: echo tails feed the spring; nothing is quiet while either rings; JUDGE / ABORT ring, PANIC clears
-      sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2); en.spring.line[0].buf = 0;
-      sc_engine_attach_spring(&en, spring_buf, SC_SPRING_LEN);
+      ok &= en.reverb.send_set == 0 && en.reverb.par[0] == 32 && en.echo.tone == 64;
+      CHECK("SPACE (CC 86): reverb send 0 .. 0.78, DECAY 32 .. 127, the echo's TREBLE 64 .. 33 (darker)", ok);
+      // the engine: parallel sends; nothing is quiet while either rings; JUDGE / ABORT ring, PANIC clears
+      sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2); sc_engine_attach_reverb(&en, fx_buf, rv_pre);
       CC10(SC_CC_ECHO_SEND, 127); CC10(SC_CC_ECHO_FB, 60); CC10(SC_CC_SPACE, 96);
       sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 57, 127, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &on);
       for (int b = 0; b < 44100 / 2 / 32; b++) sc_engine_render(&en, out, SC_BLOCK);
       sc_event off = { en.clock.tick, SC_EV_NOTE_OFF, 0, 0, 57, 0, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &off);
-      int unsafe = 0, quiet_early = 0, echo_rang = 0; uint32_t b = 0;
+      int early = 0, rang = 0; uint32_t b = 0;
       for (; b < 44100 * 20 / 32 && !sc_engine_quiet(&en); b++) {
           sc_engine_render(&en, out, SC_BLOCK);
-          if (!sc_echo_silent(&en.echo)) echo_rang++;
-          if (!(b & 7u) && sc_spring_silent(&en.spring)) {   // settled with the echo's tape still above -54 dBFS: unsafe
-              int32_t tp = 0; for (uint32_t i = 0; i <= en.echo.line.mask; i++) { int32_t v = dub_buf[i] < 0 ? -dub_buf[i] : dub_buf[i]; if (v > tp) tp = v; }
-              if (tp > 64) unsafe++;
-          }
+          rang += !sc_reverb_silent(&en.reverb);
+          early |= sc_engine_quiet(&en) && (!sc_echo_silent(&en.echo) || !sc_reverb_silent(&en.reverb));
       }
-      quiet_early = !sc_echo_silent(&en.echo) || !sc_spring_silent(&en.spring);
-      printf("   engine: echo rang %.2f s after the note, quiet at %.2f s\n", echo_rang * 32 / 44100.0, b * 32 / 44100.0);
-      CHECK("engine: the spring stays up while the echo's tape holds a tail (> -54 dBFS); quiet only once both are silent",
-            echo_rang > 0 && !unsafe && !quiet_early && sc_engine_quiet(&en));
-      sc_evq_push(&r.in, &on); CC10(SC_CC_ECHO_FB, 100);
+      printf("   engine: reverb rang %.2f s after the note, quiet at %.2f s\n", rang * 32 / 44100.0, b * 32 / 44100.0);
+      CHECK("engine: quiet only once the echo and the reverb are both silent", rang > 0 && !early && sc_engine_quiet(&en));
+      sc_evq_push(&r.in, &on);
       for (int k = 0; k < 44100 / 32; k++) sc_engine_render(&en, out, SC_BLOCK);
       CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
       CC10(SC_CC_CLASH_ABORT, 127); for (int k = 0; k < 8; k++) sc_engine_render(&en, out, SC_BLOCK);
-      int any = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) any |= spring_buf[i];
-      CHECK("engine: ABORT: the spring's tail rings (awake, not cleared)", any && !sc_spring_silent(&en.spring) && !en.spring.asleep);
+      int any = 0; for (uint32_t i = 0; i < SC_RV_BUF; i++) any |= en.reverb.buf[i] != 0.0f;
+      CHECK("engine: ABORT: the reverb's tail rings (awake, not cleared)", any && !sc_reverb_silent(&en.reverb));
       CC10(SC_CC_CLASH_START, 127); sc_engine_render(&en, out, SC_BLOCK);
       play_until(&en, SC_CLASH_JUDGE, out); for (int k = 0; k < 8; k++) sc_engine_render(&en, out, SC_BLOCK);
-      any = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) any |= spring_buf[i];
-      CHECK("engine: JUDGE: the spring's tail rings", en.clash.state == SC_CLASH_JUDGE && any && !sc_spring_silent(&en.spring));
+      any = 0; for (uint32_t i = 0; i < SC_RV_BUF; i++) any |= en.reverb.buf[i] != 0.0f;
+      CHECK("engine: JUDGE: the reverb's tail rings", en.clash.state == SC_CLASH_JUDGE && any && !sc_reverb_silent(&en.reverb));
       sc_engine_panic(&en);
-      any = 0; for (uint32_t i = 0; i < SC_SPRING_LEN; i++) any |= spring_buf[i];
-      CHECK("engine: PANIC clears the spring at once (send 0, asleep)", !any && sc_spring_idle(&en.spring) && !en.spring.send_set);
+      any = 0; for (uint32_t i = 0; i < SC_FX_FLOATS; i++) any |= fx_buf[i] != 0.0f;
+      for (uint32_t i = 0; i < SC_RV_PRE_N; i++) any |= rv_pre[i];
+      CHECK("engine: PANIC clears the reverb at once (send 0, asleep)", !any && sc_reverb_idle(&en.reverb) && !en.reverb.send_set);
       for (int k = 0; k < 4000 && en.hold; k++) sc_engine_render(&en, out, SC_BLOCK);
       for (int k = 0; k < 4; k++) sc_engine_render(&en, out, SC_BLOCK);
       int o = 0; for (uint32_t i = 0; i < SC_BLOCK; i++) o |= out[i];
-      CHECK("engine: after PANIC the master reopens on silence, the spring still asleep", !o && sc_spring_idle(&en.spring) && sc_ramp_gain(&en.master) == SC_Q15_ONE);
+      CHECK("engine: after PANIC the master reopens on silence, the reverb still asleep", !o && sc_reverb_idle(&en.reverb) && sc_ramp_gain(&en.master) == SC_Q15_ONE);
       #undef CC10
     }
 }
@@ -3062,12 +3016,12 @@ static void test_meter(void)
           sc_clipmon_poll(&m, &k, en.bus.soft, sc_meter_peak(&en.bus.post), sc_meter_rms(&en.bus.post), sc_meter_peak(&en.bus.pre), en.echo.held, b, 204);
           red |= m.colour == SC_MTR_RED;
       }
-      int32_t tape = 0; for (uint32_t i = 0; i <= en.echo.line.mask; i++) { int32_t v = dub_buf[i] < 0 ? -dub_buf[i] : dub_buf[i]; if (v > tape) tape = v; }
+      int32_t tape = 0; for (uint32_t i = 0; i < en.echo.len; i++) { int32_t v = dub_buf[i] < 0 ? -dub_buf[i] : dub_buf[i]; if (v > tape) tape = v; }
       printf("   meter: echo tape peak %d, output peak %u, colour %u\n", tape, sc_meter_peak(&en.bus.post), m.colour);
       // INTENSITY 1.1 + PUSH on a held note: the loop's gain past unity held by the tanh (the tape ~0.65 FS and up,
       // ~1.8 dB of compression there), the bus under the knee: amber at most, never red, nothing said
-      CHECK("meter: the echo saturating in its loop (tape > 20000, held by its tanh) does not turn the meter red",
-            tape > 20000 && !red && !m.says && !en.bus.soft && !en.bus.clips);
+      CHECK("meter: the echo saturating in its loop (tape > 15000, held by its tanh) does not turn the meter red",
+            tape > 15000 && !red && !m.says && !en.bus.soft && !en.bus.clips);
       CC10(SC_CC_ECHO_HOLD, 127); for (int b = 0; b < 64; b++) sc_engine_render(&en, out, SC_BLOCK);
       k = (sc_clip_counts){ en.bus.clips, en.bus.post_clips, en.dry_clips, en.pre.clamps };
       sc_clipmon_poll(&m, &k, en.bus.soft, sc_meter_peak(&en.bus.post), sc_meter_rms(&en.bus.post), sc_meter_peak(&en.bus.pre), en.echo.held, 5000, 204);
@@ -3344,18 +3298,18 @@ static void test_vcancel(void)
     }
 }
 
-// CPU2's FX job (engine.h fx_in): the echo + spring one block late, on a mock second core. Modes: 0 runs the job at
+// CPU2's FX job (engine.h fx_in): the echo + reverb one block late, on a mock second core. Modes: 0 runs the job at
 // once (the host simulator's way), 1 runs it in the wait (after CPU0's dry block: a race would show), 2 drops the
 // job at fx_drop_at (wait -1, not run: the engine redoes it). Every mode, and no CPU2, must give the same sound.
 static int fx_mode, fx_runs, fx_drop_at = -1; static void (*fx_job)(void *); static void *fx_arg;
 static int fx_run(void (*job)(void *), void *arg, void *ctx) { (void)ctx; fx_runs++; if (fx_mode == 0) job(arg); else { fx_job = job; fx_arg = arg; } return 1; }
 static int fx_wait(void *ctx) { (void)ctx; if (fx_mode == 0) return 0; if (fx_mode == 2 && fx_runs == fx_drop_at) return -1; fx_job(fx_arg); return 0; }
 static uint32_t fx_play(sc_cpu2 *c, int16_t *rec, uint32_t len, int panic_at)
-{   // a chord into the echo (feedback 60) and the spring (SPACE 96), renders of 256 / 100 / 7 frames as the device's
+{   // a chord into the echo (feedback 60) and the reverb (SPACE 96), renders of 256 / 100 / 7 frames as the device's
     static sc_midi_router r; static sc_engine en; int16_t out[256]; static const uint32_t sz[] = { 256, 100, 7 };
     sc_midi_init(&r, 0x07u, 0u, 0xFFFFu);
-    sc_engine_init(&en, 44100, 12000, &r.in, c, dub_buf, SC_DUB_SEND_BYTES / 2); en.spring.line[0].buf = 0;
-    sc_engine_attach_spring(&en, spring_buf, SC_SPRING_LEN);
+    sc_engine_init(&en, 44100, 12000, &r.in, c, dub_buf, SC_DUB_SEND_BYTES / 2);
+    sc_engine_attach_reverb(&en, fx_buf, rv_pre);
     #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
     CC10(SC_CC_ECHO_SEND, 127); CC10(SC_CC_ECHO_FB, 60); CC10(SC_CC_SPACE, 96);
     for (uint8_t nt = 57; nt < 64; nt += 3) { sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, nt, 127, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &on); }
@@ -3839,7 +3793,7 @@ int main(int argc, char **argv)
     test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
-    test_spring();
+    test_reverb();
     test_meter();
     test_synth_skip();
     test_sweep();

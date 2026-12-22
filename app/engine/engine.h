@@ -22,7 +22,7 @@
 #include "scrub.h"
 #include "preamp.h"
 #include "echo.h"
-#include "spring.h"
+#include "reverb.h"
 #include "sweep.h"
 #include "phaser.h"
 #include "usbroute.h"
@@ -42,8 +42,8 @@ typedef struct {
     const sc_cpu2 *cpu2;          // NULL or not RUNNING: render on CPU0 (deterministic fallback)
     sc_synth synth;
     sc_echo  echo;                // the dub send: the Space Echo (echo.h, Stage B1), on the pool line
-    sc_spring spring;             // beside it (spring.h, Stage B2): its own send, parallel to the echo; optional (attach_spring)
-    sc_hpf   spring_hpf;          // the spring send's stepped HPF (CC 91; the echo's is pre.hpf, CC 25)
+    sc_reverb reverb;             // beside it (reverb.h, Stage B2): its own send, parallel to the echo; optional (attach_reverb)
+    sc_hpf   spring_hpf;          // the reverb send's stepped HPF (CC 91; the echo's is pre.hpf, CC 25)
     sc_sweep sweep;               // Stage B4: band-pass / notch after the preamp (sweep.h); off by default
     sc_phaser phaser;             // Stage C: the phaser insert after the sweep (phaser.h); off by default
     sc_siren dsiren;              // Stage C: the dub siren (CC 18 fire / release, 19 level) in the dry block, so the
@@ -66,9 +66,9 @@ typedef struct {
     int16_t  dry[SC_BLOCK];
     uint32_t hold;                // after a panic: samples the master stays shut while the lines empty
     uint32_t fallback_blocks;     // blocks whose FX job ran on CPU0 (CPU2 not running, refused it, or dropped it)
-    // The FX bus (the echo, then the spring) one block late: each block's job reads fx_in, the dry signal exactly
+    // The FX bus (the echo, and the reverb beside it) one block late: each block's job reads fx_in, the dry signal exactly
     // SC_BLOCK samples ago, and writes fx_ret; on CPU2 while CPU0 renders the dry block, else on CPU0. Partitioned:
-    // the job touches only fx_in, fx_ret, echo and spring; CPU0 sets those only before the handoff or after the
+    // the job touches only fx_in, fx_ret, echo and reverb; CPU0 sets those only before the handoff or after the
     // wait. The output is the same on one core or two.
     int16_t  fx_in[SC_BLOCK], fx_ret[SC_BLOCK];
     uint32_t fx_n;                // the job's length (this block's k)
@@ -104,7 +104,8 @@ int  sc_engine_attach_overdub(sc_engine *e, int16_t *buf, uint32_t len);
 // B5: the routed USB frames for the render that follows (mono int16, n frames; NULL: none). The render's caller
 // (app_render) steps e->usbr (sc_usbroute_block) first and passes its route / play level to the platform.
 void sc_engine_usb_block(sc_engine *e, const int16_t *mono);
-int  sc_engine_attach_spring(sc_engine *e, int16_t *buf, uint32_t len);   // SC_SPRING_LEN samples of SC_SPRING_BYTES
+#define SC_FX_FLOATS (SC_ECHO_SP_FLOATS + SC_RV_BUF)   // the float pool: the echo's spring, then the reverb's lines
+int  sc_engine_attach_reverb(sc_engine *e, float *f, int16_t *pre);   // SC_FX_FLOATS, SC_RV_PRE_N (SC_REVERB_BYTES); 0: twice
 void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15);   // record level (ramped), loop keep
 // audio thread only: hard silence (voices, queue, sends, feedback), master shut until the lines are clear
 void sc_engine_panic(sc_engine *e);
@@ -134,7 +135,7 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_COMBO_TICKS 96u   // a bar after the REWIND
 #define SC_CC_DSIREN 18u      // >= 64 fires the dub siren, < 64 releases it
 #define SC_CC_DSIREN_LEVEL 19u
-#define SC_CC_SPRING_HPF 91u  // the spring send's HPF position (v * 11 / 128, 0 Flat), as CC 25 the echo's (FX-gated)
+#define SC_CC_SPRING_HPF 91u  // the reverb send's HPF position (v * 11 / 128, 0 Flat), as CC 25 the echo's (FX-gated)
 #define SC_CC_REWIND 92u      // >= 64: SC_CLASH_REWIND (as the SysEx / page command; arms the CC 107 slam combo)
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);

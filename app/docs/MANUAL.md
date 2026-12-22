@@ -150,14 +150,14 @@ header shows it: the knobs' bank on top (the FX page's name, KILL with the bands
 trick under it, and each knob's turn with its value for a moment. GLO is the exception: its settings subpages fill
 the screen.
 
-**FX and SEL (either page).** Tap FX to step through ECHO (send, rate, intensity), REVERB (spring send, decay,
-tone), HPF (K1 the Space Echo's send, CC 25; K2 the spring's, CC 91) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
+**FX and SEL (either page).** Tap FX to step through ECHO (send, rate, intensity), REVERB (send, decay,
+tone), HPF (K1 the Space Echo's send, CC 25; K2 the reverb's, CC 91) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
 ABORT, all-notes-off and panic. Tap ENV to put the band kills on the knobs, and tap it again to take them off. K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
 synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click, while the Space Echo and
-spring tails ring on. The mixer's order: the band kills on every source, then two parallel
-sends, each through its own stepped HPF (Flat, then 70 Hz to 7.5 kHz) into the Space Echo or the spring, and the
+reverb tails ring on. The mixer's order: the band kills on every source, then two parallel
+sends, each through its own stepped HPF (Flat, then 70 Hz to 7.5 kHz) into the Space Echo or the reverb, and the
 sweep and the phaser last, on the whole mix.
 K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the
 engine's own value beside it, or the knob's value where the engine keeps none. Tap SEL to step through the deck
@@ -170,8 +170,13 @@ judges (0 gives side A the round, 1 side B).
 
 | CC | What it does |
 | --- | --- |
-| 18 | Dub siren: 64 or more fires it, under 64 releases it. The Space Echo and spring sends (CC 26, 87) carry it. It stops on JUDGE, ABORT and all-notes-off. |
+| 18 | Dub siren: 64 or more fires it, under 64 releases it. The Space Echo and reverb sends (CC 26, 87) carry it. It stops on JUDGE, ABORT and all-notes-off. |
 | 19 | Dub siren level. |
+| 26-31, 85 | Space Echo (Bass Something 2's RE-201 tape): send, REPEAT RATE (0 slow, 175 ms .. 127 fast, 60 ms), INTENSITY (unity near 90), heads (v / 16: bit 0 head 1, bit 1 head 2, bit 2 head 3), PUSH (64 or more), HOLD (64 or more), tempo sync (0-15 free, then 1/16 .. 1/2, folded into 60-175 ms). |
+| 75-80 | Space Echo: ECHO VOLUME, INPUT (-12 .. +12 dB), BASS, TREBLE (64 flat), WOW, REVERB VOLUME (the RE-201's own spring, beside the tape; 0 off). |
+| 87, 89, 90 | Reverb (Bass Something 2's MIX REVERB): send, DECAY (GATED: LENGTH), TONE (PLATE: DAMPING, HALL: SIZE). 64 is as modelled. |
+| 81, 82 | Reverb TYPE (ROOM, PLATE, HALL, CHAMBER, GATED; v * 5 / 128) and its third knob (ROOM: INPUT TONE, PLATE and HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY). |
+| 86 | SPACE: the reverb send, DECAY and the echo's TREBLE together. |
 | 92 | REWIND, at 64 or more (as the page command). Taken between volleys only; mid-volley or in a reload it's held back. |
 | 93 | Phaser stages: under 64, four; 64 or more, six (crossfaded, no click). |
 | 94 | Phaser rate. |

@@ -23,17 +23,18 @@
 #define SC_RAM_TOTAL          (SC_SCRATCH_BYTES + SC_EVQ_RAM_BYTES + SC_STATE_RAM_BYTES)
 
 /* Pool (big RAM buffers, fm1-base's pool): template leaves about 244 KB; Soundclash caps itself at 168 KiB. */
-#define SC_POOL_CAP           SC_KIB(168)     // B2: 160 -> 168 (the spring tank)
-#define SC_DUB_SEND_BYTES     SC_KIB(64)      // the Space Echo's tape (echo.h): 32768 int16 at 22.05 kHz, 1.49 s (B1: 32 -> 64)
+#define SC_POOL_CAP           SC_KIB(188)     // B2: 160 -> 168 (the spring tank); 168 -> 188 (BS2's echo spring + MIX REVERB)
+#define SC_DUB_SEND_BYTES     SC_KIB(64)      // the Space Echo's tape (echo.h): 32768 int16 at 44.1 kHz, 743 ms (B1: 32 -> 64)
 #define SC_OVERDUB_RING_BYTES SC_KIB(64)      // overdub ring (0.74 s at 44.1 kHz; B1: 96 -> 64, its in-use size)
 #define SC_BTIN_RING_BYTES    SC_KIB(32)      // Bluetooth audio in (btin.h): 8192 stereo int16 frames, ~186 ms at 44.1 kHz (half, ~93 ms: the servo target and burst headroom; 16 KiB underran on 25-43 ms main-loop passes, hw 2026-12-19)
-#define SC_SPRING_BYTES       SC_KIB(8)       // the spring tank (spring.h): 3 x 1024 int16 at 22.05 kHz in use (6 KiB), 2 KiB spare
-#define SC_POOL_TOTAL         (SC_DUB_SEND_BYTES + SC_OVERDUB_RING_BYTES + SC_BTIN_RING_BYTES + SC_SPRING_BYTES)   // caps: 168 KiB, asserted <= 168 KiB
+#define SC_REVERB_BYTES       SC_KIB(28)      // the float FX pool (engine.h SC_FX_FLOATS): the echo's spring 10,560 B + the
+                                              // reverb's lines 13,208 B + its pre-delay 4,410 B = 28,178 B (494 B spare)
+#define SC_POOL_TOTAL         (SC_DUB_SEND_BYTES + SC_OVERDUB_RING_BYTES + SC_BTIN_RING_BYTES + SC_REVERB_BYTES)   // caps: 188 KiB, asserted <= 188 KiB
 /* The A2DP sink adds no Soundclash pool: its decoder writes straight into sc_btin_buf (no donor btr_pcm/btr_output),
    and drift is corrected on the reader side (asrc.h, 1,056 B table in flash). docs/BT_SBC_LIFT.md. */
 /* In use (app.c's power-of-two delay lines, a sub-usage of the caps above, not a ceiling):
    64 KiB echo + 64 KiB overdub + 32 KiB Bluetooth in + 6 KiB springs = 166 KiB (the spring's cap holds 2 KiB spare). */
-#define SC_POOL_IN_USE        SC_KIB(64 + 64 + 32 + 6)
+#define SC_POOL_IN_USE        (SC_KIB(64 + 64 + 32) + 28178u)
 
 /* Flash/ROM (read-only at runtime): template leaves about 372 KB; code growth needs the rest. */
 #define SC_FLASH_DATA_CAP     SC_KIB(265)     // 231 + 34 for the Home scene (of the ~372 KB left)
