@@ -339,7 +339,7 @@ static struct {
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint8_t se_mode, se_send, se_push;   /* the ECHO subpage's SELECT, its send (MIXER SENDS K1), OCT- held */
     uint8_t bp[2][2];                    /* the ECHO / REVERB band-pass: [0 echo, 1 reverb][0 Q (PRESET), 1 centre (ALGO)] */
-    uint8_t mix, mx_ext, mx_echo;                 /* EDIT: the MIXER page (K1..K4 and the encoders its levels); SELECT's level */
+    uint8_t mix, mx_ext, mx_echo, mx_int;                 /* EDIT: the MIXER page (K1..K4 and the encoders its levels); SELECT's level */
     uint8_t rv_type, rv_send, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (TYPE), PRESET (SEND); its LEVEL (MIXER K2); OCT- */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
     uint8_t kill;                        /* ENV: 1, the PREAMP page (K1..K4 the kills SUB, BASS, MIDS, TOPS; PRESET, ALGO the HPFs) */
@@ -778,7 +778,7 @@ static void rv_type_turn(int32_t d)
 }
 /* EDIT's MIXER page (either page): each sound path's level. SELECT the external audio (Bluetooth + routed USB, CC 9),
  * K1 the Space Echo's return (its VOLUME, CC 75: as the ECHO page's K3), K2 the reverb's (its LEVEL, CC 84), K3 the
- * dub siren's (CC 19, as LFO held + K1); K4, PRESET, ALGO and OCT- / OCT+ free */
+ * dub siren's (CC 19, as LFO held + K1); K4 the internal stream's (CC 53); PRESET, ALGO and OCT- / OCT+ free */
 static void mix_turn(uint32_t k, int32_t d)
 {
     if (ui.mix == 2u) {                  /* the SENDS subpage: K1 the echo's, K2 the reverb's */
@@ -794,10 +794,10 @@ static void mix_turn(uint32_t k, int32_t d)
         ui.redraw = 1;
         return;
     }
-    static const char *const NAME[4] = {"EXT LEVEL", "ECHO LEVEL", "REVERB LEVEL", "SIREN LEVEL"};
-    static const uint8_t CC[4] = {SC_CC_EXT_LEVEL, SC_CC_ECHO_VOL, SC_CC_REVERB_LEVEL, SC_CC_DSIREN_LEVEL};
+    static const char *const NAME[5] = {"EXT LEVEL", "ECHO LEVEL", "REVERB LEVEL", "SIREN LEVEL", "SYNTH LEVEL"};
+    static const uint8_t CC[5] = {SC_CC_EXT_LEVEL, SC_CC_ECHO_VOL, SC_CC_REVERB_LEVEL, SC_CC_DSIREN_LEVEL, SC_CC_INT_LEVEL};
     const uint32_t i = k == EN_SELECT ? 0u : k - EN_K1 + 1u;
-    uint8_t *v = i == 0u ? &ui.mx_ext : i == 1u ? &ui.mx_echo : i == 2u ? &ui.rv_lvl : &ui.siren_lvl;
+    uint8_t *v = i == 0u ? &ui.mx_ext : i == 1u ? &ui.mx_echo : i == 2u ? &ui.rv_lvl : i == 3u ? &ui.siren_lvl : &ui.mx_int;
     char t[8];
     *v = (uint8_t)sc_art_clamp((int32_t)*v + d * 4, 0, 127);
     fx_cc(CC[i], *v);
@@ -1207,7 +1207,7 @@ static void input(void)
             else kill_turn(k - EN_K1, e);
         } else if (ui.kill && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* ...PRESET, ALGO its HPFs */
             hpf_turn(k == EN_ALGO, e);
-        } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K3))) {   /* the MIXER page */
+        } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K4))) {   /* the MIXER page */
             mix_turn(k, e);
         } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 4u) {   /* an FX subpage open (either page): its controls */
             fx_turn(k - EN_K1, e);
@@ -1737,7 +1737,7 @@ void app_ui_init(void)
     lcd_fill(0, 0, 240, 240, C_BLACK);
     memcpy(ui.fxv, FX_INIT, sizeof ui.fxv);
     ui.rv_lvl = ui.mx_echo = ui.bp[0][1] = ui.bp[1][1] = 64u;
-    memset(ui.eq, 64, sizeof ui.eq); ui.mx_ext = 127u;
+    memset(ui.eq, 64, sizeof ui.eq); ui.mx_ext = ui.mx_int = 127u;
     ui.siren_lvl = 127;                      /* the siren's level at unity (siren.h's default) */
     ui.redraw = 1;
 }
@@ -2201,6 +2201,8 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.reverb.bp.r + sc_eng.reverb.bp.f * 1000;
     else if (!strcmp(what, "sc_eq_lvl"))     /* the bands' EQ levels (Q14): SUB + BASS x 100000 */
         *got = sc_eng.pre.lvl[0] + sc_eng.pre.lvl[1] * 100000;
+    else if (!strcmp(what, "sc_int_level"))  /* the internal stream's level (% of unity) */
+        *got = (int)q15_pct(sc_eng.intl.target);
     else if (!strcmp(what, "sc_mix"))
         *got = ui.mix;
     else if (!strcmp(what, "sc_rv_level"))   /* its LEVEL (CC scale), THROW held (+128) */

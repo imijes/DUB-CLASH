@@ -290,12 +290,18 @@ turn K3 -1
 wait 30
 said SIREN LEVEL 123
 expect sc_siren_lvl 123
+turn K4 -5
+wait 30
+said SYNTH LEVEL 107
+expect sc_int_level 84
 turn SELECT 5
 turn K1 -1
 turn K2 1
 turn K3 1
+turn K4 5
 wait 30
 expect sc_ext_level 100
+expect sc_int_level 100
 tap EDIT
 wait 30
 said MIXER SENDS

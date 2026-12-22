@@ -173,7 +173,8 @@ judges (0 gives side A the round, 1 side B).
 
 **MIXER (EDIT, either page).** Tap EDIT for LEVELS, again for SENDS (K1 the echo send, K2 the reverb send), again to close. LEVELS: SELECT the external
 audio (Bluetooth and routed USB, CC 9), K1 the Space Echo's return (its VOLUME, as the ECHO page's K3), K2 the reverb's
-LEVEL, K3 the dub siren's level. K4, PRESET, ALGO and OCT-/OCT+ are free for now. (On the clash page EDIT no longer
+LEVEL, K3 the dub siren's level, K4 the internal stream's (the synth and the MIDI riddim's instruments, groove and cues; CC 53,
+127 unity). PRESET, ALGO and OCT-/OCT+ are free for now. (On the clash page EDIT no longer
 gives the draw: CC 105 = 2 does.)
 
 **FX-channel CCs.** These are taken only on the FX channel (or the one-shots' channel, with FX CH OFF):
@@ -189,6 +190,7 @@ gives the draw: CC 105 = 2 does.)
 | 81, 82 | Reverb TYPE (ROOM, PLATE, HALL, CHAMBER, GATED, SPRING; v * 6 / 128) and its third knob (ROOM: INPUT TONE, PLATE and HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DRIP). |
 | 59-62 | Send band-passes, before each effect: echo Q (0 off, then 0.5 to 8) and centre (100 Hz to 8 kHz), reverb Q and centre. |
 | 8, 58 | Echo FEEDBACK (loop gain x 0.5 + v / 128) and WOW-FLUT (0 wow x 2 / flutter 0, 64 both x 1, 127 wow 0 / flutter x 2). |
+| 53 | Internal stream level (synth, riddim instruments, groove, cues): 127 unity (v * 258). |
 | 9 | External audio level (Bluetooth plus routed USB): 127 unity (v * 258). |
 | 84, 12, 13 | Reverb LEVEL (64 as modelled, 127 +6 dB); THROW (64 or more held: the send at unity); KILL TAIL (64 or more: faded out over 10 ms, then cleared). |
 | 86 | SPACE: the reverb send, DECAY and the echo's TREBLE together. |

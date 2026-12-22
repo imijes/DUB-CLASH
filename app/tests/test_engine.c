@@ -3011,6 +3011,9 @@ static void test_reverb(void)
         CHECK("EQ LEVELS (CC 54-57): a band +6 dB, off (> 30 dB down), back at 0 dB the block untouched (bit for bit), FX-gated",
               fabs(20 * log10(eq[0]) - 6.0) < 0.6 && eq[1] < 0.03 && !memcmp(qb, qr, SC_BLOCK * 2) && !pq.iso_on && sc_cc_fx(SC_CC_ISO_LVL)); }
       CHECK("EXT LEVEL (CC 9): the external sources' level, 127 unity (bit for bit), FX-gated", xl);
+      CC10(SC_CC_INT_LEVEL, 64); sc_engine_render(&en, out, SC_BLOCK); int il = en.intl.target == 64 * 258;
+      CC10(SC_CC_INT_LEVEL, 127); sc_engine_render(&en, out, SC_BLOCK); il &= en.intl.target == SC_Q15_ONE && sc_cc_fx(SC_CC_INT_LEVEL);
+      CHECK("SYNTH LEVEL (CC 53): the internal stream's level, 127 unity (bit for bit), FX-gated", il);
       CHECK("SPACE (CC 86): reverb send 0 .. 0.78, DECAY 32 .. 127, the echo's TREBLE 64 .. 33 (darker)", ok);
       // the engine: parallel sends; nothing is quiet while either rings; JUDGE / ABORT ring, PANIC clears
       sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2); sc_engine_attach_reverb(&en, fx_buf, rv_pre);
