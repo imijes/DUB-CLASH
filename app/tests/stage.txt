@@ -14,6 +14,9 @@ wait 60
 expect sc_stage 1
 expect sc_stage_frame 0
 expect sc_stage_pend 0
+# side A: the wide shot, no one knocked out (the camera: art.h)
+expect sc_stage_shot 0
+expect sc_stage_ko 0
 expect sc_stage_speaker 0
 expect sc_stage_mc 0
 # the player steps first, then the speaker, the selector and the MC, each a quarter of a 200 ms frame after the last

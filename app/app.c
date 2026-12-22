@@ -316,6 +316,7 @@ static struct {
     uint8_t stage_pos[SC_ART_CHARS];     /* ...its step in it */
     uint32_t stage_due[SC_ART_CHARS];    /* ...when its next step is due */
     sc_art_rect stage_pend;              /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX from stage_pend.y0 */
+    sc_art_cam stage_cam;                /* ...its camera: the shot by the clash's side, the crew's knock-outs (zero: wide) */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -913,15 +914,32 @@ static void header(uint32_t now)
  * Main loop only: the render never waits for it. */
 #define STAGE_HUD_Y ((int32_t)SC_ART_HUD_Y)  /* the HUD band: rows 198..239, the art dimmed under it */
 static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.stage_clip[i], ui.stage_pos[i]); }
-static void stage_part(sc_art_rect r)    /* a rectangle above the band: the background, the cast over it */
+#define STAGE_CV_PX (240u * 144u)        /* the canvas (gfx.c): a band at its start, a moving camera's world rect at its end */
+#define STAGE_TMP_PX (241u * 29u)        /* (a band is <= SC_ART_REDRAW_PX px, at most 240 x 27; its world rect 1 more each way) */
+_Static_assert(SC_ART_REDRAW_PX + STAGE_TMP_PX <= STAGE_CV_PX && SC_ART_REDRAW_PX / 240u + 2u <= 29u, "the stage's canvas");
+static void stage_part(sc_art_rect r)    /* a rectangle of the stage: the background, the cast over it, through the camera */
 {
-    uint8_t f[SC_ART_CHARS];
+    sc_art_scene sc;
     uint32_t i;
-    for (i = 0; i < SC_ART_CHARS; i++) f[i] = (uint8_t)stage_frame(i);
+    for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)stage_frame(i);
+    sc_art_cam_scene(&ui.stage_cam, &sc);
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
-    sc_art_bg(cv_px, r, SC_ART_PAL);
-    sc_art_cast(cv_px, r, f);
+    sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+}
+static void stage_band(void)             /* the next band of what is pending */
+{
+    sc_art_rect r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
+    ui.stage_pend.y0 = r.y1;
+    stage_part(r);
+}
+static void stage_pending(sc_art_rect r)  /* r to be drawn, its first band now (nothing, if it is off the stage) */
+{
+    ui.stage_pend = r;
+    if (r.x0 < r.x1 && r.y0 < r.y1)
+        stage_band();
+    else
+        ui.stage_pend.y0 = ui.stage_pend.y1 = 0;
 }
 
 static void stage_hud(void)              /* round and phase, reloads and stamps left, the phase's progress */
@@ -956,27 +974,40 @@ static void stage_draw(uint32_t now)
             /* the player steps first, then the NPCs in order: one character's rectangle a step */
             ui.stage_due[i] = now + c->frame_ms + (i + 1u) % SC_ART_CHARS * c->frame_ms / SC_ART_CHARS;
         }
+        sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side);   /* the shot the clash is in, cut to */
         ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};   /* painted whole, a band a pass */
     }
     stage_hud();
 }
 
-/* A pass draws one band: what is pending first (the whole paint, or the rest of a step too large for one pass), and
- * only then the next character's step, when due: the others wait, and a late one is not caught up */
+/* A pass draws one band: what is pending first (the whole paint, a camera frame, or the rest of a step too large for
+ * one pass); then the camera (a new shot, a move's next frame, a knock-out's fade step); only at rest the next
+ * character's step, when due: the others wait, a late one is not caught up, the knocked out and the fading hold */
 static void stage_turn(uint32_t now)
 {
-    uint32_t i, from;
+    uint32_t i, from, k;
     const sc_art_clip *c;
-    sc_art_rect r;
+    const sc_art_cam *m = &ui.stage_cam;
     if (!ui.page || !ui.stage || !ui.stage_up)
         return;
     if (ui.stage_pend.y0 < ui.stage_pend.y1) {
-        r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
-        ui.stage_pend.y0 = r.y1;
-        stage_part(r);
+        stage_band();
         return;
     }
-    for (i = 0; i < SC_ART_CHARS && (int32_t)(now - ui.stage_due[i]) < 0; i++) {}
+    k = sc_art_cam_tick(&ui.stage_cam, sc_eng.clash.side, sc_eng.clash.wins[0], now);
+    if (k == SC_ART_CAM_FRAME) {
+        stage_pending((sc_art_rect){0, SC_ART_TOP, 240, STAGE_HUD_Y});
+        return;
+    }
+    if (k == SC_ART_CAM_FADE) {
+        stage_pending(sc_art_on_screen(sc_art_box(stage_frame(m->fade - 1u)), sc_art_cam_view(m)));
+        return;
+    }
+    if (m->from != m->to)
+        return;
+    for (i = 0; i < SC_ART_CHARS; i++)
+        if ((int32_t)(now - ui.stage_due[i]) >= 0 && !(m->ko >> i & 1u) && m->fade != i + 1u)
+            break;
     if (i == SC_ART_CHARS)
         return;
     c = sc_art_clip_of(i, ui.stage_clip[i]);
@@ -985,10 +1016,7 @@ static void stage_turn(uint32_t now)
     ui.stage_due[i] += c->frame_ms;          /* keeps the quarter-frame stagger; after a stall, restart from now */
     if ((int32_t)(now - ui.stage_due[i]) >= 0)
         ui.stage_due[i] = now + c->frame_ms;
-    ui.stage_pend = sc_art_dirty(from, stage_frame(i));
-    r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
-    ui.stage_pend.y0 = r.y1;
-    stage_part(r);
+    stage_pending(sc_art_on_screen(sc_art_dirty(from, stage_frame(i)), sc_art_cam_view(m)));   /* (off the shot: nothing) */
 }
 
 static void draw(void)
@@ -1501,6 +1529,10 @@ int app_expect(const char *what, int *got)
         *got = ui.stage_pos[SC_ART_SELECTOR];
     else if (!strcmp(what, "sc_stage_mc"))
         *got = ui.stage_pos[SC_ART_MC];
+    else if (!strcmp(what, "sc_stage_shot"))   /* the camera's shot (0 wide, 1 crew, 2 + i: on NPC i); moving: 16 + it */
+        *got = ui.stage_cam.to + (ui.stage_cam.from != ui.stage_cam.to ? 16u : 0u);
+    else if (!strcmp(what, "sc_stage_ko"))     /* the NPCs knocked out, a bit each */
+        *got = ui.stage_cam.ko;
     else if (!strcmp(what, "sc_stage_pend"))   /* rows of the stage still to be drawn */
         *got = (uint32_t)(ui.stage_pend.y1 > ui.stage_pend.y0 ? ui.stage_pend.y1 - ui.stage_pend.y0 : 0);
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */

@@ -28,17 +28,19 @@ enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_STAMP, SC_CC_CLA
 // v2: CC 119 (the last undefined CC), a press (>= 64) is SC_CLASH_REPULL; the engine's handoff gate decides (handoff.h)
 #define SC_CC_CLASH_REPULL 119
 #define SC_CLASH_SIDES 2u
+#define SC_CLASH_CREW  3u    // the rival crew (the stage's NPCs): side A wins the clash by knocking out all of them
 #define SC_CLASH_LOG   8u    // last transitions, a ring
 #define SC_CLASH_TAG   7u    // a sound's callsign: up to 6 chars + NUL ("A", "B" by default)
 #define SC_CLASH_NO_RIDDIM 0xFFu   // no riddim in the bank: round starts are not tracked for repeats
 #define SC_CLASH_MASK_WORDS 8u     // a bit per uint8_t index (riddims, stamp slots)
 typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 bar is 96)
     uint32_t arm_ticks, round_ticks, reload_ticks, stamp_cooldown;
-    uint8_t  rounds, max_reloads, max_stamps, stamp_idx, stamp_vel;
+    uint8_t  crew, max_reloads, max_stamps, stamp_idx, stamp_vel;   // crew: the rival crew's size, side A's round
+                             // wins (knock-outs) that end the clash; rounds are open (ties, side B's wins: more)
     uint8_t  riddim;         // the riddim a round start plays (the engine keeps it in step with its deck)
     uint8_t  repeat_pen;     // hype penalty for a round start on a riddim already played this clash (saturates)
-    uint8_t  chain;          // Clash mode: volleys (rounds) back to back on bar lines, sides alternating, judged
-                             // once after the last (CC 118); 0: a verdict after each round (v0.2)
+    uint8_t  chain;          // Clash mode: volleys (rounds) back to back on bar lines, side A's then side B's,
+                             // judged after each pair (CC 118); 0: a verdict after each round (v0.2)
     char     tag[SC_CLASH_SIDES][SC_CLASH_TAG];
 } sc_clash_cfg;
 typedef struct { uint32_t tick; uint8_t from, to; } sc_clash_step_log;
@@ -61,7 +63,7 @@ typedef struct {
     uint32_t ndub;                           // stamps accepted this clash (dub is the last; 0: none yet)
     sc_clash_dub dub;
 } sc_clash;
-void     sc_clash_defaults(sc_clash_cfg *cfg);   // 4 rounds of 16 bars, 1-bar arm, 1-beat reload, ...
+void     sc_clash_defaults(sc_clash_cfg *cfg);   // a crew of 3, rounds of 16 bars, 1-bar arm, 1-beat reload, ...
 void     sc_clash_init(sc_clash *c, const sc_clash_cfg *cfg);   // NULL: defaults
 void     sc_clash_tag(sc_clash_cfg *cfg, uint8_t side, const char *s);   // callsign: 6 chars max, printable ASCII
 // callsign edit (main loop only: the engine never reads tags): turn the char at pos (clamped to the tag's end, so

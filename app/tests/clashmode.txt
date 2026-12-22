@@ -39,7 +39,7 @@ expect sc_clash 2
 expect sc_clash_side 1
 expect sc_clash_round 1
 expect sc_tune 1
-# a verdict out of turn is refused (only after the last volley)
+# a verdict out of turn is refused (only after side B's volley)
 tap ENV
 wait 30
 expect sc_clash 2
@@ -49,17 +49,23 @@ wait 30
 expect sc_clk_src 2
 wait 3000
 expect sc_clash_round 1
-# back to the internal clock: the volleys run on to the end, one verdict
+# back to the internal clock: side B's volley runs to its end, and the pair is judged
 midi B9 75 00
 wait 30
 expect sc_clk_src 0
 wait 96000
 expect sc_clash 4
-expect sc_clash_round 3
+expect sc_clash_round 1
+# side B's win knocks no one out: the next pair arms, side A first (the clash ends on the crew's third knock-out)
 tap LFO
 wait 30
-expect sc_clash 5
+expect sc_clash 1
+expect sc_clash_round 2
 expect sc_clash_wins1 1
+# an abort ends it here
+midi B9 6A 7F
+wait 30
+expect sc_clash 0
 expect sc_tune 0
 btin off
 wait 300

@@ -19,16 +19,24 @@ typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
 
 static inline uint32_t sc_art_px(const uint8_t *row, uint32_t x) { return x & 1u ? row[x >> 1] & 15u : row[x >> 1] >> 4; }
 
-// screen rect r of the background into dst (r's width a row). The meter's rows are left as they are
-static inline void sc_art_bg(uint16_t *dst, sc_art_rect r, const uint16_t *pal)
+// the stage: screen rows SC_ART_TOP .. SC_ART_HUD_Y - 1, each a view of the world (the 240 x 240 art). An integer
+// view: world (ox, oy) at screen (0, SC_ART_TOP), each world px a 2^s square (s 0 or 1); s 0 at (0, SC_ART_TOP) is
+// the world itself, every row of it (the sky's rows above the stage too)
+#define SC_ART_TOP SC_ART_MTR1
+#define SC_ART_STAGE_H ((int32_t)SC_ART_HUD_Y - SC_ART_TOP)
+
+// screen rect r of the background into dst (r's width a row), through view (ox, oy, s). The meter's rows are left
+static inline void sc_art_bg_v(uint16_t *dst, sc_art_rect r, const uint16_t *pal, int32_t ox, int32_t oy, uint32_t s)
 {
     int32_t x, y, w = r.x1 - r.x0;
     for (y = r.y0; y < r.y1; y++, dst += w) {
-        if (y >= SC_ART_MTR0 && y < SC_ART_MTR1) continue;
-        const uint8_t *row = SC_ART_BG + (uint32_t)(y < SC_ART_MTR0 ? y : y - (SC_ART_MTR1 - SC_ART_MTR0)) * (SC_ART_W / 2u);
-        for (x = 0; x < w; x++) dst[x] = pal[sc_art_px(row, (uint32_t)(r.x0 + x))];
+        int32_t wy = oy + (s ? (y - SC_ART_TOP) >> 1 : y - SC_ART_TOP);
+        if (wy >= SC_ART_MTR0 && wy < SC_ART_MTR1) continue;
+        const uint8_t *row = SC_ART_BG + (uint32_t)(wy < SC_ART_MTR0 ? wy : wy - (SC_ART_MTR1 - SC_ART_MTR0)) * (SC_ART_W / 2u);
+        for (x = 0; x < w; x++) dst[x] = pal[sc_art_px(row, (uint32_t)(ox + ((r.x0 + x) >> s)))];
     }
 }
+static inline void sc_art_bg(uint16_t *dst, sc_art_rect r, const uint16_t *pal) { sc_art_bg_v(dst, r, pal, 0, SC_ART_TOP, 0); }
 // the clip a character plays: one not baked yet stands in with the character's idle
 static inline const sc_art_clip *sc_art_clip_of(uint32_t chr, uint32_t clip)
 {
@@ -55,32 +63,42 @@ static inline sc_art_rect sc_art_join(sc_art_rect a, sc_art_rect b)   // the box
     return a;
 }
 static inline sc_art_rect sc_art_dirty(uint32_t from, uint32_t to) { return sc_art_join(sc_art_box(from), sc_art_box(to)); }
-// frame f over dst, which holds screen rect r: clipped to it, index 0 transparent. Its rows are runs (clash_art.h):
-// each row's offset is read, then runs are walked to the clip's left edge and painted to its right one
-static inline void sc_art_sprite(uint16_t *dst, sc_art_rect r, uint32_t f)
+// a 4 x 4 ordered dither keyed to the screen's pixels (FM-Dub's idea: the grain stays one screen px at any zoom): a
+// pixel is drawn while its threshold is under keep (16: all, 0: none)
+static const uint8_t SC_ART_BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+// frame f over dst, which holds screen rect r, through view (ox, oy, s): clipped to it, index 0 transparent, in pal,
+// dithered by keep. Its rows are runs (clash_art.h); each run is one span of a screen row, 2^s px a world px (after
+// FM-Dub's runs drawn through its camera: ideas only, no code). Each world row goes to 2^s screen rows
+static inline void sc_art_sprite_v(uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ox, int32_t oy, uint32_t s,
+                                   const uint16_t *pal, uint32_t keep)
 {
     const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
     const uint8_t *blob = SC_ART_SPR + a->off;
-    sc_art_rect b = sc_art_box(f);
-    int32_t x, y, x0 = b.x0 > r.x0 ? b.x0 : r.x0, x1 = b.x1 < r.x1 ? b.x1 : r.x1;
-    int32_t y0 = b.y0 > r.y0 ? b.y0 : r.y0, y1 = b.y1 < r.y1 ? b.y1 : r.y1;
-    if (x0 >= x1)
+    const int32_t k = 1 << s, bx0 = (a->x - ox) * k, by0 = SC_ART_TOP + (a->y - oy) * k;
+    int32_t x, y, x0 = bx0 > r.x0 ? bx0 : r.x0, x1 = bx0 + a->w * k, y0 = by0 > r.y0 ? by0 : r.y0, y1 = by0 + a->h * k;
+    if (x1 > r.x1) x1 = r.x1;
+    if (y1 > r.y1) y1 = r.y1;
+    if (x0 >= x1 || keep == 0u)
         return;
     for (y = y0; y < y1; y++) {
-        uint32_t k = (uint32_t)(y - b.y0) * 2u;
-        const uint8_t *run = blob + (blob[k] | (uint32_t)blob[k + 1u] << 8);
+        uint32_t i2 = (uint32_t)((y - by0) >> s) * 2u;
+        const uint8_t *run = blob + (blob[i2] | (uint32_t)blob[i2 + 1u] << 8), *bay = SC_ART_BAYER + (y & 3) * 4;
         uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
-        for (x = b.x0; x < x1; run++) {         // runs never cross the row's end: x reaches b.x1 >= x1
-            int32_t e = x + (int32_t)(*run >> 4) + 1, c = *run & 15;
+        for (x = bx0; x < x1; run++) {          // runs never cross the row's end: x reaches the box's right >= x1
+            int32_t e = x + (((int32_t)(*run >> 4) + 1) << s), c = *run & 15;
             if (c && e > x0) {
-                uint16_t v = SC_ART_PAL[c];
+                uint16_t v = pal[c];
                 int32_t i = x > x0 ? x : x0, j = e < x1 ? e : x1;
-                for (; i < j; i++) d[i] = v;
+                if (keep >= 16u)
+                    for (; i < j; i++) d[i] = v;
+                else
+                    for (; i < j; i++) if (bay[i & 3] < keep) d[i] = v;
             }
             x = e;
         }
     }
 }
+static inline void sc_art_sprite(uint16_t *dst, sc_art_rect r, uint32_t f) { sc_art_sprite_v(dst, r, f, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u); }
 // the next band of a step's dirty rect r from row y: as many rows as keep it within SC_ART_REDRAW_PX (one at least)
 static inline sc_art_rect sc_art_band(sc_art_rect r, int32_t y)
 {
@@ -95,5 +113,187 @@ static inline void sc_art_cast(uint16_t *dst, sc_art_rect r, const uint8_t frame
 {
     uint32_t i;
     for (i = 0; i < SC_ART_CHARS; i++) sc_art_sprite(dst, r, frame[i]);
+}
+
+/* ---- the camera. A view: the world point at screen (0, SC_ART_TOP) and world px a screen px, both Q16 (1x 65536,
+ * 2x 32768). The shots are fixed windows on the one art (FM-Dub's viewport pages: ideas only, no code); moves between
+ * them, and their 16.16 sampling, are adapted from Bass Something 2's Knob Zoom (MPL-2.0, CREDITS.md). */
+#define SC_ART_WIN_W 120       // a 2x window fills the stage: 240 x 166
+#define SC_ART_WIN_H 83
+#define SC_ART_CREW_Y ((int32_t)SC_ART_HUD_Y - SC_ART_WIN_H)   // the crew's window: world x 0..119, y 115..197
+_Static_assert(SC_ART_WIN_W * 2 == SC_ART_W && SC_ART_WIN_H * 2 == SC_ART_STAGE_H, "a 2x window fills rows 32..197");
+_Static_assert(SC_ART_CREW_Y >= SC_ART_TOP && SC_ART_CREW_Y + SC_ART_WIN_H == (int32_t)SC_ART_HUD_Y, "the crew's window");
+typedef struct { int32_t x16, y16, step; } sc_art_view;
+typedef struct { uint8_t frame[SC_ART_CHARS], keep[SC_ART_CHARS], dim; } sc_art_scene;   // keep: 16 whole, 0 not
+                                                       // drawn, between: dithered; dim: a bit each, on SC_ART_PAL_DIM
+enum { SC_ART_SHOT_WIDE, SC_ART_SHOT_CREW, SC_ART_SHOT_KO };   // SC_ART_SHOT_KO + i: locked on NPC i
+static inline int32_t sc_art_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+static inline sc_art_rect sc_art_idle_box(uint32_t chr)   // a character's idle frames, all of them
+{
+    const sc_art_clip *c = &SC_ART_CLIP[SC_ART_IDLE[chr % SC_ART_CHARS]];
+    sc_art_rect r = sc_art_box(SC_ART_SEQ[c->seq]);
+    uint32_t k;
+    for (k = 1; k < c->frame_count; k++) r = sc_art_join(r, sc_art_box(SC_ART_SEQ[c->seq + k]));
+    return r;
+}
+// a shot's view; ko: the NPCs knocked out (the crew's window left on the first one standing, Player1 kept out of it)
+static inline sc_art_view sc_art_shot(uint32_t shot, uint32_t ko)
+{
+    sc_art_view v = { 0, SC_ART_TOP << 16, 65536 };
+    if (shot == SC_ART_SHOT_CREW) {
+        uint32_t i;
+        for (i = 0; i < SC_ART_PLAYER1 && (ko >> i & 1u); i++) {}
+        if (i < SC_ART_PLAYER1)
+            v.x16 = sc_art_clamp(sc_art_idle_box(i).x0, 0, sc_art_idle_box(SC_ART_PLAYER1).x0 - SC_ART_WIN_W) << 16;
+        v.y16 = SC_ART_CREW_Y << 16, v.step = 32768;
+    } else if (shot >= SC_ART_SHOT_KO) {    // the window centred on the NPC, inside the world's stage rows
+        sc_art_rect b = sc_art_idle_box(shot - SC_ART_SHOT_KO);
+        v.x16 = sc_art_clamp((b.x0 + b.x1) / 2 - SC_ART_WIN_W / 2, 0, SC_ART_W - SC_ART_WIN_W) << 16;
+        v.y16 = sc_art_clamp((b.y0 + b.y1) / 2 - SC_ART_WIN_H / 2, SC_ART_TOP, SC_ART_CREW_Y) << 16;
+        v.step = 32768;
+    }
+    return v;
+}
+static inline int32_t sc_art_view_shift(sc_art_view v)   // 0 or 1 for an integer view, else -1
+{
+    if ((v.x16 | v.y16) & 0xFFFF) return -1;
+    return v.step == 65536 ? 0 : v.step == 32768 ? 1 : -1;
+}
+static inline int32_t sc_art_ease(int32_t u) { return u * u * (768 - 2 * u) >> 16; }   // smoothstep, Q8 to Q8
+static const uint16_t SC_ART_EXP2N[17] = { 65535, 62757, 60097, 57549, 55109, 52773, 50535, 48393, 46341, 44376,
+                                          42495, 40693, 38968, 37316, 35734, 34219, 32768 };   // 2^(-i/16), Q16
+// between views a (e 0) and b (e 256): the zoom in log steps, the window's centre straight across, kept in the world
+static inline sc_art_view sc_art_tween(sc_art_view a, sc_art_view b, int32_t e)
+{
+    sc_art_view v;
+    int32_t la = a.step < 65536 ? 256 : 0, l = la + ((b.step < 65536 ? 256 : 0) - la) * e / 256, i = l >> 4;
+    int32_t cax = a.x16 + 120 * a.step, cay = a.y16 + SC_ART_STAGE_H / 2 * a.step;
+    int32_t cx = cax + ((b.x16 + 120 * b.step - cax) >> 8) * e, cy = cay + ((b.y16 + SC_ART_STAGE_H / 2 * b.step - cay) >> 8) * e;
+    v.step = i >= 16 ? 32768 : SC_ART_EXP2N[i] + ((SC_ART_EXP2N[i + 1] - SC_ART_EXP2N[i]) * (l & 15) >> 4);
+    if (l == 0) v.step = 65536;
+    v.x16 = sc_art_clamp(cx - 120 * v.step, 0, (SC_ART_W << 16) - SC_ART_W * v.step);
+    v.y16 = sc_art_clamp(cy - SC_ART_STAGE_H / 2 * v.step, SC_ART_TOP << 16, ((int32_t)SC_ART_HUD_Y << 16) - SC_ART_STAGE_H * v.step);
+    return v;
+}
+// a world box on the screen through an integer view, clipped to the stage (x0 >= x1: off it)
+static inline sc_art_rect sc_art_on_screen(sc_art_rect b, sc_art_view v)
+{
+    const int32_t k = v.step == 32768 ? 2 : 1, ox = v.x16 >> 16, oy = v.y16 >> 16;
+    sc_art_rect r = { (b.x0 - ox) * k, SC_ART_TOP + (b.y0 - oy) * k, (b.x1 - ox) * k, SC_ART_TOP + (b.y1 - oy) * k };
+    r.x0 = sc_art_clamp(r.x0, 0, SC_ART_W), r.x1 = sc_art_clamp(r.x1, 0, SC_ART_W);
+    r.y0 = sc_art_clamp(r.y0, SC_ART_TOP, (int32_t)SC_ART_HUD_Y), r.y1 = sc_art_clamp(r.y1, SC_ART_TOP, (int32_t)SC_ART_HUD_Y);
+    if (r.y0 >= r.y1) r.x1 = r.x0;
+    return r;
+}
+static inline void sc_art_scene_v(uint16_t *dst, sc_art_rect r, const sc_art_scene *sc, int32_t ox, int32_t oy, uint32_t s)
+{
+    uint32_t i;
+    sc_art_bg_v(dst, r, SC_ART_PAL, ox, oy, s);
+    for (i = 0; i < SC_ART_CHARS; i++)
+        sc_art_sprite_v(dst, r, sc->frame[i], ox, oy, s, sc->dim >> i & 1u ? SC_ART_PAL_DIM : SC_ART_PAL, sc->keep[i]);
+}
+// screen rect r (stage rows) through any view by sampling: the world rect under it drawn 1:1 into tmp (room for
+// tmp_px, at least (w + 1) x (h + 1)), then each screen px read from it, 16.16 (after Bass Something 2's zoom_blow)
+static inline void sc_art_scene_sampled(uint16_t *dst, sc_art_rect r, const sc_art_scene *sc, sc_art_view v, uint16_t *tmp, uint32_t tmp_px)
+{
+    sc_art_rect w = { (v.x16 + r.x0 * v.step) >> 16, (v.y16 + (r.y0 - SC_ART_TOP) * v.step) >> 16, 0, 0 };
+    int32_t x, y, sw;
+    w.x1 = ((v.x16 + (r.x1 - 1) * v.step) >> 16) + 1, w.y1 = ((v.y16 + (r.y1 - 1 - SC_ART_TOP) * v.step) >> 16) + 1;
+    sw = w.x1 - w.x0;
+    if ((uint32_t)(sw * (w.y1 - w.y0)) > tmp_px)
+        return;                                  /* (cannot happen with step <= 1x: tmp holds a band's rect and more) */
+    sc_art_scene_v(tmp, w, sc, 0, SC_ART_TOP, 0);
+    for (y = r.y0; y < r.y1; y++, dst += r.x1 - r.x0) {
+        const uint16_t *row = tmp + (((v.y16 + (y - SC_ART_TOP) * v.step) >> 16) - w.y0) * sw;
+        int32_t xs = v.x16 + r.x0 * v.step - (w.x0 << 16);
+        for (x = 0; x < r.x1 - r.x0; x++, xs += v.step) dst[x] = row[xs >> 16];
+    }
+}
+static inline void sc_art_draw(uint16_t *dst, sc_art_rect r, const sc_art_scene *sc, sc_art_view v, uint16_t *tmp, uint32_t tmp_px)
+{
+    int32_t s = sc_art_view_shift(v);
+    if (s >= 0) sc_art_scene_v(dst, r, sc, v.x16 >> 16, v.y16 >> 16, (uint32_t)s);
+    else sc_art_scene_sampled(dst, r, sc, v, tmp, tmp_px);
+}
+
+/* The camera's shots, by the clash: side A wide (1x), side B on the crew (2x: those standing). Each side A round win
+ * (sc_clash: ties and side B's wins knock no one out) takes the next NPC standing (Speaker, Selector, MC): the camera
+ * locks on it, it dims, then dithers away (16, 12, 8, 4, 0), and stays hidden in every shot; the third ends the clash.
+ * A rematch (side A's wins back to 0) brings the crew back and resets the camera, a cut. A move eases
+ * over SC_ART_CAM_MS, a frame a stage repaint: a slow repaint gives fewer frames, a stalled one a cut. 12 B. */
+#define SC_ART_CAM_MS 450u
+#define SC_ART_FADE_MS 120u
+#define SC_ART_KO_HOLD_MS 600u
+#define SC_ART_FADE_GONE 5u
+static const uint8_t SC_ART_FADE_KEEP[SC_ART_FADE_GONE + 1u] = { 16, 16, 12, 8, 4, 0 };   // step 1 on: SC_ART_PAL_DIM
+typedef struct {
+    uint8_t from, to;          // shots: the camera moving while they differ
+    uint8_t ko;                // the NPCs knocked out, a bit each
+    uint8_t wins;              // side A's wins seen
+    uint8_t fade, lvl;         // the NPC going (1 + its index; 0: none) and its step
+    uint8_t u, pad;            // the move's progress for the frame drawn (Q8)
+    uint32_t t;                // the move's start; at rest, the fade's last step
+} sc_art_cam;
+_Static_assert(sizeof(sc_art_cam) <= 16u, "the camera's state");
+enum { SC_ART_CAM_IDLE, SC_ART_CAM_FRAME, SC_ART_CAM_FADE };
+static inline sc_art_view sc_art_cam_view(const sc_art_cam *c)
+{
+    return c->from == c->to ? sc_art_shot(c->to, c->ko)
+                            : sc_art_tween(sc_art_shot(c->from, c->ko), sc_art_shot(c->to, c->ko), sc_art_ease(c->u));
+}
+static inline uint32_t sc_art_cam_want(const sc_art_cam *c, uint32_t side)
+{
+    return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : side ? SC_ART_SHOT_CREW : SC_ART_SHOT_WIDE;
+}
+static inline void sc_art_cam_cut(sc_art_cam *c, uint32_t side)   // the stage put up: no move, a fade done
+{
+    if (c->fade) c->ko |= (uint8_t)(1u << (c->fade - 1u)), c->fade = 0;
+    c->from = c->to = (uint8_t)sc_art_cam_want(c, side);
+}
+// a pass with nothing pending: FRAME (draw the stage whole: a move's frame, or its end), FADE (the NPC's box), IDLE
+static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wins_a, uint32_t now)
+{
+    uint32_t i, want;
+    if (wins_a < c->wins) {                  // a new clash: the crew back, a cut
+        c->wins = (uint8_t)wins_a, c->ko = 0, c->fade = 0;
+        c->from = c->to = (uint8_t)sc_art_cam_want(c, side);
+        return SC_ART_CAM_FRAME;
+    }
+    if (!c->fade && wins_a > c->wins) {      // side B lost a round: the next one standing goes
+        c->wins++;
+        for (i = 0; i < SC_ART_PLAYER1 && (c->ko >> i & 1u); i++) {}
+        if (i < SC_ART_PLAYER1) c->fade = (uint8_t)(i + 1u), c->lvl = 0;
+    }
+    want = sc_art_cam_want(c, side);
+    if (want != c->to) {                     // a new shot: from the last one (a move cut short goes on from its end)
+        c->from = c->to, c->to = (uint8_t)want, c->t = now, c->u = 0;
+        if (!SC_ART_CAM_MS) c->from = c->to;
+        return SC_ART_CAM_FRAME;
+    }
+    if (c->from != c->to) {
+        i = (now - c->t) * 256u / (SC_ART_CAM_MS ? SC_ART_CAM_MS : 1u);
+        if (i >= 256u) c->from = c->to, c->t = now;
+        else c->u = (uint8_t)i;
+        return SC_ART_CAM_FRAME;
+    }
+    if (c->fade && now - c->t >= (c->lvl < SC_ART_FADE_GONE ? SC_ART_FADE_MS : SC_ART_KO_HOLD_MS)) {
+        c->t = now;
+        if (c->lvl < SC_ART_FADE_GONE) {
+            if (++c->lvl == SC_ART_FADE_GONE) c->ko |= (uint8_t)(1u << (c->fade - 1u));
+            return SC_ART_CAM_FADE;
+        }
+        c->fade = 0;                         // held: back to the side's shot, the next pass
+    }
+    return SC_ART_CAM_IDLE;
+}
+static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // keep and dim, by the knock-outs
+{
+    uint32_t i;
+    sc->dim = 0;
+    for (i = 0; i < SC_ART_CHARS; i++) sc->keep[i] = c->ko >> i & 1u ? 0u : 16u;
+    if (c->fade) {
+        sc->keep[c->fade - 1u] = SC_ART_FADE_KEEP[c->lvl];
+        if (c->lvl) sc->dim = (uint8_t)(1u << (c->fade - 1u));
+    }
 }
 #endif

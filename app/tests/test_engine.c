@@ -598,8 +598,12 @@ static void test_clash(void)
           && !sc_clash_cmd(&c, SC_CLASH_VERDICT, 3, c.t0));
     CHECK("clash: verdict scores, next round, other side, limits reset", sc_clash_cmd(&c, SC_CLASH_VERDICT, 1, c.t0 + 1)
           && c.wins[1] == 1 && c.round == 1 && c.side == 1 && c.state == SC_CLASH_ARMED && !c.stamps && !c.reloads);
-    for (int r = 1; r < cfg.rounds; r++) { sc_clash_step(&c, c.t0 + cfg.arm_ticks + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 2, c.t0); }
-    CHECK("clash: last verdict -> done, START again allowed", c.state == SC_CLASH_DONE && c.draws == cfg.rounds - 1
+    for (int r = 0; r < 6; r++) { sc_clash_step(&c, c.t0 + cfg.arm_ticks + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, r & 1 ? 2 : 1, c.t0); }
+    CHECK("clash: ties and side B's wins knock no one out: rounds go on past any cap", c.state == SC_CLASH_ARMED
+          && c.round == 7 && c.draws == 3 && c.wins[1] == 4 && !c.wins[0]);
+    for (int r = 0; r < (int)SC_CLASH_CREW; r++) { sc_clash_step(&c, c.t0 + cfg.arm_ticks + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 0, c.t0); }
+    CHECK("clash: side A's third win knocks out the crew -> done, START again allowed", c.state == SC_CLASH_DONE
+          && c.wins[0] == SC_CLASH_CREW && c.round == 9
           && sc_clash_cmd(&c, SC_CLASH_START, 0, c.t0 + 1) && !c.wins[1] && c.state == SC_CLASH_ARMED);
     CHECK("clash: abort -> idle, cues dropped", sc_clash_cmd(&c, SC_CLASH_ABORT, 0, c.t0 + 2) && c.state == SC_CLASH_IDLE
           && !sc_clash_take_cues(&c));
@@ -863,7 +867,7 @@ static void test_clash_select(void)   // riddim / slot selection, callsign edits
     sc_hud_title(s, &c); CHECK("hud: idle title names the sounds", !strcmp(s, "KILLAS VS B"));
     CHECK("hud: sig follows callsigns", sc_hud_sig(&(sc_midi_router){0}, &c, 0) != sig);
     sc_clash_cmd(&c, SC_CLASH_START, 0, 0);
-    sc_hud_title(s, &c); CHECK("hud: round title by callsign", !strcmp(s, "ROUND 1/4  KILLAS"));
+    sc_hud_title(s, &c); CHECK("hud: round title by callsign", !strcmp(s, "ROUND 1  KILLAS"));
     sc_say_dub(s, b, &c); CHECK("say: dub blank before a stamp", !s[0] && !b[0]);
     c.cfg.riddim = 2; c.cfg.stamp_idx = 1; sc_clash_step(&c, cfg.arm_ticks); sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1);
     sc_say_dub(s, b, &c); CHECK("say: dub in full words", !strcmp(s, "DUB KILLAS EXCLUSIVE") && !strcmp(b, "RIDDIM 2 SLOT 1"));
@@ -987,7 +991,7 @@ static void test_hud(void)   // the clash page: its lines, its lit buttons, its 
     sc_clash_cmd(&c, SC_CLASH_START, 0, 0);
     sc_hud_phase(s, &c, 10); CHECK("hud: arming", !strcmp(s, "ARMING") && sc_hud_allowed(&c) == 1u << SC_HUD_ABORT);
     sc_clash_step(&c, 96 + 2 * SC_HUD_BAR + 5);
-    sc_hud_title(s, &c);  CHECK("hud: round title", !strcmp(s, "ROUND 1/4  SIDE A"));
+    sc_hud_title(s, &c);  CHECK("hud: round title", !strcmp(s, "ROUND 1  SIDE A"));
     sc_hud_phase(s, &c, 96 + 2 * SC_HUD_BAR + 5); CHECK("hud: bar 3 of 16", !strcmp(s, "BAR 3/16"));
     CHECK("hud: progress in ticks", sc_hud_progress(&c, 96 + 2 * SC_HUD_BAR + 5, &den) == 2 * SC_HUD_BAR + 5 && den == 16 * SC_HUD_BAR);
     CHECK("hud: playing allows reload, stamp, abort",
@@ -1842,9 +1846,16 @@ static void test_clash_mode(void)
     const uint32_t pu = last_go(&e.clash);
     CHECK("clash mode: a pull-up restarts the volley on a bar line", pu % SC_CLASH_BAR == 0 && e.clash.side == 1 && e.clash.round == 1);
     for (int b = 0; b < 400000 && e.clash.state != SC_CLASH_JUDGE; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("clash mode: 4 volleys, sides alternating, judged once at the end", e.clash.round == 3 && e.clash.side == 1 && last_go(&e.clash) % SC_CLASH_BAR == 0);
+    CHECK("clash mode: judged after the pair (side A's volley, side B's)", e.clash.round == 1 && e.clash.side == 1 && last_go(&e.clash) % SC_CLASH_BAR == 0);
     CC10X(SC_CC_CLASH_VERDICT, 1); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("clash mode: the one verdict ends the clash", e.clash.state == SC_CLASH_DONE && e.clash.wins[1] == 1);
+    CHECK("clash mode: side B's win: the next pair, side A first", e.clash.state == SC_CLASH_ARMED && e.clash.wins[1] == 1
+          && e.clash.round == 2 && e.clash.side == 0);
+    for (int k = 0; k < (int)SC_CLASH_CREW; k++) {
+        for (int b = 0; b < 800000 && e.clash.state != SC_CLASH_JUDGE; b++) sc_engine_render(&e, out, SC_BLOCK);
+        CC10X(SC_CC_CLASH_VERDICT, 0); sc_engine_render(&e, out, SC_BLOCK);
+    }
+    CHECK("clash mode: three pairs won by side A knock out the crew: done", e.clash.state == SC_CLASH_DONE
+          && e.clash.wins[0] == SC_CLASH_CREW && e.clash.round == 7);
     // external clock: volleys follow USB's ticks, not samples
     CC10X(SC_CC_CLOCK_SRC, 32); sc_engine_render(&e, out, SC_BLOCK);
     #define RT(st, port) sc_midi_ingress(&r, (port), e.clock.tick, (st), 0, 0)
@@ -2009,16 +2020,23 @@ static void test_handoff(void)
     for (int i = 0; i < 4000 && e.tune != SC_TUNE_SYNTH; i++) tune_run(&e, out, 1, 0);
     CHECK("handoff: the stream starved: the synth is the source", e.tune == SC_TUNE_SYNTH && sc_engine_source(&e) == SC_SRC_SYNTH);
     uint32_t held = e.handoff.held[SC_HO_NOT_BT] + e.handoff.held[SC_HO_FADE];
-    for (int i = 0; i < 100000 && e.clash.round == 1; i++) tune_run(&e, out, 1, 0);
-    CHECK("handoff: a boundary on the synth fallback asks no NEXT (held back)", e.clash.round == 2 && e.handoff.req == 1
+    // (a pair is judged after side B's volley: a tie, and the next pair's A-to-B boundary is the next handoff)
+    for (int i = 0; i < 300000 && e.clash.round < 3; i++) {
+        if (e.clash.state == SC_CLASH_JUDGE) CC10X(SC_CC_CLASH_VERDICT, 2);
+        tune_run(&e, out, 1, 0);
+    }
+    CHECK("handoff: a boundary on the synth fallback asks no NEXT (held back)", e.clash.round == 3 && e.handoff.req == 1
           && e.handoff.held[SC_HO_NOT_BT] + e.handoff.held[SC_HO_FADE] == held + 1u);
     // the stream back, but USB audio in present: USB has priority, no NEXT to the phone
     bt_feed(&b, 2048);
     for (int i = 0; i < 20000 && e.tune != SC_TUNE_BT; i++) tune_run(&e, out, 1, 1);
     sc_engine_usb_in(&e, 1);
     CHECK("handoff: USB in over the stream", e.tune == SC_TUNE_BT && sc_engine_source(&e) == SC_SRC_USB);
-    for (int i = 0; i < 100000 && e.clash.round == 2; i++) tune_run(&e, out, 1, 1);
-    CHECK("handoff: a boundary with USB the source asks no NEXT", e.clash.round == 3 && e.handoff.req == 1 && e.handoff.why == SC_HO_NOT_BT);
+    for (int i = 0; i < 300000 && e.clash.round < 5; i++) {
+        if (e.clash.state == SC_CLASH_JUDGE) CC10X(SC_CC_CLASH_VERDICT, 2);
+        tune_run(&e, out, 1, 1);
+    }
+    CHECK("handoff: a boundary with USB the source asks no NEXT", e.clash.round == 5 && e.handoff.req == 1 && e.handoff.why == SC_HO_NOT_BT);
     sc_engine_usb_in(&e, 0);
     // between volleys (JUDGE): an explicit re-pull with the stream clean is a NEXT
     for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
@@ -3309,6 +3327,105 @@ static void test_art(void)
     CHECK("art: idle and attack steps in bands = full repaints", same && most <= SC_ART_REDRAW_PX);
 }
 
+// the Clash stage's camera: the 2x path = the sampler; moves stay in the world and in the canvas's spare rows; the
+// shots and knock-outs by the clash's side and wins; the KO dither keyed to screen pixels (fine at 2x)
+static void test_art_cam(void)
+{
+    static uint16_t a[240 * 240], b[240 * 240], tmp[241 * 29];
+    const sc_art_rect stage = { 0, SC_ART_TOP, 240, (int32_t)SC_ART_HUD_Y };
+    sc_art_scene sc;
+    sc_art_cam c;
+    int same = 1, inworld = 1, fits = 1, seq = 1, grain = 0, off = 1;
+    uint32_t i, j, k, e, t, n8 = 0, n16 = 0, frames = 0;
+    for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0), sc.keep[i] = 16;
+    sc.dim = 0;
+    for (k = 0; k < 2u + SC_ART_PLAYER1; k++) {   // each shot: its integer path = the sampler, band by band
+        sc_art_view v = sc_art_shot(k, 0);
+        sc_art_rect d = stage;
+        while (d.y0 < d.y1) {
+            sc_art_rect r = sc_art_band(d, d.y0);
+            int32_t y;
+            d.y0 = r.y1;
+            memset(a, 0, sizeof a), memset(b, 1, sizeof b);
+            sc_art_draw(a, r, &sc, v, tmp, sizeof tmp / 2u);
+            sc_art_scene_sampled(b, r, &sc, v, tmp, sizeof tmp / 2u);
+            for (y = 0; y < r.y1 - r.y0; y++) same &= !memcmp(a + y * 240, b + y * 240, 480);
+        }
+        same &= sc_art_view_shift(v) == (k == SC_ART_SHOT_WIDE ? 0 : 1);
+    }
+    for (i = 0; i < 2u + SC_ART_PLAYER1; i++)     // every move between two shots: in the world, its bands in tmp
+        for (j = 0; j < 2u + SC_ART_PLAYER1; j++)
+            for (e = 0; e <= 256u; e += 4u) {
+                sc_art_view v = sc_art_tween(sc_art_shot(i, 0), sc_art_shot(j, 0), (int32_t)e);
+                int32_t y;
+                inworld &= v.x16 >= 0 && v.x16 + 240 * v.step <= 240 << 16 && v.y16 >= SC_ART_TOP << 16
+                           && v.y16 + SC_ART_STAGE_H * v.step <= (int32_t)SC_ART_HUD_Y << 16 && v.step >= 32768 && v.step <= 65536;
+                for (y = SC_ART_TOP; y < (int32_t)SC_ART_HUD_Y; y += (int32_t)SC_ART_REDRAW_PX / 240) {
+                    int32_t y1 = y + (int32_t)SC_ART_REDRAW_PX / 240 < (int32_t)SC_ART_HUD_Y ? y + (int32_t)SC_ART_REDRAW_PX / 240 : (int32_t)SC_ART_HUD_Y;
+                    int32_t h = ((v.y16 + (y1 - 1 - SC_ART_TOP) * v.step) >> 16) - ((v.y16 + (y - SC_ART_TOP) * v.step) >> 16) + 1;
+                    int32_t w = ((v.x16 + 239 * v.step) >> 16) - (v.x16 >> 16) + 1;
+                    fits &= (uint32_t)(w * h) <= sizeof tmp / 2u;
+                }
+                if (e == 0) inworld &= !memcmp(&v, &(sc_art_view){ sc_art_shot(i, 0).x16, sc_art_shot(i, 0).y16, sc_art_shot(i, 0).step }, sizeof v);
+            }
+    for (k = 0; k < 8u; k++) {                    // each set of knock-outs: Player1 out of the crew's shot, those standing in it
+        sc_art_view v = sc_art_shot(SC_ART_SHOT_CREW, k);
+        sc_art_rect p = sc_art_on_screen(sc_art_idle_box(SC_ART_PLAYER1), v);
+        off &= p.x0 >= p.x1;
+        for (i = 0; i < SC_ART_PLAYER1; i++) {
+            sc_art_rect b = sc_art_idle_box(i), q = sc_art_on_screen(b, v);
+            if (!(k >> i & 1u) && (k & 1u))      /* (Speaker down: the others whole) */
+                off &= q.x1 - q.x0 == 2 * (b.x1 - b.x0);
+        }
+    }
+    off &= sc_art_shot(SC_ART_SHOT_CREW, 0).x16 == 0;   // the crew whole: the window agreed, the MC's edge cut
+    memset(&c, 0, sizeof c);                      // the shots and knock-outs, by the clash
+    seq &= sc_art_cam_tick(&c, 0, 0, 1000) == SC_ART_CAM_IDLE && c.to == SC_ART_SHOT_WIDE;
+    seq &= sc_art_cam_tick(&c, 1, 0, 1000) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_CREW && c.from == SC_ART_SHOT_WIDE;
+    for (t = 1000; c.from != c.to && t < 3000; t += 20) frames += sc_art_cam_tick(&c, 1, 0, t) == SC_ART_CAM_FRAME;
+    seq &= c.from == SC_ART_SHOT_CREW && t - 1000 >= SC_ART_CAM_MS && t - 1000 <= SC_ART_CAM_MS + 40u;
+    for (k = 0; k < 3u; k++) {                    // side B loses three rounds: Speaker, Selector, MC, in order
+        uint32_t fades = 0;
+        seq &= sc_art_cam_tick(&c, 1, k + 1u, t) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_KO + k && c.fade == k + 1u;
+        for (; c.fade && t < 60000u; t += 20) {
+            uint32_t r = sc_art_cam_tick(&c, 1, k + 1u, t);
+            fades += r == SC_ART_CAM_FADE;
+            if (r == SC_ART_CAM_FADE && c.lvl == 1u) {   // the dim step: the fading NPC on SC_ART_PAL_DIM, whole
+                sc_art_cam_scene(&c, &sc);
+                seq &= sc.dim == 1u << k && sc.keep[k] == 16u;
+            }
+        }
+        seq &= fades == SC_ART_FADE_GONE && (c.ko >> k & 1u);
+        sc_art_cam_scene(&c, &sc);
+        seq &= sc.keep[k] == 0u && sc.keep[SC_ART_PLAYER1] == 16u;
+        for (; c.to != SC_ART_SHOT_CREW || c.from != c.to; t += 20) sc_art_cam_tick(&c, 1, k + 1u, t);   // back on the crew
+    }
+    seq &= c.ko == 7u && sc_art_cam_tick(&c, 1, 4, t) == SC_ART_CAM_IDLE && c.fade == 0u;   // none left to knock out
+    seq &= sc_art_cam_tick(&c, 0, 0, t) == SC_ART_CAM_FRAME && c.ko == 0u && c.to == SC_ART_SHOT_WIDE && c.from == c.to;
+    {                                             // the dither at 2x: about half the pixels at 8, mixed inside 2x2 blocks
+        sc_art_view v = sc_art_shot(SC_ART_SHOT_CREW, 0);
+        uint32_t f = sc_art_frame_of(SC_ART_SPEAKER, SC_ART_IDLE[SC_ART_SPEAKER], 0);
+        int32_t x, y;
+        memset(a, 0, sizeof a), memset(b, 0, sizeof b);
+        sc_art_sprite_v(a, (sc_art_rect){0, 0, 240, 240}, f, v.x16 >> 16, v.y16 >> 16, 1, SC_ART_PAL, 16);
+        sc_art_sprite_v(b, (sc_art_rect){0, 0, 240, 240}, f, v.x16 >> 16, v.y16 >> 16, 1, SC_ART_PAL, 8);
+        for (k = 0; k < 240u * 240u; k++) n16 += a[k] != 0, n8 += b[k] != 0;
+        for (y = 0; y < 240; y += 2)
+            for (x = 0; x < 240; x += 2) {
+                uint32_t o = (uint32_t)(y * 240 + x), m = (b[o] != 0) + (b[o + 1] != 0) + (b[o + 240] != 0) + (b[o + 241] != 0);
+                grain += a[o] && a[o + 1] && a[o + 240] && a[o + 241] && m > 0u && m < 4u;
+            }
+    }
+    printf("   art cam: a move %u frames at 20 ms a frame; KO dither at 8: %u of %u px; 2x2 blocks mixed %d\n",
+           (unsigned)frames, (unsigned)n8, (unsigned)n16, grain);
+    CHECK("art cam: each shot's integer path = the 16.16 sampler, band by band", same);
+    CHECK("art cam: every move between shots stays in the world (rows 32..197), 1x..2x", inworld);
+    CHECK("art cam: a moving band's world rect fits the canvas's spare rows", fits);
+    CHECK("art cam: Player1 is out of the crew's shot", off);
+    CHECK("art cam: side A wide, side B crew; side B's losses knock out Speaker, Selector, MC (dim, dither, hidden)", seq);
+    CHECK("art cam: the KO dither keeps about half at 8, its grain finer than a 2x pixel", n8 * 10u > n16 * 4u && n8 * 10u < n16 * 6u && grain > 50);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -3338,5 +3455,6 @@ int main(int argc, char **argv)
     test_vcancel();
     test_fx_c2();
     test_art();
+    test_art_cam();
     return fails ? 1 : 0;
 }

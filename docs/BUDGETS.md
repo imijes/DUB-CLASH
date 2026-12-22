@@ -12,8 +12,43 @@ together, and measure again after a change that moves them.
 - **Bluetooth underruns:** filed as a separate, pre-existing receiver issue (docs/BT_RX_CHECKLIST.md, open items).
   ovrms / und / lost 0 / 1 / 0 in block 4 (stage view on) and in block 5 (off). In that session: render peak 3,526 us,
   0 dropouts after boot, 0 crashes. The most in any run is 3,617 us: plan on 156 us of headroom.
-- **Next:** the camera (wide on SIDE A, the crew at 2x on SIDE B, KO fades) and triggers for the baked attacks.
+- **Next:** triggers for the baked attacks (Player1 Attack1, MC Attack); the first-window TIMER5 gap (below).
   `SC_ART_BYTES` has 1,216 B left (combat subset (a), below).
+
+## Measured: the Clash stage camera and open rounds (plain 19CA27B9, receiver CDC5F552, vs a383eeb; hardware 2026-12-21)
+
+The stage has a camera (`ui/art.h`): side A wide (1x), side B on the crew (2x: a 120 x 83 window filling rows
+32..197, left on the first NPC standing, never past x 14 so Player1 stays out; the whole crew: x 0, the MC's edge
+cut). Each side A round win knocks out the next NPC standing (Speaker, Selector, MC): the camera locks on it (2x), it
+goes to `SC_ART_PAL_DIM`, then a 4 x 4 dither keyed to the screen's pixels (16/12/8/4/0, 120 ms a step), and it stays
+hidden. A move eases over 450 ms (log zoom, the centre carried across), a frame a stage repaint in 7 bands of <= 6,480
+px; integer shots draw runs straight through the camera, moving frames sample a 1:1 world rect from the canvas's
+spare rows. Main loop only, 12 B of state, no buffer of its own. Credits: Bass Something 2 (MPL-2.0, adapted) and
+FM-Dub (ideas only), CREDITS.md.
+
+The clash's rounds are open: it ends when side A's wins reach `cfg.crew` (3, the NPCs); ties and side B's wins go on.
+Clash mode judges each pair (side A's volley, side B's); the stream's handoff stays at the A-to-B boundary. The HUD's
+title is "ROUND n".
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 294,552 -> 296,460 B | 335,544 -> 337,444 B | +1,908 / +1,900 B (code) |
+| RAM (`.data` + `.bss`) | 47,292 -> 47,308 B | 55,020 -> 55,036 B | +16 B (the camera) |
+| RAM code (`.ram_text`) | 15,488 B | 15,504 B | ±0 |
+| Pool | 245,848 B | 261,912 B | ±0 |
+
+Host: a move is ~24 frames at 20 ms a frame; each shot's integer path = the 16.16 sampler; every move stays in the
+world and its bands' world rects in the canvas's spare rows.
+
+On hardware, an iPhone streaming (on shuffle: track changes fall inside the windows), the 5 min FX load (side A given
+every verdict: three rounds, the crew knocked out, a rematch; the camera moving every round):
+- camera only (A9F489AA, the old 4-round rules): `maxus` **3,377 us**, BT ovrms / und / lost **0 / 0 / 0** at 5 and at
+  10 min up, dropouts 0, crashes 0.
+- open rounds (CDC5F552): `maxus` **3,351 us, 422 us under the 3,773 us gate**; BT **0 / 0 / 0** at 5 and at 10 min
+  up: the BT gate passes; dropouts 0, crashes 0, `late` 1; CPU0 ~39% under load, CPU1 13%; the longest main-loop pass
+  25.6 / 23.3 ms. Each clash ended on the third round and rematched.
+- Open: TIMER5 `gap` ~17,200 us in the first 5 min of each of the last three installs (134-141 us after); GLO toggles
+  do not reproduce it (171-193 us). Probably the boot or the phone connecting; not audio (no dropouts).
 
 ## Measured: the Clash stage cast, combat subset (a) (plain 960ACCF8, receiver EE6B7841, vs 69ee582; hardware 2026-12-21)
 

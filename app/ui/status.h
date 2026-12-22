@@ -98,7 +98,7 @@ static inline uint32_t sc_hud_progress(const sc_clash *c, uint32_t tick, uint32_
     *den = len;
     return !len ? 0u : in > len ? len : in;
 }
-// "ROUND 1/4  SIDE A"; "READY" idle; "FINAL 2-1 D1" done (wins A-B, draws)
+// "ROUND 1  SIDE A"; "READY" idle; "FINAL 2-1 D1" done (wins A-B, draws)
 // a side by its callsign: "SIDE A" for a one-letter (or empty) tag, else the tag itself ("KILLAS")
 static inline char *sc_hud_side(char *o, const sc_clash_cfg *cfg, uint8_t side)
 {
@@ -119,7 +119,7 @@ static inline void sc_hud_title(char *o, const sc_clash *c)
         if (c->draws) { o = sc_st_put(o, " D"); sc_st_num(o, c->draws); }
         return;
     }
-    o = sc_st_put(o, "ROUND "); o = sc_st_num(o, c->round + 1u); o = sc_st_put(o, "/"); o = sc_st_num(o, c->cfg.rounds);
+    o = sc_st_put(o, "ROUND "); o = sc_st_num(o, c->round + 1u);   /* (rounds are open: until the crew is knocked out) */
     o = sc_st_put(o, "  "); sc_hud_side(o, &c->cfg, c->side);
 }
 // the state's line: "ARMING", "BAR 3/16", "PULL UP", "JUDGE", "PLAY: START" ...

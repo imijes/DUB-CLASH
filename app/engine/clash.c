@@ -4,7 +4,7 @@
 void sc_clash_defaults(sc_clash_cfg *cfg)
 {
     cfg->arm_ticks = 96u; cfg->round_ticks = 16u * 96u; cfg->reload_ticks = 24u; cfg->stamp_cooldown = 24u;
-    cfg->rounds = 4u; cfg->max_reloads = 3u; cfg->max_stamps = 4u; cfg->stamp_idx = 0u; cfg->stamp_vel = 127u;
+    cfg->crew = SC_CLASH_CREW; cfg->max_reloads = 3u; cfg->max_stamps = 4u; cfg->stamp_idx = 0u; cfg->stamp_vel = 127u;
     cfg->riddim = SC_CLASH_NO_RIDDIM; cfg->repeat_pen = 1u; cfg->chain = 0u;
     sc_clash_tag(cfg, 0, "A"); sc_clash_tag(cfg, 1, "B");
 }
@@ -59,7 +59,7 @@ void sc_clash_reset(sc_clash *c)
 void sc_clash_init(sc_clash *c, const sc_clash_cfg *cfg)
 {
     if (cfg) c->cfg = *cfg; else sc_clash_defaults(&c->cfg);
-    if (!c->cfg.rounds) c->cfg.rounds = 1u;
+    if (!c->cfg.crew) c->cfg.crew = 1u;
     sc_clash_reset(c);
 }
 
@@ -120,8 +120,8 @@ int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
     case SC_CLASH_VERDICT:
         if (c->state != SC_CLASH_JUDGE || arg > SC_CLASH_SIDES) return refuse(c);
         if (arg < SC_CLASH_SIDES) c->wins[arg]++; else c->draws++;
-        if (c->cfg.chain || ++c->round >= c->cfg.rounds) go(c, SC_CLASH_DONE, tick);   // chain: the one verdict
-        else { c->side ^= 1u; arm(c, tick); }
+        if (c->wins[0] >= c->cfg.crew) go(c, SC_CLASH_DONE, tick);   // the crew all knocked out: side A's clash
+        else { if (c->round < 254u) c->round++; c->side ^= 1u; arm(c, tick); }   // a tie, a side's win: on (chain: a pair)
         return 1;
     case SC_CLASH_ABORT:
         if (c->state == SC_CLASH_IDLE) return refuse(c);
@@ -141,8 +141,9 @@ void sc_clash_step(sc_clash *c, uint32_t tick)
         } else if (c->state == SC_CLASH_PLAYING && in >= c->cfg.round_ticks) {
             const uint32_t end = c->t0 + c->cfg.round_ticks;
             c->cues |= SC_CUE_ROUND_END;
-            if (c->cfg.chain && c->round + 1u < c->cfg.rounds) {   // Clash mode: the other side's volley, now
-                c->round++; c->side ^= 1u; c->reloads = c->stamps = 0; round_start(c, end);
+            if (c->cfg.chain && c->side == 0u) {   // Clash mode: side B's volley, now; judged after it
+                if (c->round < 254u) c->round++;
+                c->side = 1u; c->reloads = c->stamps = 0; round_start(c, end);
             } else go(c, SC_CLASH_JUDGE, end);
         } else return;
     }
@@ -154,7 +155,7 @@ int sc_clash_volley_due(const sc_clash *c, uint32_t tick)
 {
     const uint32_t in = tick - c->t0;
     if (c->state == SC_CLASH_ARMED) return in >= c->cfg.arm_ticks + c->lead;
-    return c->state == SC_CLASH_PLAYING && c->cfg.chain && c->round + 1u < c->cfg.rounds && in >= c->cfg.round_ticks;
+    return c->state == SC_CLASH_PLAYING && c->cfg.chain && c->side == 0u && in >= c->cfg.round_ticks;
 }
 
 static uint32_t fnv(uint32_t h, uint32_t v)

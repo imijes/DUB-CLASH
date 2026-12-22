@@ -19,6 +19,15 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
   generated with PixelLab (<https://pixellab.ai>) for Soundclash by imijes, then cropped, scaled (the NPCs at half
   size) and mapped to one 15-colour palette by local scripts. The scripts and the source images are not committed.
 
+## The Clash stage's camera (`app/ui/art.h`)
+
+- The moves between shots (a zoom in log steps along an eased curve, the window's centre carried across) and the
+  16.16 sampling of a window drawn 1:1 first, are adapted from **Bass Something 2**'s Knob Zoom (`zoom_ease`,
+  `zoom_step`, `zoom_blow` in `bs2/app.c`), MPL-2.0, Copyright (C) 2026 Charles Vestal and John Brown.
+- The fixed shots as windows on one picture, runs drawn straight through the camera as 2 x 2 spans, and a dither
+  keyed to the screen's pixels are ideas from **FM-Dub** (`ui_soundsystem.c`'s viewport page). FM-Dub is GPL-3.0:
+  no code was copied; Soundclash's are its own.
+
 ## A2DP sink (receiver build only: `tools/rx_build.sh`, docs/BT_SBC_LIFT.md)
 
 - **FM-1 Audio Router** by MAX RAVE, `maxravedj/fm1-audio-router` v0.7.2 (`db71f370`), MPL-2.0. It is the source of
