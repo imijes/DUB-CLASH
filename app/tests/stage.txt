@@ -74,11 +74,18 @@ expect sc_stage_groove 0
 expect sc_stage_speaker 0
 expect sc_stage_selector 0
 expect sc_stage_mc 0
-tap FX
+tap SEL
+tap SEL
+tap SEL
+press SEL
+wait 520
+release SEL
 wait 2600
 expect sc_clash 2
 expect sc_stage_groove 0
-tap FX
+press SEL
+wait 520
+release SEL
 wait 300
 expect sc_stage_groove 1
 shot stage-play.png

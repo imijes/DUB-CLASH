@@ -11,8 +11,17 @@ tap SEQ
 wait 30
 expect sc_page 1
 said CLASH PAGE
-# out of turn: RELOAD while idle is refused, counted and said; the clash stays idle
-tap FX
+# out of turn: RELOAD (SEL's PULL-UP trick: three taps to it, a 0.5 s hold fires it) while idle is refused, counted
+# and said; the clash stays idle
+tap SEL
+tap SEL
+tap SEL
+wait 30
+expect sc_trick 3
+said TRICK PULL-UP
+press SEL
+wait 520
+release SEL
 wait 30
 expect sc_clash 0
 expect sc_clash_rej 1
@@ -32,15 +41,17 @@ expect sc_riddim 0
 expect sc_callouts 0
 expect sc_cues_missing 1
 shot clash-page.png
-# SEL stamps: the bank is empty, so it is refused as NO SLOT and spends none of the round's stamps
-tap SEL
+# a stamp (CC 104): the bank is empty, so it is refused as NO SLOT and spends none of the round's stamps
+midi B9 68 7F
 wait 30
 expect sc_clash_noslot 1
 expect sc_clash_stamps 0
 said NO SLOT
 expect sc_clash_dubs 0
-# FX reloads: pulled up for a beat, then playing again
-tap FX
+# SEL's PULL-UP held: pulled up for a beat, then playing again
+press SEL
+wait 520
+release SEL
 wait 30
 expect sc_clash 3
 wait 600
@@ -116,24 +127,35 @@ wait 30
 expect sc_page 0
 tap FX
 wait 30
-said FX SIREN
+said FX ECHO
 expect sc_fx 1
-turn K2 -3
-wait 30
-expect sc_fxv1 115
-tap FX
-wait 30
-expect sc_fx 2
-turn K3 5
-wait 60
-expect sc_fxv4 20
-expect sc_fx_depth 15
-tap FX
 turn K1 10
 wait 60
-expect sc_fxv5 40
+expect sc_fxv0 40
 expect sc_fx_echo 31
 turn K1 -10
+tap FX
+tap FX
+wait 30
+said FX HPF
+turn K1 6
+wait 60
+expect sc_fxv6 24
+expect sc_hpf 2
+turn K1 -6
+tap FX
+wait 30
+expect sc_fx 4
+turn K3 5
+wait 60
+expect sc_fxv9 20
+expect sc_fx_depth 15
+tap FX
+wait 30
+said FX SIREN
+turn K2 -3
+wait 30
+expect sc_fxv11 115
 tap FX
 wait 30
 expect sc_fx 0

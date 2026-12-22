@@ -142,9 +142,15 @@ the clash page, GLO leaves for the main page and its first subpage.
 **Home, SEQ and FX.** After the startup screen, the FM-1 opens on the Home scene: the bedroom sound system, with the
 player at the desk. The player stands still in silence and moves while audio plays: the riddims, the synth, or a
 Bluetooth or USB stream that isn't silent (the 2 s silence gate, as below). OCT, PRESET, VOL and the last MIDI in sit
-under it. SEQ goes straight to the clash page's stage view, and back. On the main page, tap FX to step through
-SIREN, PHASER and SENDS, then closed. K1 to K3 turn the shown controls (siren fire and level; phaser stages, rate and
-depth; Space Echo and spring sends), and each shows the engine's own value beside it.
+under it. SEQ goes straight to the clash page's stage view, and back.
+
+**FX and SEL (either page).** Tap FX to step through ECHO (send, rate, intensity), REVERB (spring send, decay,
+tone), HPF (the big knob's stepped high-pass), PHASER (stages, rate, depth) and SIREN (fire, level), then closed.
+K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the
+engine's own value beside it, or the knob's value where the engine keeps none. Tap SEL to step through the deck
+tricks: REWIND, NEXT, BACK and PULL-UP. Hold SEL for half a second to fire the one shown. The clash's usual rules
+apply: no trick mid-volley (PULL-UP only in one), NEXT held back under live MIDI, and nothing during a reload. On the
+clash page, FX and SEL no longer reload or stamp: PULL-UP reloads, and CC 104 stamps.
 
 **FX-channel CCs.** These are taken only on the FX channel (or the one-shots' channel, with FX CH OFF):
 
