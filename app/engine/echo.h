@@ -59,16 +59,20 @@ enum { SC_ECHO_FREE, SC_ECHO_D16, SC_ECHO_D8, SC_ECHO_D8D, SC_ECHO_D4, SC_ECHO_D
 // 28 INTENSITY (0 .. 1.4), 29 heads (v >> 4: bit 0 head 1, bit 1 head 2, bit 2 head 3; 0 none), 30 PUSH (>= 64
 // held), 31 HOLD (>= 64 on), 85 sync (0-15 free, then 1/16 1/8 1/8. 1/4 1/4. 1/2 over the rest); the RE-201's other
 // knobs (sound controllers 6-10, then 80): 75 ECHO VOLUME, 76 INPUT (-12 .. +12 dB), 77 BASS, 78 TREBLE (64 flat),
-// 79 WOW, 80 REVERB VOLUME (its spring; 0 off).
+// 79 WOW, 80 REVERB VOLUME (its spring's level), 83 MODE (v * 12 / 128: the RE-201's selector, as Bass Something
+// 2's: 1-4 a head each or 2 + 3 with no spring, 5-11 heads with the spring, 12 the spring alone; it sets CC 29's heads).
 enum { SC_CC_ECHO_SEND = 26, SC_CC_ECHO_RATE, SC_CC_ECHO_FB, SC_CC_ECHO_HEADS, SC_CC_ECHO_PUSH, SC_CC_ECHO_HOLD };
 #define SC_CC_ECHO_SYNC 85
 enum { SC_CC_ECHO_VOL = 75, SC_CC_ECHO_INPUT, SC_CC_ECHO_BASS, SC_CC_ECHO_TREBLE, SC_CC_ECHO_WOW, SC_CC_ECHO_SPRING };
+#define SC_CC_ECHO_MODE 83
+#define SC_ECHO_MODES 12u
 
 typedef struct {
     int16_t *tape; uint32_t len, w;   // the tape (pool, 44.1 kHz), the record head
     float   *sp;                      // the spring's lines (pool, SC_ECHO_SP_FLOATS; 0: no spring)
     float    rate, vol, bass, treble, wow, spring, ig;   // the knobs 0..1 (bs2_se.c's), INPUT's gain
     uint8_t  heads, sync, push, held, clearing, asleep;
+    uint8_t  mode, sp_on;             // MODE 0..11 (1..12 shown); the spring in it (modes 5..12)
     uint8_t  tone;                    // TREBLE's CC value (the SPACE macro's echo tone)
     float    m, d, dv;                // the motor (head 1's time, samples); with the wobble, now and a sample's step
     float    lp_m, bass_at, treble_at, sync_ms;   // what the filters were worked out for; TEMPO SYNC's head 1 (0 free)
@@ -95,6 +99,8 @@ void sc_echo_set_send(sc_echo *e, int16_t q15);
 void sc_echo_set_rate(sc_echo *e, uint8_t v);        // 0 slow (175 ms) .. 127 fast (60 ms)
 void sc_echo_set_fb(sc_echo *e, int16_t q14);        // 0 .. SC_ECHO_FB_MAX
 void sc_echo_set_heads(sc_echo *e, uint8_t mask);    // bits 0-2
+void sc_echo_set_mode(sc_echo *e, uint8_t mode);     // 0..11: the heads and the spring (SC_ECHO_MODES)
+SC_AI uint8_t sc_echo_mode_cc(uint8_t mode) { return (uint8_t)((mode * 128u + 64u) / SC_ECHO_MODES); }   // its CC value
 void sc_echo_set_sync(sc_echo *e, uint8_t div);      // SC_ECHO_FREE or a division
 void sc_echo_set_tone(sc_echo *e, uint8_t v);        // TREBLE: 0 dark .. 64 flat .. 127 bright (the SPACE macro)
 void sc_echo_push(sc_echo *e, int on);
@@ -104,7 +110,7 @@ void sc_echo_panic(sc_echo *e);                      // send and intensity 0 now
 uint32_t sc_echo_clear_samples(const sc_echo *e);    // output samples a panic's clear takes (the master's hold)
 float sc_echo_target(const sc_echo *e);              // head 1's time the motor heads for, samples
 int  sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v);  // 1 when cc was the echo's
-SC_AI int sc_echo_spring_idle(const sc_echo *e) { return !e->sp || e->spring <= 0.0f || e->sidle >= SC_ECHO_SP_IDLE; }
+SC_AI int sc_echo_spring_idle(const sc_echo *e) { return !e->sp || !e->sp_on || e->spring <= 0.0f || e->sidle >= SC_ECHO_SP_IDLE; }
 SC_AI int sc_echo_tape_idle(const sc_echo *e) { return !e->heads || e->quiet >= e->len; }
 SC_AI int sc_echo_idle(const sc_echo *e) { return e->asleep; }
 // Silent: asleep, or awake with a send but the tape and the spring both asleep (the engine's quiet: no tail rings)

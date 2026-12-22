@@ -6,6 +6,7 @@
 #define SP_RATE (0.5f * SC_ECHO_FS)   // the spring's own rate: all it says is under 2 kHz, so half
 static const uint16_t SP_D[SC_ECHO_SPRINGS] = {832, 849, 870};   // the springs' round trips (37.7 .. 39.5 ms)
 static const uint16_t SP_T[SC_ECHO_SPRINGS] = {150, 260, 350};   // where each is first heard (7, 12, 16 ms)
+static const uint8_t SE_HEADS[SC_ECHO_MODES] = {1, 2, 4, 6, 1, 2, 4, 3, 6, 5, 7, 0};   // the modes' heads (bs2_se.c)
 static const uint8_t DIV_N[SC_ECHO_NSYNC] = {0, 1, 1, 3, 1, 3, 2}, DIV_D[SC_ECHO_NSYNC] = {1, 4, 2, 4, 1, 2, 1};   // beats
 
 // RBJ's cookbook (fmath.h's kinds); RAM code, as the tape's ticks redesign its filters
@@ -81,7 +82,7 @@ int sc_echo_init(sc_echo *e, int16_t *buf, uint32_t len, uint32_t cap_bytes)
     *e = (sc_echo){0};
     e->tape = buf; e->len = len;
     for (uint32_t i = 0; i < len; i++) buf[i] = 0;
-    e->rate = 0.5f, e->vol = 0.5f, e->bass = 0.5f, e->treble = 0.5f, e->wow = 0.1f, e->spring = 0.0f, e->ig = 1.0f;
+    e->rate = 0.5f, e->vol = 0.5f, e->bass = 0.5f, e->treble = 0.5f, e->wow = 0.1f, e->spring = 0.5f, e->ig = 1.0f;
     e->heads = 1u; e->tone = 64u; e->sync = SC_ECHO_FREE; e->bpm_x100 = 12000u;
     e->send_set = 0; e->fb_set = SC_ECHO_FB_MAX / 2;   // INTENSITY 0.5 (bs2_se.c's)
     sc_ramp_set(&e->send, 0); sc_ramp_set(&e->fb, e->fb_set); sc_ramp_set(&e->hold, 0);
@@ -116,6 +117,11 @@ void sc_echo_set_fb(sc_echo *e, int16_t q14)
 void sc_echo_set_rate(sc_echo *e, uint8_t v) { e->rate = (float)(v & 127u) * (1.0f / 127.0f); }
 void sc_echo_set_tone(sc_echo *e, uint8_t v) { e->tone = v & 127u; e->treble = (float)e->tone * (1.0f / 127.0f); }
 void sc_echo_set_heads(sc_echo *e, uint8_t mask) { e->heads = mask & 7u; }
+void sc_echo_set_mode(sc_echo *e, uint8_t mode)
+{
+    e->mode = mode < SC_ECHO_MODES ? mode : 0u;
+    e->heads = SE_HEADS[e->mode]; e->sp_on = e->mode >= 4u;
+}
 void sc_echo_set_sync(sc_echo *e, uint8_t div) { e->sync = div < SC_ECHO_NSYNC ? div : SC_ECHO_FREE; SC_FAR(sync_set)(e); }
 void sc_echo_push(sc_echo *e, int on)
 {
@@ -156,6 +162,7 @@ int sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v)
     else if (cc == SC_CC_ECHO_TREBLE) sc_echo_set_tone(e, v);
     else if (cc == SC_CC_ECHO_WOW) e->wow = u;
     else if (cc == SC_CC_ECHO_SPRING) e->spring = u;
+    else if (cc == SC_CC_ECHO_MODE) sc_echo_set_mode(e, (uint8_t)((v & 127u) * SC_ECHO_MODES >> 7));
     else return 0;
     return 1;
 }
@@ -283,7 +290,7 @@ SC_HOT void sc_echo_process(sc_echo *e, const int16_t *dry, int16_t *wet, uint32
         float out = 0.0f;
         if (e->heads && (on || e->quiet < e->len || hg)) out = tape_next(e, x, fb, hg);
         else e->m = e->d = target(e), e->dv = 0.0f;         // the tape asleep (or stopped): the motor where it's set
-        if (e->sp && e->spring > 0.0f) {
+        if (e->sp && e->sp_on && e->spring > 0.0f) {
             e->sidle = on ? 0u : e->sidle + (e->sidle < SC_ECHO_SP_IDLE);
             if (e->sidle < SC_ECHO_SP_IDLE) out += sp_next(e, x) * (SC_ECHO_SP_GAIN * e->spring * e->spring);
         }

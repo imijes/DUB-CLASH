@@ -2801,7 +2801,7 @@ static void test_echo(void)
       sc_echo_release(&e); ec_run(&e, ec_in, ec_out, 44100);
       CHECK("echo: release (JUDGE / ABORT): HOLD and PUSH let go, the tail decays on its own", !e.held && !e.push && sc_ramp_gain(&e.hold) == 0); }
     // the RE-201's own spring (REVERB VOLUME), beside the tape: fed the input only
-    { ec_fresh(&e, len); sc_echo_attach_spring(&e, fx_buf); sc_echo_set_heads(&e, 0); sc_echo_cc(&e, SC_CC_ECHO_SPRING, 127);
+    { ec_fresh(&e, len); sc_echo_attach_spring(&e, fx_buf); sc_echo_cc(&e, SC_CC_ECHO_MODE, 127); sc_echo_cc(&e, SC_CC_ECHO_SPRING, 127);
       memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000; ec_run(&e, ec_in, ec_out, 44100);
       const int32_t early = ec_absmax(ec_out, 0, 1000 + 250), first = ec_absmax(ec_out, 1000 + 250, 1000 + 2000);
       const double tail = ec_rms(ec_out, 1000 + 22050, 1000 + 30000);
@@ -2821,8 +2821,11 @@ static void test_echo(void)
       ok &= sc_echo_cc(&e, SC_CC_ECHO_VOL, 127) && e.vol == 1.0f && sc_echo_cc(&e, SC_CC_ECHO_INPUT, 127) && fabsf(e.ig - 4.0f) < 1e-4f;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_BASS, 0) && e.bass == 0.0f && sc_echo_cc(&e, SC_CC_ECHO_TREBLE, 127) && e.tone == 127 && e.treble == 1.0f;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_WOW, 127) && e.wow == 1.0f && sc_echo_cc(&e, SC_CC_ECHO_SPRING, 127) && e.spring == 1.0f;
-      ok &= sc_cc_fx(SC_CC_ECHO_VOL) && sc_cc_fx(SC_CC_ECHO_SPRING) && sc_cc_fx(SC_CC_REVERB_TYPE) && sc_cc_fx(SC_CC_REVERB_K3) && !sc_cc_fx(74) && !sc_cc_fx(83);
-      CHECK("echo CCs: 26 send, 27 rate, 28 intensity, 29 heads, 30 PUSH, 31 HOLD, 85 sync, 75-80 VOLUME INPUT BASS TREBLE WOW REVERB; FX-gated", ok); }
+      ok &= e.mode == 0 && !e.sp_on && sc_echo_cc(&e, SC_CC_ECHO_MODE, sc_echo_mode_cc(6)) && e.mode == 6 && e.heads == 4 && e.sp_on;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_MODE, 127) && e.mode == 11 && !e.heads && e.sp_on && sc_echo_cc(&e, SC_CC_ECHO_MODE, 0) && e.heads == 1 && !e.sp_on;
+      for (uint8_t m = 0; m < SC_ECHO_MODES; m++) { sc_echo_cc(&e, SC_CC_ECHO_MODE, sc_echo_mode_cc(m)); ok &= e.mode == m; }
+      ok &= sc_cc_fx(SC_CC_ECHO_MODE) && sc_cc_fx(SC_CC_ECHO_VOL) && sc_cc_fx(SC_CC_ECHO_SPRING) && sc_cc_fx(SC_CC_REVERB_TYPE) && sc_cc_fx(SC_CC_REVERB_K3) && !sc_cc_fx(74) && !sc_cc_fx(84);
+      CHECK("echo CCs: 26 send, 27 rate, 28 intensity, 29 heads, 30 PUSH, 31 HOLD, 85 sync, 75-80 VOLUME INPUT BASS TREBLE WOW REVERB, 83 MODE (1-12); FX-gated", ok); }
     // the engine: panic clears the tape; JUDGE and ABORT let the tails ring
     { static sc_midi_router r; static sc_engine en; int16_t out[SC_BLOCK];
       sc_midi_init(&r, 0x07, 0, 0xFFFF);
