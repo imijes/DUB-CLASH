@@ -146,16 +146,16 @@ below). SEQ goes straight to the clash page's stage view, and back. HOME goes ba
 when no round is on. In a round, a tap does nothing, and holding HOME for a second aborts the clash.
 
 **The top row.** FX, SEL, ENV and LFO never change the screen. They only change what K1 to K4 control, and the
-header shows it: the knobs' bank on top (the FX page's name, KILL with the bands killed, or SIREN), SEL's deck
+header shows it: the knobs' bank on top (the FX page's name, PRE with the bands killed, or SIREN), SEL's deck
 trick under it, and each knob's turn with its value for a moment. GLO is the exception: its settings subpages fill
 the screen.
 
 **FX and SEL (either page).** Tap FX to step through ECHO (K1 rate, K2 intensity, K3 echo volume; SELECT the RE-201 MODE 1-12, PRESET the send,
 ALGO the TILT: bass and treble on one knob, 0 all bass, noon both flat, 127 all treble; hold OCT- to PUSH, tap OCT+ for HOLD), REVERB (SELECT the TYPE: ROOM, PLATE, HALL, CHAMBER, GATED, SPRING (a second RE-201 spring, apart from the echo's:
-K1 DECAY, K2 TONE, K3 DISPERSION); K1-K3 the type's own three, e.g. DECAY, TONE,
-INPUT TONE on ROOM; PRESET the send; hold OCT- to THROW, tap OCT+ to KILL TAIL), HPF (K1 the Space Echo's send, CC 25; K2 the reverb's, CC 91) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
+K1 DECAY, K2 TONE, K3 DRIP); K1-K3 the type's own three, e.g. DECAY, TONE,
+INPUT TONE on ROOM; PRESET the send; hold OCT- to THROW, tap OCT+ to KILL TAIL), and PHASER (stages, rate, depth), then round to ECHO again (ENV, EDIT, HOME or SEQ take the knobs away). Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
-ABORT, all-notes-off and panic. Tap ENV to put the band kills on the knobs, and tap it again to take them off. K1 to K4 kill SUB, BASS, MIDS and
+ABORT, all-notes-off and panic. Tap ENV for the PREAMP page, and tap it again to close it: PRESET the Space Echo send's HPF (CC 25), ALGO the reverb send's (CC 91), and the band kills on the knobs. K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
 synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click, while the Space Echo and
 reverb tails ring on. The mixer's order: the band kills on every source (the dub siren joins after them, so they never cut it), then two parallel
@@ -183,7 +183,7 @@ gives the draw: CC 105 = 2 does.)
 | 75-80 | Space Echo: ECHO VOLUME, INPUT (-12 .. +12 dB), BASS, TREBLE (64 flat), WOW, REVERB VOLUME (the RE-201's own spring, beside the tape; 0 off). |
 | 83 | Space Echo MODE (v * 12 / 128), the RE-201's selector: 1-4 one head each, or heads 2 + 3 (no spring); 5-11 heads with the spring; 12 the spring alone. It sets CC 29's heads. |
 | 87, 89, 90 | Reverb (Bass Something 2's MIX REVERB): send, DECAY (GATED: LENGTH), TONE (PLATE: DAMPING, HALL: SIZE). 64 is as modelled. |
-| 81, 82 | Reverb TYPE (ROOM, PLATE, HALL, CHAMBER, GATED, SPRING; v * 6 / 128) and its third knob (ROOM: INPUT TONE, PLATE and HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DISPERSION). |
+| 81, 82 | Reverb TYPE (ROOM, PLATE, HALL, CHAMBER, GATED, SPRING; v * 6 / 128) and its third knob (ROOM: INPUT TONE, PLATE and HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DRIP). |
 | 9 | External audio level (Bluetooth plus routed USB): 127 unity (v * 258). |
 | 84, 12, 13 | Reverb LEVEL (64 as modelled, 127 +6 dB); THROW (64 or more held: the send at unity); KILL TAIL (64 or more: faded out over 10 ms, then cleared). |
 | 86 | SPACE: the reverb send, DECAY and the echo's TREBLE together. |

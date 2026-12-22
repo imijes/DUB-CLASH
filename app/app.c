@@ -13,8 +13,8 @@
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
-#define FX_PAGES 4u                      /* FX's subpages: ECHO, REVERB, HPF, PHASER (the siren is LFO's) */
-#define FX_CTLS 11u                      /* ...their controls, K1..K4 each at most */
+#define FX_PAGES 3u                      /* FX's subpages: ECHO, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
+#define FX_CTLS 9u                      /* ...their controls, K1..K4 each at most */
 #define DECK_TRICKS 4u                   /* SEL's deck tricks: REWIND, NEXT, BACK, PULL-UP */
 typedef struct {
     uint32_t magic;
@@ -341,7 +341,8 @@ static struct {
     uint8_t mix, mx_ext;                 /* EDIT: the MIXER page (K1..K4 and the encoders its levels); SELECT's level */
     uint8_t rv_type, rv_send, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (TYPE), PRESET (SEND); its LEVEL (MIXER K2); OCT- */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
-    uint8_t kill;                        /* ENV: 1, the band-kill page (K1..K4 SUB, BASS, MIDS, TOPS) */
+    uint8_t kill;                        /* ENV: 1, the PREAMP page (K1..K4 the kills SUB, BASS, MIDS, TOPS; PRESET, ALGO the HPFs) */
+    uint8_t hpf[2];                      /* ...its HPFs' last values (echo send, reverb send), CC scale */
     uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
     uint8_t trick;                       /* SEL: the deck trick shown (a tap the next, a 0.5 s hold fires it) */
     uint32_t sel_t;                      /* SEL went down (0: not held, or its hold already fired) */
@@ -689,14 +690,13 @@ static void glo_turn(int32_t d)
 /* FX's subpages (the top row's FX, either page): the preamp and dub FX, K1..K3 posting their CCs on the FX track
  * (key_post's queue: the path an FX-channel CC takes, no audio-path code of its own); each shows the engine's own
  * state where it keeps one (MIDI may move it too), else the knob's value */
-static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "HPF", "PHASER"};
+static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "PHASER"};
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
     {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"}, {SC_CC_ECHO_VOL, "VOLUME"},
     {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"}, {SC_CC_REVERB_K3, "INPUT TONE"},
-    {SC_CC_HPF, "ECHO HPF"}, {SC_CC_SPRING_HPF, "SPRING HPF"},
     {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"}};
-static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 3, 6, 8, FX_CTLS};   /* each subpage's first control */
-static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 64, 64, 64, 0, 0, 0, 64, 0};
+static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 3, 6, FX_CTLS};   /* each subpage's first control */
+static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 64, 64, 64, 0, 64, 0};
 static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES; }
 static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
 {
@@ -710,14 +710,14 @@ static uint32_t fx_sig(void)             /* the engine's FX state: a change redr
            | (q15_pct(sc_eng.dsiren.level.target) ^ q15_pct(sc_eng.phaser.depth.target) << 7
               ^ q15_pct(sc_eng.echo.send.target) << 14 ^ q15_pct(sc_eng.reverb.send.target) << 21 ^ (uint32_t)sc_eng.pre.hpf.step << 25 ^ (uint32_t)sc_eng.spring_hpf.step << 20) << 3;
 }
-static void fx_title(char *t)            /* "FX 2/5 REVERB" */
+static void fx_title(char *t)            /* "FX 2/3 REVERB" */
 {
     char n[4];
     t[0] = 0;
     text_cat(t, "FX ");
     int_text((int32_t)ui.fx, n);
     text_cat(t, n);
-    text_cat(t, "/4 ");
+    text_cat(t, "/3 ");
     text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
 }
 static void fx_say(void) { app_say("FX", FX_NAME[(ui.fx - 1u) % FX_PAGES]); }
@@ -756,7 +756,7 @@ static void echo_enc(uint32_t k, int32_t d)
 static const char *const RV_TYPE[SC_RV_NTYPE] = {"ROOM", "PLATE", "HALL", "CHAMBER", "GATED", "SPRING"};
 static const char *const RV_PN[SC_RV_NTYPE][3] = {{"DECAY", "TONE", "INPUT TONE"}, {"DECAY", "DAMPING", "PRE-DELAY"},
                                                 {"DECAY", "SIZE", "PRE-DELAY"}, {"DECAY", "TONE", "EARLY"},
-                                                {"LENGTH", "TONE", "DENSITY"}, {"DECAY", "TONE", "DISPERSION"}};
+                                                {"LENGTH", "TONE", "DENSITY"}, {"DECAY", "TONE", "DRIP"}};
 static void rv_type_turn(int32_t d)
 {
     ui.rv_type = (uint8_t)sc_art_clamp((int32_t)ui.rv_type + (d > 0 ? 1 : -1), 0, SC_RV_NTYPE - 1);
@@ -813,7 +813,8 @@ static void trick_fire(void)
     app_say(TRICK_NAME[ui.trick % DECK_TRICKS], "GO");
 }
 
-/* ENV's kill switches (either page): the preamp's 4-band isolator, the bus insert every source passes (the synth,
+/* ENV's PREAMP page (either page): PRESET the echo send's HPF (CC 25), ALGO the reverb send's (CC 91), each stepped
+ * by the engine (0 FLAT); and the kill switches: the preamp's 4-band isolator, the bus insert every source passes (the synth,
  * riddims, BT, USB routed): K1..K4 SUB / BASS / MIDS / TOPS, right a kill (the band key pressed, CC 20-23 127),
  * left open (released, 0), on the FX track as FX-channel CCs; the isolator ramps each over 10 ms (preamp.h) */
 static const char *const KILL_NAME[SC_ISO_BANDS] = {"SUB", "BASS", "MIDS", "TOPS"};
@@ -821,6 +822,15 @@ static void kill_turn(uint32_t band, int32_t d)
 {
     fx_cc((uint8_t)(SC_CC_ISO_SUB + band), d > 0 ? 127 : 0);
     app_say(KILL_NAME[band % SC_ISO_BANDS], d > 0 ? "KILL" : "OPEN");
+    ui.redraw = 1;
+}
+static void hpf_turn(uint32_t i, int32_t d)
+{
+    char t[8];
+    ui.hpf[i] = (uint8_t)sc_art_clamp((int32_t)ui.hpf[i] + d * 4, 0, 127);
+    fx_cc(i ? SC_CC_SPRING_HPF : SC_CC_HPF, ui.hpf[i]);
+    int_text(ui.hpf[i], t);
+    app_say(i ? "REVERB HPF" : "ECHO HPF", t);
     ui.redraw = 1;
 }
 /* the header's bank: K1..K4's context now: SIREN (LFO held), KILL and the bands killed (S B M T, '.' open), the
@@ -833,9 +843,9 @@ static void bank_text(char *t)
     else if (ui.kill) {
         static const char L[SC_ISO_BANDS] = {'S', 'B', 'M', 'T'};
         uint32_t i;
-        text_cat(t, "KILL ");
-        for (i = 0; i < SC_ISO_BANDS; i++) t[5 + i] = sc_eng.pre.kill >> i & 1u ? L[i] : '.';
-        t[5 + SC_ISO_BANDS] = 0;
+        text_cat(t, "PRE ");
+        for (i = 0; i < SC_ISO_BANDS; i++) t[4 + i] = sc_eng.pre.kill >> i & 1u ? L[i] : '.';
+        t[4 + SC_ISO_BANDS] = 0;
     } else if (ui.fx)
         text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
     else if (ui.mix)
@@ -986,20 +996,17 @@ static void input(void)
             ui.redraw = 1;
             continue;
         }
-        if (k == B_FX) {                     /* either page: K1..K3 to the next FX bank, then none */
-            ui.fx = (uint8_t)((ui.fx + 1u) % (FX_PAGES + 1u));
+        if (k == B_FX) {                     /* either page: the next FX bank, round (ENV, EDIT or HOME take the knobs away) */
+            ui.fx = (uint8_t)(ui.fx % FX_PAGES + 1u);
             ui.kill = ui.mix = 0;                         /* one bank on the knobs at a time; no screen changes */
-            if (ui.fx)
-                fx_say();
-            else
-                app_say("FX", "DONE");
+            fx_say();
             ui.redraw = 1;
             continue;
         }
         if (k == B_ENV) {                    /* either page: K1..K4 to the band kills, or back */
             ui.kill ^= 1u;
             ui.fx = ui.mix = 0;
-            app_say("KILL", ui.kill ? "BANDS" : "DONE");
+            app_say("PREAMP", ui.kill ? "ON" : "DONE");
             ui.redraw = 1;
             continue;
         }
@@ -1153,6 +1160,8 @@ static void input(void)
             app_say("SIREN LVL", t2);
         } else if (ui.kill && k >= EN_K1 && k < EN_K1 + SC_ISO_BANDS) {   /* the kill page (either page) */
             kill_turn(k - EN_K1, e);
+        } else if (ui.kill && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* ...PRESET, ALGO its HPFs */
+            hpf_turn(k == EN_ALGO, e);
         } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K3))) {   /* the MIXER page */
             mix_turn(k, e);
         } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 4u) {   /* an FX subpage open (either page): its controls */

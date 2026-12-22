@@ -211,27 +211,34 @@ said TYPE ROOM
 expect sc_rv_type 0
 tap FX
 wait 30
-said FX HPF
-turn K1 6
-wait 60
-expect sc_fxv6 24
-expect sc_hpf 2
-turn K2 6
-wait 60
-expect sc_fxv7 24
-expect sc_spring_hpf 2
-turn K1 -6
-turn K2 -6
-tap FX
-wait 30
-expect sc_fx 4
+said FX PHASER
+expect sc_fx 3
 turn K3 5
 wait 60
-expect sc_fxv10 20
+expect sc_fxv8 20
 expect sc_fx_depth 15
 tap FX
 wait 30
+said FX ECHO
+expect sc_fx 1
+tap ENV
+wait 30
+said PREAMP ON
 expect sc_fx 0
+turn PRESET 6
+wait 60
+said ECHO HPF 24
+expect sc_hpf 2
+turn ALGO 6
+wait 60
+said REVERB HPF 24
+expect sc_spring_hpf 2
+turn PRESET -6
+turn ALGO -6
+tap ENV
+wait 30
+said PREAMP DONE
+expect sc_kill 0
 tap EDIT
 wait 30
 said MIXER LEVELS
@@ -276,7 +283,7 @@ expect sc_fx_siren 0
 tap ENV
 wait 30
 expect sc_kill 1
-said KILL BANDS
+said PREAMP ON
 turn K2 1
 wait 60
 expect sc_iso_kill 2
@@ -294,7 +301,10 @@ expect sc_fx 1
 tap FX
 tap FX
 tap FX
-tap FX
+wait 30
+expect sc_fx 1
+tap SEQ
+tap SEQ
 wait 30
 expect sc_fx 0
 expect sc_clash 0

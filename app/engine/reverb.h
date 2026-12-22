@@ -29,7 +29,7 @@ _Static_assert(SC_TANK_FLOATS <= SC_RV_BUF, "SPRING's tank runs on the reverb's 
 
 // One-shot channel CCs (engine.c clash_cc): 87 send, 89 DECAY (GATED: LENGTH), 90 TONE (PLATE: DAMPING, HALL: SIZE),
 // 81 TYPE (v * 6 / 128: ROOM PLATE HALL CHAMBER GATED SPRING), 82 the type's third (ROOM: INPUT TONE, PLATE and
-// HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DISPERSION); 64 as modelled; 84 LEVEL (its return: 64 as modelled, 127 +6 dB),
+// HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DRIP); 64 as modelled; 84 LEVEL (its return: 64 as modelled, 127 +6 dB),
 // 12 THROW (>= 64 held: the send to unity in 10 ms, back on release), 13 KILL TAIL (>= 64: the output faded out over
 // 10 ms, then the lines cleared). 86 SPACE is the engine's (it reaches the echo too).
 enum { SC_CC_SPACE = 86, SC_CC_REVERB_SEND = 87, SC_CC_REVERB_DECAY = 89, SC_CC_REVERB_TONE = 90 };
