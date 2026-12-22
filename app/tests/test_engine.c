@@ -2123,6 +2123,18 @@ static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fade
     CHECK("combo: mid-volley it waits (never mid-volley)", e.combo_pending && e.handoff.req == r2);
     for (int i = 0; i < 400000 && e.clash.side == 0; i++) tune_run(&e, out, 1, 1);
     CHECK("combo: ...the A-to-B boundary's NEXT serves it (one NEXT)", !e.combo_pending && e.handoff.req == r2 + 1u);
+    // reload cancels it: a REWIND in the reload is held (no arm); one armed just before, then slammed: held (RELOAD), dropped
+    CC10X(SC_CC_CLASH_RELOAD, 127); for (int i = 0; i < 64 && e.clash.state != SC_CLASH_RELOAD; i++) tune_run(&e, out, 1, 1);
+    const uint32_t r3 = e.handoff.req, c3 = e.combos, hr = e.handoff.held[SC_HO_RELOAD], sr = e.scrub.held[SC_HO_RELOAD], rw0 = e.combo_rw_at;
+    CC10X(SC_CC_REWIND, 127); CC10X(SC_CC_REWIND, 0); tune_run(&e, out, 2, 1);
+    CHECK("combo: CC 92 REWIND in a reload: held (RELOAD), not armed", e.clash.state == SC_CLASH_RELOAD && e.combo_rw_at == rw0
+          && e.scrub.held[SC_HO_RELOAD] == sr + 1u);
+    e.combo_armed = 1; e.combo_rw_at = e.clock.tick;   // as if accepted just before the reload
+    CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
+    CHECK("combo: slam in a reload: the NEXT held (RELOAD, counted), the combo dropped", e.clash.state == SC_CLASH_RELOAD
+          && e.combos == c3 + 1u && !e.combo_pending && !e.combo_armed && e.handoff.req == r3 && e.handoff.held[SC_HO_RELOAD] == hr + 1u);
+    tune_run(&e, out, 4, 1);
+    CHECK("combo: ...no late NEXT while the reload runs", e.handoff.req == r3 && !e.combo_pending);
     // USB audio: a silent stream (2 s) no longer cuts live MIDI notes, as BT's pause
     static sc_evq q; static sc_engine u; static int32_t z[2 * SC_BLOCK]; int16_t mono[SC_BLOCK]; sc_evq_init(&q);
     sc_engine_init(&u, 44100, 12000, &q, 0, dub_buf, 1024); sc_engine_usb_in(&u, 1); sc_engine_live(&u, 1);

@@ -20,6 +20,7 @@ This manual is an example too. Copy it with the template and write your own firm
 5. MIDI and audio
 6. The screen reader
 7. Troubleshooting
+8. MIDI channels, dub FX and the combo
 
 ---
 
@@ -127,3 +128,39 @@ To put the FM-1 in update mode, hold REC while you switch it on. If you installe
 installer, the installer can reach the FM-1 from there, and holding PLAY instead opens m-bootloader's recovery
 menu. Without m-bootloader, REC starts the chip's own update mode, which only the rescue can reach. For details,
 see felucca-bsp's `tools/fm1_rescue.sh`.
+
+---
+
+## 8. MIDI channels, dub FX and the combo
+
+**GLO channel subpages.** On the main page, tap GLO to step through SYNTH CH, SHOT CH, BASS CH, FX CH and GROUP CH,
+then closed (GLO DONE). SELECT sets the shown track's channel: OFF, OMNI, or 1 to 16. GROUP CH puts the synth,
+one-shots and bass on one channel together; it has no OMNI, and shows OFF while the synth is on OMNI. Tracks that
+share a channel each hear it. With FX CH OFF, the FX CCs follow the one-shots' channel. SAVE keeps the channels. On
+the clash page, GLO still opens the stage view.
+
+**FX-channel CCs.** These are taken only on the FX channel (or the one-shots' channel, with FX CH OFF):
+
+| CC | What it does |
+| --- | --- |
+| 18 | Dub siren: 64 or more fires it, under 64 releases it. The Space Echo and spring sends (CC 26, 87) carry it. It stops on JUDGE, ABORT and all-notes-off. |
+| 19 | Dub siren level. |
+| 92 | REWIND, at 64 or more (as the page command). Taken between volleys only; mid-volley or in a reload it's held back. |
+| 93 | Phaser stages: under 64, four; 64 or more, six (crossfaded, no click). |
+| 94 | Phaser rate. |
+| 95 | Phaser depth. 0 bypasses it. |
+
+**REWIND + fader slam.** After a REWIND is taken, slam the riddim fader (CC 107) from 8 or less to 120 or more within
+a sixteenth, inside a bar of the REWIND, and the next riddim comes in. Between volleys it comes in at once.
+Mid-volley it waits for the A-to-B handoff, which serves it. Under live MIDI, or during a reload, it's held back and
+dropped: it doesn't fire after the reload ends.
+
+**Live MIDI.** A note-on from a DAW or controller claims its port. While it holds, other ports' notes and CCs are
+refused; clock, transport and SysEx always pass. Live ends 4 s after the last message with no note held, or after
+8 holds with notes stuck (then all-notes-off). CCs alone never claim it. While live, the crate deal and
+NEXT/BACK/REWIND are held. Bluetooth or USB audio comes first: their streams cut live note-ons (the FM-1's own keys
+still play).
+
+**USB audio and live notes.** Live notes duck under USB audio only while the USB route is on. With the route off, a
+USB stream doesn't touch live notes. With it on, a USB stream silent for 2 s stops cutting them, as a paused
+Bluetooth stream does.
