@@ -171,7 +171,8 @@ apply: no trick mid-volley (PULL-UP only in one), NEXT held back under live MIDI
 clash page, FX, SEL, ENV and LFO no longer reload, stamp or judge: PULL-UP reloads, CC 104 stamps, and CC 105
 judges (0 gives side A the round, 1 side B).
 
-**MIXER (EDIT, either page).** Tap EDIT for LEVELS, again for SENDS (K1 the echo send, K2 the reverb send), again to close. LEVELS: SELECT the external
+**MIXER (EDIT, either page).** Tap EDIT for LEVELS, again for SENDS (K1 the echo send, K2 the reverb send), again back to LEVELS (FX, ENV, HOME or
+SEQ close it). LEVELS: SELECT the external
 audio (Bluetooth and routed USB, CC 9), K1 the Space Echo's return (its VOLUME, as the ECHO page's K3), K2 the reverb's
 LEVEL, K3 the dub siren's level, K4 the internal stream's (the synth and the MIDI riddim's instruments, groove and cues; CC 53,
 127 unity). PRESET, ALGO and OCT-/OCT+ are free for now. (On the clash page EDIT no longer

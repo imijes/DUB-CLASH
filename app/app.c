@@ -1034,9 +1034,9 @@ static void input(void)
             continue;
         }
         if (k == B_EDIT) {                   /* either page: K1..K4 and the encoders to the MIXER's levels, or back */
-            ui.mix = (uint8_t)((ui.mix + 1u) % 3u);   /* LEVELS, SENDS, then closed */
+            ui.mix = ui.mix == 1u ? 2u : 1u;    /* LEVELS, SENDS, round (FX, ENV, HOME or SEQ take the knobs away) */
             ui.fx = ui.kill = 0;
-            app_say("MIXER", ui.mix == 1u ? "LEVELS" : ui.mix ? "SENDS" : "DONE");
+            app_say("MIXER", ui.mix == 1u ? "LEVELS" : "SENDS");
             ui.redraw = 1;
             continue;
         }

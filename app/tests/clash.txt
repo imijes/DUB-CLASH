@@ -317,7 +317,10 @@ turn K1 -10
 turn K2 -5
 tap EDIT
 wait 30
-said MIXER DONE
+said MIXER LEVELS
+expect sc_mix 1
+tap HOME
+wait 60
 expect sc_mix 0
 # LFO: the dub siren, held (K1 its level while held); let go, it releases
 press LFO
