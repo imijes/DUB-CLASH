@@ -5,16 +5,14 @@ wait 600
 midi B9 76 00
 wait 30
 tap SEQ
-wait 30
-tap GLO
 wait 600
 expect sc_stage 1
 expect sc_stage_clip_p1 6
 expect sc_stage_clip_mc 4
 # re-entered with no clash on: Player1 walks in; the clash started midway snaps it to its place
-tap GLO
+tap SEQ
 wait 60
-tap GLO
+tap SEQ
 wait 450
 expect sc_stage_walk 70
 tap PLAY

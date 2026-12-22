@@ -137,7 +137,14 @@ see felucca-bsp's `tools/fm1_rescue.sh`.
 then closed (GLO DONE). SELECT sets the shown track's channel: OFF, OMNI, or 1 to 16. GROUP CH puts the synth,
 one-shots and bass on one channel together; it has no OMNI, and shows OFF while the synth is on OMNI. Tracks that
 share a channel each hear it. With FX CH OFF, the FX CCs follow the one-shots' channel. SAVE keeps the channels. On
-the clash page, GLO still opens the stage view.
+the clash page, GLO leaves for the main page and its first subpage.
+
+**Home, SEQ and FX.** After the startup screen, the FM-1 opens on the Home scene: the bedroom sound system, with the
+player at the desk. The player stands still in silence and moves while audio plays: the riddims, the synth, or a
+Bluetooth or USB stream that isn't silent (the 2 s silence gate, as below). OCT, PRESET, VOL and the last MIDI in sit
+under it. SEQ goes straight to the clash page's stage view, and back. On the main page, tap FX to step through
+SIREN, PHASER and SENDS, then closed. K1 to K3 turn the shown controls (siren fire and level; phaser stages, rate and
+depth; Space Echo and spring sends), and each shows the engine's own value beside it.
 
 **FX-channel CCs.** These are taken only on the FX channel (or the one-shots' channel, with FX CH OFF):
 

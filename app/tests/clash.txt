@@ -110,12 +110,32 @@ wait 30
 expect sc_clash 0
 expect sc_clash_taglen0 2
 expect sc_clash_slot 0
-# SEQ again: the main page, where FX only names itself and the clash is left alone
+# SEQ again: the main page, where FX opens its dub FX subpages (K1..K3 post FX CCs) and the clash is left alone
 tap SEQ
 wait 30
 expect sc_page 0
 tap FX
 wait 30
-said BUTTON FX
+said FX SIREN
+expect sc_fx 1
+turn K2 -3
+wait 30
+expect sc_fxv1 115
+tap FX
+wait 30
+expect sc_fx 2
+turn K3 5
+wait 60
+expect sc_fxv4 20
+expect sc_fx_depth 15
+tap FX
+turn K1 10
+wait 60
+expect sc_fxv5 40
+expect sc_fx_echo 31
+turn K1 -10
+tap FX
+wait 30
+expect sc_fx 0
 expect sc_clash 0
 expect sc_drops 0

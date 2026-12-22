@@ -13,6 +13,8 @@
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
+#define FX_PAGES 3u                      /* FX's subpages (main page): SIREN, PHASER, SENDS */
+#define FX_CTLS 7u                       /* ...their controls, K1..K3 each */
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
@@ -331,7 +333,13 @@ static struct {
     uint32_t turned_at[NE];              /* when each was last turned: it shows lit for a moment */
     uint8_t page;                        /* SEQ: 1, the clash page (its HUD, the buttons bound to the clash) */
     uint8_t glo;                         /* GLO on the main page: 0 closed, 1..GLO_PAGES a MIDI-channel subpage (SELECT sets) */
-    uint8_t stage;                       /* GLO on the clash page: 1, its stage view (the art, the sound man turning) */
+    uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
+    uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
+    uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
+    uint8_t home_up, home_pos;           /* the main page's Home scene: on the screen; Player1's idle step */
+    uint32_t home_due;                   /* ...when its next step is due (it steps only while audio plays) */
+    sc_art_rect home_pend;               /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX */
+    uint8_t stage;                       /* the clash page (SEQ): 1, its stage view (the art, the sound man turning) */
     uint8_t stage_up;                    /* ...its art is on the screen (0: paint it all, then only what changes) */
     uint8_t stage_clip[SC_ART_CHARS];    /* ...each character's clip (ui/art.h: one not baked plays the idle) */
     uint8_t stage_pos[SC_ART_CHARS];     /* ...its step in it */
@@ -668,6 +676,54 @@ static void glo_turn(int32_t d)
     glo_say();
 }
 
+/* FX's subpages (main page): the dub FX, K1..K3 posting their CCs on the FX track (key_post's queue: the path an
+ * FX-channel CC takes, no audio-path code of its own); each shows the engine's own state, which MIDI may move too */
+static const char *const FX_NAME[FX_PAGES] = {"SIREN", "PHASER", "SENDS"};
+static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
+    {SC_CC_DSIREN, "FIRE"}, {SC_CC_DSIREN_LEVEL, "LEVEL"},
+    {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"},
+    {SC_CC_ECHO_SEND, "ECHO"}, {SC_CC_SPRING_SEND, "SPRING"}};
+static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 2, 5, FX_CTLS};   /* each subpage's first control */
+static const uint8_t FX_INIT[FX_CTLS] = {0, 127, 0, 64, 0, 0, 0};
+static uint32_t q15_pct(int16_t q) { return q > 0 ? (uint32_t)q * 100u / 32767u : 0u; }
+static void fx_live(uint32_t i, char *t)  /* control i's state in the engine (main loop: read only) */
+{
+    const uint8_t cc = FX_CTL[i].cc;
+    uint32_t pct = 0;
+    t[0] = 0;
+    if (cc == SC_CC_DSIREN) { text_cat(t, sc_siren_quiet(&sc_eng.dsiren) ? "OFF" : "ON"); return; }
+    if (cc == SC_CC_PHASER_STAGES) { text_cat(t, sc_eng.phaser.six ? "6 ST" : "4 ST"); return; }
+    if (cc == SC_CC_PHASER_RATE) { text_cat(t, sc_eng.phaser.on ? "RUN" : "BYP"); return; }
+    pct = cc == SC_CC_DSIREN_LEVEL ? q15_pct(sc_eng.dsiren.level.target) : cc == SC_CC_PHASER_DEPTH ? q15_pct(sc_eng.phaser.depth.target)
+        : cc == SC_CC_ECHO_SEND ? q15_pct(sc_eng.echo.send.target) : q15_pct(sc_eng.spring.send.target);
+    int_text((int32_t)pct, t);
+    text_cat(t, "%");
+}
+static uint32_t fx_sig(void)             /* the engine's FX state, as fx_live shows it: a change redraws */
+{
+    return (uint32_t)!sc_siren_quiet(&sc_eng.dsiren) | (uint32_t)sc_eng.phaser.six << 1 | (uint32_t)sc_eng.phaser.on << 2
+           | (q15_pct(sc_eng.dsiren.level.target) ^ q15_pct(sc_eng.phaser.depth.target) << 7
+              ^ q15_pct(sc_eng.echo.send.target) << 14 ^ q15_pct(sc_eng.spring.send.target) << 21) << 3;
+}
+static void fx_say(void) { app_say("FX", FX_NAME[(ui.fx - 1u) % FX_PAGES]); }
+static void fx_turn(uint32_t knob, int32_t d)   /* K1..K3 on an FX subpage: the control's CC, posted */
+{
+    const uint32_t i = FX_FIRST[ui.fx - 1u] + knob;
+    char t[8];
+    int32_t v;
+    if (i >= FX_FIRST[ui.fx])
+        return;
+    if (FX_CTL[i].cc == SC_CC_DSIREN || FX_CTL[i].cc == SC_CC_PHASER_STAGES)
+        v = d > 0 ? 127 : 0;                 /* a switch: right on (fire, six stages), left off */
+    else
+        v = sc_art_clamp((int32_t)ui.fxv[i] + d * 4, 0, 127);
+    ui.fxv[i] = (uint8_t)v;
+    sc_event e = {0, SC_EV_CC, 0, SC_PORT_LOCAL, FX_CTL[i].cc, (uint8_t)v, SC_TRACK_FX};
+    sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted */
+    int_text(v, t);
+    app_say(FX_CTL[i].name, t);
+}
+
 /* REC held a second: Bluetooth off or on (kept with the settings, so it stays so at the next power-on) */
 static void ble_toggle(void)
 {
@@ -797,10 +853,11 @@ static void input(void)
         uint32_t bit = 1u << k;
         if (!(btn & bit) || (ui.btn & bit))
             continue;
-        if (k == B_SEQ) {
+        if (k == B_SEQ) {                    /* the clash page, straight to its stage view */
             ui.page ^= 1u;
+            ui.stage = ui.page;
             ui.home_t = 0;
-            ui.glo = 0;
+            ui.glo = ui.fx = 0;
             app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
             continue;
         }
@@ -812,11 +869,8 @@ static void input(void)
                 ui.home_t = plat_ms();           /* a press: acted on when held (or said on release) */
                 continue;
             }
-            if (k == B_GLO) {                    /* the stage view / the text HUD: only what is drawn changes */
-                ui.stage ^= 1u;
-                app_say("STAGE", ui.stage ? "ON" : "OFF");
-                continue;
-            }
+            if (k == B_GLO)                      /* GLO is the settings': the main page, its first subpage */
+                ui.page = ui.stage = 0;
             if (a < SC_HUD_ACTIONS) {
                 clash_post(a);
                 continue;
@@ -824,10 +878,18 @@ static void input(void)
         }
         if (k == B_GLO) {                    /* the main page: tap to cycle the MIDI-channel subpages, then closed */
             ui.glo = (uint8_t)((ui.glo + 1u) % (GLO_PAGES + 1u));
+            ui.fx = 0;
             if (ui.glo)
                 glo_say();
             else
                 app_say("GLO", "DONE");
+        } else if (k == B_FX) {             /* the main page: tap to cycle the dub FX subpages, then closed */
+            ui.fx = (uint8_t)((ui.fx + 1u) % (FX_PAGES + 1u));
+            ui.glo = 0;
+            if (ui.fx)
+                fx_say();
+            else
+                app_say("FX", "DONE");
         } else if (k == B_OCTDN)
             octave_step(-1);
         else if (k == B_OCTUP)
@@ -888,6 +950,8 @@ static void input(void)
                 clash_select(SC_CLASH_SEL_SLOT, sc_eng.clash.cfg.stamp_idx, e);
             else
                 clash_tag(k == EN_K3 ? e : 0, k == EN_K4 ? e : 0);
+        } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 3u) {
+            fx_turn(k - EN_K1, e);
         } else if (k == EN_SELECT && ui.glo) {
             glo_turn(e);
         } else if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
@@ -1228,6 +1292,87 @@ static void stage_turn(uint32_t now)
     stage_pending(sc_art_on_screen(sc_art_dirty(from, stage_frame(i)), sc_art_cam_view(m)));   /* (off the shot: nothing) */
 }
 
+/* the settings line and the last MIDI in (OCT, PRESET, VOL; MIDI IN, the clash), rows y and y + 12 of the canvas */
+static void status_lines(int32_t y, uint32_t pct)
+{
+    char t[SC_STATUS_LEN];
+    octave_text(t);
+    cv_text(4, y, &FONT_XS, "OCT", C_GRAY);
+    cv_text(30, y, &FONT_XS, t, C_HI);
+    cv_text(64, y, &FONT_XS, "PRESET", C_GRAY);
+    cv_text(112, y, &FONT_XS, WAVE_NAME[set.wave], C_HI);
+    if (midi_count) {                        /* the last MIDI message in, and where from */
+        static const char *const PORT[NPORTS] = {"USB", "BLE", "TRS"};
+        static const char HEX[] = "0123456789ABCDEF";
+        uint32_t m = midi_last, b;
+        char h[12];
+        for (b = 0; b < 3u; b++) {
+            uint32_t v = (m >> (8u + 8u * b)) & 0xFFu;
+            h[3 * b] = HEX[v >> 4];
+            h[3 * b + 1] = HEX[v & 15u];
+            h[3 * b + 2] = b < 2u ? ' ' : 0;
+        }
+        cv_text(4, y + 12, &FONT_XS, "MIDI IN", C_GRAY);
+        cv_text(52, y + 12, &FONT_XS, midi_last_port < NPORTS ? PORT[midi_last_port] : "", C_HI);
+        cv_text(82, y + 12, &FONT_XS, h, C_WHITE);
+    }
+    sc_status_clash(t, &sc_eng.clash);       /* the clash: round, side and state */
+    cv_text(236 - text_w(&FONT_XS, t), y + 12, &FONT_XS, t, sc_eng.clash.state == SC_CLASH_IDLE ? C_DIM : C_HI);
+    cv_text(178, y, &FONT_XS, "VOL", C_GRAY);
+    int_text((int32_t)pct, t);
+    text_cat(t, "%");
+    cv_text(204, y, &FONT_XS, t, C_HI);
+}
+
+/* The main page's Home scene (ui/art.h, home_art.h): the bedroom backdrop and Player1 at the desk, laid out as the
+ * clash page's stage (rows 32..197, a band under it). Painted whole in bands when it comes up; then Player1's idle
+ * steps only while audio plays (sc_engine_audible: a BT / USB stream past its silence gate, or the engine's own),
+ * and holds frame 0 in silence. GLO (settings) and FX put their pages over it. Main loop only. */
+static int home_on(void) { return !ui.page && !ui.glo && !ui.fx; }
+static void home_band(void)              /* the next band of what is pending */
+{
+    sc_art_rect r = sc_art_band(ui.home_pend, ui.home_pend.y0);
+    ui.home_pend.y0 = r.y1;
+    cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
+    sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
+    cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+}
+static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its dirty box, the first band now */
+{
+    ui.home_pend = sc_art_join(sc_home_box(ui.home_pos), sc_home_box(pos));
+    ui.home_pos = (uint8_t)(pos % SC_HOME_SEQ_LEN);
+    ui.home_due = now + SC_HOME_FRAME_MS;
+    home_band();
+}
+static void home_turn(uint32_t now)      /* each pass: a pending band, or the idle's next step while audio plays */
+{
+    if (!home_on() || !ui.home_up)
+        return;
+    if (ui.home_pend.y0 < ui.home_pend.y1)
+        home_band();
+    else if (!sc_ok || !sc_engine_audible(&sc_eng)) {
+        if (ui.home_pos)
+            home_step(0, now);               /* silence: back to frame 0, held */
+        else
+            ui.home_due = now + SC_HOME_FRAME_MS;   /* (the first step a frame after the audio starts) */
+    } else if ((int32_t)(now - ui.home_due) >= 0)
+        home_step(ui.home_pos + 1u, now);
+}
+static void home_draw(uint32_t now, uint32_t pct)
+{
+    if (!ui.home_up) {                       /* frame 0, painted whole, a band a pass */
+        ui.home_up = 1;
+        ui.home_pos = 0;
+        ui.home_due = now + SC_HOME_FRAME_MS;
+        ui.home_pend = (sc_art_rect){0, SC_ART_TOP, 240, (int32_t)SC_ART_HUD_Y};
+        home_band();
+    }
+    cv_begin(240, 240 - SC_ART_HUD_Y, C_BLACK);   /* the band under it: the settings, the last MIDI in, the hints */
+    status_lines(4, pct);
+    cv_text(4, 28, &FONT_XS, "GLO SETUP   FX DUB FX   SEQ CLASH", C_DIM);
+    cv_blit(0, SC_ART_HUD_Y);
+}
+
 static void draw(void)
 {
     char t[SC_STATUS_LEN];               /* >= 24: the status lines and the rest */
@@ -1235,11 +1380,17 @@ static void draw(void)
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
     header(now);
     if (ui.page && ui.stage) {
+        ui.home_up = 0;
         stage_draw(now);
         return;
     }
-    if (ui.stage_up) {                       /* the stage gone: rows 32..35 are no other view's */
+    if (home_on()) {
         ui.stage_up = 0;
+        home_draw(now, pct);
+        return;
+    }
+    if (ui.stage_up || ui.home_up) {         /* the art gone: rows 32..35 are no other view's */
+        ui.stage_up = ui.home_up = 0;
         lcd_fill(0, SC_ART_MTR1, 240, 36 - SC_ART_MTR1, C_BLACK);
     }
     cv_begin(240, 144, C_BLACK);
@@ -1276,6 +1427,33 @@ static void draw(void)
             cell(4 + (int32_t)(i % 4u) * 58, 102 + (int32_t)(i / 4u) * 21, 56, HUD_LABEL[i],
                  (allowed >> i & 1u) || (ui.btn >> HUD_BTN[i] & 1u));
         cv_blit(0, 36);
+    } else if (ui.fx) {                      /* an FX subpage: K1..K3, each its CC, its knob, the engine's own */
+        const uint32_t p = (ui.fx - 1u) % FX_PAGES;
+        char n[8];
+        t[0] = 0;
+        text_cat(t, "FX ");
+        int_text((int32_t)ui.fx, n);
+        text_cat(t, n);
+        text_cat(t, "/3 ");
+        text_cat(t, FX_NAME[p]);
+        cv_text(10, 0, &FONT_B, t, C_WHITE);
+        cv_text(230 - text_w(&FONT_XS, "FX NEXT"), 4, &FONT_XS, "FX NEXT", C_GRAY);
+        for (i = FX_FIRST[p]; i < FX_FIRST[p + 1u]; i++) {
+            const int32_t y = 30 + (int32_t)(i - FX_FIRST[p]) * 36;
+            t[0] = 'K', t[1] = (char)('1' + i - FX_FIRST[p]), t[2] = ' ', t[3] = 0;
+            text_cat(t, FX_CTL[i].name);
+            cv_text(10, y, &FONT_XS, t, C_WHITE);
+            t[0] = 0;
+            text_cat(t, "CC ");
+            int_text(FX_CTL[i].cc, n);
+            text_cat(t, n);
+            cv_text(110, y, &FONT_XS, t, C_GRAY);
+            fx_live(i, t);
+            cv_text(230 - text_w(&FONT_XS, t), y, &FONT_XS, t, C_HI);
+            cv_rect(10, y + 16, 220, 4, C_LINE);
+            cv_rect(10, y + 16, (int32_t)ui.fxv[i] * 220 / 127, 4, C_HI);
+        }
+        cv_blit(0, 36);
     } else {
     /* the buttons, 4 to a row, lit while held; the encoders and their counts, lit for a moment after a turn */
     for (i = 0; i < NB; i++)
@@ -1301,32 +1479,7 @@ static void draw(void)
         static const uint8_t AT[11] = {0, 1, 2, 4, 5, 7, 8, 9, 11, 12, 14};   /* the white key each one follows */
         key_cell(4 + (int32_t)AT[i] * 14 + 8, 0, 11, 12, BK[i], C_LINE);
     }
-    octave_text(t);
-    cv_text(4, 36, &FONT_XS, "OCT", C_GRAY);
-    cv_text(30, 36, &FONT_XS, t, C_HI);
-    cv_text(64, 36, &FONT_XS, "PRESET", C_GRAY);
-    cv_text(112, 36, &FONT_XS, WAVE_NAME[set.wave], C_HI);
-    if (midi_count) {                        /* the last MIDI message in, and where from */
-        static const char *const PORT[NPORTS] = {"USB", "BLE", "TRS"};
-        static const char HEX[] = "0123456789ABCDEF";
-        uint32_t m = midi_last, b;
-        char h[12];
-        for (b = 0; b < 3u; b++) {
-            uint32_t v = (m >> (8u + 8u * b)) & 0xFFu;
-            h[3 * b] = HEX[v >> 4];
-            h[3 * b + 1] = HEX[v & 15u];
-            h[3 * b + 2] = b < 2u ? ' ' : 0;
-        }
-        cv_text(4, 48, &FONT_XS, "MIDI IN", C_GRAY);
-        cv_text(52, 48, &FONT_XS, midi_last_port < NPORTS ? PORT[midi_last_port] : "", C_HI);
-        cv_text(82, 48, &FONT_XS, h, C_WHITE);
-    }
-    sc_status_clash(t, &sc_eng.clash);       /* the clash: round, side and state */
-    cv_text(236 - text_w(&FONT_XS, t), 48, &FONT_XS, t, sc_eng.clash.state == SC_CLASH_IDLE ? C_DIM : C_HI);
-    cv_text(178, 36, &FONT_XS, "VOL", C_GRAY);
-    int_text((int32_t)pct, t);
-    text_cat(t, "%");
-    cv_text(204, 36, &FONT_XS, t, C_HI);
+    status_lines(36, pct);
     cv_blit(0, 180);
 }
 
@@ -1334,6 +1487,7 @@ void app_ui_init(void)
 {
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
+    memcpy(ui.fxv, FX_INIT, sizeof ui.fxv);
     ui.redraw = 1;
 }
 
@@ -1525,6 +1679,10 @@ void app_frame(void)
                             sc_meter_peak(&sc_eng.bus.pre), sc_eng.echo.held, now, MTR_W) && ann_on())
             ann_say("CLIP", 0, ANN_NOW);     /* a hard clip: said at most every SC_CLIP_SAY_MS */
     }
+    if (sc_ok && ui.fx && !ui.page && fx_sig() != ui.fx_sig) {   /* an FX subpage: the engine's state moved */
+        ui.fx_sig = fx_sig();
+        ui.redraw = 1;
+    }
     if (ui.redraw) {
         ui.redraw = 0;
         draw();
@@ -1533,6 +1691,7 @@ void app_frame(void)
     else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
         meter_strip(now);                    /* the strip alone, at most 20 times a second */
     stage_turn(now);
+    home_turn(now);
 }
 
 /* ------------------------------------------------------------ companion --- */
@@ -1773,6 +1932,22 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.live_held;
     else if (!strcmp(what, "sc_glo"))        /* GLO's subpage on the main page (0: closed) */
         *got = ui.glo;
+    else if (!strcmp(what, "sc_fx"))         /* FX's subpage on the main page (0: closed) */
+        *got = ui.fx;
+    else if (!strncmp(what, "sc_fxv", 6))    /* sc_fxv0..6: an FX knob's value (CC scale) */
+        *got = ui.fxv[atoi(what + 6) % FX_CTLS];
+    else if (!strcmp(what, "sc_fx_echo"))    /* the engine's echo send, siren level, phaser depth (% of unity) */
+        *got = (int)q15_pct(sc_eng.echo.send.target);
+    else if (!strcmp(what, "sc_fx_siren"))
+        *got = !sc_siren_quiet(&sc_eng.dsiren);
+    else if (!strcmp(what, "sc_fx_depth"))
+        *got = (int)q15_pct(sc_eng.phaser.depth.target);
+    else if (!strcmp(what, "sc_home"))       /* the Home scene: 1 on the screen (its paint done), 0 not */
+        *got = ui.home_up && ui.home_pend.y0 >= ui.home_pend.y1;
+    else if (!strcmp(what, "sc_home_pos"))   /* ...Player1's idle step (0 held in silence) */
+        *got = ui.home_pos;
+    else if (!strcmp(what, "sc_audible"))
+        *got = sc_engine_audible(&sc_eng);
     else if (!strcmp(what, "sc_follow"))
         *got = sc_router.auto_chan;
     else if (!strcmp(what, "set_reset"))     /* the last settings load fell back to defaults */
@@ -1829,7 +2004,7 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.csrc.src;
     else if (!strcmp(what, "sc_clk_ignored"))
         *got = (int)sc_eng.csrc.ignored;
-    else if (!strcmp(what, "sc_stage"))      /* 1: the clash page's stage view (GLO) */
+    else if (!strcmp(what, "sc_stage"))      /* 1: the clash page's stage view (SEQ) */
         *got = ui.stage;
     else if (!strcmp(what, "sc_stage_frame"))  /* the player's idle step; the NPCs' below */
         *got = ui.stage_pos[SC_ART_PLAYER1];

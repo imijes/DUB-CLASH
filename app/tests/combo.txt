@@ -7,7 +7,6 @@ midi B9 76 00
 wait 30
 tap SEQ
 wait 30
-tap GLO
 wait 600
 tap PLAY
 wait 2300

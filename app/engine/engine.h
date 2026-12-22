@@ -122,6 +122,8 @@ void sc_engine_attach_btin(sc_engine *e, sc_btin *bt);
 void sc_engine_crate_seed(sc_engine *e, uint32_t seed);   // before the audio starts (boot): reshuffles
 // v2: the active source (handoff.h SC_SRC_*): USB audio in over the Bluetooth stream over the local synth / bank
 uint8_t sc_engine_source(const sc_engine *e);
+int  sc_engine_stream_audible(const sc_engine *e);   // the BT / USB stream over live MIDI: audible (2 s silence gate)
+int  sc_engine_audible(const sc_engine *e);          // that, or the engine's own sound (main loop, read-only)
 static inline void sc_engine_usb_in(sc_engine *e, int live) { e->usb_live = (uint8_t)(live != 0); }   // main loop
 // render context, before sc_engine_render: live MIDI passthrough holds the crate deal and the BT NEXT transitions
 static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(live != 0); }

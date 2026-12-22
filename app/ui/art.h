@@ -7,13 +7,16 @@
 #define SC_UI_ART_H
 #include <stdint.h>
 #include "clash_art.h"
+#include "home_art.h"
 #include "../engine/budgets.h"
 #define SC_ART_W 240
 #define SC_ART_MTR0 26   // the meter strip's rows (meter.h): never drawn by the art
 #define SC_ART_MTR1 32
 _Static_assert(sizeof SC_ART_BG == (240u - (SC_ART_MTR1 - SC_ART_MTR0)) * SC_ART_W / 2u, "the background's rows");
 _Static_assert(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ
-               + sizeof SC_ART_IDLE + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM <= SC_ART_BYTES, "the art over SC_ART_BYTES");
+               + sizeof SC_ART_IDLE + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM
+               + sizeof SC_HOME_BG + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ <= SC_ART_BYTES,
+               "the art (the stage's and the Home scene's) over SC_ART_BYTES");
 _Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u && SC_ART_REDRAW_PX >= 240u, "the art's tables");
 typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
 
@@ -69,11 +72,10 @@ static const uint8_t SC_ART_BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9
 // frame f over dst, which holds screen rect r, through view (ox, oy, s): clipped to it, index 0 transparent, in pal,
 // dithered by keep. Its rows are runs (clash_art.h); each run is one span of a screen row, 2^s px a world px (after
 // FM-Dub's runs drawn through its camera: ideas only, no code). Each world row goes to 2^s screen rows
-static inline void sc_art_sprite_v(uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ox, int32_t oy, uint32_t s,
-                                   const uint16_t *pal, uint32_t keep)
+// a run-length coded frame a (its box in world coordinates, its bytes at blob) over dst, as sc_art_sprite_v
+static inline void sc_art_rle_v(uint16_t *dst, sc_art_rect r, const sc_art_frame *a, const uint8_t *blob, int32_t ox,
+                                int32_t oy, uint32_t s, const uint16_t *pal, uint32_t keep)
 {
-    const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
-    const uint8_t *blob = SC_ART_SPR + a->off;
     const int32_t k = 1 << s, bx0 = (a->x - ox) * k, by0 = SC_ART_TOP + (a->y - oy) * k;
     int32_t x, y, x0 = bx0 > r.x0 ? bx0 : r.x0, x1 = bx0 + a->w * k, y0 = by0 > r.y0 ? by0 : r.y0, y1 = by0 + a->h * k;
     if (x1 > r.x1) x1 = r.x1;
@@ -97,6 +99,12 @@ static inline void sc_art_sprite_v(uint16_t *dst, sc_art_rect r, uint32_t f, int
             x = e;
         }
     }
+}
+static inline void sc_art_sprite_v(uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ox, int32_t oy, uint32_t s,
+                                   const uint16_t *pal, uint32_t keep)
+{
+    const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
+    sc_art_rle_v(dst, r, a, SC_ART_SPR + a->off, ox, oy, s, pal, keep);
 }
 static inline void sc_art_sprite(uint16_t *dst, sc_art_rect r, uint32_t f) { sc_art_sprite_v(dst, r, f, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u); }
 // the next band of a step's dirty rect r from row y: as many rows as keep it within SC_ART_REDRAW_PX (one at least)
@@ -359,5 +367,22 @@ static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // 
         sc->keep[c->fade - 1u] = SC_ART_FADE_KEEP[c->lvl];
         if (c->lvl) sc->dim = (uint8_t)(1u << (c->fade - 1u));
     }
+}
+
+/* The Home scene (home_art.h): the bedroom backdrop (opaque, rows SC_ART_TOP .. SC_ART_HUD_Y - 1) and Player1 at the
+ * desk, its idle stepping only while audio plays (app.c home_turn). 1:1, no camera; the same frame coding. */
+static const sc_art_frame SC_HOME_BG_FRAME = { 0, SC_ART_TOP, SC_ART_W, SC_HOME_BG_H, 0 };
+_Static_assert(SC_ART_TOP + SC_HOME_BG_H == SC_ART_HUD_Y, "the Home backdrop fills the stage's rows");
+static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen
+{
+    const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
+    sc_art_rect b = { a->x, a->y, a->x + a->w, a->y + a->h };
+    return b;
+}
+static inline void sc_home_draw(uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)   // r: stage rows
+{
+    const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
+    sc_art_rle_v(dst, r, &SC_HOME_BG_FRAME, SC_HOME_BG, 0, SC_ART_TOP, 0, pal, 16u);
+    sc_art_rle_v(dst, r, a, SC_HOME_SPR + a->off, 0, SC_ART_TOP, 0, pal, 16u);
 }
 #endif

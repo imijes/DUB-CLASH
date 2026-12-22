@@ -1,17 +1,21 @@
-# The clash page's stage view (ui/art.h; GLO): the art, the cast's four idles (200 ms, staggered), the HUD band; the text HUD
-# is the default and comes back whole. Only what is drawn changes: the clash runs under it, the render never waits.
+# The clash page's stage view (ui/art.h; SEQ goes straight to it): the art, the cast's four idles (200 ms, staggered), the
+# HUD band. Only what is drawn changes: the clash runs under it, the render never waits. The main page boots into the
+# Home scene (ui/art.h, home_art.h): Player1 at the desk holds frame 0 in silence, steps while audio plays.
 wait 600
+expect sc_home 1
+expect sc_home_pos 0
+shot home.png
 tap GLO
 wait 30
 expect sc_stage 0
+expect sc_home 0
+tap GLO
+wait 30
 tap SEQ
-wait 30
-expect sc_page 1
-expect sc_stage 0
-shot stage-hud-before.png
-tap GLO
 wait 60
+expect sc_page 1
 expect sc_stage 1
+expect sc_glo 0
 expect sc_stage_frame 0
 expect sc_stage_pend 0
 # no clash on: Player1 walks in from the right (106 px off, one step in by now; 9 px a step every 100 ms, its idle on at 200 ms), the crew grooving
@@ -88,10 +92,19 @@ tap SEQ
 wait 2500
 expect sc_stage 1
 shot stage-back.png
+# GLO on the clash page: the settings (the main page, its first subpage)
 tap GLO
 wait 30
 expect sc_stage 0
-wait 2500
-shot stage-hud-after.png
+expect sc_page 0
+expect sc_glo 1
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 1500
+expect sc_glo 0
+expect sc_home 1
 expect sc_drops 0
 expect sc_dry_clips 0

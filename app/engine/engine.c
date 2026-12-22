@@ -168,7 +168,7 @@ uint8_t sc_engine_source(const sc_engine *e)
 // Source priority for live MIDI notes: USB audio or the BT stream while audible (2 s of silence: a paused
 // phone still sends clean, silent frames, and live notes play again). USB only with the route on: off, the
 // platform plays it after the render and no frames are folded, so the silence gate could never open
-static int audio_over_live(const sc_engine *e)
+int sc_engine_stream_audible(const sc_engine *e)
 {
     const uint8_t s = sc_engine_source(e);
     return (s == SC_SRC_USB && e->usbr.route && e->usbr.hush < 2u * e->clock.rate) || (s == SC_SRC_BT && e->bt->hush < 2u * e->clock.rate);
@@ -291,7 +291,7 @@ static void dispatch(sc_engine *e, const sc_event *ev)
         return;
     }
     if (ev->type == SC_EV_TEMPO) { sc_clocksrc_tempo(&e->csrc, &e->clock, (uint32_t)ev->d1 << 8 | ev->d2); return; }
-    if (ev->type == SC_EV_NOTE_ON && ev->port != SC_PORT_LOCAL && ev->track < SC_TRACK_FX && audio_over_live(e))
+    if (ev->type == SC_EV_NOTE_ON && ev->port != SC_PORT_LOCAL && ev->track < SC_TRACK_FX && sc_engine_stream_audible(e))
         { e->live_muted++; return; }      // source priority: BT / USB audio over live MIDI notes (offs still pass)
     switch (ev->track) {
     case SC_TRACK_GLOBAL:
@@ -405,7 +405,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         uint32_t k = n < SC_BLOCK ? n : SC_BLOCK;
         sc_clocksrc_block(&e->csrc, &e->clock, k);   // INT: the sample clock; external: its ticks come as events
         if (e->live) {                    // BT / USB audio takes over (before this block's events): live notes cut out, as the riddims do (ramped)
-            const uint8_t cut = (uint8_t)audio_over_live(e);
+            const uint8_t cut = (uint8_t)sc_engine_stream_audible(e);
             if (cut && !e->live_cut) { sc_synth_release_all(&e->synth); sc_bass_off(&e->groove.bass); sc_shot_stop(&e->shot); }
             e->live_cut = cut;
         } else e->live_cut = 0;
@@ -457,4 +457,12 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         }
         out += k; n -= k;
     }
+}
+
+// Main loop (read-only): something plays: the BT / USB stream while audible (its silence gate, as live MIDI's), or
+// the engine's own voices, riddim, groove, section or one-shots. The Home scene's idle steps only while it does.
+int sc_engine_audible(const sc_engine *e)
+{
+    return sc_engine_stream_audible(e) || !sc_synth_quiet(&e->synth) || !sc_shot_quiet(&e->shot) || !sc_riddim_quiet(&e->riddim)
+           || !sc_groove_quiet(&e->groove) || !sc_section_quiet(&e->section);
 }
