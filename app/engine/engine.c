@@ -9,6 +9,7 @@ SC_HOT static void bus_insert(void *ctx, int32_t *acc, uint32_t n)   // the bus 
     sc_engine *e = ctx;
     sc_preamp_insert(&e->pre, acc, n);
     sc_sweep_process(&e->sweep, acc, n);
+    sc_phaser_process(&e->phaser, acc, n);   // Stage C
 }
 SC_HOT void sc_engine_fx_job(void *ctx)   // the echo's return, then the spring's added: on the block-late dry (fx_in)
 {
@@ -47,6 +48,8 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_bus_add(&e->bus, sc_shot_render, &e->shot, SC_SHOT_BUS_Q15);
     sc_preamp_init(&e->pre);
     sc_bus_set_insert(&e->bus, bus_insert, e);   // the preamp, then the sweep (B4)
+    sc_phaser_init(&e->phaser, rate); sc_siren_init(&e->dsiren, e->synth.inc_tab, rate);
+    e->slam_lo = 0; e->combo_armed = e->combo_pending = 0; e->slam_lo_at = e->combo_rw_at = e->combos = 0;
     sc_sweep_init(&e->sweep); sc_usbroute_init(&e->usbr); e->usb_src = 0; e->usb_off = 0;
     sc_ramp_set(&e->master, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
@@ -89,6 +92,7 @@ void sc_engine_panic(sc_engine *e)
     sc_riddim_silence(&e->riddim);
     sc_groove_silence(&e->groove);
     sc_section_silence(&e->section);
+    sc_siren_silence(&e->dsiren); sc_phaser_panic(&e->phaser); e->combo_armed = e->combo_pending = 0;
     sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
     sc_preamp_reset(&e->pre, 1);  // bands open, HPF Flat (ramped; snapped at rest when the master reopens)
     e->tune = SC_TUNE_BANK; e->tune_pending = 0;
@@ -161,12 +165,12 @@ uint8_t sc_engine_source(const sc_engine *e)
     const int bt = e->bt && (e->clash.cfg.chain && clash_live(&e->clash) ? e->tune == SC_TUNE_BT : e->bt_live >= SC_TUNE_RECOVER(e->clock.rate));
     return sc_src_pick(e->usb_live, bt);
 }
-// Source priority for live MIDI notes: USB audio, or the BT stream while it is audible (2 s of silence: a paused
+// Source priority for live MIDI notes: USB audio or the BT stream while audible (2 s of silence: a paused
 // phone still sends clean, silent frames, and live notes play again)
 static int audio_over_live(const sc_engine *e)
 {
     const uint8_t s = sc_engine_source(e);
-    return s == SC_SRC_USB || (s == SC_SRC_BT && e->bt->hush < 2u * e->clock.rate);
+    return (s == SC_SRC_USB && e->usbr.hush < 2u * e->clock.rate) || (s == SC_SRC_BT && e->bt->hush < 2u * e->clock.rate);
 }
 // v2 turn handoff (handoff.h): boundary 1, a chained volley boundary (Clash mode, PLAYING); 0, an explicit re-pull,
 // which counts as a boundary only between volleys. Reads the clash and the stream's ramps; changes neither (the
@@ -187,6 +191,7 @@ static int scrub(sc_engine *e, uint8_t kind, uint8_t beats)
     if (!sc_scrub_try(&e->scrub, gate(e, 0), kind, beats)) return 0;
     if (kind == SC_SCRUB_REWIND) {
         sc_sample x;
+        e->combo_armed = 1; e->combo_rw_at = e->clock.tick;   // the combo: a fader slam may follow
         if (e->scrub.sfx_idx != SC_SCRUB_SFX_NONE && sc_bank_get(e->shot.bank, e->scrub.sfx_idx, &x))
             sc_shot_trigger(&e->shot, e->scrub.sfx_idx, e->scrub.sfx_vel);
         else
@@ -218,7 +223,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     }
     if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
     if (cmd == SC_CLASH_ABORT || cmd == SC_CLASH_START) sc_scrub_cancel(&e->scrub);   // a held REWIND releases now
-    if (cmd == SC_CLASH_ABORT) { sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
+    if (cmd == SC_CLASH_ABORT) { sc_siren_stop(&e->dsiren); sc_phaser_set_depth(&e->phaser, 0); e->combo_armed = e->combo_pending = 0; sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
     if (cmd == SC_CLASH_START) {             // GO: a fresh deal from the crate; the stream, if it runs clean, is the tune
         e->starts++;
         if (e->crate.n) sc_crate_seed(&e->crate, e->crate_seed + e->starts * 0x9E3779B9u);
@@ -240,7 +245,17 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
         sc_echo_set_tone(&e->echo, sc_space_tone(v)); return;
     }
     if (cc == SC_CC_CLASH_VERDICT) { clash_cmd(e, SC_CLASH_VERDICT, v); return; }
-    if (cc == SC_CC_RIDDIM_PRE) { sc_riddim_set_pre(&e->riddim, sc_riddim_cc_q15(v)); return; }
+    if (sc_phaser_cc(&e->phaser, cc, v)) return;   // CC 93-95: the phaser (phaser.h)
+    if (cc == SC_CC_DSIREN) { if (v >= 64u) sc_siren_fire(&e->dsiren, v); else sc_siren_release(&e->dsiren); return; }
+    if (cc == SC_CC_DSIREN_LEVEL) { sc_siren_set_level(&e->dsiren, sc_riddim_cc_q15(v)); return; }
+    if (cc == SC_CC_RIDDIM_PRE) {                // the riddim's fader; slammed open after a REWIND: the combo
+        const uint32_t t = e->clock.tick;
+        if (v <= SC_SLAM_LO) { e->slam_lo = 1; e->slam_lo_at = t; }
+        else if (v >= SC_SLAM_HI && e->slam_lo && t - e->slam_lo_at <= SC_SLAM_TICKS && e->combo_armed
+                 && t - e->combo_rw_at <= SC_COMBO_TICKS) { e->combo_pending = 1; e->combo_armed = 0; e->combos++; }
+        if (v > SC_SLAM_LO) e->slam_lo = 0;
+        sc_riddim_set_pre(&e->riddim, sc_riddim_cc_q15(v)); return;
+    }
     if (cc == SC_CC_RIDDIM_CUT) { sc_riddim_set_cut(&e->riddim, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_LEVEL) { sc_groove_set_level(&e->groove, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_PAT) { sc_groove_set_pat(&e->groove, (uint8_t)(v >> 6)); return; }
@@ -280,7 +295,7 @@ static void dispatch(sc_engine *e, const sc_event *ev)
     case SC_TRACK_GLOBAL:
         if (ev->type != SC_EV_CC) break;
         if (ev->d1 == SC_CC_ALL_SOUND_OFF) sc_engine_panic(e);
-        else if (ev->d1 == SC_CC_ALL_NOTES_OFF) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }   // ramped
+        else if (ev->d1 == SC_CC_ALL_NOTES_OFF) { sc_siren_stop(&e->dsiren); sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }   // ramped
         break;
     case SC_TRACK_SHOT: {                 // clash CCs (clash.h); below SC_SHOT_NOTE0 rejected
         if (ev->type == SC_EV_CC) { clash_cc(e, ev->d1, ev->d2); break; }
@@ -318,14 +333,19 @@ static void clash_cues(sc_engine *e)
         if (e->live) e->live_held++;
         else sc_engine_riddim(e, sc_crate_slot(&e->crate, e->clash.round / 2u));
     }
-    if (due && e->clash.state == SC_CLASH_PLAYING)   // the A-to-B side handoff (not the first volley: the stream plays it)
+    if (due && e->clash.state == SC_CLASH_PLAYING) {   // the A-to-B side handoff (not the first volley: the stream plays it)
         handoff(e, 1);                               // NEXT, if the gate lets it (never mid-volley, reload or fade)
-    // TODO(preamp slice): a combo-trick override (REWIND + fader slam) asking NEXT, queued to a boundary via gate()
+        e->combo_pending = 0;                        // a queued combo: this boundary's NEXT is its NEXT
+    }
+    if (e->combo_pending) {                          // REWIND + fader slam: NEXT now between volleys, else at the boundary
+        const uint8_t g = gate(e, 0);
+        if (g != SC_HO_MIDVOLLEY) { sc_handoff_try(&e->handoff, g, 1); e->combo_pending = 0; }   // LIVE / RELOAD: held, counted
+    }
     sc_clash_step(&e->clash, e->clock.tick);
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
     if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
-    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); }   // judging: bands open, the echo's tails ring
+    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_siren_stop(&e->dsiren); sc_phaser_set_depth(&e->phaser, 0); sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); }   // judging: bands open, the echo's tails ring
     if (q & SC_CUE_ROUND_START) {
         if (e->tune == SC_TUNE_BANK) {       // v0.2: the riddim, the groove with none (or ON)
             sc_riddim_start(&e->riddim);
@@ -403,6 +423,12 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         sc_riddim_mix(&e->riddim, e->dry, k, &e->dry_clips);   // the riddim joins the dry block: the dub send hears it
         sc_groove_mix(&e->groove, e->dry, k, &e->dry_clips);   // and the groove
         sc_section_mix(&e->section, e->riddim.buf, e->dry, k, &e->dry_clips);   // and the section cues (the deck's block: mixed)
+        if (!sc_siren_quiet(&e->dsiren)) {   // and the dub siren (Stage C): in the dry block, so the sends carry it
+            int32_t sa[SC_BLOCK];
+            for (uint32_t i = 0; i < k; i++) sa[i] = 0;
+            SC_FAR(sc_siren_render)(&e->dsiren, sa, k);
+            for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], sa[i], &e->dry_clips);
+        }
         if (e->bt) {                 // and the Bluetooth input: -6 dB nominal, under the same groove duck as the riddim
             sc_btin_duck(e->bt, e->tune == SC_TUNE_SYNTH ? SC_BTIN_HOLD                // fallen back: held silent
                               : e->scrub.duck && !e->usb_live ? SC_BTIN_SCRUB : e->groove.playing);   // scrubbed: -18 dB

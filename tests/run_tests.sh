@@ -53,12 +53,12 @@ if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/preamp.c app/en
 fi
 echo "ok   preamp + bus: no external calls, 32-bit only"
 echo "== render path: the Space Echo and the spring call only the engine's delay init and fx tables (and the compiler's zeroing); 32-bit only"
-for f in echo spring sweep usbroute fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
-for f in echo spring sweep usbroute; do
+for f in echo spring sweep phaser usbroute fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+for f in echo spring sweep phaser usbroute; do
     ext=$(nm -u "app/build/host/rp_$f.o" | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(sc_delay_init|sc_tanh_tab|sc_hb_tab|memset|bzero)?$' || true)
     if [ -n "$ext" ]; then echo "FAIL $f render path calls out: $ext"; exit 1; fi
 done
-if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/echo.c app/engine/echo.h app/engine/spring.c app/engine/spring.h app/engine/sweep.c app/engine/sweep.h \
+if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/echo.c app/engine/echo.h app/engine/spring.c app/engine/spring.h app/engine/sweep.c app/engine/sweep.h app/engine/phaser.c app/engine/phaser.h \
         app/engine/usbroute.c app/engine/usbroute.h app/engine/hot.h \
         app/engine/hb.h app/engine/fx_tab.c app/engine/delay.c app/engine/delay.h; then
     echo "FAIL a 64-bit or floating type in the echo / spring hot path"; exit 1

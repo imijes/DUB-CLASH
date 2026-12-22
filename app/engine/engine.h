@@ -24,6 +24,7 @@
 #include "echo.h"
 #include "spring.h"
 #include "sweep.h"
+#include "phaser.h"
 #include "usbroute.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
@@ -43,6 +44,9 @@ typedef struct {
     sc_echo  echo;                // the dub send: the Space Echo (echo.h, Stage B1), on the pool line
     sc_spring spring;             // after it (spring.h, Stage B2): fed the dry send + the echo; optional (attach_spring)
     sc_sweep sweep;               // Stage B4: band-pass / notch after the preamp (sweep.h); off by default
+    sc_phaser phaser;             // Stage C: the phaser insert after the sweep (phaser.h); off by default
+    sc_siren dsiren;              // Stage C: the dub siren (CC 18 fire / release, 19 level) in the dry block, so the
+                                  // Space Echo and spring sends (CC 26 / 87) carry it
     sc_usbroute usbr;             // Stage B5: the computer's USB audio into dry (usbroute.h); off by default
     const int16_t *usb_src;       // this render's routed frames (mono int16, sc_engine_usb_block), or NULL
     uint32_t usb_off;             // how far into them the render is
@@ -83,6 +87,11 @@ typedef struct {
     uint32_t live_held;           // round-locked crate deals held back while live (the riddim playing stays)
     uint8_t  live_cut;            // BT / USB audio the source: live MIDI notes cut (priority: audio > live > crate)
     uint32_t live_muted;          // live MIDI note-ons dropped under BT / USB audio
+    // REWIND + fader slam combo: an accepted REWIND arms it; CC 107 slammed (<= SC_SLAM_LO to >= SC_SLAM_HI within
+    // SC_SLAM_TICKS) inside SC_COMBO_TICKS of it queues a NEXT through the handoff gate: mid-volley it waits for the
+    // boundary (that boundary's NEXT serves it); LIVE MIDI or a reload hold it back (counted, as handoff.h)
+    uint8_t  slam_lo, combo_armed, combo_pending;
+    uint32_t slam_lo_at, combo_rw_at, combos;
 } sc_engine;
 
 // dub_buf/dub_len: pool buffer for the dub send (<= SC_DUB_SEND_BYTES). 0 on bad buffer.
@@ -116,6 +125,12 @@ uint8_t sc_engine_source(const sc_engine *e);
 static inline void sc_engine_usb_in(sc_engine *e, int live) { e->usb_live = (uint8_t)(live != 0); }   // main loop
 // render context, before sc_engine_render: live MIDI passthrough holds the crate deal and the BT NEXT transitions
 static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(live != 0); }
+#define SC_SLAM_LO 8u
+#define SC_SLAM_HI 120u
+#define SC_SLAM_TICKS 6u     // a sixteenth (24 PPQN)
+#define SC_COMBO_TICKS 96u   // a bar after the REWIND
+#define SC_CC_DSIREN 18u      // >= 64 fires the dub siren, < 64 releases it
+#define SC_CC_DSIREN_LEVEL 19u
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
 void sc_engine_fx_job(void *engine);   // the FX bus's block (CPU2's job, or CPU0's when it is not taken)

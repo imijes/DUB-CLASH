@@ -2058,6 +2058,79 @@ static void ho_cmd(sc_midi_router *r, const sc_engine *e, uint8_t cmd)
 {
     sc_event ev = { e->clock.tick, SC_EV_CLASH, 0, 0, cmd, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r->in, &ev);
 }
+static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fader slam combo, USB silence parity
+{
+    static sc_phaser p; static int32_t a[SC_BLOCK], b0[SC_BLOCK];
+    sc_phaser_init(&p, 44100); int same = 1;
+    for (uint32_t i = 0; i < SC_BLOCK; i++) a[i] = b0[i] = (int32_t)(i * 997u % 20000u) - 10000;
+    sc_phaser_process(&p, a, SC_BLOCK); for (uint32_t i = 0; i < SC_BLOCK; i++) same &= a[i] == b0[i];
+    CHECK("phaser: depth 0 bypassed, bit-exact", same && !p.blocks);
+    sc_phaser_set_depth(&p, 127); sc_phaser_set_rate(&p, 64);
+    int32_t ph = 0, mx = 0, step_before = 0, step_tog = 0, prev = 0; uint32_t diff = 0;
+    for (uint32_t blk = 0; blk < 400; blk++) {
+        if (blk == 200) sc_phaser_set_stages(&p, 127);
+        for (uint32_t i = 0; i < SC_BLOCK; i++) { const int32_t w = ph & 0xFFFF; a[i] = (w < 32768 ? w : 65535 - w) - 16384; ph += 1486; }   // ~1 kHz triangle, -6 dBFS
+        for (uint32_t i = 0; i < SC_BLOCK; i++) b0[i] = a[i];
+        sc_phaser_process(&p, a, SC_BLOCK);
+        for (uint32_t i = 0; i < SC_BLOCK; i++) {
+            const int32_t s = a[i] > prev ? a[i] - prev : prev - a[i]; prev = a[i];
+            if (blk > 20 && blk < 200 && s > step_before) step_before = s;
+            if (blk >= 200 && blk < 220 && s > step_tog) step_tog = s;
+            if ((a[i] < 0 ? -a[i] : a[i]) > mx) mx = a[i] < 0 ? -a[i] : a[i];
+            diff += a[i] != b0[i];
+        }
+    }
+    CHECK("phaser: on, it changes the bus, bounded (no overflow)", diff > 1000u && mx <= 32767 && p.blocks == 400);
+    CHECK("phaser: 4 -> 6 stages crossfades (no step past the sweep's own)", step_tog <= step_before + step_before / 4 && sc_ramp_done(&p.tap));
+    sc_phaser_set_depth(&p, 0); for (uint32_t blk = 0; blk < 40; blk++) sc_phaser_process(&p, a, SC_BLOCK);
+    for (uint32_t i = 0; i < SC_BLOCK; i++) b0[i] = a[i];
+    sc_phaser_process(&p, a, SC_BLOCK); same = 1; for (uint32_t i = 0; i < SC_BLOCK; i++) same &= a[i] == b0[i];
+    CHECK("phaser: depth back to 0: bypassed again, states cleared", same && !p.on);
+    static sc_midi_router r; sc_event ev;
+    sc_midi_init(&r, 0x07, 0, 0xFFFF); sc_midi_set_track_chan(&r, SC_TRACK_FX, 3); sc_evq_pop(&r.in, &ev);
+    CHECK("stage c: siren / phaser CCs gated to the FX channel", sc_midi_tracks_of(&r, 3, SC_EV_CC, SC_CC_DSIREN) == 1u << SC_TRACK_FX
+          && !sc_midi_tracks_of(&r, 9, SC_EV_CC, SC_CC_DSIREN) && sc_midi_tracks_of(&r, 3, SC_EV_CC, SC_CC_PHASER_DEPTH) == 1u << SC_TRACK_FX
+          && !sc_midi_tracks_of(&r, 9, SC_EV_CC, SC_CC_PHASER_RATE) && sc_cc_fx(SC_CC_DSIREN_LEVEL) && !sc_cc_fx(SC_CC_RIDDIM_PRE));
+    // the engine: the siren into the sends, the combo (BT the source, as test_handoff)
+    static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin bt; int16_t out[SC_BLOCK];
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_btin_init(&bt, ring, 4096); sc_engine_attach_btin(&e, &bt); bt_feed(&bt, 2048); tune_run(&e, out, 1000, 1);
+    CC10X(SC_CC_ECHO_SEND, 127); CC10X(SC_CC_DSIREN, 127); tune_run(&e, out, 200, 1);
+    int ret = 0; for (uint32_t i = 0; i < SC_BLOCK; i++) ret |= e.fx_ret[i] != 0;
+    CHECK("dub siren: CC 18 fires it, the Space Echo's send carries it", !sc_siren_quiet(&e.dsiren) && e.dsiren.hits == 1 && ret);
+    CC10X(SC_CC_DSIREN, 0); tune_run(&e, out, 200, 1);
+    CHECK("dub siren: CC 18 released: quiet", sc_siren_quiet(&e.dsiren));
+    const uint32_t rq = e.handoff.req;
+    ho_cmd(&r, &e, SC_CLASH_REWIND); tune_run(&e, out, 2, 1);
+    CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
+    CHECK("combo: REWIND then a fader slam between volleys: one NEXT now", e.scrub.rewinds == 1 && e.combos == 1 && !e.combo_pending
+          && e.handoff.req == rq + 1u);
+    ho_cmd(&r, &e, SC_CLASH_REWIND); tune_run(&e, out, 2, 1); sc_engine_live(&e, 1);
+    const uint32_t hl = e.handoff.held[SC_HO_LIVE];
+    CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1); sc_engine_live(&e, 0);
+    CHECK("combo: under live MIDI the NEXT is held (LIVE, counted)", e.combos == 2 && e.handoff.req == rq + 1u && e.handoff.held[SC_HO_LIVE] == hl + 1u);
+    CC10X(SC_CC_RIDDIM_PRE, 0); tune_run(&e, out, 2, 1); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
+    CHECK("combo: a slam with no REWIND before it: nothing", e.combos == 2 && e.handoff.req == rq + 1u);
+    ho_cmd(&r, &e, SC_CLASH_REWIND); tune_run(&e, out, 2, 1); while (e.clock.tick - e.combo_rw_at <= SC_COMBO_TICKS) tune_run(&e, out, 1, 1);   // > a bar later
+    CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
+    CHECK("combo: a slam past the bar after the REWIND: nothing", e.combos == 2 && e.handoff.req == rq + 1u);
+    CC10X(SC_CC_CLASH_START, 127); while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 50, 1); const uint32_t r2 = e.handoff.req; e.combo_pending = 1; tune_run(&e, out, 50, 1);
+    CHECK("combo: mid-volley it waits (never mid-volley)", e.combo_pending && e.handoff.req == r2);
+    for (int i = 0; i < 400000 && e.clash.side == 0; i++) tune_run(&e, out, 1, 1);
+    CHECK("combo: ...the A-to-B boundary's NEXT serves it (one NEXT)", !e.combo_pending && e.handoff.req == r2 + 1u);
+    // USB audio: a silent stream (2 s) no longer cuts live MIDI notes, as BT's pause
+    static sc_evq q; static sc_engine u; static int32_t z[2 * SC_BLOCK]; int16_t mono[SC_BLOCK]; sc_evq_init(&q);
+    sc_engine_init(&u, 44100, 12000, &q, 0, dub_buf, 1024); sc_engine_usb_in(&u, 1); sc_engine_live(&u, 1);
+    sc_event n = { 0, SC_EV_NOTE_ON, 0, SC_PORT_USB, 60, 100, SC_TRACK_SYNTH }; sc_evq_push(&q, &n); sc_engine_render(&u, out, SC_BLOCK);
+    CHECK("usb hush: a fresh USB stream cuts live notes", u.live_muted == 1);
+    for (uint32_t i = 0; i < 3u * 44100u / SC_BLOCK; i++) { sc_usbroute_fold(&u.usbr, z, mono, SC_BLOCK); sc_engine_usb_block(&u, mono); sc_engine_render(&u, out, SC_BLOCK); }
+    n.tick = u.clock.tick; sc_evq_push(&q, &n); sc_engine_render(&u, out, SC_BLOCK);
+    uint32_t act = 0; for (uint32_t k = 0; k < SC_VOICES; k++) act += u.synth.v[k].active | u.synth.v[k].pending;
+    CHECK("usb hush: 2 s of USB silence: live notes play", u.live_muted == 1 && !u.live_cut && act == 1 && u.usbr.hush >= 2u * 44100u);
+}
 static void test_handoff(void)
 {
     CHECK("handoff: source priority USB > BT > synth", sc_src_pick(1, 1) == SC_SRC_USB && sc_src_pick(1, 0) == SC_SRC_USB
@@ -3706,7 +3779,7 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
     test_spring();

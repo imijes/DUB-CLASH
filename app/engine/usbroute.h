@@ -25,7 +25,9 @@ typedef struct {
     uint8_t  want, state, route;   // route: plat_usb_audio_route's setting
     uint32_t ons;               // times the route opened (for the checks)
     sc_vcancel vc;              // B6 vocal cancel in the stereo -> mono fold (vcancel.h); off by default
+    uint32_t hush;              // samples in a row folded below SC_USBR_HUSH_LSB (a silent stream: saturating)
 } sc_usbroute;
+#define SC_USBR_HUSH_LSB 8      // |mono| below this: silence (about -72 dBFS), as btin.h
 
 void sc_usbroute_init(sc_usbroute *r);
 SC_AI void sc_usbroute_want(sc_usbroute *r, int on) { r->want = (uint8_t)(on != 0); }

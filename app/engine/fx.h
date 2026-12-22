@@ -23,6 +23,14 @@ SC_AI int32_t sc_lp1_step(sc_lp1 *f, int32_t x, int32_t a)
     f->err = acc - (q << 15); f->y += q;
     return f->y;
 }
+// First-order allpass (Q12 coefficient c, |c| < 1): y = c (x - y1) + x1. Inputs within +-2^17: no overflow.
+typedef struct { int32_t x1, y1; } sc_ap1;
+SC_AI int32_t sc_ap1_step(sc_ap1 *s, int32_t x, int32_t c)
+{
+    const int32_t y = s->x1 + ((c * (x - s->y1)) >> 12);
+    s->x1 = x; s->y1 = y;
+    return y;
+}
 // DC blocker: x minus a ~7 Hz low-pass of it (a = 32 at 44.1 kHz), the previous state so a step passes whole at
 // first. A constant input settles to exactly 0 (the low-pass has no dead band).
 #define SC_DC_A 32

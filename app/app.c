@@ -650,7 +650,8 @@ static void glo_say(void)
 {
     char t[8];
     const uint8_t p = (uint8_t)(ui.glo - 1u);
-    chan_text(set.chan[p < SC_TRACK_COUNT ? p : SC_TRACK_SYNTH], t);
+    const uint8_t c = set.chan[p < SC_TRACK_COUNT ? p : SC_TRACK_SYNTH];
+    chan_text(p >= SC_TRACK_COUNT && c == SC_CHAN_OMNI ? SC_CHAN_OFF : c, t);   /* GROUP skips OMNI: shown OFF */
     app_say(GLO_NAME[p], t);
 }
 static void glo_turn(int32_t d)

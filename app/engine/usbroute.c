@@ -4,7 +4,7 @@
 
 void sc_usbroute_init(sc_usbroute *r)
 {
-    sc_ramp_set(&r->in, 0); r->left = 0; r->play_q12 = 4096u; r->want = 0; r->state = SC_USBR_OFF; r->route = 0; r->ons = 0;
+    sc_ramp_set(&r->in, 0); r->left = 0; r->play_q12 = 4096u; r->want = 0; r->state = SC_USBR_OFF; r->route = 0; r->ons = 0; r->hush = 0;
     sc_vcancel_init(&r->vc);
 }
 
@@ -45,7 +45,12 @@ void sc_usbroute_block(sc_usbroute *r, uint32_t n)
 
 void sc_usbroute_fold(sc_usbroute *r, const int32_t *lr, int16_t *mono, uint32_t n)   // off: sat16((L + R) >> 9) as before
 {
-    for (uint32_t i = 0; i < n; i++) mono[i] = sc_sat16(sc_vcancel_fold(&r->vc, lr[2 * i], lr[2 * i + 1]) >> 8);
+    int16_t pk = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        mono[i] = sc_sat16(sc_vcancel_fold(&r->vc, lr[2 * i], lr[2 * i + 1]) >> 8);
+        const int16_t a = mono[i] < 0 ? (int16_t)-(mono[i] + 1) : mono[i]; if (a > pk) pk = a;
+    }
+    r->hush = pk >= SC_USBR_HUSH_LSB ? 0 : r->hush + n < r->hush ? 0xFFFFFFFFu : r->hush + n;   // live MIDI's priority (engine.c)
 }
 
 void sc_usbroute_panic(sc_usbroute *r)
