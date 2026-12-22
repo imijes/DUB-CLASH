@@ -3,8 +3,8 @@
 // loop of int16 delay (one 1024-sample pool line, 46 ms) through a dispersion chain of SC_SPRING_AP stretched
 // first-order all-passes (H = (a + z^-2) / (1 + a z^-2): the group delay rises toward fs/4, so the highs arrive
 // later and every trip chirps more), a damping low-pass, and the decay's loop gain (magnitude-truncated, so a silent
-// loop runs down to exact zeros); the record is bounded by fx.h's tanh. Fed from the dry send plus the echo's return
-// through the spring send and an input low cut; the three taps summed (1/3) through an output tone. Two parameter
+// loop runs down to exact zeros); the record is bounded by fx.h's tanh. Fed from its own send (the dry block through
+// the spring's HPF, engine.c: parallel to the Space Echo) through the spring send and an input low cut; the three taps summed (1/3) through an output tone. Two parameter
 // sets: DARK (45 / 39 / 33 ms, a = 0.70, 5 kHz damping, 2.8 kHz tone, 120 Hz low cut) and BRIGHT (32 / 28 / 25 ms,
 // a = 0.55, 8 kHz, 5 kHz, 200 Hz). DECAY: RT60 0.4 .. 3.5 s (exponential over 0..127, a 17-point table per spring).
 // Original work from published descriptions (CREDITS.md); 32-bit fixed point, no heap, no calls out.
@@ -12,7 +12,7 @@
 // Settling (its input 0): once every spring stays within 2 LSB for a whole line, the tank is cleared to exact zeros;
 // failing that (a fixed-point limit cycle), after 5 s of no input (past 1.4 RT60 at the longest DECAY) the output
 // fades out over 10 ms and the tank is cleared. Settled with no send: exact zeros, asleep. sc_spring_silent is the
-// engine's quiet (a safe boundary for flash writes): no spring tail and no echo tail still feeding it.
+// engine's quiet (a safe boundary for flash writes): no spring tail. io: the echo's return in, the spring added.
 #ifndef SC_SPRING_H
 #define SC_SPRING_H
 #include <stdint.h>

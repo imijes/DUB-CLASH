@@ -2080,7 +2080,23 @@ static void test_kill_pre_fx(void)
     for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 0);
     tune_run(&e, out, 200, 0);
     CHECK("kill pre-FX: opened, the isolator settles out (bypassed again)", !e.pre.kill && !e.pre.iso_on);
-    CHECK("kill pre-FX: the bus insert is the HPF's (the isolator off it)", e.bus.insert != 0 && !e.pre.hpf_on);
+    CHECK("kill pre-FX: the bus insert is the sweep's and the phaser's (no HPF, no isolator)", e.bus.insert != 0 && !e.pre.hpf.on);
+    // the sends: the Space Echo's HPF (CC 25) and the spring's (CC 91) apart, each in front of its own send
+    CC10X(SC_CC_HPF, 127); CC10X(SC_CC_SPRING_HPF, 60); sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("send HPFs: CC 25 the echo's, CC 91 the spring's, apart", e.pre.hpf.step == 10 && e.spring_hpf.step == 5
+          && e.pre.hpf.on && e.spring_hpf.on && sc_cc_fx(SC_CC_SPRING_HPF));
+    { static int16_t in[SC_BLOCK], a[SC_BLOCK]; static sc_hpf h; int32_t ph = 0; uint64_t ein = 0, eout = 0;
+      sc_hpf_init(&h); sc_hpf_set(&h, 8);    // 3 kHz on a 100 Hz tone: down 18 dB/oct for 5 octaves
+      for (uint32_t b = 0; b < 400; b++) {
+          for (uint32_t i = 0; i < SC_BLOCK; i++) { in[i] = (int16_t)(sinf((float)ph * 6.2831853f / 441.0f) * 16000.0f); ph = (ph + 1) % 441; }
+          sc_hpf_run(&h, in, a, SC_BLOCK);
+          if (b >= 100) for (uint32_t i = 0; i < SC_BLOCK; i++) { ein += (uint64_t)((int32_t)in[i] * in[i]); eout += (uint64_t)((int32_t)a[i] * a[i]); }
+      }
+      CHECK("send HPF: 3 kHz takes a 100 Hz tone down past 40 dB", eout * 10000u < ein);
+      sc_hpf_set(&h, 0); for (uint32_t b = 0; b < 40; b++) sc_hpf_run(&h, in, a, SC_BLOCK);
+      CHECK("send HPF: Flat fades out and rests", !h.on); }
+    CC10X(SC_CC_HPF, 0); CC10X(SC_CC_SPRING_HPF, 0); tune_run(&e, out, 40, 0);
+    CHECK("send HPFs: Flat, both rest (the sends the dry block itself)", !e.pre.hpf.on && !e.spring_hpf.on);
 }
 static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fader slam combo, USB silence parity
 {
@@ -2613,8 +2629,8 @@ static void test_preamp(void)
       ok &= sc_preamp_cc(&p, SC_CC_ISO_MODE, 64) && p.mode == SC_ISO_LATCH;
       ok &= sc_preamp_cc(&p, SC_CC_ISO_MODE, 127) && p.mode == SC_ISO_SOLO && sc_preamp_cc(&p, SC_CC_ISO_MODE, 0) && p.mode == SC_ISO_MOMENTARY;
       ok &= sc_preamp_cc(&p, SC_CC_ISO_TOPS, 127) && p.kill == 8 && sc_preamp_cc(&p, SC_CC_ISO_TOPS, 0) && p.kill == 0;
-      ok &= sc_preamp_cc(&p, SC_CC_HPF, 127) && p.step == 10 && sc_preamp_cc(&p, SC_CC_HPF, 12) && p.step == 1;
-      ok &= sc_preamp_cc(&p, SC_CC_HPF, 0) && p.step == 0;
+      ok &= sc_preamp_cc(&p, SC_CC_HPF, 127) && p.hpf.step == 10 && sc_preamp_cc(&p, SC_CC_HPF, 12) && p.hpf.step == 1;
+      ok &= sc_preamp_cc(&p, SC_CC_HPF, 0) && p.hpf.step == 0;
       CHECK("preamp CCs: 20-23 keys, 24 mode thirds, 25 HPF v*11/128; 19 and 26 not the preamp's", ok); }
     // HPF: 18 dB/oct Butterworth: -3 dB at each corner, ~-18 dB an octave below, ~0 an octave above
     { static const double hz[SC_HPF_STEPS] = { 0, 70, 100, 150, 250, 500, 1000, 2000, 3000, 5000, 7500 };
@@ -2630,12 +2646,12 @@ static void test_preamp(void)
       int16_t ref; pre_sine(&p, 1000, 16384, &ref);
       sc_preamp_hpf(&p, 7);
       int32_t blk[SC_BLOCK] = {0}; uint32_t b = 0;
-      while (p.g != p.g_to && b < 100u) { sc_preamp_insert(&p, blk, SC_BLOCK); b++; }
-      CHECK("HPF: a corner change glides g once a block, 14 blocks (~10 ms)", b == SC_HPF_GLIDE && p.g == 4700);
+      while (p.hpf.g != p.hpf.g_to && b < 100u) { sc_preamp_insert(&p, blk, SC_BLOCK); b++; }
+      CHECK("HPF: a corner change glides g once a block, 14 blocks (~10 ms)", b == SC_HPF_GLIDE && p.hpf.g == 4700);
       sc_preamp_hpf(&p, 3); pre_sine(&p, 1000, 16384, &dy);
       CHECK("HPF: a gliding corner on a 1 kHz tone adds no click", dy <= ref + ref / 8);
       sc_preamp_hpf(&p, 0); uint32_t s = pre_settle(&p);
-      CHECK("HPF: Flat fades the wet mix out and rests (bit-exact again)", !p.hpf_on && s <= SC_PRE_RAMP + SC_BLOCK); }
+      CHECK("HPF: Flat fades the wet mix out and rests (bit-exact again)", !p.hpf.on && s <= SC_PRE_RAMP + SC_BLOCK); }
     // worst case: 4x full scale through the HPF and a killed band does not wrap; past +12 dBFS clamps and counts
     { sc_preamp_init(&p); sc_preamp_hpf(&p, 1); sc_preamp_band(&p, SC_ISO_SUB, 1);
       double g = pre_sine(&p, 1000, 4.0 * 32767, 0);
@@ -2664,16 +2680,16 @@ static void test_preamp(void)
       #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
       CHECK("engine: the preamp (then the sweep) is the bus insert, at rest", e.bus.insert && e.bus.ictx == &e && sc_preamp_idle(&e.pre) && sc_sweep_idle(&e.sweep));
       CC10(SC_CC_ISO_MODE, 64); CC10(SC_CC_ISO_BASS, 127); CC10(SC_CC_HPF, 60); sc_engine_render(&e, out, SC_BLOCK);
-      CHECK("engine: CC 24/21/25 on ch 10 latch BASS and set the HPF", e.pre.mode == SC_ISO_LATCH && e.pre.kill == 2 && e.pre.step == 5);
+      CHECK("engine: CC 24/21/25 on ch 10 latch BASS and set the HPF", e.pre.mode == SC_ISO_LATCH && e.pre.kill == 2 && e.pre.hpf.step == 5);
       CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
       CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
-      CHECK("engine: ABORT opens the bands, the HPF stays", e.pre.kill == 0 && e.pre.step == 5);
+      CHECK("engine: ABORT opens the bands, the HPF stays", e.pre.kill == 0 && e.pre.hpf.step == 5);
       CC10(SC_CC_ISO_TOPS, 127); CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
       play_until(&e, SC_CLASH_JUDGE, out); sc_engine_render(&e, out, SC_BLOCK);
       CHECK("engine: JUDGE opens the bands", e.clash.state == SC_CLASH_JUDGE && e.pre.kill == 0);
       CC10(SC_CC_ISO_SUB, 127); sc_engine_render(&e, out, SC_BLOCK);
       sc_engine_panic(&e);
-      CHECK("engine: panic opens the bands and sets the HPF Flat", e.pre.kill == 0 && e.pre.step == 0);
+      CHECK("engine: panic opens the bands and sets the HPF Flat", e.pre.kill == 0 && e.pre.hpf.step == 0);
       for (int b = 0; b < 4000 && e.hold; b++) sc_engine_render(&e, out, SC_BLOCK);
       sc_engine_render(&e, out, SC_BLOCK);
       CHECK("engine: the master reopens with the preamp at rest", sc_preamp_idle(&e.pre) && e.bus.post_clips == 0);

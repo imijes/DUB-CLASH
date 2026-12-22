@@ -142,13 +142,18 @@ turn K1 6
 wait 60
 expect sc_fxv6 24
 expect sc_hpf 2
+turn K2 6
+wait 60
+expect sc_fxv7 24
+expect sc_spring_hpf 2
 turn K1 -6
+turn K2 -6
 tap FX
 wait 30
 expect sc_fx 4
 turn K3 5
 wait 60
-expect sc_fxv9 20
+expect sc_fxv10 20
 expect sc_fx_depth 15
 tap FX
 wait 30

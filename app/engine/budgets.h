@@ -18,8 +18,8 @@
 #define SC_EVENT_BYTES        12u             // sizeof(sc_event), checked in app/tests/test_engine.c
 #define SC_EVQ_RAM_BYTES      (SC_EVQ_COUNT * (SC_EVQ_LEN * SC_EVENT_BYTES + 16u) + \
                                SC_EVQ_OUT_COUNT * (SC_EVQ_OUT_LEN * SC_EVENT_BYTES + 16u))
-#define SC_STATE_RAM_BYTES    SC_KIB(4)       // placeholder: clock, bus, cpu2, router state, counters (2 -> 3 KiB: v0.2 slice 7;
-                                              // 3 -> 4 KiB: Stage A preamp + bus meters)
+#define SC_STATE_RAM_BYTES    SC_KIB(5)       // placeholder: clock, bus, cpu2, router state, counters (2 -> 3 KiB: v0.2 slice 7;
+                                              // 3 -> 4 KiB: Stage A preamp + bus meters; 4 -> 5 KiB: the spring send's HPF)
 #define SC_RAM_TOTAL          (SC_SCRATCH_BYTES + SC_EVQ_RAM_BYTES + SC_STATE_RAM_BYTES)
 
 /* Pool (big RAM buffers, fm1-base's pool): template leaves about 244 KB; Soundclash caps itself at 168 KiB. */

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-// Stage A preamp: the HPF a bus insert before the soft clip (voice_bus.h sc_bus_insert), the isolator on the mixer's
-// dry block before the sends (sc_preamp_iso_dry). Order: the stepped high-pass
-// (an 11-position dub-studio HPF: Flat + 10 corners, 18 dB/oct), then the 4-band isolator (Linkwitz-Riley 4th-order
-// crossovers at 90 / 300 / 3000 Hz, all-pass compensated so the open bands sum flat). Every change is ramped over
-// ~10 ms (SC_PRE_RAMP); with the HPF Flat and every band open (ramps done) the insert returns untouched: bit-exact.
+// Stage A preamp: the 4-band isolator (Linkwitz-Riley 4th-order crossovers at 90 / 300 / 3000 Hz, all-pass
+// compensated so the open bands sum flat) on the mixer's dry block before the sends (sc_preamp_iso_dry), and the
+// stepped high-pass (sc_hpf: an 11-position dub-studio HPF, Flat + 10 corners, 18 dB/oct), one in front of each send
+// (engine.c: the Space Echo's is the preamp's own, CC 25; the spring's the engine's, CC 91). Every change is ramped
+// over ~10 ms (SC_PRE_RAMP); with an HPF Flat and every band open (ramps done) each returns untouched: bit-exact.
 // Coefficients are for 44.1 kHz. 32-bit fixed point (fx.h), no heap, no calls out. Original work (CREDITS.md).
 #ifndef SC_PREAMP_H
 #define SC_PREAMP_H
@@ -22,28 +22,35 @@ enum { SC_ISO_MOMENTARY, SC_ISO_LATCH, SC_ISO_SOLO };   // a band key: kill whil
 // (0-42 MOMENTARY, 43-85 LATCH, 86-127 SOLO; a change opens every band), 25 the HPF position (v * 11 / 128, 0 Flat).
 enum { SC_CC_ISO_SUB = 20, SC_CC_ISO_BASS, SC_CC_ISO_MIDS, SC_CC_ISO_TOPS, SC_CC_ISO_MODE, SC_CC_HPF };
 
+typedef struct {                // a stepped HPF: one in front of each send
+    sc_svf_k hk;                // its 2-pole section (k = 1), at the glide's current g
+    sc_svf   hs;
+    int32_t  hz, hG;            // its 1-pole state and coefficient
+    int32_t  g, g_to, g_step;   // the corner's glide (Q15 g)
+    uint16_t glide;             // blocks left
+    sc_ramp  mix;               // dry -> high-passed
+    uint8_t  step, on;          // position (0 Flat); processing (else bypassed, states clear)
+} sc_hpf;
+void sc_hpf_init(sc_hpf *h);
+void sc_hpf_clear(sc_hpf *h);                    // snapped to rest (Flat, states clear)
+void sc_hpf_set(sc_hpf *h, uint8_t step);        // 0 Flat .. SC_HPF_STEPS - 1 (ramped, the corner glides)
+SC_AI uint8_t sc_hpf_step_of(uint8_t v) { return (uint8_t)((v * SC_HPF_STEPS) >> 7); }   // a CC value's position
+void sc_hpf_run(sc_hpf *h, const int16_t *in, int16_t *out, uint32_t n);   // engaged only (h->on): n <= SC_BLOCK
+
 typedef struct {
     sc_svf   iso[11];           // the crossover tree's states (preamp.c)
     sc_ramp  band[SC_ISO_BANDS];   // per-band gain (Q15)
     sc_ramp  iso_mix;           // dry -> isolated (engaged while any band is killed)
     uint8_t  mode, held, latch, solo;   // solo: a band, or SC_ISO_BANDS for none
     uint8_t  kill;              // bands killed now (bit per band)
-    uint8_t  iso_on, hpf_on;    // processing (else bypassed, states clear)
-    uint8_t  step;              // HPF position, 0 Flat
-    sc_svf_k hk;                // HPF 2-pole section (k = 1), at the glide's current g
-    sc_svf   hs;
-    int32_t  hz, hG;            // HPF 1-pole state and coefficient
-    int32_t  g, g_to, g_step;   // HPF corner glide (Q15 g)
-    uint16_t glide;             // blocks left
-    sc_ramp  hpf_mix;           // dry -> high-passed
+    uint8_t  iso_on;            // processing (else bypassed, states clear)
+    sc_hpf   hpf;               // the Space Echo send's HPF (CC 25)
     uint32_t clamps;            // insert samples clamped at SC_PRE_LIMIT
 } sc_preamp;
 
 void sc_preamp_init(sc_preamp *p);
 void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n);   // both stages (HPF, then the isolator): n <= SC_BLOCK
-// The mixer's split (engine.c): the isolator (the band kills) on the dry block, before the sends (Space Echo, spring)
-// and the bus inserts; the HPF stays a bus insert (with the sweep and the phaser after it)
-void sc_preamp_hpf_insert(void *ctx, int32_t *acc, uint32_t n);   // the HPF alone: n <= SC_BLOCK, in place
+// The mixer (engine.c): the isolator (the band kills) on the dry block, before the sends; the HPF on the echo's send
 void sc_preamp_iso_dry(sc_preamp *p, int16_t *dry, uint32_t n, uint32_t *clips);   // the isolator alone, int16 in place
 void sc_preamp_band(sc_preamp *p, uint8_t band, int down);    // a band key, by the current mode
 void sc_preamp_mode(sc_preamp *p, uint8_t mode);
@@ -51,5 +58,5 @@ void sc_preamp_hpf(sc_preamp *p, uint8_t step);               // 0 Flat .. SC_HP
 void sc_preamp_reset(sc_preamp *p, int hpf);   // every band open (ramped); hpf: the HPF to Flat too (panic)
 void sc_preamp_clear(sc_preamp *p);            // the output is shut (a panic's hold): states and ramps snap to rest
 int  sc_preamp_cc(sc_preamp *p, uint8_t cc, uint8_t v);       // 1 when cc was the preamp's
-SC_AI int sc_preamp_idle(const sc_preamp *p) { return !p->iso_on && !p->hpf_on; }
+SC_AI int sc_preamp_idle(const sc_preamp *p) { return !p->iso_on && !p->hpf.on; }
 #endif

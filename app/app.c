@@ -14,7 +14,7 @@
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, REVERB, HPF, PHASER (the siren is LFO's) */
-#define FX_CTLS 10u                      /* ...their controls, K1..K3 each at most */
+#define FX_CTLS 11u                      /* ...their controls, K1..K3 each at most */
 #define DECK_TRICKS 4u                   /* SEL's deck tricks: REWIND, NEXT, BACK, PULL-UP */
 typedef struct {
     uint32_t magic;
@@ -689,10 +689,10 @@ static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "HPF", "PHASER"}
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
     {SC_CC_ECHO_SEND, "SEND"}, {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"},
     {SC_CC_SPRING_SEND, "SEND"}, {SC_CC_SPRING_DECAY, "DECAY"}, {SC_CC_SPRING_SET, "TONE"},
-    {SC_CC_HPF, "BIG KNOB"},
+    {SC_CC_HPF, "ECHO HPF"}, {SC_CC_SPRING_HPF, "SPRING HPF"},
     {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"}};
-static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 3, 6, 7, FX_CTLS};   /* each subpage's first control */
-static const uint8_t FX_INIT[FX_CTLS] = {0, 64, 64, 0, 64, 127, 0, 0, 64, 0};
+static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 3, 6, 8, FX_CTLS};   /* each subpage's first control */
+static const uint8_t FX_INIT[FX_CTLS] = {0, 64, 64, 0, 64, 127, 0, 0, 0, 64, 0};
 static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES || cc == SC_CC_SPRING_SET; }
 static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
 {
@@ -704,7 +704,7 @@ static uint32_t fx_sig(void)             /* the engine's FX state: a change redr
 {
     return (uint32_t)!sc_siren_quiet(&sc_eng.dsiren) | (uint32_t)sc_eng.phaser.six << 1 | (uint32_t)sc_eng.phaser.on << 2
            | (q15_pct(sc_eng.dsiren.level.target) ^ q15_pct(sc_eng.phaser.depth.target) << 7
-              ^ q15_pct(sc_eng.echo.send.target) << 14 ^ q15_pct(sc_eng.spring.send.target) << 21 ^ (uint32_t)sc_eng.pre.step << 25) << 3;
+              ^ q15_pct(sc_eng.echo.send.target) << 14 ^ q15_pct(sc_eng.spring.send.target) << 21 ^ (uint32_t)sc_eng.pre.hpf.step << 25 ^ (uint32_t)sc_eng.spring_hpf.step << 20) << 3;
 }
 static void fx_title(char *t)            /* "FX 2/5 REVERB" */
 {
@@ -1975,9 +1975,9 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sc_iso_on"))     /* the isolator processing (0: bypassed, bit-exact) */
         *got = sc_eng.pre.iso_on;
     else if (!strcmp(what, "sc_hpf"))        /* the HPF position, 0 Flat .. 10 (7.5 kHz) */
-        *got = sc_eng.pre.step;
+        *got = sc_eng.pre.hpf.step;
     else if (!strcmp(what, "sc_hpf_on"))
-        *got = sc_eng.pre.hpf_on;
+        *got = sc_eng.pre.hpf.on;
     else if (!strcmp(what, "sc_pre_clamps")) /* preamp input samples clamped at +12 dBFS */
         *got = (int)sc_eng.pre.clamps;
     else if (!strcmp(what, "sc_dry_clips"))  /* dry-block samples saturated summing the riddim and the groove */
@@ -2028,10 +2028,12 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.pre.kill;
     else if (!strcmp(what, "sc_siren_lvl"))  /* LFO's siren: its level knob (CC scale) */
         *got = ui.siren_lvl;
+    else if (!strcmp(what, "sc_spring_hpf")) /* the spring send's HPF position (0 FLAT) */
+        *got = sc_eng.spring_hpf.step;
     else if (!strcmp(what, "sc_trick"))      /* SEL's deck trick shown: 0 REWIND, 1 NEXT, 2 BACK, 3 PULL-UP */
         *got = ui.trick;
     else if (!strcmp(what, "sc_hpf"))        /* the preamp's stepped HPF position (0 FLAT) */
-        *got = sc_eng.pre.step;
+        *got = sc_eng.pre.hpf.step;
     else if (!strcmp(what, "sc_home"))       /* the Home scene: 1 on the screen (its paint done), 0 not */
         *got = ui.home_up && ui.home_pend.y0 >= ui.home_pend.y1;
     else if (!strcmp(what, "sc_home_pos"))   /* ...Player1's idle step (0 held in silence) */

@@ -4,18 +4,23 @@
 _Static_assert(SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM, "the clash takes the deck's index as is");
 
 static void src_dry(void *ctx, int16_t *o, uint32_t n) { const int16_t *d = ((sc_engine *)ctx)->dry; for (uint32_t i = 0; i < n; i++) o[i] = d[i]; }
-SC_HOT static void bus_insert(void *ctx, int32_t *acc, uint32_t n)   // the bus insert: the preamp's HPF, B4's sweep, the phaser
-{                                                                    // (the isolator is the dry block's: before the sends)
+SC_HOT static void bus_insert(void *ctx, int32_t *acc, uint32_t n)   // the bus insert: B4's sweep, the phaser last
+{                                                                    // (the isolator is the dry block's, the HPFs the sends')
     sc_engine *e = ctx;
-    sc_preamp_hpf_insert(&e->pre, acc, n);
     sc_sweep_process(&e->sweep, acc, n);
     sc_phaser_process(&e->phaser, acc, n);   // Stage C
 }
-SC_HOT void sc_engine_fx_job(void *ctx)   // the echo's return, then the spring's added: on the block-late dry (fx_in)
+// The FX job: two parallel sends off the block-late dry (fx_in), each through its own stepped HPF (bypassed, the
+// dry itself: bit-exact): the Space Echo's return, then the spring's added. (Settings change only between jobs.)
+SC_HOT void sc_engine_fx_job(void *ctx)
 {
     sc_engine *e = ctx;
-    sc_echo_process(&e->echo, e->fx_in, e->fx_ret, e->fx_n);
-    sc_spring_process(&e->spring, e->fx_in, e->fx_ret, e->fx_n);
+    int16_t eh[SC_BLOCK], sh[SC_BLOCK];
+    const int16_t *ein = e->fx_in, *sin = e->fx_in;
+    if (e->pre.hpf.on) { sc_hpf_run(&e->pre.hpf, e->fx_in, eh, e->fx_n); ein = eh; }
+    if (e->spring_hpf.on) { sc_hpf_run(&e->spring_hpf, e->fx_in, sh, e->fx_n); sin = sh; }
+    sc_echo_process(&e->echo, ein, e->fx_ret, e->fx_n);
+    sc_spring_process(&e->spring, sin, e->fx_ret, e->fx_n);
 }
 static void src_echo(void *ctx, int16_t *o, uint32_t n) { const int16_t *r = ((sc_engine *)ctx)->fx_ret; for (uint32_t i = 0; i < n; i++) o[i] = r[i]; }
 static void fx_clear(sc_engine *e) { for (uint32_t i = 0; i < SC_BLOCK; i++) e->fx_in[i] = e->fx_ret[i] = 0; }
@@ -46,7 +51,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_groove_init(&e->groove, e->synth.inc_tab, rate);
     sc_section_init(&e->section, rate);
     sc_bus_add(&e->bus, sc_shot_render, &e->shot, SC_SHOT_BUS_Q15);
-    sc_preamp_init(&e->pre);
+    sc_preamp_init(&e->pre); sc_hpf_init(&e->spring_hpf);
     sc_bus_set_insert(&e->bus, bus_insert, e);   // the preamp, then the sweep (B4)
     sc_phaser_init(&e->phaser, rate); sc_siren_init(&e->dsiren, e->synth.inc_tab, rate);
     e->slam_lo = 0; e->combo_armed = e->combo_pending = 0; e->slam_lo_at = e->combo_rw_at = e->combos = 0;
@@ -94,7 +99,7 @@ void sc_engine_panic(sc_engine *e)
     sc_section_silence(&e->section);
     sc_siren_silence(&e->dsiren); sc_phaser_panic(&e->phaser); e->combo_armed = e->combo_pending = 0;
     sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
-    sc_preamp_reset(&e->pre, 1);  // bands open, HPF Flat (ramped; snapped at rest when the master reopens)
+    sc_preamp_reset(&e->pre, 1); sc_hpf_set(&e->spring_hpf, 0);  // bands open, the HPFs Flat (ramped; snapped at rest when the master reopens)
     e->tune = SC_TUNE_BANK; e->tune_pending = 0;
     if (e->bt) sc_btin_panic(e->bt);   // Bluetooth in: gain ramps to 0, buffered frames dropped; reopens with the master
     while (sc_evq_peek(e->in)) sc_evq_drop(e->in);
@@ -235,7 +240,8 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
 
 static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
 {
-    if (sc_preamp_cc(&e->pre, cc, v)) return;   // CC 20-25: isolator keys, key mode, HPF position (preamp.h)
+    if (sc_preamp_cc(&e->pre, cc, v)) return;   // CC 20-25: isolator keys, key mode, the echo send's HPF (preamp.h)
+    if (cc == SC_CC_SPRING_HPF) { sc_hpf_set(&e->spring_hpf, sc_hpf_step_of(v)); return; }   // CC 91: the spring send's
     if (sc_echo_cc(&e->echo, cc, v)) return;    // CC 26-31, 85: the Space Echo (echo.h)
     if (sc_spring_cc(&e->spring, cc, v)) return;   // CC 87, 89, 90: the spring (spring.h)
     if (sc_sweep_cc(&e->sweep, cc, v)) return;     // CC 14-16: the sweep filter (sweep.h)
@@ -452,7 +458,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         if (e->hold) {               // lines emptying (send and feedback 0): reopen only after the last old tap
             e->hold = e->hold > k ? e->hold - k : 0;
             if (!e->hold) {          // lines empty: no tail
-                e->bus.dc = (sc_lp1){0}; sc_preamp_clear(&e->pre); sc_ramp_to(&e->master, SC_Q15_ONE, SC_RAMP_LEN);
+                e->bus.dc = (sc_lp1){0}; sc_preamp_clear(&e->pre); sc_hpf_clear(&e->spring_hpf); sc_ramp_to(&e->master, SC_Q15_ONE, SC_RAMP_LEN);
                 if (e->bt) sc_btin_open(e->bt);
             }
         }

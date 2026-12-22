@@ -42,7 +42,8 @@ typedef struct {
     const sc_cpu2 *cpu2;          // NULL or not RUNNING: render on CPU0 (deterministic fallback)
     sc_synth synth;
     sc_echo  echo;                // the dub send: the Space Echo (echo.h, Stage B1), on the pool line
-    sc_spring spring;             // after it (spring.h, Stage B2): fed the dry send + the echo; optional (attach_spring)
+    sc_spring spring;             // beside it (spring.h, Stage B2): its own send, parallel to the echo; optional (attach_spring)
+    sc_hpf   spring_hpf;          // the spring send's stepped HPF (CC 91; the echo's is pre.hpf, CC 25)
     sc_sweep sweep;               // Stage B4: band-pass / notch after the preamp (sweep.h); off by default
     sc_phaser phaser;             // Stage C: the phaser insert after the sweep (phaser.h); off by default
     sc_siren dsiren;              // Stage C: the dub siren (CC 18 fire / release, 19 level) in the dry block, so the
@@ -58,7 +59,7 @@ typedef struct {
     sc_section section;           // round-section callouts / stabs from the bank (section.h): into dry; empty bank: silent
     sc_btin *bt;                  // NULL, or the Bluetooth audio in (btin.h, sc_engine_attach_btin): into dry, after the section
     sc_bus   bus;
-    sc_preamp pre;                // Stage A preamp (preamp.h): the bus insert before the clip, HPF + isolator
+    sc_preamp pre;                // Stage A preamp (preamp.h): the isolator on the dry block, the echo send's HPF
     sc_ramp  master;              // mute/unmute is ramped
     sc_ramp  tail;                // panic declick: the last output sample, ramped to 0 over SC_RAMP_LEN (no step)
     int16_t  last;                // the last output sample rendered (the tail's start)
@@ -133,6 +134,7 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_COMBO_TICKS 96u   // a bar after the REWIND
 #define SC_CC_DSIREN 18u      // >= 64 fires the dub siren, < 64 releases it
 #define SC_CC_DSIREN_LEVEL 19u
+#define SC_CC_SPRING_HPF 91u  // the spring send's HPF position (v * 11 / 128, 0 Flat), as CC 25 the echo's (FX-gated)
 #define SC_CC_REWIND 92u      // >= 64: SC_CLASH_REWIND (as the SysEx / page command; arms the CC 107 slam combo)
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);

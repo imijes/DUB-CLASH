@@ -130,7 +130,7 @@ SC_HOT void sc_spring_process(sc_spring *s, const int16_t *dry, int16_t *io, uin
     }
     const spring_set *p = &SETS[s->set];
     for (uint32_t i = 0; i < n; i++) {
-        sc_hb2_in(&s->hb, sc_mul_q15(sc_sat16(dry[i] + io[i]), sc_ramp_next(&s->send)));   // the dry send + the echo
+        sc_hb2_in(&s->hb, sc_mul_q15(dry[i], sc_ramp_next(&s->send)));   // its own send (parallel to the echo)
         int16_t y;
         if (!s->hb.phase) { y = s->hb.next; s->hb.phase = 1; }
         else y = sc_hb2_up(&s->hb, tank_step(s, p, sc_hb2_down(&s->hb)));
