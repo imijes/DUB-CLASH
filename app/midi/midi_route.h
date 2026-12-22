@@ -15,6 +15,8 @@
 static inline int sc_midi_chan_ok(uint8_t c, int omni) { return c < 16u || c == SC_CHAN_OFF || (omni && c == SC_CHAN_OMNI); }
 
 enum { SC_PORT_USB = 0, SC_PORT_UART = 1, SC_PORT_BLE = 2, SC_PORT_COUNT = 3 };
+#define SC_MIDI_LIVE_HOLD  (4u * 44100u)   // samples: live ends 4 s after the last message with nothing held
+#define SC_MIDI_LIVE_STALE 8u              // ...or after 8 such holds with notes stuck on
 
 typedef struct {
     uint8_t  in_mask;          // bit per port accepted on ingress
@@ -25,6 +27,14 @@ typedef struct {
     uint8_t  active;           // the active (selected) track, for auto_chan
     uint32_t filtered;         // messages rejected by port/channel filters
     uint32_t cmd_refused;      // SC_EV_ROUTE commands with a bad track or channel
+    // Live passthrough (a DAW playing in): the first port to send a note-on owns live until it goes quiet for
+    // live_hold samples with no note held (or SC_MIDI_LIVE_STALE holds with notes stuck: all-notes-off). Other
+    // ports' channel messages are refused meanwhile (live_refused); realtime / transport never are.
+    uint8_t  live_port;        // SC_PORT_COUNT: no live source
+    uint8_t  live_stale;       // holds run out with notes still held
+    uint32_t live_left, live_hold;   // samples left / a hold (sc_midi_init: SC_MIDI_LIVE_HOLD)
+    uint32_t live_held[4];     // notes held from the live port (bit per note number)
+    uint32_t live_refused;     // channel messages from another port while one is live
     sc_evq   in;               // to the engine
     sc_evq_out out[SC_PORT_COUNT];   // SC_EVQ_OUT_LEN deep: thru and sends
 } sc_midi_router;
@@ -33,6 +43,12 @@ void sc_midi_init(sc_midi_router *r, uint8_t in_mask, uint8_t thru_mask, uint16_
 // Resolution, one track per message: auto_chan -> active track, then a track's own channel, then the first
 // OMNI track; none -> filtered. Channel-mode CCs (120..127) on any accepted channel are SC_TRACK_GLOBAL.
 uint8_t sc_midi_track_of(const sc_midi_router *r, uint8_t chan);   // SC_TRACK_NONE when unrouted
+// Every track a message reaches (bit per track): tracks sharing a channel are grouped (each gets a copy). FX takes
+// only the FX CCs (sc_cc_fx); with FX on a channel (not OFF) those CCs reach FX alone, from its channel only.
+uint8_t sc_midi_tracks_of(const sc_midi_router *r, uint8_t chan, uint8_t type, uint8_t d1);
+// Ingress context, once a render: ages the live hold by n samples (ends it, see live_port).
+void sc_midi_live_age(sc_midi_router *r, uint32_t n);
+static inline int sc_midi_live(const sc_midi_router *r) { return r->live_port < SC_PORT_COUNT; }
 // Same context as ingress (one producer for r->in). A change posts all-notes-off so nothing is stranded.
 // 0 on a bad track or channel.
 int  sc_midi_set_track_chan(sc_midi_router *r, uint8_t track, uint8_t chan);

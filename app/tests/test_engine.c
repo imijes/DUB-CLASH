@@ -487,6 +487,60 @@ static void test_tracks(void)
     CHECK("tracks: shot CC and unrouted events reach no voice", sc_synth_quiet(&en.synth) && sc_shot_quiet(&en.shot));
 }
 
+static void test_live_routing(void)   // GLO's channels: bass / FX tracks, grouped channels, live passthrough
+{
+    static sc_midi_router r; sc_event e;
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    CHECK("live: CC-only traffic never claims live (BT NEXT stays open)", sc_midi_ingress(&r, SC_PORT_USB, 0, 0xB9, 102, 127)
+          && sc_midi_ingress(&r, SC_PORT_UART, 0, 0xB0, 26, 64) && !sc_midi_live(&r) && !r.live_refused);
+    while (sc_evq_pop(&r.in, &e)) {}
+    CHECK("fx: OFF by default, FX CCs follow the one-shots", route(&r, 0xB9, 26) == SC_TRACK_SHOT && route(&r, 0xB0, 20) == SC_TRACK_SYNTH);
+    sc_midi_set_track_chan(&r, SC_TRACK_FX, 3); sc_evq_pop(&r.in, &e);
+    uint32_t f = r.filtered;
+    CHECK("fx: on ch 4, FX CCs from it alone; other CCs and notes as before", route(&r, 0xB3, 26) == SC_TRACK_FX
+          && route(&r, 0xB9, 26) == SC_TRACK_NONE && r.filtered == f + 1 && route(&r, 0xB9, 102) == SC_TRACK_SHOT
+          && route(&r, 0xB3, 74) == SC_TRACK_SYNTH && route(&r, 0x93, 60) == SC_TRACK_SYNTH);
+    sc_midi_set_track_chan(&r, SC_TRACK_SYNTH, 0); sc_midi_set_track_chan(&r, SC_TRACK_BASS, 0);
+    while (sc_evq_pop(&r.in, &e)) {}
+    sc_event a, b;
+    CHECK("group: synth + bass on ch 1, one copy each", sc_midi_ingress(&r, SC_PORT_USB, 0, 0x90, 40, 90) && sc_evq_count(&r.in) == 2
+          && sc_evq_pop(&r.in, &a) && sc_evq_pop(&r.in, &b) && a.track == SC_TRACK_SYNTH && b.track == SC_TRACK_BASS && b.d1 == 40);
+    CHECK("live: a note-on claims its port", sc_midi_live(&r) && r.live_port == SC_PORT_USB);
+    while (sc_evq_pop(&r.in, &e)) {}
+    CHECK("live: another port's notes and CCs refused; its clock and transport pass", !sc_midi_ingress(&r, SC_PORT_BLE, 0, 0x99, 36, 90)
+          && !sc_midi_ingress(&r, SC_PORT_BLE, 0, 0xB9, 102, 127) && r.live_refused == 2
+          && sc_midi_ingress(&r, SC_PORT_BLE, 0, 0xF8, 0, 0) && sc_midi_ingress(&r, SC_PORT_BLE, 0, 0xFA, 0, 0));
+    sc_midi_ingress(&r, SC_PORT_USB, 0, 0x80, 40, 0); sc_midi_ingress(&r, SC_PORT_USB, 0, 0x83, 60, 0); sc_midi_live_age(&r, r.live_hold - 1u);
+    CHECK("live: held through its hold", sc_midi_live(&r));
+    sc_midi_live_age(&r, 1u);
+    CHECK("live: quiet a hold, nothing held: over, another port may claim", !sc_midi_live(&r)
+          && sc_midi_ingress(&r, SC_PORT_BLE, 0, 0x90, 41, 90) && r.live_port == SC_PORT_BLE);
+    while (sc_evq_pop(&r.in, &e)) {}
+    for (uint32_t i = 0; i < SC_MIDI_LIVE_STALE; i++) sc_midi_live_age(&r, r.live_hold);
+    CHECK("live: a stuck note ends it after the stale holds, all-notes-off posted", !sc_midi_live(&r) && sc_evq_pop(&r.in, &e)
+          && e.type == SC_EV_CC && e.d1 == SC_CC_ALL_NOTES_OFF && e.track == SC_TRACK_GLOBAL);
+    CHECK("tracks: FX never takes notes, FX follow takes only FX CCs", (sc_midi_set_auto(&r, 5, SC_TRACK_FX), sc_evq_pop(&r.in, &e),
+          sc_midi_tracks_of(&r, 5, SC_EV_NOTE_ON, 60) == 0 && sc_midi_tracks_of(&r, 5, SC_EV_CC, 26) == 1u << SC_TRACK_FX));
+
+    static sc_evq q; static sc_engine en; int16_t out[SC_BLOCK]; sc_evq_init(&q);   // the bass, played live
+    sc_engine_init(&en, 44100, 12000, &q, 0, dub_buf, 1024);
+    const uint32_t bn = en.groove.bass.notes;
+    sc_event on = { 0, SC_EV_NOTE_ON, 1, 0, 43, 100, SC_TRACK_BASS }; sc_evq_push(&q, &on);
+    sc_engine_render(&en, out, SC_BLOCK);
+    CHECK("bass track: a note plays the groove's bass", en.groove.bass.notes == bn + 1u && en.groove.bass.note == 43 && !sc_bass_quiet(&en.groove.bass));
+    sc_event off = on; off.type = SC_EV_NOTE_OFF; sc_evq_push(&q, &off);
+    for (int i = 0; i < 200; i++) sc_engine_render(&en, out, SC_BLOCK);
+    CHECK("bass track: its note-off releases it", sc_bass_quiet(&en.groove.bass));
+    sc_engine_usb_in(&en, 1); sc_engine_live(&en, 1);   // priority: USB / BT audio over live MIDI notes over the crate
+    sc_event sn = { 0, SC_EV_NOTE_ON, 0, SC_PORT_USB, 60, 100, SC_TRACK_SYNTH }, kn = sn; kn.port = SC_PORT_LOCAL; kn.d1 = 64;
+    sc_evq_push(&q, &on); sc_evq_push(&q, &sn); sc_evq_push(&q, &kn); sc_engine_render(&en, out, SC_BLOCK);
+    uint32_t act = 0; for (uint32_t k = 0; k < SC_VOICES; k++) act += en.synth.v[k].active | en.synth.v[k].pending;
+    CHECK("priority: USB audio the source, live notes cut (counted); the keys still play", en.live_muted == 2 && en.live_cut
+          && sc_bass_quiet(&en.groove.bass) && act == 1);
+    sc_engine_usb_in(&en, 0); sc_evq_push(&q, &on); sc_engine_render(&en, out, SC_BLOCK);
+    CHECK("priority: audio gone, live notes play again", !en.live_cut && !sc_bass_quiet(&en.groove.bass) && en.live_muted == 2);
+}
+
 static void test_pitch_tab(void)
 {
     static const uint32_t mhz[12] = { 8372018, 8869844, 9397273, 9956063, 10548082, 11175303,
@@ -1924,6 +1978,13 @@ static void test_crate(void)
     { static sc_engine z; sc_bank none; sc_bank_load(&none, 0, 0);
       sc_engine_init(&z, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&z, &none); z.clash.cfg.chain = 1;
       sc_crate zc = z.crate; CHECK("round lock: an empty crate slots NONE", sc_crate_slot(&zc, 3) == SC_CRATE_NONE); }
+    // live DAW MIDI in: the round-locked deal and the A-to-B NEXT are held (counted), the riddim playing stays
+    sc_engine_live(&e, 1); const uint8_t keep = e.riddim.idx; const uint32_t lh = e.handoff.held[SC_HO_LIVE];
+    play_until(&e, SC_CLASH_JUDGE, out); CC10X(SC_CC_CLASH_VERDICT, 2); play_until(&e, SC_CLASH_PLAYING, out);
+    for (int b = 0; b < 100000 && e.clash.side == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("live: the crate deal held, the riddim stays, the side handoff held as LIVE", e.live_held >= 1u && e.riddim.idx == keep
+          && e.handoff.held[SC_HO_LIVE] > lh && e.handoff.why == SC_HO_LIVE);
+    sc_engine_live(&e, 0);
 }
 
 static void bt_feed(sc_btin *b, uint32_t n) { bt_fill(b, 8000, 8000, n); }
@@ -3632,7 +3693,7 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_handoff(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
     test_spring();

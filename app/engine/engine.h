@@ -79,6 +79,10 @@ typedef struct {
     sc_handoff handoff;           // v2 turn handoff (handoff.h): AVRCP NEXT requests at volley boundaries / re-pulls
     sc_scrub scrub;               // v2 slice 3: BACK / clock-gated REWIND requests (scrub.h), between volleys
     volatile uint8_t usb_live;    // USB audio in present and clean (main loop: sc_engine_usb_in; no UAC path yet)
+    uint8_t  live;                // live DAW MIDI in (render context: sc_engine_live, from the router's live hold)
+    uint32_t live_held;           // round-locked crate deals held back while live (the riddim playing stays)
+    uint8_t  live_cut;            // BT / USB audio the source: live MIDI notes cut (priority: audio > live > crate)
+    uint32_t live_muted;          // live MIDI note-ons dropped under BT / USB audio
 } sc_engine;
 
 // dub_buf/dub_len: pool buffer for the dub send (<= SC_DUB_SEND_BYTES). 0 on bad buffer.
@@ -110,6 +114,8 @@ void sc_engine_crate_seed(sc_engine *e, uint32_t seed);   // before the audio st
 // v2: the active source (handoff.h SC_SRC_*): USB audio in over the Bluetooth stream over the local synth / bank
 uint8_t sc_engine_source(const sc_engine *e);
 static inline void sc_engine_usb_in(sc_engine *e, int live) { e->usb_live = (uint8_t)(live != 0); }   // main loop
+// render context, before sc_engine_render: live MIDI passthrough holds the crate deal and the BT NEXT transitions
+static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(live != 0); }
 void sc_engine_mute(sc_engine *e, int mute);
 void sc_engine_dub_send(sc_engine *e, int16_t q15);
 void sc_engine_fx_job(void *engine);   // the FX bus's block (CPU2's job, or CPU0's when it is not taken)

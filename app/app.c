@@ -7,18 +7,22 @@
  * gfx.c and announce.c are in scope. */
 #include "fastmath.h"
 
-#define SET_MAGIC 0x31534353u            /* "SCS1": the settings record, version 1; another magic loads defaults */
+#define SET_MAGIC 0x32534353u            /* "SCS2": the settings record, version 2 (four tracks); another magic loads defaults */
+#define SET_MAGIC_SCS1 0x31534353u       /* "SCS1": version 1's 12 bytes (two tracks), migrated (bass / FX channels OFF) */
+#define SET_SCS1_BYTES 12
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
+#define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
     uint8_t wave;                        /* 0 sine, 1 triangle (synth.h SC_WAVE_*: the engine crossfades) */
     uint8_t ble_off;                     /* Bluetooth switched off (REC held); 0, the default: on */
-    uint8_t chan[2];                     /* MIDI channel per track (SC_TRACK_*): 0..15, SC_CHAN_OFF, SC_CHAN_OMNI */
+    uint8_t chan[4];                     /* MIDI channel per track (SC_TRACK_*): 0..15, SC_CHAN_OFF, SC_CHAN_OMNI */
     uint8_t follow_chan, follow_track;   /* the follow channel (0..15 or SC_CHAN_OFF) and the track it plays */
-    uint8_t rsv[1];
+    uint8_t rsv[3];
 } settings_t;
+typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
 static settings_t set;
 static uint8_t set_dirty;                /* changed since the last save: SAVE is lit */
 static uint8_t set_reset;                /* the last load found a record it could not use: defaults instead */
@@ -42,7 +46,8 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/status.h"
 #include "ui/meter.h"
 #include "ui/art.h"
-_Static_assert(sizeof(settings_t) == 12 && SC_TRACK_COUNT == 2, "settings record SCS1: 12 bytes (companion.txt)");
+_Static_assert(sizeof(settings_t) == 16 && SC_TRACK_COUNT == 4, "settings record SCS2: 16 bytes");
+_Static_assert(sizeof(settings1_t) == SET_SCS1_BYTES, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (22.05 kHz, 1.49 s) */
 #define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
 _Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES && SC_OVERDUB_LEN * 2u <= SC_OVERDUB_RING_BYTES, "pool caps");
@@ -161,7 +166,7 @@ static volatile int32_t voice_note = -1;     /* MIDI note, -1 = released (the la
 
 static void key_post(uint8_t type, int32_t note, uint32_t vel)   /* main loop only */
 {
-    sc_event e = {0, type, 0, 0, (uint8_t)note, (uint8_t)vel, SC_TRACK_SYNTH};
+    sc_event e = {0, type, 0, SC_PORT_LOCAL, (uint8_t)note, (uint8_t)vel, SC_TRACK_SYNTH};
     sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted (sc_keys_q.h.dropped) */
 }
 static void wave_post(void) { key_post(SC_EV_WAVE, set.wave, 0); }   /* main loop: the synth follows WAVE */
@@ -233,6 +238,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     midi_in();
     sc_midi_merge(&sc_router, &sc_keys_q, sc_eng.clock.tick);   /* keys after MIDI: both due now */
+    sc_midi_live_age(&sc_router, n);         /* live DAW MIDI: the crate deal and BT NEXT held while it plays */
+    sc_engine_live(&sc_eng, sc_midi_live(&sc_router));
     {   /* B5: the route's hand-over a render at a time (usbroute.h): the platform's switch and playback level, and
          * this render's routed frames (24-bit stereo -> int16 mono) for the engine's dry block */
         static int16_t usb_mono[APP_BLOCK];
@@ -266,15 +273,23 @@ static void settings_defaults(void)
     set.ble_off = 0;
     set.chan[SC_TRACK_SYNTH] = SC_CHAN_OMNI;
     set.chan[SC_TRACK_SHOT] = SC_SHOT_CHAN_DEFAULT;
+    set.chan[SC_TRACK_BASS] = set.chan[SC_TRACK_FX] = SC_CHAN_OFF;   /* FX CCs follow the one-shots, as SCS1 did */
     set.follow_chan = SC_CHAN_OFF;
     set.follow_track = SC_TRACK_SYNTH;
-    set.rsv[0] = 0;
+    set.rsv[0] = set.rsv[1] = set.rsv[2] = 0;
 }
 
 static void settings_load(void)          /* the saved settings, or the defaults when there are none or they are wrong */
 {
-    int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set), reset = 0;
-    if (n == SET_TPL1_BYTES && set.magic == SET_MAGIC_TPL1) {   /* the old record: keep its fields, channels default */
+    int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set), reset = 0, bad = 0, t;
+    if (n == SET_SCS1_BYTES && set.magic == SET_MAGIC_SCS1) {   /* version 1: its fields kept, bass / FX OFF */
+        settings1_t o;
+        memcpy(&o, &set, sizeof o);
+        settings_defaults();
+        set.octave = o.octave; set.wave = o.wave; set.ble_off = o.ble_off;
+        set.chan[SC_TRACK_SYNTH] = o.chan[0]; set.chan[SC_TRACK_SHOT] = o.chan[1];
+        set.follow_chan = o.follow_chan; set.follow_track = o.follow_track;
+    } else if (n == SET_TPL1_BYTES && set.magic == SET_MAGIC_TPL1) {   /* the old record: keep its fields, channels default */
         settings_t old = set;
         settings_defaults();
         set.octave = old.octave; set.wave = old.wave; set.ble_off = old.ble_off;
@@ -282,8 +297,10 @@ static void settings_load(void)          /* the saved settings, or the defaults 
         reset = n > 0;                       /* nothing saved yet is no warning; a record we cannot read is */
         settings_defaults();
     }
-    if (set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u || !sc_midi_chan_ok(set.chan[0], 1)
-        || !sc_midi_chan_ok(set.chan[1], 1) || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT)
+    for (t = 0; t < SC_TRACK_COUNT; t++)
+        bad |= !sc_midi_chan_ok(set.chan[t], 1);
+    if (bad || set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u
+        || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT)
     {
         reset = 1;
         settings_defaults();                 /* any field out of range: all defaults (saw omni, shots ch 10, no follow) */
@@ -313,6 +330,7 @@ static struct {
     int32_t turns[NE];                   /* detents since boot, per encoder */
     uint32_t turned_at[NE];              /* when each was last turned: it shows lit for a moment */
     uint8_t page;                        /* SEQ: 1, the clash page (its HUD, the buttons bound to the clash) */
+    uint8_t glo;                         /* GLO on the main page: 0 closed, 1..GLO_PAGES a MIDI-channel subpage (SELECT sets) */
     uint8_t stage;                       /* GLO on the clash page: 1, its stage view (the art, the sound man turning) */
     uint8_t stage_up;                    /* ...its art is on the screen (0: paint it all, then only what changes) */
     uint8_t stage_clip[SC_ART_CHARS];    /* ...each character's clip (ui/art.h: one not baked plays the idle) */
@@ -604,6 +622,51 @@ static void octave_step(int32_t d)
 
 int template_ble_off(void) { return set.ble_off; }
 
+/* GLO's subpages (main page; the clash page keeps GLO for its stage view): one track's MIDI channel each, then GROUP,
+ * the synth, one-shots and bass on one channel together (they all hear it: midi_route.h). SELECT turns the value:
+ * OFF, OMNI (not GROUP), channels 1..16. Kept with the settings (SAVE); the router follows at once (route_post). */
+static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH CH", "SHOT CH", "BASS CH", "FX CH", "GROUP CH"};
+static void chan_text(uint8_t c, char *t)
+{
+    if (c == SC_CHAN_OFF || c == SC_CHAN_OMNI) {
+        const char *s = c == SC_CHAN_OFF ? "OFF" : "OMNI";
+        while ((*t++ = *s++) != 0)
+            ;
+        return;
+    }
+    t[0] = 'C'; t[1] = 'H'; t[2] = ' ';
+    int_text((int32_t)c + 1, t + 3);
+}
+static uint8_t chan_step(uint8_t c, int32_t d, int omni)   /* the order: OFF, OMNI, 1..16 (wrapping) */
+{
+    const int32_t n = 18;
+    int32_t i = c == SC_CHAN_OFF ? 0 : c == SC_CHAN_OMNI ? 1 : (int32_t)c + 2;
+    do
+        i = ((i + d) % n + n) % n;
+    while (!omni && i == 1);
+    return i == 0 ? SC_CHAN_OFF : i == 1 ? SC_CHAN_OMNI : (uint8_t)(i - 2);
+}
+static void glo_say(void)
+{
+    char t[8];
+    const uint8_t p = (uint8_t)(ui.glo - 1u);
+    chan_text(set.chan[p < SC_TRACK_COUNT ? p : SC_TRACK_SYNTH], t);
+    app_say(GLO_NAME[p], t);
+}
+static void glo_turn(int32_t d)
+{
+    const uint8_t p = (uint8_t)(ui.glo - 1u);
+    if (p < SC_TRACK_COUNT) {
+        set.chan[p] = chan_step(set.chan[p], d, 1);
+    } else {
+        const uint8_t c = chan_step(set.chan[SC_TRACK_SYNTH] == SC_CHAN_OMNI ? SC_CHAN_OFF : set.chan[SC_TRACK_SYNTH], d, 0);
+        set.chan[SC_TRACK_SYNTH] = set.chan[SC_TRACK_SHOT] = set.chan[SC_TRACK_BASS] = c;
+    }
+    set_dirty = 1;
+    route_post();
+    glo_say();
+}
+
 /* REC held a second: Bluetooth off or on (kept with the settings, so it stays so at the next power-on) */
 static void ble_toggle(void)
 {
@@ -736,6 +799,7 @@ static void input(void)
         if (k == B_SEQ) {
             ui.page ^= 1u;
             ui.home_t = 0;
+            ui.glo = 0;
             app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
             continue;
         }
@@ -757,7 +821,13 @@ static void input(void)
                 continue;
             }
         }
-        if (k == B_OCTDN)
+        if (k == B_GLO) {                    /* the main page: tap to cycle the MIDI-channel subpages, then closed */
+            ui.glo = (uint8_t)((ui.glo + 1u) % (GLO_PAGES + 1u));
+            if (ui.glo)
+                glo_say();
+            else
+                app_say("GLO", "DONE");
+        } else if (k == B_OCTDN)
             octave_step(-1);
         else if (k == B_OCTUP)
             octave_step(1);
@@ -817,6 +887,8 @@ static void input(void)
                 clash_select(SC_CLASH_SEL_SLOT, sc_eng.clash.cfg.stamp_idx, e);
             else
                 clash_tag(k == EN_K3 ? e : 0, k == EN_K4 ? e : 0);
+        } else if (k == EN_SELECT && ui.glo) {
+            glo_turn(e);
         } else if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
             btdev_choose(btdev_pick() + e);
             ble_device_say();
@@ -1692,6 +1764,14 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.synth.wave;
     else if (!strncmp(what, "sc_chan", 7))   /* sc_chan0, sc_chan1: a track's channel in the router; sc_follow */
         *got = sc_router.track_chan[atoi(what + 7) % SC_TRACK_COUNT];
+    else if (!strcmp(what, "sc_live"))       /* live DAW MIDI: 1 while a port holds it; its refusals; the deals held */
+        *got = sc_midi_live(&sc_router);
+    else if (!strcmp(what, "sc_live_refused"))
+        *got = (int)sc_router.live_refused;
+    else if (!strcmp(what, "sc_live_held"))
+        *got = (int)sc_eng.live_held;
+    else if (!strcmp(what, "sc_glo"))        /* GLO's subpage on the main page (0: closed) */
+        *got = ui.glo;
     else if (!strcmp(what, "sc_follow"))
         *got = sc_router.auto_chan;
     else if (!strcmp(what, "set_reset"))     /* the last settings load fell back to defaults */

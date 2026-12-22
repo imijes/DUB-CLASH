@@ -11,7 +11,8 @@
 #include <stdint.h>
 enum { SC_SRC_SYNTH, SC_SRC_BT, SC_SRC_USB };
 // gate verdicts: OK, or why a NEXT was held back (counted per reason)
-enum { SC_HO_OK, SC_HO_NOT_BT, SC_HO_MIDVOLLEY, SC_HO_RELOAD, SC_HO_FADE, SC_HO_NREASONS };
+// LIVE: a DAW is playing in (midi_route.h live passthrough): no NEXT / BACK / REWIND under it (engine.c gate)
+enum { SC_HO_OK, SC_HO_NOT_BT, SC_HO_MIDVOLLEY, SC_HO_RELOAD, SC_HO_FADE, SC_HO_LIVE, SC_HO_NREASONS };
 typedef struct {
     volatile uint32_t req;               // NEXT requests (free running; audio thread writes, main loop reads)
     uint32_t repulls;                    // of those, explicit re-pulls

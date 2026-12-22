@@ -56,7 +56,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     e->crate_seed = 0x5C1A5Bu; e->starts = 0; sc_crate_fill(&e->crate, 0, e->crate_seed);
     e->tune = SC_TUNE_BANK; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
     e->tune_falls = e->tune_backs = 0;
-    { static const sc_handoff ho0; e->handoff = ho0; } { static const sc_scrub sc0; e->scrub = sc0; e->scrub.sfx_idx = SC_SCRUB_SFX_NONE; e->scrub.sfx_vel = SC_SCRUB_SFX_VEL; } e->usb_live = 0;   // v2: no handoff yet, no USB audio in
+    { static const sc_handoff ho0; e->handoff = ho0; } { static const sc_scrub sc0; e->scrub = sc0; e->scrub.sfx_idx = SC_SCRUB_SFX_NONE; e->scrub.sfx_vel = SC_SCRUB_SFX_VEL; } e->usb_live = 0; e->live = 0; e->live_held = 0; e->live_cut = 0; e->live_muted = 0;   // v2: no handoff yet, no USB audio in
     return 1;
 }
 
@@ -170,7 +170,7 @@ static uint8_t gate(const sc_engine *e, int boundary)
     const int between = st != SC_CLASH_PLAYING && st != SC_CLASH_RELOAD;
     const int fading = e->tune_pending || (e->bt && (!sc_ramp_done(&e->bt->fade) || !sc_ramp_done(&e->bt->duck) || !sc_ramp_done(&e->bt->gain)));
     const int reload = st == SC_CLASH_RELOAD || (e->clash.cues & SC_CUE_RELOAD);
-    return sc_handoff_gate(reload, fading, boundary || between, sc_engine_source(e));
+    return e->live && !reload ? SC_HO_LIVE : sc_handoff_gate(reload, fading, boundary || between, sc_engine_source(e));
 }
 static int handoff(sc_engine *e, int boundary) { return sc_handoff_try(&e->handoff, gate(e, boundary), !boundary); }
 // v2 slice 3 (scrub.h): BACK / REWIND between volleys only (no boundary of their own), on their own counters
@@ -267,6 +267,8 @@ static void dispatch(sc_engine *e, const sc_event *ev)
         return;
     }
     if (ev->type == SC_EV_TEMPO) { sc_clocksrc_tempo(&e->csrc, &e->clock, (uint32_t)ev->d1 << 8 | ev->d2); return; }
+    if (ev->type == SC_EV_NOTE_ON && ev->port != SC_PORT_LOCAL && ev->track < SC_TRACK_FX && sc_engine_source(e) != SC_SRC_SYNTH)
+        { e->live_muted++; return; }      // source priority: BT / USB audio over live MIDI notes (offs still pass)
     switch (ev->track) {
     case SC_TRACK_GLOBAL:
         if (ev->type != SC_EV_CC) break;
@@ -281,6 +283,11 @@ static void dispatch(sc_engine *e, const sc_event *ev)
         break;
     }
     case SC_TRACK_SYNTH: sc_synth_event(&e->synth, ev); break;
+    case SC_TRACK_BASS:                   // the groove's bass, played live (the groove's steps may still play it)
+        if (ev->type == SC_EV_NOTE_ON && ev->d2) sc_groove_live_bass(&e->groove, ev->d1, ev->d2);
+        else if (ev->type == SC_EV_NOTE_OFF && ev->d1 == e->groove.bass.note) sc_bass_off(&e->groove.bass);
+        break;
+    case SC_TRACK_FX: if (ev->type == SC_EV_CC && sc_cc_fx(ev->d1)) clash_cc(e, ev->d1, ev->d2); break;   // FX CCs only
     default: break;
     }
 }
@@ -300,8 +307,10 @@ static void clash_cues(sc_engine *e)
     const int due = e->clash.cfg.chain && sc_clash_volley_due(&e->clash, e->clock.tick);
     // Clash mode round lock: a pair's A volley (its arm ending) takes deal slot round / 2 (wrapping), before its
     // start; side B's volley answers on the same riddim. An empty crate keeps the riddim selected.
-    if (due && e->crate.n && e->clash.state == SC_CLASH_ARMED)
-        sc_engine_riddim(e, sc_crate_slot(&e->crate, e->clash.round / 2u));
+    if (due && e->crate.n && e->clash.state == SC_CLASH_ARMED) {   // live MIDI in: the deal is held (counted)
+        if (e->live) e->live_held++;
+        else sc_engine_riddim(e, sc_crate_slot(&e->crate, e->clash.round / 2u));
+    }
     if (due && e->clash.state == SC_CLASH_PLAYING)   // the A-to-B side handoff (not the first volley: the stream plays it)
         handoff(e, 1);                               // NEXT, if the gate lets it (never mid-volley, reload or fade)
     // TODO(preamp slice): a combo-trick override (REWIND + fader slam) asking NEXT, queued to a boundary via gate()
@@ -366,6 +375,11 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
     while (n) {
         uint32_t k = n < SC_BLOCK ? n : SC_BLOCK;
         sc_clocksrc_block(&e->csrc, &e->clock, k);   // INT: the sample clock; external: its ticks come as events
+        if (e->live) {                    // BT / USB audio takes over (before this block's events): live notes cut out, as the riddims do (ramped)
+            const uint8_t cut = sc_engine_source(e) != SC_SRC_SYNTH;
+            if (cut && !e->live_cut) { sc_synth_release_all(&e->synth); sc_bass_off(&e->groove.bass); sc_shot_stop(&e->shot); }
+            e->live_cut = cut;
+        } else e->live_cut = 0;
         const sc_event *ev;
         while ((ev = sc_evq_peek(e->in)) && (int32_t)(ev->tick - e->clock.tick) <= 0) {   // due events only
             sc_event x = *ev;

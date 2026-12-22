@@ -213,3 +213,29 @@ expect ble_dev 0
 expect room_ble_dev 0
 # the header's dropout count (beside both cores' load)
 expect sc_drops 0
+# GLO's MIDI-channel subpages (main page): a tap each, SELECT sets the value (OFF, OMNI, 1..16); the router follows
+tap GLO
+wait 30
+expect sc_glo 1
+tap GLO
+tap GLO
+wait 30
+expect sc_glo 3
+turn SELECT 4
+wait 30
+expect sc_chan2 2
+expect dirty 1
+tap GLO
+tap GLO
+wait 30
+expect sc_glo 5
+turn SELECT 2
+# (two detents: OFF -> CH 1 -> CH 2; GROUP skips OMNI)
+wait 30
+expect sc_chan0 1
+expect sc_chan1 1
+expect sc_chan2 1
+expect sc_chan3 255
+tap GLO
+wait 30
+expect sc_glo 0

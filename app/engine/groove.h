@@ -57,6 +57,8 @@ typedef struct {
 } sc_groove;
 void sc_groove_init(sc_groove *g, const uint32_t *pitch_tab, uint32_t rate);
 void sc_groove_start(sc_groove *g, uint32_t tick);  // from step 0 at tick (declicked)
+// a live bass note (the BASS track): the fader opens ramped (steps still off), so the stopped groove's mix keeps it
+static inline void sc_groove_live_bass(sc_groove *g, uint8_t note, uint8_t vel) { sc_ramp_to(&g->fader, SC_Q15_ONE, SC_RAMP_LEN); sc_bass_note(&g->bass, note, vel, 0); }
 void sc_groove_stop(sc_groove *g);                  // steps stop, bass released, fader to 0
 void sc_groove_silence(sc_groove *g);               // panic: hard stop, settings kept
 void sc_groove_set_pat(sc_groove *g, uint8_t pat);  // clamped (SC_GROOVE_REC with a plate in); at the next step

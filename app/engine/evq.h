@@ -6,8 +6,13 @@
 #include "budgets.h"
 
 typedef struct { uint32_t tick; uint8_t type, chan, port, d1, d2, track; } sc_event;   // shared event struct
+#define SC_PORT_LOCAL 0xFFu   // port of the FM-1's own keys (not live MIDI: never cut by the source priority)
 // track: which engine part an event is for (midi_route.c sets it from its channel table); 0 = the saw voices
-enum { SC_TRACK_SYNTH = 0, SC_TRACK_SHOT = 1, SC_TRACK_COUNT = 2, SC_TRACK_GLOBAL = 0xFE, SC_TRACK_NONE = 0xFF };
+// BASS: the groove's bass played live (notes only); FX: the preamp / FX CCs (sc_cc_fx) on a channel of their own
+enum { SC_TRACK_SYNTH = 0, SC_TRACK_SHOT = 1, SC_TRACK_BASS = 2, SC_TRACK_FX = 3, SC_TRACK_COUNT = 4,
+       SC_TRACK_GLOBAL = 0xFE, SC_TRACK_NONE = 0xFF };
+// the preamp / FX CCs: sweep 14-16, vcancel 17, preamp 20-25, echo 26-31 + 85, SPACE 86, spring 87-90 (engine.c clash_cc)
+static inline int sc_cc_fx(uint8_t cc) { return (cc >= 14u && cc <= 17u) || (cc >= 20u && cc <= 31u) || (cc >= 85u && cc <= 90u); }
 enum { SC_CC_ALL_SOUND_OFF = 120, SC_CC_ALL_NOTES_OFF = 123, SC_CC_MODE_FIRST = 120 };   // global (channel mode)
 enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK = 0xF8,
        SC_EV_TRIG = 0x01,     // internal (never a MIDI status): one-shot, d1 bank index, d2 velocity
