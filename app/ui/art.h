@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The Clash stage's art, unpacked from flash into the canvas (clash_art.h: 4 bits a pixel, rows 26..31 not stored):
-// the background and its cast, each character playing a clip of cropped frames, and the dirty rectangle of a step.
+// the background and its cast, each character playing a clip of cropped, run-length coded frames, and the dirty
+// rectangle of a step, drawn in bands of at most SC_ART_REDRAW_PX.
 // Pure: no heap, no state, no I/O. Main loop only, never the render.
 #ifndef SC_UI_ART_H
 #define SC_UI_ART_H
@@ -13,7 +14,7 @@
 _Static_assert(sizeof SC_ART_BG == (240u - (SC_ART_MTR1 - SC_ART_MTR0)) * SC_ART_W / 2u, "the background's rows");
 _Static_assert(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ
                + sizeof SC_ART_IDLE + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM <= SC_ART_BYTES, "the art over SC_ART_BYTES");
-_Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u, "the art's tables");
+_Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u && SC_ART_REDRAW_PX >= 240u, "the art's tables");
 typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
 
 static inline uint32_t sc_art_px(const uint8_t *row, uint32_t x) { return x & 1u ? row[x >> 1] & 15u : row[x >> 1] >> 4; }
@@ -54,21 +55,40 @@ static inline sc_art_rect sc_art_join(sc_art_rect a, sc_art_rect b)   // the box
     return a;
 }
 static inline sc_art_rect sc_art_dirty(uint32_t from, uint32_t to) { return sc_art_join(sc_art_box(from), sc_art_box(to)); }
-// frame f over dst, which holds screen rect r: clipped to it, index 0 transparent
+// frame f over dst, which holds screen rect r: clipped to it, index 0 transparent. Its rows are runs (clash_art.h):
+// each row's offset is read, then runs are walked to the clip's left edge and painted to its right one
 static inline void sc_art_sprite(uint16_t *dst, sc_art_rect r, uint32_t f)
 {
     const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
+    const uint8_t *blob = SC_ART_SPR + a->off;
     sc_art_rect b = sc_art_box(f);
     int32_t x, y, x0 = b.x0 > r.x0 ? b.x0 : r.x0, x1 = b.x1 < r.x1 ? b.x1 : r.x1;
     int32_t y0 = b.y0 > r.y0 ? b.y0 : r.y0, y1 = b.y1 < r.y1 ? b.y1 : r.y1;
+    if (x0 >= x1)
+        return;
     for (y = y0; y < y1; y++) {
-        const uint8_t *row = SC_ART_SPR + a->off + (uint32_t)(y - b.y0) * ((a->w + 1u) / 2u);
+        uint32_t k = (uint32_t)(y - b.y0) * 2u;
+        const uint8_t *run = blob + (blob[k] | (uint32_t)blob[k + 1u] << 8);
         uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
-        for (x = x0; x < x1; x++) {
-            uint32_t p = sc_art_px(row, (uint32_t)(x - b.x0));
-            if (p) d[x] = SC_ART_PAL[p];
+        for (x = b.x0; x < x1; run++) {         // runs never cross the row's end: x reaches b.x1 >= x1
+            int32_t e = x + (int32_t)(*run >> 4) + 1, c = *run & 15;
+            if (c && e > x0) {
+                uint16_t v = SC_ART_PAL[c];
+                int32_t i = x > x0 ? x : x0, j = e < x1 ? e : x1;
+                for (; i < j; i++) d[i] = v;
+            }
+            x = e;
         }
     }
+}
+// the next band of a step's dirty rect r from row y: as many rows as keep it within SC_ART_REDRAW_PX (one at least)
+static inline sc_art_rect sc_art_band(sc_art_rect r, int32_t y)
+{
+    int32_t w = r.x1 - r.x0, n = w > 0 ? (int32_t)SC_ART_REDRAW_PX / w : 1;
+    r.y0 = y;
+    if (n < 1) n = 1;
+    if (r.y1 > y + n) r.y1 = y + n;
+    return r;
 }
 // the whole cast over dst (screen rect r), back to front: overlapping characters composite in SC_ART_CHARS order
 static inline void sc_art_cast(uint16_t *dst, sc_art_rect r, const uint8_t frame[SC_ART_CHARS])

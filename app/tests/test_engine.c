@@ -3191,74 +3191,122 @@ static void test_fx_c2(void)
     CHECK("fx c2: running / fallback / recovery / barred: CPU2 takes jobs only while running", ok);
 }
 
-// the Clash stage's art: the cast's idles stepped one character at a time (as app.c staggers them), each step sending
-// only its dirty rectangle, and the screen is what a full repaint gives. Clips not baked are manifest entries only.
+// the Clash stage's art: the cast stepped one character at a time (as app.c staggers them), each step drawn in bands
+// of at most SC_ART_REDRAW_PX, and the screen is what a full repaint gives. Player1 plays Attack1 and the MC its
+// attack (layered over their neighbours), the others their idles. Clips not baked are manifest entries only.
+static void art_steps(uint16_t *scr, uint16_t *ref, uint16_t *cv, const uint8_t clip[SC_ART_CHARS], uint32_t steps,
+                      uint32_t *most, uint32_t *step_most, int *same, int *inside)
+{
+    const sc_art_rect all = { 0, 0, 240, 240 };
+    uint8_t pos[SC_ART_CHARS] = { 0 }, f[SC_ART_CHARS];
+    uint32_t i, step;
+    for (i = 0; i < SC_ART_CHARS; i++) f[i] = (uint8_t)sc_art_frame_of(i, clip[i], 0);
+    memset(scr, 0xA5, 240u * 240u * 2u);
+    sc_art_bg(scr, all, SC_ART_PAL);
+    sc_art_cast(scr, all, f);
+    for (step = 0; step < steps; step++) {
+        sc_art_rect d, r;
+        uint32_t n, from;
+        int32_t y;
+        i = (step + SC_ART_PLAYER1) % SC_ART_CHARS;
+        from = f[i];
+        f[i] = (uint8_t)sc_art_frame_of(i, clip[i], ++pos[i]);
+        d = sc_art_dirty(from, f[i]);
+        n = (uint32_t)((d.x1 - d.x0) * (d.y1 - d.y0));
+        if (n > *step_most) *step_most = n;
+        *inside &= d.x0 >= 0 && d.x1 <= 240 && d.y0 >= SC_ART_MTR1 && d.y1 <= (int32_t)SC_ART_HUD_Y;
+        while (d.y0 < d.y1) {
+            int32_t w;
+            r = sc_art_band(d, d.y0);
+            d.y0 = r.y1;
+            w = r.x1 - r.x0;
+            n = (uint32_t)(w * (r.y1 - r.y0));
+            if (n > *most) *most = n;
+            *inside &= n <= SC_ART_REDRAW_PX && r.y1 > r.y0;
+            sc_art_bg(cv, r, SC_ART_PAL);
+            sc_art_cast(cv, r, f);
+            for (y = r.y0; y < r.y1; y++) memcpy(scr + y * 240 + r.x0, cv + (y - r.y0) * w, (size_t)w * 2u);
+        }
+        memset(ref, 0xA5, 240u * 240u * 2u);
+        sc_art_bg(ref, all, SC_ART_PAL);
+        sc_art_cast(ref, all, f);
+        *same &= !memcmp(scr, ref, 240u * 240u * 2u);
+    }
+}
 static void test_art(void)
 {
     static uint16_t scr[240 * 240], ref[240 * 240], cv[240 * 144];
     const sc_art_rect all = { 0, 0, 240, 240 };
-    int same = 1, inside = 1, meter = 1, blobs = 1, clips = 1, apart = 1;
-    uint32_t most = 0, step, i, j, k, off = 0, spr = 0;
-    uint8_t pos[SC_ART_CHARS] = { 0 }, f[SC_ART_CHARS];
+    int same = 1, inside = 1, meter = 1, blobs = 1, clips = 1, apart = 1, clipx = 1;
+    uint32_t most = 0, step_most = 0, i, j, k, off = 0, baked = 0;
+    uint8_t idle[SC_ART_CHARS], fight[SC_ART_CHARS];
     sc_art_rect u[SC_ART_CHARS];
-    for (k = 0; k < SC_ART_FRAMES; k++) {      // frames laid end to end, each on the stage, clear of meter and band
+    for (k = 0; k < SC_ART_FRAMES; k++) {      // frames end to end: row offsets, then runs that fill each row exactly
         const sc_art_frame *a = &SC_ART_FRAME[k];
+        const uint8_t *b = SC_ART_SPR + a->off;
+        uint32_t end = 2u * a->h, y;
         blobs &= a->off == off;
-        off += (a->w + 1u) / 2u * a->h;
+        for (y = 0; y < a->h; y++) {
+            uint32_t p = b[2u * y] | (uint32_t)b[2u * y + 1u] << 8, x = 0;
+            blobs &= p == end;
+            while (x < a->w) x += (b[p++] >> 4) + 1u;
+            blobs &= x == a->w;
+            end = p;
+        }
+        off += end;
         inside &= a->x + a->w <= 240u && a->y >= SC_ART_MTR1 && a->y + a->h <= SC_ART_HUD_Y;
+    }
+    for (k = 0; k < SC_ART_FRAMES; k++) {      // a frame clipped to its box's left and right halves = the frame whole
+        sc_art_rect b = sc_art_box(k), h0 = b, h1 = b;
+        int32_t y, w;
+        h0.x1 = h1.x0 = (b.x0 + b.x1 + 1) / 2;
+        memset(ref, 0, sizeof ref);
+        sc_art_sprite(ref, all, k);
+        for (i = 0; i < 2; i++) {
+            sc_art_rect h = i ? h1 : h0;
+            w = h.x1 - h.x0;
+            memset(cv, 0, sizeof cv);
+            sc_art_sprite(cv, h, k);
+            for (y = h.y0; y < h.y1; y++) clipx &= !memcmp(cv + (y - h.y0) * w, ref + y * 240 + h.x0, (size_t)w * 2u);
+        }
     }
     for (k = 0; k < SC_ART_CLIPS; k++) {       // every clip has a frame count; baked ones own their frames
         const sc_art_clip *c = &SC_ART_CLIP[k];
         clips &= c->frame_count > 0 && c->frame_count <= c->src_frames && c->frame_ms > 0 && c->chr < SC_ART_CHARS;
         clips &= c->baked ? c->seq + c->frame_count <= SC_ART_SEQ_LEN : c->seq == SC_ART_NOSEQ && sc_art_clip_of(c->chr, k)
                  == &SC_ART_CLIP[SC_ART_IDLE[c->chr]];
-        spr += c->baked;
+        baked += c->baked;
     }
-    for (i = 0; i < SC_ART_CHARS; i++) {       // each character's idle box; none touches the player's
+    clips &= SC_ART_CLIP[SC_ART_PLAYER1_ATTACK1].baked && SC_ART_CLIP[SC_ART_MC_ATTACK].baked;
+    for (i = 0; i < SC_ART_CHARS; i++) {       // each character's idle box; no idle touches the player's
         const sc_art_clip *c = &SC_ART_CLIP[SC_ART_IDLE[i]];
         clips &= c->baked && c->chr == i;
         u[i] = sc_art_box(SC_ART_SEQ[c->seq]);
         for (k = 1; k < c->frame_count; k++) u[i] = sc_art_join(u[i], sc_art_box(SC_ART_SEQ[c->seq + k]));
+        idle[i] = fight[i] = SC_ART_IDLE[i];
     }
     for (i = 0; i < SC_ART_PLAYER1; i++)
         apart &= u[i].x1 <= u[SC_ART_PLAYER1].x0 || u[i].y1 <= u[SC_ART_PLAYER1].y0;
+    fight[SC_ART_PLAYER1] = SC_ART_PLAYER1_ATTACK1;
+    fight[SC_ART_MC] = SC_ART_MC_ATTACK;
     memset(scr, 0xA5, sizeof scr);
     sc_art_bg(scr, all, SC_ART_PAL);
     for (k = 26u * 240u; k < 32u * 240u; k++) meter &= scr[k] == 0xA5A5u;
-    for (i = 0; i < SC_ART_CHARS; i++) f[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0);
-    sc_art_cast(scr, all, f);
-    for (step = 0; step < 4u * 2u * 9u; step++) {   // player, speaker, selector, MC, ...: two loops of the longest idle
-        int32_t w, y;
-        uint32_t n, from;
-        sc_art_rect r;
-        i = (step + SC_ART_PLAYER1) % SC_ART_CHARS;
-        from = f[i];
-        pos[i]++;
-        f[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], pos[i]);
-        r = sc_art_dirty(from, f[i]);
-        w = r.x1 - r.x0;
-        n = (uint32_t)(w * (r.y1 - r.y0));
-        if (n > most) most = n;
-        inside &= r.x0 >= 0 && r.x1 <= 240 && r.y0 >= SC_ART_MTR1 && r.y1 <= (int32_t)SC_ART_HUD_Y && n <= 240u * 144u;
-        sc_art_bg(cv, r, SC_ART_PAL);
-        sc_art_cast(cv, r, f);
-        for (y = r.y0; y < r.y1; y++) memcpy(scr + y * 240 + r.x0, cv + (y - r.y0) * w, (size_t)w * 2u);
-        memset(ref, 0xA5, sizeof ref);
-        sc_art_bg(ref, all, SC_ART_PAL);
-        sc_art_cast(ref, all, f);
-        same &= !memcmp(scr, ref, sizeof scr);
-    }
+    art_steps(scr, ref, cv, idle, 4u * 2u * 5u, &most, &step_most, &same, &inside);
+    art_steps(scr, ref, cv, fight, 4u * 2u * 9u, &most, &step_most, &same, &inside);
     for (j = 0, k = 0; k < 240u * 240u; k++) j += scr[k] == 0xA5A5u;
     meter &= j == 6u * 240u;
-    printf("   art: %u B (sprites %u B, %u frames, %u of %u clips baked), largest dirty rect %u px\n",
+    printf("   art: %u B (sprites %u B run-length, %u frames, %u of %u clips baked), largest step %u px, band %u px\n",
            (unsigned)(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ),
-           (unsigned)sizeof SC_ART_SPR, (unsigned)SC_ART_FRAMES, (unsigned)spr, (unsigned)SC_ART_CLIPS, (unsigned)most);
+           (unsigned)sizeof SC_ART_SPR, (unsigned)SC_ART_FRAMES, (unsigned)baked, (unsigned)SC_ART_CLIPS,
+           (unsigned)step_most, (unsigned)most);
     CHECK("art: the meter's rows are never drawn", meter);
-    CHECK("art: frames and dirty rects clear of the meter and the HUD band, inside the canvas", inside);
-    CHECK("art: the frames' offsets add up to the blob", blobs && off == sizeof SC_ART_SPR);
-    CHECK("art: clips: frame counts, idles baked, unbaked ones manifest-only and fall back to the idle", clips);
-    CHECK("art: the NPCs' idle boxes stay clear of the player's", apart);
-    CHECK("art: staggered dirty-rect steps of the four idles = full repaints", same && most <= 6715u);
+    CHECK("art: frames, steps and bands clear of the meter and the HUD band; no band over SC_ART_REDRAW_PX", inside);
+    CHECK("art: run-length frames: row offsets and runs fill each row, frames end to end", blobs && off == sizeof SC_ART_SPR);
+    CHECK("art: a frame clipped to either half of its box = the frame whole", clipx);
+    CHECK("art: clips: frame counts, idles + P1 Attack1 + MC Attack baked, the rest manifest-only (idle stands in)", clips);
+    CHECK("art: the NPCs' idle boxes stay clear of the player's (attacks may layer)", apart);
+    CHECK("art: idle and attack steps in bands = full repaints", same && most <= SC_ART_REDRAW_PX);
 }
 
 int main(int argc, char **argv)

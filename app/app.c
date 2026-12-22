@@ -315,6 +315,7 @@ static struct {
     uint8_t stage_clip[SC_ART_CHARS];    /* ...each character's clip (ui/art.h: one not baked plays the idle) */
     uint8_t stage_pos[SC_ART_CHARS];     /* ...its step in it */
     uint32_t stage_due[SC_ART_CHARS];    /* ...when its next step is due */
+    sc_art_rect stage_pend;              /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX from stage_pend.y0 */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -911,7 +912,6 @@ static void header(uint32_t now)
  * once. Painted whole when it comes up; then a frame's change redraws its dirty rectangle, a clash change the HUD band.
  * Main loop only: the render never waits for it. */
 #define STAGE_HUD_Y ((int32_t)SC_ART_HUD_Y)  /* the HUD band: rows 198..239, the art dimmed under it */
-#define STAGE_MID_Y 115                  /* the whole paint's two strips (the canvas holds 144 rows) */
 static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.stage_clip[i], ui.stage_pos[i]); }
 static void stage_part(sc_art_rect r)    /* a rectangle above the band: the background, the cast over it */
 {
@@ -956,18 +956,26 @@ static void stage_draw(uint32_t now)
             /* the player steps first, then the NPCs in order: one character's rectangle a step */
             ui.stage_due[i] = now + c->frame_ms + (i + 1u) % SC_ART_CHARS * c->frame_ms / SC_ART_CHARS;
         }
-        stage_part((sc_art_rect){0, SC_ART_MTR1, 240, STAGE_MID_Y});
-        stage_part((sc_art_rect){0, STAGE_MID_Y, 240, STAGE_HUD_Y});
+        ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};   /* painted whole, a band a pass */
     }
     stage_hud();
 }
 
-static void stage_turn(uint32_t now)     /* one character's next step, when due: at most one a pass, a late one not caught up */
+/* A pass draws one band: what is pending first (the whole paint, or the rest of a step too large for one pass), and
+ * only then the next character's step, when due: the others wait, and a late one is not caught up */
+static void stage_turn(uint32_t now)
 {
     uint32_t i, from;
     const sc_art_clip *c;
+    sc_art_rect r;
     if (!ui.page || !ui.stage || !ui.stage_up)
         return;
+    if (ui.stage_pend.y0 < ui.stage_pend.y1) {
+        r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
+        ui.stage_pend.y0 = r.y1;
+        stage_part(r);
+        return;
+    }
     for (i = 0; i < SC_ART_CHARS && (int32_t)(now - ui.stage_due[i]) < 0; i++) {}
     if (i == SC_ART_CHARS)
         return;
@@ -977,7 +985,10 @@ static void stage_turn(uint32_t now)     /* one character's next step, when due:
     ui.stage_due[i] += c->frame_ms;          /* keeps the quarter-frame stagger; after a stall, restart from now */
     if ((int32_t)(now - ui.stage_due[i]) >= 0)
         ui.stage_due[i] = now + c->frame_ms;
-    stage_part(sc_art_dirty(from, stage_frame(i)));
+    ui.stage_pend = sc_art_dirty(from, stage_frame(i));
+    r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
+    ui.stage_pend.y0 = r.y1;
+    stage_part(r);
 }
 
 static void draw(void)
@@ -1490,6 +1501,8 @@ int app_expect(const char *what, int *got)
         *got = ui.stage_pos[SC_ART_SELECTOR];
     else if (!strcmp(what, "sc_stage_mc"))
         *got = ui.stage_pos[SC_ART_MC];
+    else if (!strcmp(what, "sc_stage_pend"))   /* rows of the stage still to be drawn */
+        *got = (uint32_t)(ui.stage_pend.y1 > ui.stage_pend.y0 ? ui.stage_pend.y1 - ui.stage_pend.y0 : 0);
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
     else if (!strcmp(what, "sc_clash_rej"))  /* the clash's refusals, its round (0-based), the wins and draws */

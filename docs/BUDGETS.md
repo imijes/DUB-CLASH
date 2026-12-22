@@ -12,9 +12,39 @@ together, and measure again after a change that moves them.
 - **Bluetooth underruns:** filed as a separate, pre-existing receiver issue (docs/BT_RX_CHECKLIST.md, open items).
   ovrms / und / lost 0 / 1 / 0 in block 4 (stage view on) and in block 5 (off). In that session: render peak 3,526 us,
   0 dropouts after boot, 0 crashes. The most in any run is 3,617 us: plan on 156 us of headroom.
-- **Next art:** the cast's Attack / Defense clips (manifest entries only so far, below). `SC_ART_BYTES` has 1,635 B
-  left; baking them all would take about 121 KB more. The cast's idles (uncommitted): render peak 3,323 us on hardware,
-  BT 0 / 1 / 3, the known exception.
+- **Next:** the camera (wide on SIDE A, the crew at 2x on SIDE B, KO fades) and triggers for the baked attacks.
+  `SC_ART_BYTES` has 1,216 B left (combat subset (a), below).
+
+## Measured: the Clash stage cast, combat subset (a) (plain 960ACCF8, receiver EE6B7841, vs 69ee582; hardware 2026-12-21)
+
+Baked: the four idles + Player1 Attack1 + MC Attack (nothing plays them yet: the next step wires triggers); the other
+attacks and Defense stay manifest entries. Frames are run-length coded in flash (`art.h`: a u16 row offset per row,
+then runs of up to 16 px, one byte each: `(length - 1) << 4 | colour`). The Selector stands on the crew's ground line
+(feet at row 190, y 128-190). The no-overlap rule is the idles'; attacks layer over a neighbour (MC Attack to x 136,
+Player1 Attack1 from x 116). The stack behind the Speaker (x 0-48, rows 118-197) is one shade darker in the background
+(1,644 px, 0 B; rows >= 198 and 26..31 checked unchanged by the converter); no dancer silhouettes yet.
+
+A main-loop pass redraws one band of at most `SC_ART_REDRAW_PX` (6,715 px): a larger step (Attack1's, up to 10,413
+px) goes in bands over consecutive passes, the other characters held until it is done; the stage's whole paint goes
+the same way (7 bands of 27 rows, 6,480 px; before, two strips of 19,920 px in one pass). Host: the largest band 6,696
+px, and banded steps of the idles and both attacks = full repaints.
+
+| Store | Plain | Receiver | Δ |
+|---|---|---|---|
+| Flash: app image | 273,608 -> 294,552 B | 314,496 -> 335,544 B | +20,944 / +21,048 B (the art +20,899 B) |
+| RAM (`.data` + `.bss`) | 47,276 -> 47,292 B | 55,004 -> 55,020 B | +16 B (the pending band rect) |
+| RAM code (`.ram_text`) | 15,488 B | 15,504 B | ±0 |
+| Pool | 245,848 B | 261,912 B | ±0 |
+
+Caps: `SC_ART_BYTES` 64 -> 84 KiB (84,800 B in use: run-length sprites 56,238, tables 418, background 28,080,
+palettes 64; 1,216 B left), `SC_FLASH_DATA_CAP` 204 -> 212 KiB. Run-length coding: the idles 35,485 -> 27,294 B.
+
+On hardware (receiver EE6B7841, stage view on, an iPhone streaming, `bt 19`, the 5 min FX load, 104 readings):
+`maxus` **3,391 us, 382 us under the 3,773 us gate** (3,323 us on 69ee582). Dropouts 0, crashes 0, `late` 1; CPU0
+25-43%, CPU1 13%; the longest main-loop pass 22.9 / 23.1 ms. BT ovrms / und / lost **0 / 0 / 0 at 5 min up**, 0 / 1 / 0
+at 10: one underrun, so the BT gate still fails (the known receiver issue, docs/BT_RX_CHECKLIST.md). TIMER5 `gap`
+17,269 us in the first 5 min (boot, the phone connecting, the view put up by hand), 138 us in the next; four GLO
+toggles after the run read 171-193 us each, so the stage's paint is not what stalls it.
 
 ## Measured: the Clash stage cast, idles (plain DE903134, receiver 2F8076B9, vs f6e6698; host and hardware 2026-12-21)
 
