@@ -147,7 +147,7 @@ under it. SEQ goes straight to the clash page's stage view, and back.
 **FX and SEL (either page).** Tap FX to step through ECHO (send, rate, intensity), REVERB (spring send, decay,
 tone), HPF (the big knob's stepped high-pass) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
-ABORT, all-notes-off and panic. Tap ENV to open the kill page, and tap it again to close it. K1 to K4 kill SUB, LOW, MIDS and
+ABORT, all-notes-off and panic. Tap ENV to open the kill page, and tap it again to close it. K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), on the mix
 itself, so they cut the synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click.
 K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the

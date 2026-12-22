@@ -164,7 +164,7 @@ expect sc_siren_lvl 115
 release LFO
 wait 2000
 expect sc_fx_siren 0
-# ENV: the band kills on the bus (the preamp's isolator, CC 20-23): K2 right kills LOW, left opens it
+# ENV: the band kills on the bus (the preamp's isolator, CC 20-23): K2 right kills BASS, left opens it
 tap ENV
 wait 30
 expect sc_kill 1

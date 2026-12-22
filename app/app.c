@@ -337,7 +337,7 @@ static struct {
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
-    uint8_t kill;                        /* ENV: 1, the band-kill page (K1..K4 SUB, LOW, MIDS, TOPS) */
+    uint8_t kill;                        /* ENV: 1, the band-kill page (K1..K4 SUB, BASS, MIDS, TOPS) */
     uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
     uint8_t trick;                       /* SEL: the deck trick shown (a tap the next, a 0.5 s hold fires it) */
     uint32_t sel_t;                      /* SEL went down (0: not held, or its hold already fired) */
@@ -770,9 +770,9 @@ static void trick_fire(void)
 }
 
 /* ENV's kill switches (either page): the preamp's 4-band isolator, the bus insert every source passes (the synth,
- * riddims, BT, USB routed): K1..K4 SUB / LOW / MIDS / TOPS, right a kill (the band key pressed, CC 20-23 127),
+ * riddims, BT, USB routed): K1..K4 SUB / BASS / MIDS / TOPS, right a kill (the band key pressed, CC 20-23 127),
  * left open (released, 0), on the FX track as FX-channel CCs; the isolator ramps each over 10 ms (preamp.h) */
-static const char *const KILL_NAME[SC_ISO_BANDS] = {"SUB", "LOW", "MIDS", "TOPS"};
+static const char *const KILL_NAME[SC_ISO_BANDS] = {"SUB", "BASS", "MIDS", "TOPS"};
 static void kill_turn(uint32_t band, int32_t d)
 {
     fx_cc((uint8_t)(SC_CC_ISO_SUB + band), d > 0 ? 127 : 0);
