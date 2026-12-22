@@ -40,6 +40,20 @@ wait 30
 expect sc_clash 1
 wait 4100
 expect sc_clash 2
+# side A's round: the crew holds its frame 0 (a stare-down) until two pull-ups (or stamps) unlock its groove
+# (Clash mode: a pull-up restarts on the next bar line, so the second waits for the first's restart)
+wait 600
+expect sc_stage_groove 0
+expect sc_stage_speaker 0
+expect sc_stage_selector 0
+expect sc_stage_mc 0
+tap FX
+wait 2600
+expect sc_clash 2
+expect sc_stage_groove 0
+tap FX
+wait 300
+expect sc_stage_groove 1
 shot stage-play.png
 # off the page the art stops; back on it, it is painted whole again
 tap SEQ

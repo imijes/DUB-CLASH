@@ -47,6 +47,12 @@ every verdict: three rounds, the crew knocked out, a rematch; the camera moving 
 - open rounds (CDC5F552): `maxus` **3,351 us, 422 us under the 3,773 us gate**; BT **0 / 0 / 0** at 5 and at 10 min
   up: the BT gate passes; dropouts 0, crashes 0, `late` 1; CPU0 ~39% under load, CPU1 13%; the longest main-loop pass
   25.6 / 23.3 ms. Each clash ended on the third round and rematched.
+- The crew's groove (plain E4398439, receiver C8732B67): on side B those standing play their idle; on side A's turn
+  they hold frame 0 until side A's stamps + pull-ups, less its repeat penalty, reach 2 (`SC_ART_HYPE_UNLOCK`); no
+  clash on: they groove. Flash +112 B, RAM ±0 (a probe byte in padding), no art bytes. It only removes steps.
+  Hardware (C8732B67, iPhone streaming, a 4.5 min load with two pull-ups in each round 1): `maxus` **3,263 us**, BT
+  0 / 0 / 0, dropouts 0, crashes 0, TIMER5 `gap` 128 us (no first-window spike this time). Seen on the screen: the
+  stare-down, the unlock on the second pull-up, side B's groove, the knocked out hidden.
 - Open: TIMER5 `gap` ~17,200 us in the first 5 min of each of the last three installs (134-141 us after); GLO toggles
   do not reproduce it (171-193 us). Probably the boot or the phone connecting; not audio (no dropouts).
 

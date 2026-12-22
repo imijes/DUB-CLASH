@@ -317,6 +317,7 @@ static struct {
     uint32_t stage_due[SC_ART_CHARS];    /* ...when its next step is due */
     sc_art_rect stage_pend;              /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX from stage_pend.y0 */
     sc_art_cam stage_cam;                /* ...its camera: the shot by the clash's side, the crew's knock-outs (zero: wide) */
+    uint8_t stage_groove;                /* ...the crew grooving (1) or held on frame 0 (side A, under the hype unlock) */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -985,9 +986,10 @@ static void stage_draw(uint32_t now)
  * character's step, when due: the others wait, a late one is not caught up, the knocked out and the fading hold */
 static void stage_turn(uint32_t now)
 {
-    uint32_t i, from, k;
+    uint32_t i, from, k, groove;
     const sc_art_clip *c;
     const sc_art_cam *m = &ui.stage_cam;
+    const sc_clash *cl = &sc_eng.clash;
     if (!ui.page || !ui.stage || !ui.stage_up)
         return;
     if (ui.stage_pend.y0 < ui.stage_pend.y1) {
@@ -1005,14 +1007,19 @@ static void stage_turn(uint32_t now)
     }
     if (m->from != m->to)
         return;
-    for (i = 0; i < SC_ART_CHARS; i++)
-        if ((int32_t)(now - ui.stage_due[i]) >= 0 && !(m->ko >> i & 1u) && m->fade != i + 1u)
+    groove = sc_art_crew_groove(cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE, cl->side, cl->stamps,
+                                cl->reloads, cl->pen[0]);
+    ui.stage_groove = (uint8_t)groove;
+    for (i = 0; i < SC_ART_CHARS; i++) {     /* an NPC held: due at once while off its frame 0, then not at all */
+        const int held = i < SC_ART_PLAYER1 && !groove;
+        if (!(m->ko >> i & 1u) && m->fade != i + 1u && (held ? ui.stage_pos[i] != 0u : (int32_t)(now - ui.stage_due[i]) >= 0))
             break;
+    }
     if (i == SC_ART_CHARS)
         return;
     c = sc_art_clip_of(i, ui.stage_clip[i]);
     from = stage_frame(i);
-    ui.stage_pos[i] = (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
+    ui.stage_pos[i] = i < SC_ART_PLAYER1 && !groove ? 0u : (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
     ui.stage_due[i] += c->frame_ms;          /* keeps the quarter-frame stagger; after a stall, restart from now */
     if ((int32_t)(now - ui.stage_due[i]) >= 0)
         ui.stage_due[i] = now + c->frame_ms;
@@ -1531,6 +1538,8 @@ int app_expect(const char *what, int *got)
         *got = ui.stage_pos[SC_ART_MC];
     else if (!strcmp(what, "sc_stage_shot"))   /* the camera's shot (0 wide, 1 crew, 2 + i: on NPC i); moving: 16 + it */
         *got = ui.stage_cam.to + (ui.stage_cam.from != ui.stage_cam.to ? 16u : 0u);
+    else if (!strcmp(what, "sc_stage_groove")) /* the crew's groove (1) or their stare-down (0) */
+        *got = ui.stage_groove;
     else if (!strcmp(what, "sc_stage_ko"))     /* the NPCs knocked out, a bit each */
         *got = ui.stage_cam.ko;
     else if (!strcmp(what, "sc_stage_pend"))   /* rows of the stage still to be drawn */

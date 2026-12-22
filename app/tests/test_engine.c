@@ -3423,6 +3423,12 @@ static void test_art_cam(void)
     CHECK("art cam: a moving band's world rect fits the canvas's spare rows", fits);
     CHECK("art cam: Player1 is out of the crew's shot", off);
     CHECK("art cam: side A wide, side B crew; side B's losses knock out Speaker, Selector, MC (dim, dither, hidden)", seq);
+    {                                             // the crew's groove: always on side B and with no clash; side A's hype unlocks it
+        int g = sc_art_crew_groove(0, 0, 0, 0, 0) && sc_art_crew_groove(1, 1, 0, 0, 0) && !sc_art_crew_groove(1, 0, 0, 0, 0)
+                && !sc_art_crew_groove(1, 0, 1, 0, 0) && sc_art_crew_groove(1, 0, 1, 1, 0) && sc_art_crew_groove(1, 0, 2, 0, 0)
+                && !sc_art_crew_groove(1, 0, 2, 0, 1) && sc_art_crew_groove(1, 0, 2, 1, 1) && !sc_art_crew_groove(1, 0, 0, 1, 0);
+        CHECK("art cam: crew groove on side B; side A holds frame 0 until stamps + pull-ups - penalty >= 2", g);
+    }
     CHECK("art cam: the KO dither keeps about half at 8, its grain finer than a 2x pixel", n8 * 10u > n16 * 4u && n8 * 10u < n16 * 6u && grain > 50);
 }
 

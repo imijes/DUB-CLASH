@@ -286,6 +286,14 @@ static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wi
     }
     return SC_ART_CAM_IDLE;
 }
+/* The crew's groove: on their own turn (side B) those standing play their idle cycle; on side A's they hold its frame
+ * 0 (a stare-down) until side A's hype this round (stamps + pull-ups, less its repeat penalty) reaches
+ * SC_ART_HYPE_UNLOCK. No clash on (idle, done): they groove. Player1 always plays. */
+#define SC_ART_HYPE_UNLOCK 2u
+static inline uint32_t sc_art_crew_groove(uint32_t live, uint32_t side, uint32_t stamps, uint32_t reloads, uint32_t pen)
+{
+    return !live || side || stamps + reloads >= pen + SC_ART_HYPE_UNLOCK;
+}
 static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // keep and dim, by the knock-outs
 {
     uint32_t i;
