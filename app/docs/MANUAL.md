@@ -150,7 +150,8 @@ header shows it: the knobs' bank on top (the FX page's name, PRE with the bands 
 trick under it, and each knob's turn with its value for a moment. GLO is the exception: its settings subpages fill
 the screen.
 
-**FX and SEL (either page).** Tap FX to step through ECHO (K1 rate, K2 intensity, K3 echo volume; SELECT the RE-201 MODE 1-12, PRESET the send,
+**FX and SEL (either page).** Tap FX to step through ECHO (K1 rate, K2 intensity, K3 FEEDBACK (the loop's gain x 0.5 to 1.5, noon as modelled), K4 WOW-FLUT (noon both as
+modelled, left more slow wow and less flutter, right the reverse; WOW, CC 79, sets the depth); SELECT the RE-201 MODE 1-12, PRESET the send,
 ALGO the TILT: bass and treble on one knob, 0 all bass, noon both flat, 127 all treble; hold OCT- to PUSH, tap OCT+ for HOLD), REVERB (SELECT the TYPE: ROOM, PLATE, HALL, CHAMBER, GATED, SPRING (a second RE-201 spring, apart from the echo's:
 K1 DECAY, K2 TONE, K3 DRIP); K1-K3 the type's own three, e.g. DECAY, TONE,
 INPUT TONE on ROOM; PRESET the send; hold OCT- to THROW, tap OCT+ to KILL TAIL), and PHASER (stages, rate, depth), then round to ECHO again (ENV, EDIT, HOME or SEQ take the knobs away). Hold LFO to fire the
@@ -184,6 +185,7 @@ gives the draw: CC 105 = 2 does.)
 | 83 | Space Echo MODE (v * 12 / 128), the RE-201's selector: 1-4 one head each, or heads 2 + 3 (no spring); 5-11 heads with the spring; 12 the spring alone. It sets CC 29's heads. |
 | 87, 89, 90 | Reverb (Bass Something 2's MIX REVERB): send, DECAY (GATED: LENGTH), TONE (PLATE: DAMPING, HALL: SIZE). 64 is as modelled. |
 | 81, 82 | Reverb TYPE (ROOM, PLATE, HALL, CHAMBER, GATED, SPRING; v * 6 / 128) and its third knob (ROOM: INPUT TONE, PLATE and HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DRIP). |
+| 8, 58 | Echo FEEDBACK (loop gain x 0.5 + v / 128) and WOW-FLUT (0 wow x 2 / flutter 0, 64 both x 1, 127 wow 0 / flutter x 2). |
 | 9 | External audio level (Bluetooth plus routed USB): 127 unity (v * 258). |
 | 84, 12, 13 | Reverb LEVEL (64 as modelled, 127 +6 dB); THROW (64 or more held: the send at unity); KILL TAIL (64 or more: faded out over 10 ms, then cleared). |
 | 86 | SPACE: the reverb send, DECAY and the echo's TREBLE together. |

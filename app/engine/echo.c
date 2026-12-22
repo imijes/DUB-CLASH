@@ -76,6 +76,7 @@ int sc_echo_init(sc_echo *e, int16_t *buf, uint32_t len, uint32_t cap_bytes)
     e->tape = buf; e->len = len;
     for (uint32_t i = 0; i < len; i++) buf[i] = 0;
     e->rate = 0.5f, e->vol = 0.5f, e->bass = 0.5f, e->treble = 0.5f, e->wow = 0.1f, e->spring = 0.5f, e->ig = 1.0f;
+    e->fbk = e->ww = e->wf = 1.0f;
     e->heads = 1u; e->tone = 64u; e->sync = SC_ECHO_FREE; e->bpm_x100 = 12000u;
     e->send_set = 0; e->fb_set = SC_ECHO_FB_MAX / 2;   // INTENSITY 0.5 (bs2_se.c's)
     sc_ramp_set(&e->send, 0); sc_ramp_set(&e->fb, e->fb_set); sc_ramp_set(&e->hold, 0);
@@ -151,6 +152,12 @@ int sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v)
     else if (cc == SC_CC_ECHO_BASS) e->bass = u;
     else if (cc == SC_CC_ECHO_TREBLE) sc_echo_set_tone(e, v);
     else if (cc == SC_CC_ECHO_WOW) e->wow = u;
+    else if (cc == SC_CC_ECHO_FEEDBACK) e->fbk = 0.5f + (float)(v & 127u) * (1.0f / 128.0f);
+    else if (cc == SC_CC_ECHO_WOBBLE) {   // a crossfade, 64 both x 1, as TILT's bass / treble
+        const float b = (float)(v & 127u);
+        e->ww = b <= 64.0f ? 1.0f + (64.0f - b) * (1.0f / 64.0f) : (127.0f - b) * (1.0f / 63.0f);
+        e->wf = b <= 64.0f ? b * (1.0f / 64.0f) : 1.0f + (b - 64.0f) * (1.0f / 63.0f);
+    }
     else if (cc == SC_CC_ECHO_SPRING) e->spring = u;
     else if (cc == SC_CC_ECHO_MODE) sc_echo_set_mode(e, (uint8_t)((v & 127u) * SC_ECHO_MODES >> 7));
     else return 0;
@@ -172,7 +179,7 @@ SC_HOT static void tick(sc_echo *e)
     e->m += (target(e) - e->m) * (1.0f - fm_expf(-(float)SC_ECHO_STEP / (SC_ECHO_MOTOR_S * SC_ECHO_FS)));
     e->rng = e->rng * 1664525u + 1013904223u;
     const float n = (float)(int32_t)e->rng * (1.0f / 2147483648.0f);
-    const float u = e->wow * e->wow * (SC_ECHO_WOW_U * bq(&e->nw2, bq(&e->nw, n)) + SC_ECHO_FLUT_U * bq(&e->nf2, bq(&e->nf, n)));
+    const float u = e->wow * e->wow * (SC_ECHO_WOW_U * e->ww * bq(&e->nw2, bq(&e->nw, n)) + SC_ECHO_FLUT_U * e->wf * bq(&e->nf2, bq(&e->nf, n)));
     e->dv = (e->m * (1.0f + fm_clampf(u, -SC_ECHO_WOW_MAX, SC_ECHO_WOW_MAX)) - e->d) * (1.0f / (float)SC_ECHO_STEP);
     if (fm_fabsf(e->m - e->lp_m) > 0.0002f * SC_ECHO_FS) lp_set(e, e->m);   // a fifth of a millisecond's move
     if (e->bass != e->bass_at)
@@ -230,7 +237,7 @@ SC_HOT void sc_echo_process(sc_echo *e, const int16_t *dry, int16_t *wet, uint32
     }
     for (uint32_t i = 0; i < n; i++) {
         const float x = (float)dry[i] * (float)sc_ramp_next(&e->send) * (1.0f / 32768.0f) * e->ig;
-        const float fb = (float)sc_ramp_next(&e->fb) * (1.0f / (float)SC_ECHO_FB_ONE);
+        const float fb = (float)sc_ramp_next(&e->fb) * (e->fbk / (float)SC_ECHO_FB_ONE);
         const int16_t hg = sc_ramp_next(&e->hold);
         const int on = fm_fabsf(x) >= 0.5f;
         float out = 0.0f;

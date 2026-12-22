@@ -155,6 +155,15 @@ turn ALGO -2
 wait 30
 said TILT -8
 expect sc_echo_bass 14407
+turn K3 2
+wait 30
+said FEEDBACK 72
+turn K4 -2
+wait 30
+said WOW-FLUT -8
+expect sc_echo_fbk 13106
+turn K3 -2
+turn K4 2
 press OCT-
 wait 30
 expect sc_echo_push 1
@@ -187,7 +196,7 @@ expect sc_rv_type 1
 turn K3 1
 wait 30
 said PRE-DELAY 68
-expect sc_fxv5 68
+expect sc_fxv6 68
 turn PRESET 5
 wait 30
 said SEND 20
@@ -215,7 +224,7 @@ said FX PHASER
 expect sc_fx 3
 turn K3 5
 wait 60
-expect sc_fxv8 20
+expect sc_fxv9 20
 expect sc_fx_depth 15
 tap FX
 wait 30

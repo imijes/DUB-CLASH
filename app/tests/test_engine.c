@@ -2981,6 +2981,18 @@ static void test_reverb(void)
       ok &= en.reverb.send_set == 0 && en.reverb.par[0] == 32 && en.echo.tone == 64;
       CC10(SC_CC_EXT_LEVEL, 64); sc_engine_render(&en, out, SC_BLOCK); int xl = en.ext.target == 64 * 258;
       CC10(SC_CC_EXT_LEVEL, 127); sc_engine_render(&en, out, SC_BLOCK); xl &= en.ext.target == SC_Q15_ONE && sc_cc_fx(SC_CC_EXT_LEVEL);
+      { static sc_echo ew; double r[3]; const uint8_t fv[3] = {0, 64, 127};
+        memset(ec_in, 0, sizeof ec_in); ec_in[100] = 16000;
+        for (int k = 0; k < 3; k++) {
+            sc_echo_init(&ew, dub_buf, SC_DUB_SEND_BYTES / 2, SC_DUB_SEND_BYTES); sc_echo_set_send(&ew, SC_Q15_ONE);
+            sc_echo_cc(&ew, SC_CC_ECHO_FB, 90); sc_echo_cc(&ew, SC_CC_ECHO_FEEDBACK, fv[k]);
+            ec_run(&ew, ec_in, ec_out, 44100 * 2); r[k] = ec_rms(ec_out, 44100, 88200); }
+        sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 0); int wb = ew.ww == 2.0f && ew.wf == 0.0f;
+        sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 64); wb &= ew.ww == 1.0f && ew.wf == 1.0f;
+        sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 127); wb &= ew.ww == 0.0f && ew.wf == 2.0f;
+        printf("   echo FEEDBACK 0 / 64 / 127 at INTENSITY 90: tail rms 1-2 s %.1f / %.1f / %.1f\n", r[0], r[1], r[2]);
+        CHECK("echo FEEDBACK (CC 8) scales the loop (0 dies sooner, 127 longer), WOW/FLUTTER (CC 58) crossfades 2/0 .. 1/1 .. 0/2, both FX-gated",
+              r[0] < r[1] && r[1] < r[2] && wb && sc_cc_fx(SC_CC_ECHO_FEEDBACK) && sc_cc_fx(SC_CC_ECHO_WOBBLE)); }
       CHECK("EXT LEVEL (CC 9): the external sources' level, 127 unity (bit for bit), FX-gated", xl);
       CHECK("SPACE (CC 86): reverb send 0 .. 0.78, DECAY 32 .. 127, the echo's TREBLE 64 .. 33 (darker)", ok);
       // the engine: parallel sends; nothing is quiet while either rings; JUDGE / ABORT ring, PANIC clears

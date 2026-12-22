@@ -57,11 +57,15 @@ enum { SC_CC_ECHO_SEND = 26, SC_CC_ECHO_RATE, SC_CC_ECHO_FB, SC_CC_ECHO_HEADS, S
 #define SC_CC_ECHO_SYNC 85
 enum { SC_CC_ECHO_VOL = 75, SC_CC_ECHO_INPUT, SC_CC_ECHO_BASS, SC_CC_ECHO_TREBLE, SC_CC_ECHO_WOW, SC_CC_ECHO_SPRING };
 #define SC_CC_ECHO_MODE 83
+#define SC_CC_ECHO_FEEDBACK 8    // BS2 ECHO VOICE's FEEDBACK: the loop gain x 0.5 .. 1.5 (64 x 1: as modelled)
+#define SC_CC_ECHO_WOBBLE 58     // WOW / FLUTTER on one knob: 0 the slow wow x 2 and no flutter, 64 both as modelled,
+                                 // 127 no wow and the flutter x 2 (BS2 ECHO VOICE's WOW DEPTH and FLUTTER); WOW the depth
 #define SC_ECHO_MODES 12u
 
 typedef struct {
     int16_t *tape; uint32_t len, w;   // the tape (pool, 44.1 kHz), the record head
     float    rate, vol, bass, treble, wow, spring, ig;   // the knobs 0..1 (bs2_se.c's), INPUT's gain
+    float    fbk, ww, wf;             // FEEDBACK's scale; WOW / FLUTTER's scales of the wow and the flutter
     uint8_t  heads, sync, push, held, clearing, asleep;
     uint8_t  mode, sp_on;             // MODE 0..11 (1..12 shown); the spring in it (modes 5..12)
     uint8_t  tone;                    // TREBLE's CC value (the SPACE macro's echo tone)
