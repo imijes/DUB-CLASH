@@ -2828,7 +2828,7 @@ static void test_echo(void)
       ok &= e.mode == 0 && !e.sp_on && sc_echo_cc(&e, SC_CC_ECHO_MODE, sc_echo_mode_cc(6)) && e.mode == 6 && e.heads == 4 && e.sp_on;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_MODE, 127) && e.mode == 11 && !e.heads && e.sp_on && sc_echo_cc(&e, SC_CC_ECHO_MODE, 0) && e.heads == 1 && !e.sp_on;
       for (uint8_t m = 0; m < SC_ECHO_MODES; m++) { sc_echo_cc(&e, SC_CC_ECHO_MODE, sc_echo_mode_cc(m)); ok &= e.mode == m; }
-      ok &= sc_cc_fx(SC_CC_ECHO_MODE) && sc_cc_fx(SC_CC_ECHO_VOL) && sc_cc_fx(SC_CC_ECHO_SPRING) && sc_cc_fx(SC_CC_REVERB_TYPE) && sc_cc_fx(SC_CC_REVERB_K3) && !sc_cc_fx(74) && !sc_cc_fx(84);
+      ok &= sc_cc_fx(SC_CC_ECHO_MODE) && sc_cc_fx(SC_CC_ECHO_VOL) && sc_cc_fx(SC_CC_ECHO_SPRING) && sc_cc_fx(SC_CC_REVERB_TYPE) && sc_cc_fx(SC_CC_REVERB_K3) && !sc_cc_fx(74) && !sc_cc_fx(11);
       CHECK("echo CCs: 26 send, 27 rate, 28 intensity, 29 heads, 30 PUSH, 31 HOLD, 85 sync, 75-80 VOLUME INPUT BASS TREBLE WOW REVERB, 83 MODE (1-12); FX-gated", ok); }
     // the engine: panic clears the tape; JUDGE and ABORT let the tails ring
     { static sc_midi_router r; static sc_engine en; int16_t out[SC_BLOCK];
@@ -2913,6 +2913,28 @@ static void test_reverb(void)
       sc_reverb_set_type(&rv, SC_RV_GATED); memset(ec_in, 0, 64 * sizeof *ec_in); rv_run(ec_in, blk, SC_BLOCK);
       int clr = 1; for (uint32_t i = 0; i < SC_RV_BUF; i++) clr &= rv.buf[i] == 0.0f;
       CHECK("reverb: a new TYPE lays its lines out cleared (in the FX job)", clr && rv.type == SC_RV_GATED); }
+    // LEVEL, THROW, KILL TAIL
+    { memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000;
+      rv_fresh(SC_RV_HALL, 64, 64, 64); rv_run(ec_in, ec_out, 44100); const double a = ec_rms(ec_out, 1000, 44100);
+      rv_fresh(SC_RV_HALL, 64, 64, 64); sc_reverb_cc(&rv, SC_CC_REVERB_LEVEL, 127); rv_run(ec_in, ec_out, 44100);
+      const double b = ec_rms(ec_out, 1000, 44100);
+      CHECK("reverb LEVEL (CC 84): 127 is +6 dB on 64 (+-0.2 dB)", fabs(20.0 * log10(b / a) - 20.0 * log10(127.0 / 64.0)) < 0.2);
+      rv_fresh(SC_RV_ROOM, 64, 64, 64); sc_reverb_set_send(&rv, 8192); sc_reverb_cc(&rv, SC_CC_REVERB_THROW, 127);
+      int ok = rv.send.target == SC_Q15_ONE; sc_reverb_set_send(&rv, 4096); ok &= rv.send.target == SC_Q15_ONE;
+      sc_reverb_cc(&rv, SC_CC_REVERB_THROW, 0); ok &= rv.send.target == 4096 && !rv.thrown;
+      sc_reverb_cc(&rv, SC_CC_REVERB_THROW, 127); sc_reverb_release(&rv); ok &= !rv.thrown && rv.send.target == 4096;
+      CHECK("reverb THROW (CC 12): the send to unity while held (the set send kept), back on release and on JUDGE / ABORT", ok);
+      rv_fresh(SC_RV_HALL, 100, 64, 64); ec_sine(ec_in, 22050, 440, 12000, 0); rv_run(ec_in, ec_out, 22050);
+      int16_t blk[SC_BLOCK * 16]; memset(ec_in, 0, 4096 * sizeof *ec_in);
+      sc_reverb_cc(&rv, SC_CC_REVERB_KILL, 127); rv_run(ec_in, blk, SC_BLOCK * 16);
+      int32_t jump = 0; for (uint32_t i = 1; i < SC_BLOCK * 16; i++) { int32_t d = blk[i] - blk[i - 1]; d = d < 0 ? -d : d; if (d > jump) jump = d; }
+      int clr = !rv.killing; for (uint32_t i = 0; i < SC_RV_BUF; i++) clr &= rv.buf[i] == 0.0f;
+      const int32_t before = ec_absmax(ec_out, 22050 - 2000, 22050), after = ec_absmax(blk, SC_RV_RAMP + SC_BLOCK, SC_BLOCK * 16);
+      printf("   reverb KILL TAIL: tail peak %d before, %d after the fade, largest step %d\n", before, after, jump);
+      CHECK("reverb KILL TAIL (CC 13): faded out in 10 ms (no click), the lines cleared, the output open again",
+            clr && !after && before > 50 && jump < before && rv.out.target == SC_Q15_ONE);
+      ok = sc_cc_fx(SC_CC_REVERB_LEVEL) && sc_cc_fx(SC_CC_REVERB_THROW) && sc_cc_fx(SC_CC_REVERB_KILL) && !sc_cc_fx(11);
+      CHECK("reverb CCs 84 LEVEL, 12 THROW, 13 KILL TAIL: FX-gated", ok); }
     // CCs and the SPACE macro
     { static sc_midi_router r; static sc_engine en;
       sc_midi_init(&r, 0x07, 0, 0xFFFF);

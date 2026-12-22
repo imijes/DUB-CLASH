@@ -152,7 +152,7 @@ the screen.
 
 **FX and SEL (either page).** Tap FX to step through ECHO (K1 rate, K2 intensity, K3 echo volume, K4 send; SELECT the RE-201 MODE 1-12, PRESET
 BASS, ALGO TREBLE; hold OCT- to PUSH, tap OCT+ for HOLD), REVERB (SELECT the TYPE: ROOM, PLATE, HALL, CHAMBER, GATED; K1-K3 the type's own three, e.g. DECAY, TONE,
-INPUT TONE on ROOM; K4 send), HPF (K1 the Space Echo's send, CC 25; K2 the reverb's, CC 91) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
+INPUT TONE on ROOM; K4 send; PRESET its LEVEL; hold OCT- to THROW, tap OCT+ to KILL TAIL), HPF (K1 the Space Echo's send, CC 25; K2 the reverb's, CC 91) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
 ABORT, all-notes-off and panic. Tap ENV to put the band kills on the knobs, and tap it again to take them off. K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
@@ -178,6 +178,7 @@ judges (0 gives side A the round, 1 side B).
 | 83 | Space Echo MODE (v * 12 / 128), the RE-201's selector: 1-4 one head each, or heads 2 + 3 (no spring); 5-11 heads with the spring; 12 the spring alone. It sets CC 29's heads. |
 | 87, 89, 90 | Reverb (Bass Something 2's MIX REVERB): send, DECAY (GATED: LENGTH), TONE (PLATE: DAMPING, HALL: SIZE). 64 is as modelled. |
 | 81, 82 | Reverb TYPE (ROOM, PLATE, HALL, CHAMBER, GATED; v * 5 / 128) and its third knob (ROOM: INPUT TONE, PLATE and HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY). |
+| 84, 12, 13 | Reverb LEVEL (64 as modelled, 127 +6 dB); THROW (64 or more held: the send at unity); KILL TAIL (64 or more: faded out over 10 ms, then cleared). |
 | 86 | SPACE: the reverb send, DECAY and the echo's TREBLE together. |
 | 92 | REWIND, at 64 or more (as the page command). Taken between volleys only; mid-volley or in a reload it's held back. |
 | 93 | Phaser stages: under 64, four; 64 or more, six (crossfaded, no click). |

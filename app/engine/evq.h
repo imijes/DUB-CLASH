@@ -11,9 +11,9 @@ typedef struct { uint32_t tick; uint8_t type, chan, port, d1, d2, track; } sc_ev
 // BASS: the groove's bass played live (notes only); FX: the preamp / FX CCs (sc_cc_fx) on a channel of their own
 enum { SC_TRACK_SYNTH = 0, SC_TRACK_SHOT = 1, SC_TRACK_BASS = 2, SC_TRACK_FX = 3, SC_TRACK_COUNT = 4,
        SC_TRACK_GLOBAL = 0xFE, SC_TRACK_NONE = 0xFF };
-// the preamp / FX CCs: sweep 14-16, vcancel 17, dub siren 18-19, preamp 20-25, echo 26-31 + 85 + 75-80 + 83, SPACE 86,
-// reverb 87-90 + 81-82, the reverb send's HPF 91, REWIND 92, phaser 93-95 (engine.c clash_cc)
-static inline int sc_cc_fx(uint8_t cc) { return (cc >= 14u && cc <= 31u) || (cc >= 75u && cc <= 83u) || (cc >= 85u && cc <= 95u); }
+// the preamp / FX CCs: reverb THROW / KILL TAIL 12-13, sweep 14-16, vcancel 17, dub siren 18-19, preamp 20-25, echo 26-31 + 85 + 75-80 + 83, SPACE 86,
+// reverb 87-90 + 81-82 + 84, the reverb send's HPF 91, REWIND 92, phaser 93-95 (engine.c clash_cc)
+static inline int sc_cc_fx(uint8_t cc) { return (cc >= 12u && cc <= 31u) || (cc >= 75u && cc <= 95u); }
 enum { SC_CC_ALL_SOUND_OFF = 120, SC_CC_ALL_NOTES_OFF = 123, SC_CC_MODE_FIRST = 120 };   // global (channel mode)
 enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK = 0xF8,
        SC_EV_TRIG = 0x01,     // internal (never a MIDI status): one-shot, d1 bank index, d2 velocity

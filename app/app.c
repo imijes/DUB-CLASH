@@ -338,7 +338,7 @@ static struct {
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint8_t se_mode, se_bass, se_treb, se_push;   /* the ECHO subpage's SELECT / PRESET / ALGO, OCT- held */
-    uint8_t rv_type;                     /* the REVERB subpage's SELECT: its TYPE */
+    uint8_t rv_type, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (its TYPE), PRESET (LEVEL), OCT- held */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
     uint8_t kill;                        /* ENV: 1, the band-kill page (K1..K4 SUB, BASS, MIDS, TOPS) */
     uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
@@ -979,6 +979,18 @@ static void input(void)
             ui.sel_t = plat_ms();
             continue;
         }
+        if (ui.fx == 2u && (k == B_OCTDN || k == B_OCTUP)) {   /* the REVERB subpage (either page): THROW, KILL TAIL */
+            if (k == B_OCTDN) {
+                ui.rv_throw = 1;
+                fx_cc(SC_CC_REVERB_THROW, 127);
+                app_say("THROW", "ON");
+            } else {
+                fx_cc(SC_CC_REVERB_KILL, 127);
+                app_say("KILL", "TAIL");
+            }
+            ui.redraw = 1;
+            continue;
+        }
         if (ui.fx == 1u && (k == B_OCTDN || k == B_OCTUP)) {   /* the ECHO subpage (either page): PUSH, HOLD */
             if (k == B_OCTDN) {
                 ui.se_push = 1;
@@ -1049,6 +1061,11 @@ static void input(void)
         fx_cc(SC_CC_ECHO_PUSH, 0);
         app_say("PUSH", "OFF");
     }
+    if (ui.rv_throw && !(btn >> B_OCTDN & 1u)) {   /* OCT- let go: THROW released */
+        ui.rv_throw = 0;
+        fx_cc(SC_CC_REVERB_THROW, 0);
+        app_say("THROW", "OFF");
+    }
     if (ui.siren && !(btn >> B_LFO & 1u)) {  /* LFO let go: the siren released (its own tail, as CC 18 < 64) */
         ui.siren = 0;
         fx_cc(SC_CC_DSIREN, 0);
@@ -1104,6 +1121,12 @@ static void input(void)
             echo_enc(k, e);
         } else if (ui.fx == 2u && !ui.glo && k == EN_SELECT) {
             rv_type_turn(e);
+        } else if (ui.fx == 2u && !ui.glo && k == EN_PRESET) {   /* the REVERB subpage: PRESET its LEVEL */
+            char t2[8];
+            ui.rv_lvl = (uint8_t)sc_art_clamp((int32_t)ui.rv_lvl + e * 4, 0, 127);
+            fx_cc(SC_CC_REVERB_LEVEL, ui.rv_lvl);
+            int_text(ui.rv_lvl, t2);
+            app_say("LEVEL", t2);
         } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
             if (k == EN_K1)
                 clash_select(SC_CLASH_SEL_RIDDIM, sc_eng.riddim.idx, e);
@@ -1623,7 +1646,7 @@ void app_ui_init(void)
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
     memcpy(ui.fxv, FX_INIT, sizeof ui.fxv);
-    ui.se_bass = ui.se_treb = 64u;
+    ui.se_bass = ui.se_treb = ui.rv_lvl = 64u;
     ui.siren_lvl = 127;                      /* the siren's level at unity (siren.h's default) */
     ui.redraw = 1;
 }
@@ -2075,6 +2098,8 @@ int app_expect(const char *what, int *got)
         *got = ui.fxv[atoi(what + 6) % FX_CTLS];
     else if (!strcmp(what, "sc_rv_type"))    /* the reverb's TYPE (0 ROOM .. 4 GATED) */
         *got = sc_eng.reverb.sel;
+    else if (!strcmp(what, "sc_rv_level"))   /* its LEVEL (CC scale), THROW held (+128) */
+        *got = sc_eng.reverb.level | sc_eng.reverb.thrown << 7;
     else if (!strcmp(what, "sc_echo_mode"))  /* the echo's MODE (0..11), its heads, its spring in */
         *got = sc_eng.echo.mode;
     else if (!strcmp(what, "sc_echo_heads"))

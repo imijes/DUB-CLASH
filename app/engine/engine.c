@@ -231,7 +231,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     }
     if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
     if (cmd == SC_CLASH_ABORT || cmd == SC_CLASH_START) sc_scrub_cancel(&e->scrub);   // a held REWIND releases now
-    if (cmd == SC_CLASH_ABORT) { sc_siren_stop(&e->dsiren); sc_phaser_set_depth(&e->phaser, 0); e->combo_armed = e->combo_pending = 0; sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
+    if (cmd == SC_CLASH_ABORT) { sc_siren_stop(&e->dsiren); sc_phaser_set_depth(&e->phaser, 0); e->combo_armed = e->combo_pending = 0; sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); sc_reverb_release(&e->reverb); sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); sc_shot_stop(&e->shot); }   // no cue: faded here (a stamp or ch-10 loop too)
     if (cmd == SC_CLASH_START) {             // GO: a fresh deal from the crate; the stream, if it runs clean, is the tune
         e->starts++;
         if (e->crate.n) sc_crate_seed(&e->crate, e->crate_seed + e->starts * 0x9E3779B9u);
@@ -355,7 +355,7 @@ static void clash_cues(sc_engine *e)
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
     if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
-    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_siren_stop(&e->dsiren); sc_phaser_set_depth(&e->phaser, 0); sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); }   // judging: bands open, the echo's tails ring
+    if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_siren_stop(&e->dsiren); sc_phaser_set_depth(&e->phaser, 0); sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); sc_reverb_release(&e->reverb); }   // judging: bands open, the echo's tails ring
     if (q & SC_CUE_ROUND_START) {
         if (e->tune == SC_TUNE_BANK) {       // v0.2: the riddim, the groove with none (or ON)
             sc_riddim_start(&e->riddim);

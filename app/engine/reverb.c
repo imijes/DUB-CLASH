@@ -26,7 +26,7 @@ static void apply(sc_reverb *r)
     for (uint32_t i = 0; i < 3u; i++)
         x[i] = fm_exp2f(((float)r->par[i] - 64.0f) / 32.0f), u[i] = (float)r->par[i] * (1.0f / 127.0f);   // x0.25 .. x4; 0 .. 1
     const float pre_ms = 100.0f * u[2] * u[2], gate_ms = 60.0f + 540.0f * u[0];
-    sc_rv_cfg c = {t, 1.0f, 0.3f, 0.25f, WET * RV_GAIN[t], 0.6f, 1.0f, 0.0f, 0.0f, 0u, 0u};
+    sc_rv_cfg c = {t, 1.0f, 0.3f, 0.25f, WET * (float)r->level / 64.0f * RV_GAIN[t], 0.6f, 1.0f, 0.0f, 0.0f, 0u, 0u};
     switch (t) {
     case SC_RV_ROOM:
         c.rt = x[0] * RT_ROOM, c.damp = fm_minf((1.0f - DAMP_ROOM) * x[1], 1.0f), c.in_k = IN_ROOM * x[2];
@@ -65,8 +65,8 @@ static void apply(sc_reverb *r)
 void sc_reverb_init(sc_reverb *r)
 {
     *r = (sc_reverb){0};
-    r->type = SC_RV_NTYPE; r->sel = SC_RV_ROOM; r->par[0] = r->par[1] = r->par[2] = 64u;
-    sc_ramp_set(&r->send, 0);
+    r->type = SC_RV_NTYPE; r->sel = SC_RV_ROOM; r->par[0] = r->par[1] = r->par[2] = r->level = 64u;
+    sc_ramp_set(&r->send, 0); sc_ramp_set(&r->out, SC_Q15_ONE);
     apply(r);
     r->idle = r->idle_n;
 }
@@ -88,17 +88,36 @@ int sc_reverb_attach(sc_reverb *r, float *buf, int16_t *pre)
 void sc_reverb_set_send(sc_reverb *r, int16_t q15)
 {
     r->send_set = (int16_t)sc_clamp32(q15, 0, SC_Q15_ONE);
-    if (r->send.target != r->send_set) sc_ramp_to(&r->send, r->send_set, SC_RV_RAMP);
+    if (!r->thrown && r->send.target != r->send_set) sc_ramp_to(&r->send, r->send_set, SC_RV_RAMP);
+}
+void sc_reverb_throw(sc_reverb *r, int on)
+{
+    on = on != 0;
+    if (on == r->thrown) return;
+    r->thrown = (uint8_t)on;
+    sc_ramp_to(&r->send, on ? SC_Q15_ONE : r->send_set, SC_RV_RAMP);
+}
+void sc_reverb_kill(sc_reverb *r)
+{
+    if (!r->buf || r->killing) return;
+    if (r->idle >= r->idle_n) { clear(r); return; }   // asleep: nothing to fade
+    r->killing = 1; sc_ramp_to(&r->out, 0, SC_RV_RAMP);
 }
 void sc_reverb_set(sc_reverb *r, uint32_t i, uint8_t v) { if (i < 3u) { r->par[i] = v & 127u; apply(r); } }
 void sc_reverb_set_type(sc_reverb *r, uint8_t type) { r->sel = type < SC_RV_NTYPE ? type : SC_RV_ROOM; apply(r); }
-void sc_reverb_panic(sc_reverb *r) { r->send_set = 0; sc_ramp_set(&r->send, 0); clear(r); }
+void sc_reverb_panic(sc_reverb *r)
+{
+    r->send_set = 0; r->thrown = r->killing = 0; sc_ramp_set(&r->send, 0); sc_ramp_set(&r->out, SC_Q15_ONE); clear(r);
+}
 int sc_reverb_cc(sc_reverb *r, uint8_t cc, uint8_t v)
 {
     if (cc == SC_CC_REVERB_SEND) sc_reverb_set_send(r, (int16_t)(v * 258));
     else if (cc == SC_CC_REVERB_DECAY) sc_reverb_set(r, 0, v);
     else if (cc == SC_CC_REVERB_TONE) sc_reverb_set(r, 1, v);
     else if (cc == SC_CC_REVERB_K3) sc_reverb_set(r, 2, v);
+    else if (cc == SC_CC_REVERB_LEVEL) { r->level = v & 127u; apply(r); }
+    else if (cc == SC_CC_REVERB_THROW) sc_reverb_throw(r, v >= 64u);
+    else if (cc == SC_CC_REVERB_KILL) { if (v >= 64u) sc_reverb_kill(r); }
     else if (cc == SC_CC_REVERB_TYPE) sc_reverb_set_type(r, (uint8_t)((v & 127u) * SC_RV_NTYPE >> 7));
     else return 0;
     return 1;
@@ -194,7 +213,7 @@ SC_HOT void sc_reverb_process(sc_reverb *r, const int16_t *dry, int16_t *io, uin
 {
     if (!r->buf) return;
     if (r->c.type != r->type || r->c.size != r->size_at) lay(r);
-    if (r->idle >= r->idle_n && !r->send.target && sc_ramp_done(&r->send)) return;   // asleep: adds exact zeros
+    if (r->idle >= r->idle_n && !r->send.target && sc_ramp_done(&r->send) && !r->killing) return;   // asleep: adds exact zeros
     for (uint32_t i = 0; i < n; i++) {
         const int16_t s = sc_mul_q15(dry[i], sc_ramp_next(&r->send));
         if (s) r->idle = 0; else if (r->idle < r->idle_n) r->idle++;
@@ -203,6 +222,13 @@ SC_HOT void sc_reverb_process(sc_reverb *r, const int16_t *dry, int16_t *io, uin
         float o;
         if ((r->odd ^= 1u) != 0u) r->x0 = x, o = r->y0;
         else { const float y = room_next(r, 0.5f * (r->x0 + x)); o = 0.5f * (r->y0 + y), r->y0 = y; }
-        io[i] = sc_f16((float)io[i] + o * (1.0f / 64.0f));
+        io[i] = sc_f16((float)io[i] + o * (float)sc_ramp_next(&r->out) * (1.0f / (64.0f * 32768.0f)));
+    }
+    if (r->killing && (sc_ramp_done(&r->out) || r->idle >= r->idle_n)) {   // KILL TAIL: faded out; the lines cleared, the output open again
+        for (uint32_t i = 0; i < SC_RV_BUF; i++) r->buf[i] = 0.0f;
+        for (uint32_t i = 0; i < SC_RV_PRE_N; i++) r->pre[i] = 0;
+        for (uint32_t i = 0; i < SC_RV_NRL; i++) r->lp[i] = 0.0f;
+        r->in = r->x0 = r->y0 = r->gate = 0.0f; r->ghold = 0;
+        r->killing = 0; sc_ramp_set(&r->out, SC_Q15_ONE);
     }
 }

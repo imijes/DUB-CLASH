@@ -24,9 +24,11 @@ enum { SC_RV_ROOM, SC_RV_PLATE, SC_RV_HALL, SC_RV_CHAMBER, SC_RV_GATED, SC_RV_NT
 
 // One-shot channel CCs (engine.c clash_cc): 87 send, 89 DECAY (GATED: LENGTH), 90 TONE (PLATE: DAMPING, HALL: SIZE),
 // 81 TYPE (v * 5 / 128: ROOM PLATE HALL CHAMBER GATED), 82 the type's third (ROOM: INPUT TONE, PLATE and HALL:
-// PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY); 64 as modelled. 86 SPACE is the engine's (it reaches the echo too).
+// PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY); 64 as modelled; 84 LEVEL (its return: 64 as modelled, 127 +6 dB),
+// 12 THROW (>= 64 held: the send to unity in 10 ms, back on release), 13 KILL TAIL (>= 64: the output faded out over
+// 10 ms, then the lines cleared). 86 SPACE is the engine's (it reaches the echo too).
 enum { SC_CC_SPACE = 86, SC_CC_REVERB_SEND = 87, SC_CC_REVERB_DECAY = 89, SC_CC_REVERB_TONE = 90 };
-enum { SC_CC_REVERB_TYPE = 81, SC_CC_REVERB_K3 = 82 };
+enum { SC_CC_REVERB_TYPE = 81, SC_CC_REVERB_K3 = 82, SC_CC_REVERB_LEVEL = 84, SC_CC_REVERB_THROW = 12, SC_CC_REVERB_KILL = 13 };
 
 typedef struct {                  // the reverb as its knobs set it (bs2_fx.c's fx_rv_t), at half the rate
     uint32_t type;
@@ -45,8 +47,10 @@ typedef struct {
     float    mph, x0, y0, gate, gs;   // the sweep's phase; the pair; the gate's gain and the input's slow level
     uint32_t odd, ghold, pre_i;
     sc_ramp  send;                // Q15, per sample
+    sc_ramp  out;                 // Q15: KILL TAIL's fade (back to unity once the lines are cleared)
     int16_t  send_set;
-    uint8_t  sel, par[3];         // TYPE; DECAY, TONE, the third (CC values)
+    uint8_t  sel, par[3], level;  // TYPE; DECAY, TONE, the third; LEVEL (CC values)
+    uint8_t  thrown, killing;     // THROW held; KILL TAIL fading
 } sc_reverb;
 
 void sc_reverb_init(sc_reverb *r);
@@ -56,7 +60,10 @@ void sc_reverb_set_send(sc_reverb *r, int16_t q15);
 void sc_reverb_set(sc_reverb *r, uint32_t i, uint8_t v);   // knob i (0 DECAY, 1 TONE, 2 the third), a CC value
 void sc_reverb_set_type(sc_reverb *r, uint8_t type);
 void sc_reverb_panic(sc_reverb *r);                       // send 0 now, the lines cleared, asleep
-int  sc_reverb_cc(sc_reverb *r, uint8_t cc, uint8_t v);   // 87, 89, 90, 81, 82
+void sc_reverb_throw(sc_reverb *r, int on);              // THROW: the send to unity while on
+void sc_reverb_kill(sc_reverb *r);                        // KILL TAIL: faded out, then cleared (the FX job)
+SC_AI void sc_reverb_release(sc_reverb *r) { sc_reverb_throw(r, 0); }   // JUDGE / ABORT: THROW let go, the tail rings
+int  sc_reverb_cc(sc_reverb *r, uint8_t cc, uint8_t v);   // 87, 89, 90, 81, 82, 84, 12, 13
 // The SPACE macro's map, v 0..127: the reverb send 0 .. 0.78, DECAY 32 .. 127, the echo's TREBLE 64 .. 33 (darker)
 SC_AI int16_t sc_space_send(uint8_t v)  { return (int16_t)((v & 127u) * 200u); }
 SC_AI uint8_t sc_space_decay(uint8_t v) { return (uint8_t)(32u + (v & 127u) * 3u / 4u); }
