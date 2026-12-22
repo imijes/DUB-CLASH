@@ -154,8 +154,9 @@ the screen.
 tone), HPF (the big knob's stepped high-pass) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
 ABORT, all-notes-off and panic. Tap ENV to put the band kills on the knobs, and tap it again to take them off. K1 to K4 kill SUB, BASS, MIDS and
-TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), on the mix
-itself, so they cut the synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click.
+TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
+synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click, while the Space Echo and
+spring tails ring on through the HPF, sweep and phaser.
 K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the
 engine's own value beside it, or the knob's value where the engine keeps none. Tap SEL to step through the deck
 tricks: REWIND, NEXT, BACK and PULL-UP. Hold SEL for half a second to fire the one shown. The clash's usual rules

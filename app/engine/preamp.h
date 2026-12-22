@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Stage A preamp: the bus's insert before the soft clip (voice_bus.h sc_bus_insert). Order: the stepped high-pass
+// Stage A preamp: the HPF a bus insert before the soft clip (voice_bus.h sc_bus_insert), the isolator on the mixer's
+// dry block before the sends (sc_preamp_iso_dry). Order: the stepped high-pass
 // (an 11-position dub-studio HPF: Flat + 10 corners, 18 dB/oct), then the 4-band isolator (Linkwitz-Riley 4th-order
 // crossovers at 90 / 300 / 3000 Hz, all-pass compensated so the open bands sum flat). Every change is ramped over
 // ~10 ms (SC_PRE_RAMP); with the HPF Flat and every band open (ramps done) the insert returns untouched: bit-exact.
@@ -39,7 +40,11 @@ typedef struct {
 } sc_preamp;
 
 void sc_preamp_init(sc_preamp *p);
-void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n);   // sc_bus insert: n <= SC_BLOCK, in place
+void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n);   // both stages (HPF, then the isolator): n <= SC_BLOCK
+// The mixer's split (engine.c): the isolator (the band kills) on the dry block, before the sends (Space Echo, spring)
+// and the bus inserts; the HPF stays a bus insert (with the sweep and the phaser after it)
+void sc_preamp_hpf_insert(void *ctx, int32_t *acc, uint32_t n);   // the HPF alone: n <= SC_BLOCK, in place
+void sc_preamp_iso_dry(sc_preamp *p, int16_t *dry, uint32_t n, uint32_t *clips);   // the isolator alone, int16 in place
 void sc_preamp_band(sc_preamp *p, uint8_t band, int down);    // a band key, by the current mode
 void sc_preamp_mode(sc_preamp *p, uint8_t mode);
 void sc_preamp_hpf(sc_preamp *p, uint8_t step);               // 0 Flat .. SC_HPF_STEPS - 1

@@ -4,10 +4,10 @@
 _Static_assert(SC_RIDDIM_NONE == SC_CLASH_NO_RIDDIM, "the clash takes the deck's index as is");
 
 static void src_dry(void *ctx, int16_t *o, uint32_t n) { const int16_t *d = ((sc_engine *)ctx)->dry; for (uint32_t i = 0; i < n; i++) o[i] = d[i]; }
-SC_HOT static void bus_insert(void *ctx, int32_t *acc, uint32_t n)   // the bus insert: Stage A preamp, then B4's sweep
-{
+SC_HOT static void bus_insert(void *ctx, int32_t *acc, uint32_t n)   // the bus insert: the preamp's HPF, B4's sweep, the phaser
+{                                                                    // (the isolator is the dry block's: before the sends)
     sc_engine *e = ctx;
-    sc_preamp_insert(&e->pre, acc, n);
+    sc_preamp_hpf_insert(&e->pre, acc, n);
     sc_sweep_process(&e->sweep, acc, n);
     sc_phaser_process(&e->phaser, acc, n);   // Stage C
 }
@@ -439,6 +439,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         }
         SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src ? e->usb_src + e->usb_off : 0, e->dry, k, &e->dry_clips);   // B5: -6 dB
         e->usb_off += k;
+        SC_FAR(sc_preamp_iso_dry)(&e->pre, e->dry, k, &e->dry_clips);   // the band kills: every source, before the FX chain
         if (on2 && sc_cpu2_wait(e->cpu2) != 0) { on2 = 0; e->fx_drops++; }   // dropped (given up): redo it here
         if (on2) e->fx_jobs++;
         else { SC_FAR(sc_engine_fx_job)(e); e->fallback_blocks++; }

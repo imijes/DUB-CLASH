@@ -2060,6 +2060,28 @@ static void ho_cmd(sc_midi_router *r, const sc_engine *e, uint8_t cmd)
 {
     sc_event ev = { e->clock.tick, SC_EV_CLASH, 0, 0, cmd, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r->in, &ev);
 }
+// The band kills sit in the mixer before the FX chain: killed, the dry block (what the sends hear) goes quiet while
+// the Space Echo's tail rings on; the bus HPF is the preamp's other half, still a bus insert
+static void test_kill_pre_fx(void)
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK]; sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    sc_event n = { 0, SC_EV_NOTE_ON, 0, SC_PORT_LOCAL, 48, 110, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &n);
+    CC10X(SC_CC_ECHO_SEND, 127); tune_run(&e, out, 300, 0);
+    int32_t pk = 0, ret = 0; for (uint32_t i = 0; i < SC_BLOCK; i++) { pk |= e.dry[i]; ret |= e.fx_ret[i]; }
+    CHECK("kill pre-FX: the note in the dry block, the echo returning", pk && ret);
+    for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 127);
+    tune_run(&e, out, 40, 0);                // past the 10 ms ramps
+    int32_t big = 0; ret = 0;
+    for (uint32_t i = 0; i < SC_BLOCK; i++) { const int32_t a = e.dry[i] < 0 ? -e.dry[i] : e.dry[i]; if (a > big) big = a; ret |= e.fx_ret[i]; }
+    CHECK("kill pre-FX: every band killed: the dry block (the sends' input) silent, the echo's tail rings on",
+          e.pre.kill == 15u && big <= 2 && ret);
+    for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 0);
+    tune_run(&e, out, 200, 0);
+    CHECK("kill pre-FX: opened, the isolator settles out (bypassed again)", !e.pre.kill && !e.pre.iso_on);
+    CHECK("kill pre-FX: the bus insert is the HPF's (the isolator off it)", e.bus.insert != 0 && !e.pre.hpf_on);
+}
 static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fader slam combo, USB silence parity
 {
     static sc_phaser p; static int32_t a[SC_BLOCK], b0[SC_BLOCK];
@@ -3798,7 +3820,7 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
     test_spring();

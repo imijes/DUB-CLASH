@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "preamp.h"
 #include "hot.h"
+#include "voice_bus.h"   /* SC_BLOCK */
 
 // g = tan(pi f / 44100) in Q15. The HPF's corners: Flat (unused g), 70 Hz .. 7.5 kHz.
 static const int16_t hpf_g[SC_HPF_STEPS] = { 0, 163, 233, 350, 584, 1168, 2338, 4700, 7112, 12192, 19388 };
@@ -121,11 +122,12 @@ SC_HOT static int ramps_done(const sc_preamp *p)
     return sc_ramp_done(&p->iso_mix);
 }
 
-SC_HOT void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n)
+// the stages asked (hpf, iso), each only while engaged; at rest each returns the block untouched (bit-exact)
+static SC_HOT void stages(sc_preamp *p, int32_t *acc, uint32_t n, int hpf, int iso)
 {
-    sc_preamp *p = ctx;
-    if (sc_preamp_idle(p)) return;           // at rest: bit-exact
-    if (p->hpf_on && p->glide) {             // one glide step a block
+    hpf &= p->hpf_on; iso &= p->iso_on;
+    if (!hpf && !iso) return;
+    if (hpf && p->glide) {                   // one glide step a block
         p->g = --p->glide ? p->g + p->g_step : p->g_to;
         sc_svf_design(&p->hk, p->g, SC_HPF_K); p->hG = sc_tpt1_G(p->g);
     }
@@ -133,10 +135,23 @@ SC_HOT void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n)
         int32_t v = acc[i];
         if (v > SC_PRE_LIMIT || v < -SC_PRE_LIMIT) { p->clamps++; v = v > 0 ? SC_PRE_LIMIT : -SC_PRE_LIMIT; }
         int32_t x = v * 256;                 // Q8 inside: sub-LSB states for the low corners
-        if (p->hpf_on) x = hpf_tick(p, x);
-        if (p->iso_on) x = iso_tick(p, x);
+        if (hpf) x = hpf_tick(p, x);
+        if (iso) x = iso_tick(p, x);
         acc[i] = (x + 128) >> 8;
     }
-    if (p->hpf_on && !p->step && sc_ramp_done(&p->hpf_mix)) { p->hpf_on = 0; svf_clear(&p->hs, 1); p->hz = 0; p->glide = 0; }
-    if (p->iso_on && !p->kill && ramps_done(p)) { p->iso_on = 0; svf_clear(p->iso, 11); }
+    if (hpf && !p->step && sc_ramp_done(&p->hpf_mix)) { p->hpf_on = 0; svf_clear(&p->hs, 1); p->hz = 0; p->glide = 0; }
+    if (iso && !p->kill && ramps_done(p)) { p->iso_on = 0; svf_clear(p->iso, 11); }
+}
+SC_HOT void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n) { stages(ctx, acc, n, 1, 1); }
+SC_HOT void sc_preamp_hpf_insert(void *ctx, int32_t *acc, uint32_t n) { stages(ctx, acc, n, 1, 0); }
+SC_HOT void sc_preamp_iso_dry(sc_preamp *p, int16_t *dry, uint32_t n, uint32_t *clips)
+{
+    int32_t a[SC_BLOCK];
+    if (!p->iso_on) return;                  // every band open, settled: the dry block untouched
+    for (uint32_t i = 0; i < n; i++) a[i] = dry[i];
+    stages(p, a, n, 0, 1);
+    for (uint32_t i = 0; i < n; i++) {       // the crossovers' overshoot, saturated (counted)
+        if (a[i] > 32767 || a[i] < -32768) { (*clips)++; a[i] = a[i] > 0 ? 32767 : -32768; }
+        dry[i] = (int16_t)a[i];
+    }
 }
