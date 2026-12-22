@@ -56,7 +56,7 @@ echo "== render path: the Space Echo, the reverb, sweep, phaser and usbroute cal
 for f in echo reverb tank; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -Wall -Wextra -Wdouble-promotion -Werror -Ibase/include -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
 for f in sweep phaser usbroute fx_tab; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
 for f in echo reverb tank sweep phaser usbroute; do
-    ext=$(nm -u "app/build/host/rp_$f.o" | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(sc_delay_init|sc_tanh_tab|sc_hb_tab|sc_tank_[a-z]+|sc_bq_set|memset|bzero)?$' || true)
+    ext=$(nm -u "app/build/host/rp_$f.o" | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(sc_delay_init|sc_tanh_tab|sc_hb_tab|sc_tank_[a-z]+|sc_bq_set|sc_sbp_set|memset|bzero)?$' || true)
     if [ -n "$ext" ]; then echo "FAIL $f render path calls out: $ext"; exit 1; fi
 done
 if grep -nE 'int64_t|uint64_t|long long|double|float' app/engine/sweep.c app/engine/sweep.h app/engine/phaser.c app/engine/phaser.h \

@@ -131,9 +131,11 @@ said FX ECHO
 expect sc_fx 1
 turn PRESET 10
 wait 60
-said SEND 40
-expect sc_fx_echo 31
+said BP Q 1.2
+expect sc_echo_bp 64040
 turn PRESET -10
+wait 30
+said BP Q OFF
 turn K1 -4
 wait 30
 expect sc_fxv0 48
@@ -153,8 +155,9 @@ expect sc_echo_mode 6
 expect sc_echo_heads 12
 turn ALGO -2
 wait 30
-said TILT -8
-expect sc_echo_bass 14407
+said BP FREQ 690HZ
+expect sc_echo_bp 56000
+turn ALGO 2
 turn K3 2
 wait 30
 said FEEDBACK 72
@@ -176,7 +179,6 @@ expect sc_echo_push 2
 tap OCT+
 wait 30
 expect sc_echo_push 0
-turn ALGO 2
 turn SELECT -1
 turn SELECT -1
 turn SELECT -1
@@ -199,9 +201,13 @@ said PRE-DELAY 68
 expect sc_fxv6 68
 turn PRESET 5
 wait 30
-said SEND 20
-expect sc_fx_rvsend 15
+said BP Q 0.8
+turn ALGO 10
+wait 30
+said BP FREQ 2.0KHZ
+expect sc_rv_bp 104020
 turn PRESET -5
+turn ALGO -10
 expect sc_rv_level 64
 press OCT-
 wait 30
@@ -273,6 +279,19 @@ turn K2 1
 turn K3 1
 wait 30
 expect sc_ext_level 100
+tap EDIT
+wait 30
+said MIXER SENDS
+turn K1 10
+wait 60
+said ECHO SEND 40
+turn K2 5
+wait 60
+said REVERB SEND 20
+expect sc_fx_echo 31
+expect sc_fx_rvsend 15
+turn K1 -10
+turn K2 -5
 tap EDIT
 wait 30
 said MIXER DONE

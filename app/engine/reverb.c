@@ -77,6 +77,7 @@ void sc_reverb_init(sc_reverb *r)
     r->type = SC_RV_NTYPE; r->sel = SC_RV_ROOM; r->par[0] = r->par[1] = r->par[2] = r->level = 64u;
     sc_ramp_set(&r->send, 0); sc_ramp_set(&r->out, SC_Q15_ONE);
     sc_tank_init(&r->tank, 0);
+    sc_sbp_set(&r->bp, 64, 0);
     apply(r);
     r->idle = r->idle_n;
 }
@@ -87,6 +88,7 @@ static void clear(sc_reverb *r)
     for (uint32_t i = 0; i < SC_RV_NRL; i++) r->lp[i] = 0.0f;
     r->in = r->x0 = r->y0 = r->gate = r->gs = 0.0f; r->ghold = r->pre_i = r->odd = 0;
     SC_FAR(sc_tank_clear)(&r->tank);
+    sc_sbp_rest(&r->bp);
     r->idle = r->idle_n;
 }
 int sc_reverb_attach(sc_reverb *r, float *buf, int16_t *pre)
@@ -123,6 +125,8 @@ void sc_reverb_panic(sc_reverb *r)
 int sc_reverb_cc(sc_reverb *r, uint8_t cc, uint8_t v)
 {
     if (cc == SC_CC_REVERB_SEND) sc_reverb_set_send(r, (int16_t)(v * 258));
+    else if (cc == SC_CC_REVERB_BPQ) sc_sbp_set(&r->bp, r->bp.f, v);
+    else if (cc == SC_CC_REVERB_BPF) sc_sbp_set(&r->bp, v, r->bp.r);
     else if (cc == SC_CC_REVERB_DECAY) sc_reverb_set(r, 0, v);
     else if (cc == SC_CC_REVERB_TONE) sc_reverb_set(r, 1, v);
     else if (cc == SC_CC_REVERB_K3) sc_reverb_set(r, 2, v);
@@ -225,6 +229,7 @@ SC_HOT void sc_reverb_process(sc_reverb *r, const int16_t *dry, int16_t *io, uin
 {
     if (!r->buf) return;
     if (r->c.type != r->type || r->c.size != r->size_at) lay(r);
+    sc_bq_flush(&r->bp.q);            // (the band-pass's state: no denormals)
     if (r->type == SC_RV_SPRING) {    // the second spring: int16 units, the tank at REVERB VOLUME 64's level
         if (r->idle >= r->idle_n && !r->send.target && sc_ramp_done(&r->send) && !r->killing) return;
         const float k = 0.25f * SC_TANK_GAIN * r->c.wet / WET * (1.0f / 32768.0f);
@@ -232,7 +237,7 @@ SC_HOT void sc_reverb_process(sc_reverb *r, const int16_t *dry, int16_t *io, uin
             const int16_t s = sc_mul_q15(dry[i], sc_ramp_next(&r->send));
             if (s) r->idle = 0; else if (r->idle < r->idle_n) r->idle++;
             if (r->idle >= r->idle_n) continue;
-            io[i] = sc_f16((float)io[i] + sc_tank_next(&r->tank, (float)s) * k * (float)sc_ramp_next(&r->out));
+            io[i] = sc_f16((float)io[i] + sc_tank_next(&r->tank, sc_sbp_tick(&r->bp, (float)s)) * k * (float)sc_ramp_next(&r->out));
         }
         if (r->killing && (sc_ramp_done(&r->out) || r->idle >= r->idle_n)) { sc_tank_clear(&r->tank); r->killing = 0; sc_ramp_set(&r->out, SC_Q15_ONE); }
         return;
@@ -242,7 +247,7 @@ SC_HOT void sc_reverb_process(sc_reverb *r, const int16_t *dry, int16_t *io, uin
         const int16_t s = sc_mul_q15(dry[i], sc_ramp_next(&r->send));
         if (s) r->idle = 0; else if (r->idle < r->idle_n) r->idle++;
         if (r->idle >= r->idle_n) continue;
-        const float x = (float)s * 64.0f;
+        const float x = sc_sbp_tick(&r->bp, (float)s * 64.0f);
         float o;
         if ((r->odd ^= 1u) != 0u) r->x0 = x, o = r->y0;
         else { const float y = room_next(r, 0.5f * (r->x0 + x)); o = 0.5f * (r->y0 + y), r->y0 = y; }

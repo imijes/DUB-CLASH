@@ -337,7 +337,8 @@ static struct {
     uint8_t glo;                         /* GLO on the main page: 0 closed, 1..GLO_PAGES a MIDI-channel subpage (SELECT sets) */
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
-    uint8_t se_mode, se_send, se_tilt, se_push;   /* the ECHO subpage's SELECT / PRESET / ALGO, OCT- held */
+    uint8_t se_mode, se_send, se_push;   /* the ECHO subpage's SELECT, its send (MIXER SENDS K1), OCT- held */
+    uint8_t bp[2][2];                    /* the ECHO / REVERB band-pass: [0 echo, 1 reverb][0 Q (PRESET), 1 centre (ALGO)] */
     uint8_t mix, mx_ext, mx_echo;                 /* EDIT: the MIXER page (K1..K4 and the encoders its levels); SELECT's level */
     uint8_t rv_type, rv_send, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (TYPE), PRESET (SEND); its LEVEL (MIXER K2); OCT- */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
@@ -724,13 +725,29 @@ static void fx_say(void) { app_say("FX", FX_NAME[(ui.fx - 1u) % FX_PAGES]); }
 /* the ECHO subpage's other controls, as Bass Something 2's Space Echo: SELECT its MODE (1..12), PRESET the SEND, ALGO
  * the TILT (BASS and TREBLE on one knob: 0 all bass, 64 both flat, 127 all treble); OCT- PUSH (held), OCT+ HOLD (a tap
  * toggles it). The REVERB subpage's PRESET is its SEND too */
-static void send_turn(uint8_t *v, uint8_t cc, int32_t d)
+/* the ECHO and REVERB subpages' send band-pass (fmath.h sc_sbp): PRESET its Q (0 OFF), ALGO its centre; said as
+ * the engine sets them (Q to a tenth, the centre in Hz) */
+static void bp_turn(uint32_t rv, uint32_t freq, int32_t d)
 {
-    char t[8];
+    static const uint8_t CC[2][2] = {{SC_CC_ECHO_BPQ, SC_CC_ECHO_BPF}, {SC_CC_REVERB_BPQ, SC_CC_REVERB_BPF}};
+    uint8_t *v = &ui.bp[rv][freq];
+    char t[12], n[8];
     *v = (uint8_t)sc_art_clamp((int32_t)*v + d * 4, 0, 127);
-    fx_cc(cc, *v);
-    int_text(*v, t);
-    app_say("SEND", t);
+    fx_cc(CC[rv][freq], *v);
+    t[0] = 0;
+    if (freq) {
+        const int32_t hz = (int32_t)(sc_sbp_hz(*v) + 0.5f);
+        int_text(hz < 1000 ? hz : hz / 1000, n);
+        text_cat(t, n);
+        if (hz >= 1000) { text_cat(t, "."); int_text(hz / 100 % 10, n); text_cat(t, n); }
+        text_cat(t, hz < 1000 ? "HZ" : "KHZ");
+    } else if (!*v) {
+        text_cat(t, "OFF");
+    } else {
+        const int32_t q = (int32_t)(sc_sbp_q(*v) * 10.0f + 0.5f);
+        int_text(q / 10, n); text_cat(t, n); text_cat(t, "."); int_text(q % 10, n); text_cat(t, n);
+    }
+    app_say(freq ? "BP FREQ" : "BP Q", t);
     ui.redraw = 1;
 }
 static void echo_enc(uint32_t k, int32_t d)
@@ -741,14 +758,8 @@ static void echo_enc(uint32_t k, int32_t d)
         fx_cc(SC_CC_ECHO_MODE, sc_echo_mode_cc(ui.se_mode));
         int_text(ui.se_mode + 1, t);
         app_say("MODE", t);
-    } else if (k == EN_PRESET) {
-        send_turn(&ui.se_send, SC_CC_ECHO_SEND, d);
     } else {
-        ui.se_tilt = (uint8_t)sc_art_clamp((int32_t)ui.se_tilt + d * 4, 0, 127);
-        fx_cc(SC_CC_ECHO_BASS, (uint8_t)(127u - ui.se_tilt));
-        fx_cc(SC_CC_ECHO_TREBLE, ui.se_tilt);
-        int_text((int32_t)ui.se_tilt - 64, t);
-        app_say("TILT", t);
+        bp_turn(0, k == EN_ALGO, d);
     }
     ui.redraw = 1;
 }
@@ -769,6 +780,19 @@ static void rv_type_turn(int32_t d)
  * dub siren's (CC 19, as LFO held + K1); K4, PRESET, ALGO and OCT- / OCT+ free */
 static void mix_turn(uint32_t k, int32_t d)
 {
+    if (ui.mix == 2u) {                  /* the SENDS subpage: K1 the echo's, K2 the reverb's */
+        static const char *const SN[2] = {"ECHO SEND", "REVERB SEND"};
+        const uint32_t s = k - EN_K1;
+        uint8_t *sv = s ? &ui.rv_send : &ui.se_send;
+        char st[8];
+        if (k != EN_K1 && k != EN_K2) return;
+        *sv = (uint8_t)sc_art_clamp((int32_t)*sv + d * 4, 0, 127);
+        fx_cc(s ? SC_CC_REVERB_SEND : SC_CC_ECHO_SEND, *sv);
+        int_text(*sv, st);
+        app_say(SN[s], st);
+        ui.redraw = 1;
+        return;
+    }
     static const char *const NAME[4] = {"EXT LEVEL", "ECHO LEVEL", "REVERB LEVEL", "SIREN LEVEL"};
     static const uint8_t CC[4] = {SC_CC_EXT_LEVEL, SC_CC_ECHO_VOL, SC_CC_REVERB_LEVEL, SC_CC_DSIREN_LEVEL};
     const uint32_t i = k == EN_SELECT ? 0u : k - EN_K1 + 1u;
@@ -849,7 +873,7 @@ static void bank_text(char *t)
     } else if (ui.fx)
         text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
     else if (ui.mix)
-        text_cat(t, "MIXER");
+        text_cat(t, ui.mix == 1u ? "MIXER" : "SENDS");
 }
 
 /* REC held a second: Bluetooth off or on (kept with the settings, so it stays so at the next power-on) */
@@ -990,9 +1014,9 @@ static void input(void)
             continue;
         }
         if (k == B_EDIT) {                   /* either page: K1..K4 and the encoders to the MIXER's levels, or back */
-            ui.mix ^= 1u;
+            ui.mix = (uint8_t)((ui.mix + 1u) % 3u);   /* LEVELS, SENDS, then closed */
             ui.fx = ui.kill = 0;
-            app_say("MIXER", ui.mix ? "LEVELS" : "DONE");
+            app_say("MIXER", ui.mix == 1u ? "LEVELS" : ui.mix ? "SENDS" : "DONE");
             ui.redraw = 1;
             continue;
         }
@@ -1170,8 +1194,8 @@ static void input(void)
             echo_enc(k, e);
         } else if (ui.fx == 2u && !ui.glo && k == EN_SELECT) {
             rv_type_turn(e);
-        } else if (ui.fx == 2u && !ui.glo && k == EN_PRESET) {   /* the REVERB subpage: PRESET its SEND */
-            send_turn(&ui.rv_send, SC_CC_REVERB_SEND, e);
+        } else if (ui.fx == 2u && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* REVERB: its band-pass */
+            bp_turn(1, k == EN_ALGO, e);
         } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
             if (k == EN_K1)
                 clash_select(SC_CLASH_SEL_RIDDIM, sc_eng.riddim.idx, e);
@@ -1691,7 +1715,7 @@ void app_ui_init(void)
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
     memcpy(ui.fxv, FX_INIT, sizeof ui.fxv);
-    ui.se_tilt = ui.rv_lvl = ui.mx_echo = 64u; ui.mx_ext = 127u;
+    ui.rv_lvl = ui.mx_echo = ui.bp[0][1] = ui.bp[1][1] = 64u; ui.mx_ext = 127u;
     ui.siren_lvl = 127;                      /* the siren's level at unity (siren.h's default) */
     ui.redraw = 1;
 }
@@ -2149,6 +2173,10 @@ int app_expect(const char *what, int *got)
         *got = (int)q15_pct(sc_eng.reverb.send.target);
     else if (!strcmp(what, "sc_echo_fbk"))   /* FEEDBACK x 100, then WOW x 100 (wow * 1000 + ...) */
         *got = (int)(sc_eng.echo.fbk * 100.0f + 0.5f) + (int)(sc_eng.echo.ww * 100.0f - 100.0f + 0.5f) * 1000;
+    else if (!strcmp(what, "sc_echo_bp"))    /* the echo send's band-pass: Q CC + centre CC x 1000 */
+        *got = sc_eng.echo.bp.r + sc_eng.echo.bp.f * 1000;
+    else if (!strcmp(what, "sc_rv_bp"))
+        *got = sc_eng.reverb.bp.r + sc_eng.reverb.bp.f * 1000;
     else if (!strcmp(what, "sc_mix"))
         *got = ui.mix;
     else if (!strcmp(what, "sc_rv_level"))   /* its LEVEL (CC scale), THROW held (+128) */

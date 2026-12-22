@@ -2990,6 +2990,13 @@ static void test_reverb(void)
         sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 0); int wb = ew.ww == 2.0f && ew.wf == 0.0f;
         sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 64); wb &= ew.ww == 1.0f && ew.wf == 1.0f;
         sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 127); wb &= ew.ww == 0.0f && ew.wf == 2.0f;
+        { double bpr[3]; for (int k = 0; k < 3; k++) {   // the send band-pass: off bit for bit; at Q 8 round 2 kHz a 150 Hz tone cut
+              rv_fresh(SC_RV_ROOM, 64, 64, 64); ec_sine(ec_in, 22050, 150, 12000, 0);
+              if (k) { sc_reverb_cc(&rv, SC_CC_REVERB_BPF, 108); sc_reverb_cc(&rv, SC_CC_REVERB_BPQ, k == 1 ? 127 : 0); }
+              rv_run(ec_in, ec_out, 22050); bpr[k] = ec_rms(ec_out, 11025, 22050); }
+          printf("   reverb send band-pass: 150 Hz tone into ROOM, wet rms off %.1f, Q 8 at 4 kHz %.2f, back off %.1f\n", bpr[0], bpr[1], bpr[2]);
+          CHECK("send band-pass (CC 59-62): Q 0 off (as before, bit for bit), Q 8 far from its centre cuts the send > 20 dB, FX-gated",
+                bpr[2] == bpr[0] && bpr[1] < bpr[0] * 0.1 && sc_cc_fx(SC_CC_ECHO_BPQ) && sc_cc_fx(SC_CC_REVERB_BPF)); }
         printf("   echo FEEDBACK 0 / 64 / 127 at INTENSITY 90: tail rms 1-2 s %.1f / %.1f / %.1f\n", r[0], r[1], r[2]);
         CHECK("echo FEEDBACK (CC 8) scales the loop (0 dies sooner, 127 longer), WOW/FLUTTER (CC 58) crossfades 2/0 .. 1/1 .. 0/2, both FX-gated",
               r[0] < r[1] && r[1] < r[2] && wb && sc_cc_fx(SC_CC_ECHO_FEEDBACK) && sc_cc_fx(SC_CC_ECHO_WOBBLE)); }

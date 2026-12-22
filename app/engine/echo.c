@@ -66,9 +66,15 @@ SC_HOT static void rest(sc_echo *e)   // the filters' and the spring's states to
     e->m = e->d = target(e), e->dv = 0.0f;
     lp_set(e, e->m);
     sc_tank_clear(&e->sp);
+    sc_sbp_rest(&e->bp);
     e->sidle = SC_TANK_IDLE;
 }
 
+void sc_sbp_set(sc_sbp *b, uint8_t f, uint8_t r)
+{
+    b->f = f & 127u, b->r = r & 127u, b->to = b->r ? 1.0f : 0.0f;
+    if (b->r) SC_FAR(sc_bq_set)(&b->q, SC_BQ_BP, sc_sbp_hz(b->f), sc_sbp_q(b->r), 0.0f, SC_ECHO_FS);
+}
 int sc_echo_init(sc_echo *e, int16_t *buf, uint32_t len, uint32_t cap_bytes)
 {
     if (!buf || len < 64u || len * 2u > cap_bytes) return 0;
@@ -77,6 +83,7 @@ int sc_echo_init(sc_echo *e, int16_t *buf, uint32_t len, uint32_t cap_bytes)
     for (uint32_t i = 0; i < len; i++) buf[i] = 0;
     e->rate = 0.5f, e->vol = 0.5f, e->bass = 0.5f, e->treble = 0.5f, e->wow = 0.1f, e->spring = 0.5f, e->ig = 1.0f;
     e->fbk = e->ww = e->wf = 1.0f;
+    sc_sbp_set(&e->bp, 64, 0);
     e->heads = 1u; e->tone = 64u; e->sync = SC_ECHO_FREE; e->bpm_x100 = 12000u;
     e->send_set = 0; e->fb_set = SC_ECHO_FB_MAX / 2;   // INTENSITY 0.5 (bs2_se.c's)
     sc_ramp_set(&e->send, 0); sc_ramp_set(&e->fb, e->fb_set); sc_ramp_set(&e->hold, 0);
@@ -152,6 +159,8 @@ int sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v)
     else if (cc == SC_CC_ECHO_BASS) e->bass = u;
     else if (cc == SC_CC_ECHO_TREBLE) sc_echo_set_tone(e, v);
     else if (cc == SC_CC_ECHO_WOW) e->wow = u;
+    else if (cc == SC_CC_ECHO_BPQ) sc_sbp_set(&e->bp, e->bp.f, v);
+    else if (cc == SC_CC_ECHO_BPF) sc_sbp_set(&e->bp, v, e->bp.r);
     else if (cc == SC_CC_ECHO_FEEDBACK) e->fbk = 0.5f + (float)(v & 127u) * (1.0f / 128.0f);
     else if (cc == SC_CC_ECHO_WOBBLE) {   // a crossfade, 64 both x 1, as TILT's bass / treble
         const float b = (float)(v & 127u);
@@ -230,13 +239,14 @@ SC_HOT void sc_echo_process(sc_echo *e, const int16_t *dry, int16_t *wet, uint32
         return;
     }
     sync_set(e);                                             // the tempo may have moved
+    sc_bq_flush(&e->bp.q);                                   // (the band-pass's state: no denormals)
     const int still = !e->send.target && sc_ramp_done(&e->send) && !e->push && !e->held && sc_ramp_done(&e->hold);
     if (e->asleep) {
         if (still) { e->m = e->d = target(e), e->dv = 0.0f; for (uint32_t i = 0; i < n; i++) wet[i] = 0; return; }
         e->asleep = 0;
     }
     for (uint32_t i = 0; i < n; i++) {
-        const float x = (float)dry[i] * (float)sc_ramp_next(&e->send) * (1.0f / 32768.0f) * e->ig;
+        const float x = sc_sbp_tick(&e->bp, (float)dry[i] * (float)sc_ramp_next(&e->send) * (1.0f / 32768.0f) * e->ig);
         const float fb = (float)sc_ramp_next(&e->fb) * (e->fbk / (float)SC_ECHO_FB_ONE);
         const int16_t hg = sc_ramp_next(&e->hold);
         const int on = fm_fabsf(x) >= 0.5f;
