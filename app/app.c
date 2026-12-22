@@ -13,8 +13,8 @@
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
-#define FX_PAGES 5u                      /* FX's subpages: ECHO, REVERB, HPF, PHASER, SIREN */
-#define FX_CTLS 12u                      /* ...their controls, K1..K3 each at most */
+#define FX_PAGES 4u                      /* FX's subpages: ECHO, REVERB, HPF, PHASER (the siren is LFO's) */
+#define FX_CTLS 10u                      /* ...their controls, K1..K3 each at most */
 #define DECK_TRICKS 4u                   /* SEL's deck tricks: REWIND, NEXT, BACK, PULL-UP */
 typedef struct {
     uint32_t magic;
@@ -337,6 +337,7 @@ static struct {
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
+    uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
     uint8_t trick;                       /* SEL: the deck trick shown (a tap the next, a 0.5 s hold fires it) */
     uint32_t sel_t;                      /* SEL went down (0: not held, or its hold already fired) */
     uint8_t home_up, home_pos;           /* the main page's Home scene: on the screen; Player1's idle step */
@@ -374,8 +375,8 @@ static struct {
  * name themselves. Nothing here is destructive: ABORT (HOME) needs a second's hold, a verdict only lands in JUDGE,
  * and the clash refuses the rest out of turn (counted, said). SEQ leaves the page; the keys play throughout. ARP (v2)
  * re-pulls: the stream's next track, between volleys only (the engine's handoff gate, CC 119 the same). */
-static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, NB, NB, B_ENV, B_LFO, B_EDIT, B_HOME, B_ARP};   /* NB: no button
-                                   (RELOAD is SEL's PULL-UP, STAMP CC 104: FX and SEL are the top row's tricks) */
+static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, NB, NB, B_ENV, NB, B_EDIT, B_HOME, B_ARP};   /* NB: no button
+              (RELOAD is SEL's PULL-UP, STAMP CC 104, side B's verdict CC 105 1: FX, SEL, LFO are the top row's tricks) */
 static const char *const HUD_LABEL[SC_HUD_ACTIONS] = {"PLAY GO", "FX RLD", "SEL STP", "ENV A", "LFO B", "EDIT DRW",
                                                       "HOME ABT", "ARP NXT"};
 static void text_cat(char *d, const char *s);
@@ -683,23 +684,26 @@ static void glo_turn(int32_t d)
 /* FX's subpages (the top row's FX, either page): the preamp and dub FX, K1..K3 posting their CCs on the FX track
  * (key_post's queue: the path an FX-channel CC takes, no audio-path code of its own); each shows the engine's own
  * state where it keeps one (MIDI may move it too), else the knob's value */
-static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "HPF", "PHASER", "SIREN"};
+static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "HPF", "PHASER"};
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
     {SC_CC_ECHO_SEND, "SEND"}, {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"},
     {SC_CC_SPRING_SEND, "SEND"}, {SC_CC_SPRING_DECAY, "DECAY"}, {SC_CC_SPRING_SET, "TONE"},
     {SC_CC_HPF, "BIG KNOB"},
-    {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"},
-    {SC_CC_DSIREN, "FIRE"}, {SC_CC_DSIREN_LEVEL, "LEVEL"}};
-static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 3, 6, 7, 10, FX_CTLS};   /* each subpage's first control */
-static const uint8_t FX_INIT[FX_CTLS] = {0, 64, 64, 0, 64, 127, 0, 0, 64, 0, 0, 127};
-static int fx_switch(uint8_t cc) { return cc == SC_CC_DSIREN || cc == SC_CC_PHASER_STAGES || cc == SC_CC_SPRING_SET; }
+    {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"}};
+static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 3, 6, 7, FX_CTLS};   /* each subpage's first control */
+static const uint8_t FX_INIT[FX_CTLS] = {0, 64, 64, 0, 64, 127, 0, 0, 64, 0};
+static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES || cc == SC_CC_SPRING_SET; }
+static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
+{
+    sc_event e = {0, SC_EV_CC, 0, SC_PORT_LOCAL, cc, v, SC_TRACK_FX};
+    sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted */
+}
 static uint32_t q15_pct(int16_t q) { return q > 0 ? (uint32_t)q * 100u / 32767u : 0u; }
 static void fx_live(uint32_t i, char *t)  /* control i's state in the engine (main loop: read only) */
 {
     const uint8_t cc = FX_CTL[i].cc;
     uint32_t pct = 0;
     t[0] = 0;
-    if (cc == SC_CC_DSIREN) { text_cat(t, sc_siren_quiet(&sc_eng.dsiren) ? "OFF" : "ON"); return; }
     if (cc == SC_CC_PHASER_STAGES) { text_cat(t, sc_eng.phaser.six ? "6 ST" : "4 ST"); return; }
     if (cc == SC_CC_PHASER_RATE) { text_cat(t, sc_eng.phaser.on ? "RUN" : "BYP"); return; }
     if (cc == SC_CC_SPRING_SET) { text_cat(t, ui.fxv[i] < 64u ? "DARK" : "BRIGHT"); return; }
@@ -709,7 +713,7 @@ static void fx_live(uint32_t i, char *t)  /* control i's state in the engine (ma
         return;
     }
     if (cc == SC_CC_ECHO_RATE || cc == SC_CC_ECHO_FB || cc == SC_CC_SPRING_DECAY) { int_text(ui.fxv[i], t); return; }
-    pct = cc == SC_CC_DSIREN_LEVEL ? q15_pct(sc_eng.dsiren.level.target) : cc == SC_CC_PHASER_DEPTH ? q15_pct(sc_eng.phaser.depth.target)
+    pct = cc == SC_CC_PHASER_DEPTH ? q15_pct(sc_eng.phaser.depth.target)
         : cc == SC_CC_ECHO_SEND ? q15_pct(sc_eng.echo.send.target) : q15_pct(sc_eng.spring.send.target);
     int_text((int32_t)pct, t);
     text_cat(t, "%");
@@ -727,7 +731,7 @@ static void fx_title(char *t)            /* "FX 2/5 REVERB" */
     text_cat(t, "FX ");
     int_text((int32_t)ui.fx, n);
     text_cat(t, n);
-    text_cat(t, "/5 ");
+    text_cat(t, "/4 ");
     text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
 }
 static void fx_say(void) { app_say("FX", FX_NAME[(ui.fx - 1u) % FX_PAGES]); }
@@ -739,12 +743,11 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K3 on an FX subpage: the 
     if (i >= FX_FIRST[ui.fx])
         return;
     if (fx_switch(FX_CTL[i].cc))
-        v = d > 0 ? 127 : 0;                 /* a switch: right on (fire, six stages, bright), left off */
+        v = d > 0 ? 127 : 0;                 /* a switch: right on (six stages, bright), left off */
     else
         v = sc_art_clamp((int32_t)ui.fxv[i] + d * 4, 0, 127);
     ui.fxv[i] = (uint8_t)v;
-    sc_event e = {0, SC_EV_CC, 0, SC_PORT_LOCAL, FX_CTL[i].cc, (uint8_t)v, SC_TRACK_FX};
-    sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted */
+    fx_cc(FX_CTL[i].cc, (uint8_t)v);
     int_text(v, t);
     app_say(FX_CTL[i].name, t);
     ui.redraw = 1;
@@ -912,6 +915,12 @@ static void input(void)
             ui.redraw = 1;
             continue;
         }
+        if (k == B_LFO) {                    /* either page: the dub siren, held (K1 its level while held) */
+            ui.siren = 1;
+            fx_cc(SC_CC_DSIREN, 127);
+            app_say("SIREN", "ON");
+            continue;
+        }
         if (k == B_SEL) {                    /* either page: a press, acted on when held (or on release) */
             ui.sel_t = plat_ms();
             continue;
@@ -973,6 +982,10 @@ static void input(void)
                 app_say("BUTTON", "REC");
         }
     }
+    if (ui.siren && !(btn >> B_LFO & 1u)) {  /* LFO let go: the siren released (its own tail, as CC 18 < 64) */
+        ui.siren = 0;
+        fx_cc(SC_CC_DSIREN, 0);
+    }
     if (ui.sel_t) {                          /* SEL: held 0.5 s, the trick fires; a tap, the next one */
         if (btn >> B_SEL & 1u) {
             if (plat_ms() - ui.sel_t >= 500u) {
@@ -1004,7 +1017,13 @@ static void input(void)
         ui.turns[k] += e;
         ui.turned_at[k] = plat_ms();
         ui.redraw = 1;
-        if (ui.fx && k >= EN_K1 && k < EN_K1 + 3u) {   /* an FX subpage open (either page): its controls */
+        if (ui.siren && k == EN_K1) {        /* LFO held: K1 the siren's level (CC 19) */
+            char t2[8];
+            ui.siren_lvl = (uint8_t)sc_art_clamp((int32_t)ui.siren_lvl + e * 4, 0, 127);
+            fx_cc(SC_CC_DSIREN_LEVEL, ui.siren_lvl);
+            int_text(ui.siren_lvl, t2);
+            app_say("SIREN LVL", t2);
+        } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 3u) {   /* an FX subpage open (either page): its controls */
             fx_turn(k - EN_K1, e);
         } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
             if (k == EN_K1)
@@ -1560,6 +1579,7 @@ void app_ui_init(void)
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
     memcpy(ui.fxv, FX_INIT, sizeof ui.fxv);
+    ui.siren_lvl = 127;                      /* the siren's level at unity (siren.h's default) */
     ui.redraw = 1;
 }
 
@@ -2014,6 +2034,8 @@ int app_expect(const char *what, int *got)
         *got = !sc_siren_quiet(&sc_eng.dsiren);
     else if (!strcmp(what, "sc_fx_depth"))
         *got = (int)q15_pct(sc_eng.phaser.depth.target);
+    else if (!strcmp(what, "sc_siren_lvl"))  /* LFO's siren: its level knob (CC scale) */
+        *got = ui.siren_lvl;
     else if (!strcmp(what, "sc_trick"))      /* SEL's deck trick shown: 0 REWIND, 1 NEXT, 2 BACK, 3 PULL-UP */
         *got = ui.trick;
     else if (!strcmp(what, "sc_hpf"))        /* the preamp's stepped HPF position (0 FLAT) */

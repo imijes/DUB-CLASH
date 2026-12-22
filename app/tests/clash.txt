@@ -65,11 +65,11 @@ tap ENV
 wait 30
 expect sc_clash 2
 expect sc_clash_wins0 0
-# 16 bars later, JUDGE: LFO gives side B the round, the next one arms with side A's score 0-1
+# 16 bars later, JUDGE: CC 105 = 1 gives side B the round, the next one arms with side A's score 0-1
 wait 32500
 expect sc_clash 4
 shot clash-judge.png
-tap LFO
+midi B9 69 01
 wait 30
 expect sc_clash_wins1 1
 expect sc_clash_round 1
@@ -152,12 +152,17 @@ expect sc_fxv9 20
 expect sc_fx_depth 15
 tap FX
 wait 30
-said FX SIREN
-turn K2 -3
-wait 30
-expect sc_fxv11 115
-tap FX
-wait 30
 expect sc_fx 0
+# LFO: the dub siren, held (K1 its level while held); let go, it releases
+press LFO
+wait 60
+expect sc_fx_siren 1
+said SIREN ON
+turn K1 -3
+wait 30
+expect sc_siren_lvl 115
+release LFO
+wait 2000
+expect sc_fx_siren 0
 expect sc_clash 0
 expect sc_drops 0

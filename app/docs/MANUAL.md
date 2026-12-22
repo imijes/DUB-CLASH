@@ -145,12 +145,15 @@ Bluetooth or USB stream that isn't silent (the 2 s silence gate, as below). OCT,
 under it. SEQ goes straight to the clash page's stage view, and back.
 
 **FX and SEL (either page).** Tap FX to step through ECHO (send, rate, intensity), REVERB (spring send, decay,
-tone), HPF (the big knob's stepped high-pass), PHASER (stages, rate, depth) and SIREN (fire, level), then closed.
+tone), HPF (the big knob's stepped high-pass) and PHASER (stages, rate, depth), then closed. Hold LFO to fire the
+dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
+ABORT, all-notes-off and panic.
 K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the
 engine's own value beside it, or the knob's value where the engine keeps none. Tap SEL to step through the deck
 tricks: REWIND, NEXT, BACK and PULL-UP. Hold SEL for half a second to fire the one shown. The clash's usual rules
 apply: no trick mid-volley (PULL-UP only in one), NEXT held back under live MIDI, and nothing during a reload. On the
-clash page, FX and SEL no longer reload or stamp: PULL-UP reloads, and CC 104 stamps.
+clash page, FX, SEL and LFO no longer reload, stamp or judge: PULL-UP reloads, CC 104 stamps, and CC 105 judges
+(1 gives side B the round).
 
 **FX-channel CCs.** These are taken only on the FX channel (or the one-shots' channel, with FX CH OFF):
 

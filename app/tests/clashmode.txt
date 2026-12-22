@@ -57,7 +57,7 @@ wait 96000
 expect sc_clash 4
 expect sc_clash_round 1
 # side B's win knocks no one out: the next pair arms, side A first (the clash ends on the crew's third knock-out)
-tap LFO
+midi B9 69 01
 wait 30
 expect sc_clash 1
 expect sc_clash_round 2
