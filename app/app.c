@@ -343,6 +343,7 @@ static struct {
     uint8_t rv_type, rv_send, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (TYPE), PRESET (SEND); its LEVEL (MIXER K2); OCT- */
     uint32_t fx_sig;                     /* ...the engine's state as last drawn (a change redraws the subpage) */
     uint8_t kill;                        /* ENV: 1, the PREAMP page (K1..K4 the kills SUB, BASS, MIDS, TOPS; PRESET, ALGO the HPFs) */
+    uint8_t eq[SC_ISO_BANDS];            /* ...its EQ LEVELS subpage (ui.kill 2): the bands' levels, CC scale (64 0 dB) */
     uint8_t hpf[2];                      /* ...its HPFs' last values (echo send, reverb send), CC scale */
     uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
     uint8_t trick;                       /* SEL: the deck trick shown (a tap the next, a 0.5 s hold fires it) */
@@ -848,6 +849,25 @@ static void kill_turn(uint32_t band, int32_t d)
     app_say(KILL_NAME[band % SC_ISO_BANDS], d > 0 ? "KILL" : "OPEN");
     ui.redraw = 1;
 }
+/* ...its EQ LEVELS subpage (a second ENV tap): K1..K4 the SUB / BASS / MIDS / TOPS levels (CC 54-57), said in dB */
+static void eq_turn(uint32_t band, int32_t d)
+{
+    uint8_t *v = &ui.eq[band % SC_ISO_BANDS];
+    char t[12], n[8];
+    *v = (uint8_t)sc_art_clamp((int32_t)*v + d * 4, 0, 127);
+    fx_cc((uint8_t)(SC_CC_ISO_LVL + band), *v);
+    t[0] = 0;
+    if (!*v) {
+        text_cat(t, "OFF");
+    } else {
+        const int32_t db = sc_iso_db10(*v), a = db < 0 ? -db : db;
+        text_cat(t, db < 0 ? "-" : "+");
+        int_text(a / 10, n); text_cat(t, n); text_cat(t, "."); int_text(a % 10, n); text_cat(t, n);
+        text_cat(t, "DB");
+    }
+    app_say(KILL_NAME[band % SC_ISO_BANDS], t);
+    ui.redraw = 1;
+}
 static void hpf_turn(uint32_t i, int32_t d)   /* said as its corner (preamp.h's positions), not the CC value */
 {
     static const char *const HZ[SC_HPF_STEPS] = {"FLAT", "70HZ", "100HZ", "150HZ", "250HZ", "500HZ", "1KHZ", "2KHZ",
@@ -867,7 +887,7 @@ static void bank_text(char *t)
     else if (ui.kill) {
         static const char L[SC_ISO_BANDS] = {'S', 'B', 'M', 'T'};
         uint32_t i;
-        text_cat(t, "PRE ");
+        text_cat(t, ui.kill == 2u ? "EQ  " : "PRE ");
         for (i = 0; i < SC_ISO_BANDS; i++) t[4 + i] = sc_eng.pre.kill >> i & 1u ? L[i] : '.';
         t[4 + SC_ISO_BANDS] = 0;
     } else if (ui.fx)
@@ -1009,7 +1029,7 @@ static void input(void)
             ui.page ^= 1u;
             ui.stage = ui.page;
             ui.home_t = 0;
-            ui.glo = ui.fx = ui.mix = 0;
+            ui.glo = ui.fx = ui.mix = ui.kill = 0;
             app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
             continue;
         }
@@ -1028,9 +1048,9 @@ static void input(void)
             continue;
         }
         if (k == B_ENV) {                    /* either page: K1..K4 to the band kills, or back */
-            ui.kill ^= 1u;
+            ui.kill = ui.kill == 1u ? 2u : 1u;  /* MUTES, EQ LEVELS, round (FX, EDIT, HOME or SEQ take the knobs away) */
             ui.fx = ui.mix = 0;
-            app_say("PREAMP", ui.kill ? "ON" : "DONE");
+            app_say(ui.kill == 2u ? "EQ" : "PREAMP", ui.kill == 2u ? "LEVELS" : "MUTES");
             ui.redraw = 1;
             continue;
         }
@@ -1162,8 +1182,8 @@ static void input(void)
             }
         } else {
             ui.home_t = 0;
-            if (!round && (ui.page || ui.glo)) {
-                ui.page = ui.stage = ui.glo = 0;
+            if (!round && (ui.page || ui.glo || ui.fx || ui.kill || ui.mix)) {   /* (and the knobs' page closed) */
+                ui.page = ui.stage = ui.glo = ui.fx = ui.kill = ui.mix = 0;
                 app_say("HOME", "");
                 ui.redraw = 1;
             }
@@ -1182,8 +1202,9 @@ static void input(void)
             fx_cc(SC_CC_DSIREN_LEVEL, ui.siren_lvl);
             int_text(ui.siren_lvl, t2);
             app_say("SIREN LVL", t2);
-        } else if (ui.kill && k >= EN_K1 && k < EN_K1 + SC_ISO_BANDS) {   /* the kill page (either page) */
-            kill_turn(k - EN_K1, e);
+        } else if (ui.kill && k >= EN_K1 && k < EN_K1 + SC_ISO_BANDS) {   /* the PREAMP page (either page) */
+            if (ui.kill == 2u) eq_turn(k - EN_K1, e);
+            else kill_turn(k - EN_K1, e);
         } else if (ui.kill && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* ...PRESET, ALGO its HPFs */
             hpf_turn(k == EN_ALGO, e);
         } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K3))) {   /* the MIXER page */
@@ -1715,7 +1736,8 @@ void app_ui_init(void)
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
     memcpy(ui.fxv, FX_INIT, sizeof ui.fxv);
-    ui.rv_lvl = ui.mx_echo = ui.bp[0][1] = ui.bp[1][1] = 64u; ui.mx_ext = 127u;
+    ui.rv_lvl = ui.mx_echo = ui.bp[0][1] = ui.bp[1][1] = 64u;
+    memset(ui.eq, 64, sizeof ui.eq); ui.mx_ext = 127u;
     ui.siren_lvl = 127;                      /* the siren's level at unity (siren.h's default) */
     ui.redraw = 1;
 }
@@ -2177,6 +2199,8 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.echo.bp.r + sc_eng.echo.bp.f * 1000;
     else if (!strcmp(what, "sc_rv_bp"))
         *got = sc_eng.reverb.bp.r + sc_eng.reverb.bp.f * 1000;
+    else if (!strcmp(what, "sc_eq_lvl"))     /* the bands' EQ levels (Q14): SUB + BASS x 100000 */
+        *got = sc_eng.pre.lvl[0] + sc_eng.pre.lvl[1] * 100000;
     else if (!strcmp(what, "sc_mix"))
         *got = ui.mix;
     else if (!strcmp(what, "sc_rv_level"))   /* its LEVEL (CC scale), THROW held (+128) */

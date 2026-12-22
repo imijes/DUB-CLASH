@@ -21,6 +21,11 @@ enum { SC_ISO_MOMENTARY, SC_ISO_LATCH, SC_ISO_SOLO };   // a band key: kill whil
 // One-shot channel CCs (engine.c clash_cc): 20-23 a band key (>= 64 press, < 64 release), 24 the key mode
 // (0-42 MOMENTARY, 43-85 LATCH, 86-127 SOLO; a change opens every band), 25 the HPF position (v * 11 / 128, 0 Flat).
 enum { SC_CC_ISO_SUB = 20, SC_CC_ISO_BASS, SC_CC_ISO_MIDS, SC_CC_ISO_TOPS, SC_CC_ISO_MODE, SC_CC_HPF };
+// the bands' EQ levels (the PREAMP page's EQ LEVELS, K1..K4): CC 54-57 SUB, BASS, MIDS, TOPS; 0 off, 1 -40 dB .. 64
+// 0 dB (as before, bit for bit while every band is there and none killed) .. 127 +6 dB; a kill still cuts the band
+#define SC_CC_ISO_LVL 54u
+#define SC_ISO_UNITY  16384     // a band's level at 0 dB (Q14)
+SC_AI int32_t sc_iso_db10(uint8_t v) { v &= 127u; return v >= 64u ? ((int32_t)v - 64) * 60 / 63 : ((int32_t)v - 64) * 400 / 63; }   // dB x 10 (v > 0)
 
 typedef struct {                // a stepped HPF: one in front of each send
     sc_svf_k hk;                // its 2-pole section (k = 1), at the glide's current g
@@ -39,10 +44,12 @@ void sc_hpf_run(sc_hpf *h, const int16_t *in, int16_t *out, uint32_t n);   // en
 
 typedef struct {
     sc_svf   iso[11];           // the crossover tree's states (preamp.c)
-    sc_ramp  band[SC_ISO_BANDS];   // per-band gain (Q15)
+    sc_ramp  band[SC_ISO_BANDS];   // per-band gain (Q14: SC_ISO_UNITY 0 dB, to +6 dB)
+    int16_t  lvl[SC_ISO_BANDS];    // ...each band's EQ level (Q14), the gain an open band ramps to
     sc_ramp  iso_mix;           // dry -> isolated (engaged while any band is killed)
     uint8_t  mode, held, latch, solo;   // solo: a band, or SC_ISO_BANDS for none
     uint8_t  kill;              // bands killed now (bit per band)
+    uint8_t  active;            // a band killed or off 0 dB: the isolator engaged
     uint8_t  iso_on;            // processing (else bypassed, states clear)
     sc_hpf   hpf;               // the Space Echo send's HPF (CC 25)
     uint32_t clamps;            // insert samples clamped at SC_PRE_LIMIT
@@ -54,6 +61,7 @@ void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n);   // both stages (HP
 void sc_preamp_iso_dry(sc_preamp *p, int16_t *dry, uint32_t n, uint32_t *clips);   // the isolator alone, int16 in place
 void sc_preamp_band(sc_preamp *p, uint8_t band, int down);    // a band key, by the current mode
 void sc_preamp_mode(sc_preamp *p, uint8_t mode);
+void sc_preamp_level(sc_preamp *p, uint8_t band, uint8_t v);   // a band's EQ level (CC scale, 64 0 dB)
 void sc_preamp_hpf(sc_preamp *p, uint8_t step);               // 0 Flat .. SC_HPF_STEPS - 1
 void sc_preamp_reset(sc_preamp *p, int hpf);   // every band open (ramped); hpf: the HPF to Flat too (panic)
 void sc_preamp_clear(sc_preamp *p);            // the output is shut (a panic's hold): states and ramps snap to rest

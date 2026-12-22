@@ -156,7 +156,9 @@ modelled, left more slow wow and less flutter, right the reverse; WOW, CC 79, se
 K1 DECAY, K2 TONE, K3 DRIP); K1-K3 the type's own three, e.g. DECAY, TONE,
 INPUT TONE on ROOM; PRESET and ALGO its own send band-pass (Q, centre); hold OCT- to THROW, tap OCT+ to KILL TAIL), and PHASER (stages, rate, depth), then round to ECHO again (ENV, EDIT, HOME or SEQ take the knobs away). Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
-ABORT, all-notes-off and panic. Tap ENV for the PREAMP page, and tap it again to close it: PRESET the Space Echo send's HPF (CC 25), ALGO the reverb send's (CC 91), and the band kills on the knobs. K1 to K4 kill SUB, BASS, MIDS and
+ABORT, all-notes-off and panic. Tap ENV for the PREAMP page: MUTES first (the band kills on K1-K4), tap again for EQ LEVELS (K1-K4 the SUB, BASS, MIDS and
+TOPS levels, CC 54-57: 0 off, noon 0 dB, 127 +6 dB; a mute still cuts its band), and again back to MUTES (FX, EDIT,
+HOME or SEQ close it). On both, PRESET is the Space Echo send's HPF (CC 25) and ALGO the reverb send's (CC 91). K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
 synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click, while the Space Echo and
 reverb tails ring on. The mixer's order: the band kills on every source (the dub siren joins after them, so they never cut it), then two parallel

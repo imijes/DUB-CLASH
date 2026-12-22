@@ -3000,6 +3000,16 @@ static void test_reverb(void)
         printf("   echo FEEDBACK 0 / 64 / 127 at INTENSITY 90: tail rms 1-2 s %.1f / %.1f / %.1f\n", r[0], r[1], r[2]);
         CHECK("echo FEEDBACK (CC 8) scales the loop (0 dies sooner, 127 longer), WOW/FLUTTER (CC 58) crossfades 2/0 .. 1/1 .. 0/2, both FX-gated",
               r[0] < r[1] && r[1] < r[2] && wb && sc_cc_fx(SC_CC_ECHO_FEEDBACK) && sc_cc_fx(SC_CC_ECHO_WOBBLE)); }
+      { static sc_preamp pq; static int16_t qb[8192], qr[8192]; double eq[3]; const uint8_t lv[3] = {127, 0, 64}; uint32_t cl = 0;
+        sc_preamp_init(&pq); ec_sine(qr, 8192, 1000, 8000, 0);
+        for (int k = 0; k < 3; k++) {          // a 1 kHz tone (MIDS) through the isolator, its MIDS level at +6 dB, off, 0 dB
+            sc_preamp_cc(&pq, SC_CC_ISO_LVL + SC_ISO_MIDS, lv[k]);
+            for (int j = 0; j < 8192; j += SC_BLOCK) { memcpy(qb + j, qr + j, SC_BLOCK * 2); sc_preamp_iso_dry(&pq, qb + j, SC_BLOCK, &cl); }
+            eq[k] = ec_rms(qb, 4096, 8192) / ec_rms(qr, 4096, 8192); }
+        memcpy(qb, qr, sizeof qb); sc_preamp_iso_dry(&pq, qb, SC_BLOCK, &cl);
+        printf("   EQ LEVELS: MIDS +6 dB %.2f dB, off %.1f dB, back to 0 dB %.2f dB\n", 20 * log10(eq[0]), 20 * log10(eq[1] + 1e-9), 20 * log10(eq[2]));
+        CHECK("EQ LEVELS (CC 54-57): a band +6 dB, off (> 30 dB down), back at 0 dB the block untouched (bit for bit), FX-gated",
+              fabs(20 * log10(eq[0]) - 6.0) < 0.6 && eq[1] < 0.03 && !memcmp(qb, qr, SC_BLOCK * 2) && !pq.iso_on && sc_cc_fx(SC_CC_ISO_LVL)); }
       CHECK("EXT LEVEL (CC 9): the external sources' level, 127 unity (bit for bit), FX-gated", xl);
       CHECK("SPACE (CC 86): reverb send 0 .. 0.78, DECAY 32 .. 127, the echo's TREBLE 64 .. 33 (darker)", ok);
       // the engine: parallel sends; nothing is quiet while either rings; JUDGE / ABORT ring, PANIC clears

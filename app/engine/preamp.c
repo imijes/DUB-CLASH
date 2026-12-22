@@ -12,15 +12,19 @@ static const sc_svf_k xo[3] = { {210, 32472, 208, 13573}, {700, 31793, 679, 1357
 
 SC_HOT static void svf_clear(sc_svf *s, uint32_t n) { for (uint32_t i = 0; i < n; i++) s[i] = (sc_svf){0, 0}; }
 static void ramp_toward(sc_ramp *r, int16_t g) { if (r->target != g) sc_ramp_to(r, g, SC_PRE_RAMP); }
+// a band's EQ level by CC value, Q14: 0 off, 1 .. 63 -40 dB .. 0 dB, 64 .. 127 0 dB .. +6 dB, even in dB
+static const int16_t iso_lvl[128] = { 0, 164, 176, 190, 204, 219, 236, 254, 273, 294, 316, 340, 366, 394, 424, 456, 490, 528, 568, 611, 657, 707, 760, 818, 880, 947, 1019, 1096, 1179, 1269, 1365, 1468, 1580, 1699, 1828, 1967, 2116, 2277, 2449, 2635, 2835, 3050, 3281, 3530, 3798, 4086, 4395, 4729, 5087, 5473, 5888, 6335, 6815, 7332, 7888, 8486, 9130, 9822, 10567, 11368, 12230, 13158, 14156, 15229, 16384, 16565, 16747, 16932, 17119, 17307, 17498, 17691, 17886, 18083, 18283, 18484, 18688, 18894, 19102, 19313, 19526, 19741, 19959, 20179, 20401, 20626, 20854, 21084, 21316, 21551, 21789, 22029, 22272, 22517, 22765, 23016, 23270, 23527, 23786, 24048, 24314, 24582, 24853, 25127, 25404, 25684, 25967, 26253, 26543, 26835, 27131, 27430, 27733, 28038, 28348, 28660, 28976, 29295, 29618, 29945, 30275, 30609, 30946, 31288, 31633, 31981, 32334, 32690 };
+static int iso_eq(const sc_preamp *p) { for (uint32_t b = 0; b < SC_ISO_BANDS; b++) if (p->lvl[b] != SC_ISO_UNITY) return 1; return 0; }
 
 static void iso_apply(sc_preamp *p)
 {
     uint8_t k = p->mode == SC_ISO_MOMENTARY ? p->held : p->mode == SC_ISO_LATCH ? p->latch
               : p->solo < SC_ISO_BANDS ? (uint8_t)(0xFu & ~(1u << p->solo)) : 0u;
     p->kill = k & 0xFu;
-    if (p->kill && !p->iso_on) { SC_FAR(svf_clear)(p->iso, 11); p->iso_on = 1; }   // engaged from rest: the dry mix fades out
-    for (uint32_t b = 0; b < SC_ISO_BANDS; b++) ramp_toward(&p->band[b], (p->kill >> b) & 1u ? 0 : SC_Q15_ONE);
-    ramp_toward(&p->iso_mix, p->kill ? SC_Q15_ONE : 0);
+    p->active = p->kill || iso_eq(p);
+    if (p->active && !p->iso_on) { SC_FAR(svf_clear)(p->iso, 11); p->iso_on = 1; }   // engaged from rest: the dry mix fades out
+    for (uint32_t b = 0; b < SC_ISO_BANDS; b++) ramp_toward(&p->band[b], (p->kill >> b) & 1u ? 0 : p->lvl[b]);
+    ramp_toward(&p->iso_mix, p->active ? SC_Q15_ONE : 0);
 }
 
 void sc_hpf_clear(sc_hpf *h)
@@ -38,10 +42,10 @@ void sc_hpf_init(sc_hpf *h)
 void sc_preamp_clear(sc_preamp *p)
 {
     SC_FAR(svf_clear)(p->iso, 11);
-    for (uint32_t b = 0; b < SC_ISO_BANDS; b++) sc_ramp_set(&p->band[b], SC_Q15_ONE);
-    sc_ramp_set(&p->iso_mix, 0);
+    for (uint32_t b = 0; b < SC_ISO_BANDS; b++) sc_ramp_set(&p->band[b], p->lvl[b]);   // (the EQ levels kept)
     p->held = p->latch = p->kill = 0; p->solo = SC_ISO_BANDS;
-    p->iso_on = 0;
+    p->active = p->iso_on = (uint8_t)iso_eq(p);
+    sc_ramp_set(&p->iso_mix, p->active ? SC_Q15_ONE : 0);
     sc_hpf_clear(&p->hpf);
 }
 
@@ -49,6 +53,7 @@ void sc_preamp_init(sc_preamp *p)
 {
     p->mode = SC_ISO_MOMENTARY; p->clamps = 0;
     sc_hpf_init(&p->hpf);
+    p->lvl[SC_ISO_SUB] = SC_ISO_UNITY; p->lvl[SC_ISO_BASS] = SC_ISO_UNITY; p->lvl[SC_ISO_MIDS] = SC_ISO_UNITY; p->lvl[SC_ISO_TOPS] = SC_ISO_UNITY;
     sc_preamp_clear(p);
 }
 
@@ -63,6 +68,12 @@ void sc_preamp_band(sc_preamp *p, uint8_t band, int down)
     iso_apply(p);
 }
 
+void sc_preamp_level(sc_preamp *p, uint8_t band, uint8_t v)
+{
+    if (band >= SC_ISO_BANDS) return;
+    p->lvl[band] = iso_lvl[v & 127u];
+    iso_apply(p);
+}
 void sc_preamp_mode(sc_preamp *p, uint8_t mode)
 {
     if (mode > SC_ISO_SOLO || mode == p->mode) return;
@@ -95,6 +106,7 @@ void sc_preamp_reset(sc_preamp *p, int hpf)
 
 int sc_preamp_cc(sc_preamp *p, uint8_t cc, uint8_t v)
 {
+    if (cc >= SC_CC_ISO_LVL && cc < SC_CC_ISO_LVL + SC_ISO_BANDS) { sc_preamp_level(p, (uint8_t)(cc - SC_CC_ISO_LVL), v); return 1; }
     if (cc < SC_CC_ISO_SUB || cc > SC_CC_HPF) return 0;
     if (cc <= SC_CC_ISO_TOPS) sc_preamp_band(p, (uint8_t)(cc - SC_CC_ISO_SUB), v >= 64u);
     else if (cc == SC_CC_ISO_MODE) sc_preamp_mode(p, v < 43u ? SC_ISO_MOMENTARY : v < 86u ? SC_ISO_LATCH : SC_ISO_SOLO);
@@ -119,7 +131,7 @@ SC_HOT static int32_t iso_tick(sc_preamp *p, int32_t x)
     y += sc_mul32_q15(sc_svf_tick(&xo[X3K], &s[9], lo, &bp), sc_ramp_next(&p->band[SC_ISO_MIDS]));
     t = sc_svf_tick(&xo[X3K], &s[10], hi, &bp);
     y += sc_mul32_q15(sc_svf_hp(&xo[X3K], hi, t, bp), sc_ramp_next(&p->band[SC_ISO_TOPS]));
-    return x + sc_mul32_q15(y - x, sc_ramp_next(&p->iso_mix));
+    return x + sc_mul32_q15(y * 2 - x, sc_ramp_next(&p->iso_mix));   // (the bands' gains Q14)
 }
 
 SC_HOT static int32_t hpf_tick(sc_hpf *f, int32_t x)
@@ -166,7 +178,7 @@ static SC_HOT void stages(sc_preamp *p, int32_t *acc, uint32_t n, int hpf, int i
         acc[i] = (x + 128) >> 8;
     }
     if (hpf) hpf_settle(&p->hpf);
-    if (iso && !p->kill && ramps_done(p)) { p->iso_on = 0; svf_clear(p->iso, 11); }
+    if (iso && !p->active && ramps_done(p)) { p->iso_on = 0; svf_clear(p->iso, 11); }
 }
 SC_HOT void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n) { stages(ctx, acc, n, 1, 1); }
 SC_HOT void sc_preamp_iso_dry(sc_preamp *p, int16_t *dry, uint32_t n, uint32_t *clips)
