@@ -4159,6 +4159,27 @@ static void test_space_wash(void)   // SPACE 127 over every send at full: a long
     CHECK("SPACE 127: no bus clipping with every send at full", c1 == 0u);
 }
 
+static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_next)
+{
+    uint32_t p = 0, i, ok = 1, path[SC_HOME_GROOVIN + 1u];
+    ok &= sc_home_next(0, 0, 0) == 0 && sc_home_next(0, 0, 1) == 0;           // silence: SQUAT 5 held, touched or not
+    for (i = 0; i <= SC_HOME_GROOVIN; i++) { path[i] = p; p = sc_home_next(p, 1, 0); }   // music: the walk-in
+    for (i = 0; i <= SC_HOME_GROOVIN; i++) ok &= path[i] == i;               // SQUAT 5, 3, 2, 1, SPIN 1..5, GROOVIN 1
+    CHECK("home clips: music in: SQUAT 5, 3..1, SPIN 1..5, GROOVIN 1", ok);
+    ok = 1; p = SC_HOME_GROOVIN;
+    for (i = 0; i < 2u * (SC_HOME_DUB - SC_HOME_GROOVIN); i++) { p = sc_home_next(p, 1, 0); ok &= p >= SC_HOME_GROOVIN && p < SC_HOME_DUB; }
+    CHECK("home clips: GROOVIN loops while the music plays", ok && sc_home_next(SC_HOME_DUB - 1u, 1, 0) == SC_HOME_GROOVIN);
+    ok = sc_home_next(SC_HOME_GROOVIN + 3u, 1, 1) == SC_HOME_DUB && sc_home_next(SC_HOME_SEQ_LEN - 1u, 1, 1) == SC_HOME_DUB
+         && sc_home_next(SC_HOME_DUB, 1, 1) == SC_HOME_DUB + 1u && sc_home_next(SC_HOME_DUB + 2u, 1, 0) == SC_HOME_GROOVIN;
+    CHECK("home clips: a touch loops DUB; untouched, back to GROOVIN 1", ok);
+    ok = sc_home_next(SC_HOME_DUB + 1u, 0, 1) == SC_HOME_GROOVIN && sc_home_next(SC_HOME_GROOVIN + 4u, 0, 0) == SC_HOME_GROOVIN;
+    for (p = SC_HOME_GROOVIN, i = 0; p && i < 40u; i++) { uint32_t q = sc_home_next(p, 0, 0); ok &= q == p - 1u; p = q; }
+    CHECK("home clips: music out: the walk-in backwards to SQUAT 5 (from either loop through GROOVIN 1)", ok && p == 0u);
+    ok = sc_home_next(SC_HOME_SPIN + 1u, 1, 0) == SC_HOME_SPIN + 2u && sc_home_next(SC_HOME_SPIN + 2u, 0, 0) == SC_HOME_SPIN + 1u
+         && sc_home_next(SC_HOME_SPIN, 1, 1) == SC_HOME_SPIN + 1u;
+    CHECK("home clips: a change midway turns round where it is; a touch in the walk-in waits for GROOVIN", ok);
+}
+
 static void test_gesture(void)   // HOME's gestures (gesture.h): classification, beat-phase tiers, cooldowns, combos
 {
     static sc_gest g; sc_gest_hit h;
@@ -4240,6 +4261,7 @@ int main(int argc, char **argv)
     test_art();
     test_plate();
     test_gesture();
+    test_home_clips();
     test_space_wash();
     test_patrec_crate();
     test_art_cam();

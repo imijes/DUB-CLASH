@@ -407,7 +407,8 @@ static struct {
     uint8_t siren, siren_lvl;            /* LFO held: the dub siren fired (K1 its level, CC 19); its level, CC scale */
     uint8_t trick;                       /* SEL: the deck trick shown (a tap the next, a 0.5 s hold fires it) */
     uint32_t sel_t;                      /* SEL went down (0: not held, or its hold already fired) */
-    uint8_t home_up, home_pos;           /* the main page's Home scene: on the screen; Player1's idle step */
+    uint8_t home_up, home_pos;           /* the main page's Home scene: on the screen; Player1's step (art.h sc_home_next) */
+    uint32_t touch_t;                    /* a knob, button or MIDI FX CC last touched (HOME's DUB clip: within 1 s) */
     uint32_t home_due;                   /* ...when its next step is due (it steps only while audio plays) */
     sc_art_rect home_pend;               /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX */
     uint8_t stage;                       /* the clash page (SEQ): 1, its stage view (the art, the sound man turning) */
@@ -1201,6 +1202,7 @@ static void input(void)
         uint32_t bit = 1u << k;
         if (!(btn & bit) || (ui.btn & bit))
             continue;
+        ui.touch_t = plat_ms() | 1u;         /* HOME: Player1 dubs */
         if (k == B_SEQ) {                    /* the clash page, straight to its stage view */
             ui.page ^= 1u;
             ui.stage = ui.page;
@@ -1396,6 +1398,7 @@ static void input(void)
         char t[12];
         if ((e = plat_enc((int)k)) == 0)
             continue;
+        ui.touch_t = plat_ms() | 1u;         /* HOME: Player1 dubs */
         ui.turns[k] += e;
         ui.turned_at[k] = plat_ms();
         ui.redraw = 1;
@@ -1829,9 +1832,9 @@ static void status_lines(int32_t y, uint32_t pct)
 }
 
 /* The main page's Home scene (ui/art.h, home_art.h): the bedroom backdrop and Player1 at the desk, rows 32..239
- * under the header (which carries the top row's state and the knobs' feedback). Painted whole in bands when it comes up; then Player1's idle
- * steps only while audio plays (sc_engine_audible: a BT / USB stream past its silence gate, or the engine's own),
- * and holds frame 0 in silence. GLO (settings) and FX put their pages over it. Main loop only. */
+ * under the header (which carries the top row's state and the knobs' feedback). Painted whole in bands when it comes up; then Player1
+ * steps through its clips (art.h sc_home_next): SQUAT 5 in silence, the walk-in up to GROOVIN while audio plays
+ * (sc_engine_audible: a BT / USB stream past its silence gate, or the engine's own), DUB while touched, back down after. GLO (settings) and FX put their pages over it. Main loop only. */
 static int home_on(void) { return !ui.page && !ui.glo; }   /* the top row's banks never leave it */
 /* HOME's action popup (engine/gesture.h): a 3-line retro badge over the scene's top: the move or combo, its timing and
  * points, its lineage / block; a 1-bit border and drop shadow, the block's icon (ui/gest_art.h). Never the header: a
@@ -1889,6 +1892,7 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
     while (gest_r != gest_w) {
         const uint32_t e = gest_ring[gest_r % GEST_RING];
         gest_r++;
+        ui.touch_t = now | 1u;               /* a MIDI FX CC: HOME's Player1 dubs too */
         if (home_on() && sc_ok)
             sc_gest_cc(&sc_gest_st, (uint8_t)e, (uint8_t)(e >> 8), now, (uint8_t)(e >> 16));
     }
@@ -1925,19 +1929,20 @@ static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its 
     ui.home_due = now + SC_HOME_FRAME_MS;
     home_band();
 }
-static void home_turn(uint32_t now)      /* each pass: a pending band, or the idle's next step while audio plays */
+#define HOME_TOUCH_MS 1000u
+static void home_turn(uint32_t now)      /* each pass: a pending band, or Player1's next step (art.h sc_home_next) */
 {
     if (!home_on() || !ui.home_up)
         return;
     if (ui.home_pend.y0 < ui.home_pend.y1)
         home_band();
-    else if (!sc_ok || !sc_engine_audible(&sc_eng)) {
-        if (ui.home_pos)
-            home_step(0, now);               /* silence: back to frame 0, held */
+    else if ((int32_t)(now - ui.home_due) >= 0) {
+        const uint32_t to = sc_home_next(ui.home_pos, sc_ok && sc_engine_audible(&sc_eng), ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS);
+        if (to != ui.home_pos)
+            home_step(to, now);
         else
-            ui.home_due = now + SC_HOME_FRAME_MS;   /* (the first step a frame after the audio starts) */
-    } else if ((int32_t)(now - ui.home_due) >= 0)
-        home_step(ui.home_pos + 1u, now);
+            ui.home_due = now + SC_HOME_FRAME_MS;   /* SQUAT 5 held in silence */
+    }
 }
 static void home_draw(uint32_t now)       /* the scene fills the screen under the header (its state up there) */
 {
@@ -2684,7 +2689,7 @@ int app_expect(const char *what, int *got)
         *got = (int32_t)(plat_ms() - ui.msg_until) < 0 ? ui.msg[0][0] << 8 | ui.msg[0][1] : 0;
     else if (!strcmp(what, "sc_home"))       /* the Home scene: 1 on the screen (its paint done), 0 not */
         *got = ui.home_up && ui.home_pend.y0 >= ui.home_pend.y1;
-    else if (!strcmp(what, "sc_home_pos"))   /* ...Player1's idle step (0 held in silence) */
+    else if (!strcmp(what, "sc_home_pos"))   /* ...Player1's step in SC_HOME_SEQ (0 SQUAT 5, held in silence; 9 GROOVIN, 18 DUB) */
         *got = ui.home_pos;
     else if (!strcmp(what, "sc_audible"))
         *got = sc_engine_audible(&sc_eng);

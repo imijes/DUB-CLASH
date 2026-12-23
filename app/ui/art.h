@@ -380,6 +380,21 @@ static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step
     sc_art_rect b = { a->x, a->y, a->x + a->w, a->y + a->h };
     return b;
 }
+/* Player1's clips (home_art.h SC_HOME_SEQ: SQUAT 5, 3, 2, 1, SPIN 1..5, GROOVIN 1..9, DUB 1..6), a step each frame:
+ * steps 0 .. SC_HOME_GROOVIN are the walk-in, up while audio plays, back down in silence (SQUAT 5, step 0, the idle);
+ * GROOVIN loops while audio plays; a knob or button touched within the last second (touched) loops DUB instead, which
+ * goes back to GROOVIN 1 once untouched; silence from either loop goes back through GROOVIN 1 */
+static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched)
+{
+    if (pos >= SC_HOME_SEQ_LEN) return 0;
+    if (!audible) return pos > SC_HOME_GROOVIN ? SC_HOME_GROOVIN : pos ? pos - 1u : 0u;
+    if (pos < SC_HOME_GROOVIN) return pos + 1u;
+    if (pos >= SC_HOME_DUB) return !touched ? SC_HOME_GROOVIN : pos + 1u < SC_HOME_SEQ_LEN ? pos + 1u : SC_HOME_DUB;
+    if (touched) return SC_HOME_DUB;
+    return pos + 1u < SC_HOME_DUB ? pos + 1u : SC_HOME_GROOVIN;
+}
+_Static_assert(SC_HOME_SQUAT == 0u && SC_HOME_SPIN < SC_HOME_GROOVIN && SC_HOME_GROOVIN < SC_HOME_DUB && SC_HOME_DUB < SC_HOME_SEQ_LEN,
+               "Player1's clips: the walk-in, GROOVIN, then DUB last");
 static inline void sc_home_draw(uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)   // r: stage rows
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
