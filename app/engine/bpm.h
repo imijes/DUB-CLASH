@@ -24,11 +24,13 @@
 #define SC_BPM_MIN_X100   6000u
 #define SC_BPM_MAX_X100   18000u
 #define SC_BPM_CONF_MIN   35u     // % peak over the lags' mean: below it the estimate is not counted
-#define SC_BPM_HYST_X100  50u     // a lock or nudge moves only past 0.5 BPM
+#define SC_BPM_HYST_X100  50u     // a lock or nudge moves only past 0.5 BPM (tap / ARM; the echo's gate)
+#define SC_BPM_FOLLOW_HYST_X100 150u   // FOLLOW / AUTO: the clock moves only past 1.5 BPM
+#define SC_BPM_SLEW_X100  100u    // a lock moves at most 1 BPM an analysis (~0.5 s)
 #define SC_BPM_TOL_PCT    2u      // a candidate within 2 % of the median / lock agrees with it
-#define SC_BPM_OCT_PCT    4u      // within 4 % of x2 / x0.5 the lock: folded onto it
-#define SC_BPM_LOCK_N     3u      // agreeing estimates to lock
-#define SC_BPM_MISS_N     4u      // disagreeing estimates in a row to lose a lock
+#define SC_BPM_OCT_PCT    4u      // within 4 % of x2 / x0.5 / x3/2 / x2/3 the lock (octaves, the skank's triplet flip): folded onto it
+#define SC_BPM_LOCK_N     4u      // agreeing estimates (of the last 5) to lock
+#define SC_BPM_MISS_N     6u      // disagreeing estimates in a row to lose a lock (~3 s)
 #define SC_BPM_HIST       5u      // the median's estimates
 #define SC_BPM_TAPS       4u      // tap intervals averaged
 

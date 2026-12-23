@@ -2054,6 +2054,21 @@ void app_frame(void)
     btin_poll();
     input();
     speak();
+    {   /* the audio BPM and the clock, said when they move (read-only: the render owns them) */
+        static uint32_t said = UINT32_MAX;
+        static const char *const TIER[3] = {"INT", "MIDI", "AUDIO"};
+        const uint32_t lk = sc_bpm_st.lock_x100 / 10u, ck = sc_eng.clock.bpm_x100 / 10u, tr = sc_eng.cauto.tier;
+        const uint32_t key = (lk << 16) ^ (ck << 3) ^ (tr << 1) ^ sc_bpm_st.state;
+        if (key != said) {
+            char a[24] = "BPM ", b[24] = "CLK ";
+            if (sc_bpm_st.lock_x100) { char n[10]; dec_text(n, (int32_t)lk); text_cat(a, n); }
+            text_cat(a, sc_bpm_st.state == SC_BPM_LOCKED ? " LOCK" : " SEARCH");
+            text_cat(b, TIER[tr < 3u ? tr : 0u]); text_cat(b, " ");
+            { char n[10]; dec_text(n, (int32_t)ck); text_cat(b, n); }
+            if (said != UINT32_MAX) app_say(a, b);
+            said = key;
+        }
+    }
     for (i = 0; i < NE; i++)                 /* an encoder's light goes out */
         if (ui.turned_at[i] && now - ui.turned_at[i] < 400u && now > lit_until)
             lit_until = ui.turned_at[i] + 300u;

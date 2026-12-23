@@ -1886,10 +1886,42 @@ static void test_bpm(void)
     uint32_t v = sc_bpm_bar(&b, 2u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, 12000);
     CHECK("bpm: FOLLOW: the lock at a bar line", v == b.lock_x100 && !sc_bpm_bar(&b, 2u * SC_CLK_BAR_TICKS + 5u, SC_CLK_BAR_TICKS, 12000));
     CHECK("bpm: FOLLOW: within the hysteresis, no nudge", !sc_bpm_bar(&b, 3u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, b.lock_x100 + SC_BPM_HYST_X100 - 1u));
+    CHECK("bpm: FOLLOW hysteresis 1.5 BPM: 1 BPM off no nudge, 2 BPM off one", !sc_bpm_bar(&b, 4u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, b.lock_x100 + 100u)
+          && sc_bpm_bar(&b, 5u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, b.lock_x100 + 200u) == b.lock_x100);
+    {   // the skank's triplet flip: 3:2 and 2:3 against a lock fold onto it
+        static sc_bpm s; uint32_t ts = 0;
+        sc_bpm_init(&s, 44100); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 6300);
+        bpm_feed_s(&s, &ts, 42000, 10);
+        const int l63 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 6300); uint32_t f = s.folds;
+        bpm_feed_s(&s, &ts, 28000, 10);
+        CHECK("bpm: 3:2 (94.5 heard) against a 63 lock: folded, the lock holds", l63 && s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 6300) && s.folds > f);
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 9450);
+        bpm_feed_s(&s, &ts, 28000, 10); f = s.folds; const int l94 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 9450);
+        bpm_feed_s(&s, &ts, 42000, 10);
+        CHECK("bpm: 2:3 (63 heard) against a 94.5 lock: folded, the lock holds", l94 && s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 9450) && s.folds > f);
+        // lock-in: SC_BPM_LOCK_N agreeing estimates, not fewer
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000);
+        uint32_t good_at_lock = 0; int16_t x[SC_BLOCK];
+        for (uint32_t i = 0; i < 12u * 44100u / SC_BLOCK && s.state != SC_BPM_LOCKED; i++) {
+            for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) x[j] = bpm_click(ts, 22050);
+            sc_bpm_feed(&s, sc_bpm_energy(x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
+            good_at_lock = s.analyses - s.lowconf;
+        }
+        CHECK("bpm: lock-in takes 4 agreeing estimates", s.state == SC_BPM_LOCKED && good_at_lock >= SC_BPM_LOCK_N && SC_BPM_LOCK_N >= 4u);
+        // slew: the music drifts 120 -> 121.8 (in tolerance): the lock follows at <= 1 BPM an analysis
+        uint32_t prev = s.lock_x100, maxstep = 0;
+        for (uint32_t i = 0; i < 8u * 44100u / SC_BLOCK; i++) {
+            for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) x[j] = bpm_click(ts, 21724);
+            sc_bpm_feed(&s, sc_bpm_energy(x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
+            const uint32_t st = s.lock_x100 > prev ? s.lock_x100 - prev : prev - s.lock_x100; if (st > maxstep) maxstep = st; prev = s.lock_x100;
+        }
+        CHECK("bpm: a drifting tempo: the lock slews (<= 1 BPM a step) and arrives", s.state == SC_BPM_LOCKED && maxstep <= SC_BPM_SLEW_X100
+              && bpm_near(s.lock_x100, 12180));
+    }
     sc_bpm_cmd(&b, SC_BPM_CMD_MODE, SC_BPM_DISPLAY);
     for (int i = 0; i < 4; i++) { sc_bpm_cmd(&b, SC_BPM_CMD_TAP, 0); sc_bpm_feed(&b, 0, 22050, SC_BPM_HOLD_NOSTREAM); }   // a tap each 0.5 s
     CHECK("bpm: tap tempo (4 taps at 0.5 s): 120, due at the next bar", b.tap_x100 == 12000 && b.pending == 12000
-          && !sc_bpm_bar(&b, 3u * SC_CLK_BAR_TICKS + 7u, SC_CLK_BAR_TICKS, 9000) && sc_bpm_bar(&b, 4u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, 9000) == 12000);
+          && !sc_bpm_bar(&b, 5u * SC_CLK_BAR_TICKS + 7u, SC_CLK_BAR_TICKS, 9000) && sc_bpm_bar(&b, 6u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, 9000) == 12000);
     // the engine: USB audio in, route off (no frames delivered), then routed; CPU2 (mock) runs the worker
     static sc_evq q; static sc_engine u; sc_cpu2_ops ops = { m_start, m_alive, 0, m_run, m_wait }; sc_cpu2 c; static sc_bpm eb;
     sc_cpu2_init(&c, &ops); up = 1; beat = 1; sc_cpu2_poll(&c); sc_cpu2_poll(&c);
@@ -1994,6 +2026,10 @@ static void test_clkauto(void)
           && e.echo.rate > 0.78f && e.echo.rate < 0.79f && e.clock.bpm_x100 == 9000);
     sc_clkauto_set(&e.cauto, &e.csrc, &e.clock, 0);
     ca_run(&e, &q, &t, 0, 100, 1, 2);
+    sc_event c40 = { e.clock.tick, SC_EV_CC, 9, SC_PORT_LOCAL, SC_CC_BPM_SYNC, 127, SC_TRACK_SHOT }; sc_evq_push(&q, &c40); ca_run(&e, &q, &t, 0, 0, 0, 1);
+    const int on40 = e.cauto.on; c40.tick = e.clock.tick; c40.d2 = 70; sc_evq_push(&q, &c40); ca_run(&e, &q, &t, 0, 0, 0, 1);
+    CHECK("clkauto: CC 40: 127 AUTO on, 70 FOLLOW (AUTO off)", on40 && !e.cauto.on && b.mode == SC_BPM_FOLLOW);
+    c40.tick = e.clock.tick; c40.d2 = 0; sc_evq_push(&q, &c40); ca_run(&e, &q, &t, 0, 0, 0, 1);
     CHECK("clkauto: AUTO off again (opt-out): MIDI clock + notes ignored", !e.cauto.on && e.csrc.src == SC_CLK_INT && e.clock.bpm_x100 == 9000);
 }
 static void test_clocksrc(void)

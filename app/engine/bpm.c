@@ -81,6 +81,8 @@ SC_HOT static void conclude(sc_bpm *b)
         if (b->state == SC_BPM_LOCKED) {   // the guard: x2 / x0.5 the lock folds onto it
             if (near_pct(pick, ref * 2u, SC_BPM_OCT_PCT)) pick /= 2u;
             else if (near_pct(pick * 2u, ref, SC_BPM_OCT_PCT)) pick *= 2u;
+            else if (near_pct(pick * 2u, ref * 3u, SC_BPM_OCT_PCT)) pick = pick * 2u / 3u;   // 3:2 (63 locked, 94 heard)
+            else if (near_pct(pick * 3u, ref * 2u, SC_BPM_OCT_PCT)) pick = pick * 3u / 2u;   // 2:3 (94 locked, 63 heard)
         }
         if (pick != cand) b->folds++;
         cand = pick;
@@ -97,7 +99,9 @@ SC_HOT static void conclude(sc_bpm *b)
         if (agree >= SC_BPM_LOCK_N) { b->state = SC_BPM_LOCKED; b->lock_x100 = med; b->misses = 0; }
     } else if (near_pct(cand, b->lock_x100, SC_BPM_TOL_PCT)) {
         b->misses = 0;
-        if (udiff(med, b->lock_x100) >= SC_BPM_HYST_X100 && near_pct(med, b->lock_x100, SC_BPM_TOL_PCT)) b->lock_x100 = med;
+        if (udiff(med, b->lock_x100) >= SC_BPM_HYST_X100 && near_pct(med, b->lock_x100, SC_BPM_TOL_PCT))   // slewed
+            b->lock_x100 = med > b->lock_x100 ? b->lock_x100 + (med - b->lock_x100 > SC_BPM_SLEW_X100 ? SC_BPM_SLEW_X100 : med - b->lock_x100)
+                                              : b->lock_x100 - (b->lock_x100 - med > SC_BPM_SLEW_X100 ? SC_BPM_SLEW_X100 : b->lock_x100 - med);
     } else if (++b->misses >= SC_BPM_MISS_N) { b->state = SC_BPM_SEARCH; b->misses = 0; }
 }
 
@@ -144,7 +148,7 @@ uint32_t sc_bpm_bar_ex(sc_bpm *b, uint32_t tick, uint32_t bar_ticks, uint32_t cl
     uint32_t v = 0;
     if (b->pending) { v = b->pending; b->pending = 0; }
     else if ((follow || b->mode != SC_BPM_DISPLAY) && b->state == SC_BPM_LOCKED && !b->hold) {
-        if (udiff(b->lock_x100, clock_x100) >= SC_BPM_HYST_X100) v = b->lock_x100;
+        if (udiff(b->lock_x100, clock_x100) >= (follow || b->mode == SC_BPM_FOLLOW ? SC_BPM_FOLLOW_HYST_X100 : SC_BPM_HYST_X100)) v = b->lock_x100;
         if (b->mode == SC_BPM_ARM && !follow) b->mode = SC_BPM_DISPLAY;   // once: nudged, or already in step
     }
     if (v == clock_x100) v = 0;

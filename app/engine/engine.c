@@ -295,6 +295,12 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_GROOVE_GUITAR) { sc_guitar_set_level(&e->groove.guitar, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_SECTION_LEVEL) { sc_section_set_level(&e->section, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_MODE) { e->groove.mode = v >= 64u ? SC_GROOVE_ON : SC_GROOVE_AUTO; return; }
+    if (cc == SC_CC_BPM_SYNC) {           // CC 40 (clkauto.h): the audio BPM's say over the clock
+        const uint8_t z = (uint8_t)(v >> 5);
+        sc_clkauto_set(&e->cauto, &e->csrc, &e->clock, z == 3u);
+        if (e->bpm) sc_bpm_cmd(e->bpm, SC_BPM_CMD_MODE, z == 1u ? SC_BPM_ARM : z == 2u ? SC_BPM_FOLLOW : SC_BPM_DISPLAY);
+        return;
+    }
     if (cc == SC_CC_CLOCK_SRC) { sc_clkauto_set(&e->cauto, &e->csrc, &e->clock, 0); sc_clocksrc_set(&e->csrc, sc_clocksrc_cc(v)); return; }   // a hand pick: AUTO off
     if (cc == SC_CC_CLASH_MODE) {            // Clash mode on / off: between clashes only
         if (e->clash.state == SC_CLASH_IDLE || e->clash.state == SC_CLASH_DONE) e->clash.cfg.chain = v >= 64u;
