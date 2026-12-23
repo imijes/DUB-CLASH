@@ -11,20 +11,15 @@ tap SEQ
 wait 30
 expect sc_page 1
 said CLASH PAGE
-# out of turn: RELOAD (SEL's PULL-UP trick: two taps to it, a 0.5 s hold fires it) while idle is refused, counted
-# and said; the clash stays idle
-tap SEL
+# SEL's deck tricks: REWIND (the pull-up) and NEXT, a tap each to the next (the old RELOAD pull-up is gone)
 tap SEL
 wait 30
-expect sc_trick 2
-said TRICK PULL-UP
-press SEL
-wait 520
-release SEL
+expect sc_trick 1
+said TRICK NEXT
+tap SEL
 wait 30
-expect sc_clash 0
-expect sc_clash_rej 1
-said REFUSED
+expect sc_trick 0
+said TRICK REWIND
 # PLAY starts: armed, a bar later (2 s at 120 BPM) the round plays
 tap PLAY
 wait 30
@@ -47,17 +42,21 @@ expect sc_clash_noslot 1
 expect sc_clash_stamps 0
 said NO SLOT
 expect sc_clash_dubs 0
-# SEL's PULL-UP held: pulled up for a beat, then playing again
+# SEL's REWIND held mid-volley: the pull-up, taken (no BT here: the scratch alone, its slot not in the empty
+# bank, counted); the volley plays on, nothing more refused (the 1: the stamp's NO SLOT)
 press SEL
 wait 520
 release SEL
 wait 30
-expect sc_clash 3
+expect sc_clash 2
+expect sc_clash_rej 1
+expect sc_scrub_sfx 1
+expect sc_scrub_sfx_miss 1
 wait 600
 listen
 expect sc_clash 2
-expect sc_riddim_miss 2
-expect sc_cues_missing 2
+expect sc_riddim_miss 1
+expect sc_cues_missing 1
 expect sc_stabs 0
 # a verdict out of turn is refused: the round goes on
 midi B9 69 00
@@ -65,8 +64,8 @@ wait 30
 expect sc_clash 2
 expect sc_clash_wins0 0
 # 16 bars later, judged at once by the tricks' scores (no verdict by hand): the ISO kills above read as a DROP-OUT,
-# 150 - 0, side A's round; the next one arms
-wait 32500
+# 150 - 0, side A's round; the next one arms (no pull-up pause in the volley now)
+wait 31900
 expect sc_clash_score_a 150
 expect sc_clash_wins0 1
 expect sc_clash_draws 0
@@ -99,12 +98,12 @@ expect sc_clash_wins1 0
 # (the panic holds the master shut while the delay lines empty: quiet after that)
 wait 1000
 expect sc_quiet 1
-# the page's knobs: K1 riddim, K2 stamp slot (the bank is empty: NONE, nothing sent)
+# the page's knobs map nothing of their own (no bank up): K1 and K2 only name themselves; no riddim or slot sent
 listen
 turn K1 1
-said RIDDIM NONE
+said K1 1
 turn K2 -1
-said SLOT NONE
+said K2 -1
 expect sc_clash_rej 0
 # a panic keeps the selection: only the clash's play is cleared
 midi B9 78 00
@@ -307,7 +306,8 @@ wait 30
 said VOCAL CANCEL OFF
 tap HOME
 wait 60
-expect sc_kill 0
+# (HOME keeps the knobs' bank: PREAMP still on them)
+expect sc_kill 1
 tap EDIT
 wait 30
 said MIXER LEVELS
@@ -372,7 +372,7 @@ said MIXER LEVELS
 expect sc_mix 1
 tap HOME
 wait 60
-expect sc_mix 0
+expect sc_mix 1
 # LFO: the dub siren, held (K1 its level while held); let go, it releases
 press LFO
 wait 60
@@ -412,6 +412,7 @@ expect sc_fx 1
 tap SEQ
 tap SEQ
 wait 30
-expect sc_fx 0
+# (SEQ keeps the knobs' bank)
+expect sc_fx 1
 expect sc_clash 0
 expect sc_drops 0

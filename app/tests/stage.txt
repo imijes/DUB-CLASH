@@ -5,17 +5,19 @@ wait 600
 expect sc_home 1
 expect sc_home_pos 0
 shot home.png
+# GLO: the settings' bank on the knobs, no screen of its own (the Home scene stays); round to closed
 tap GLO
 wait 30
-expect sc_stage 0
-expect sc_home 0
+expect sc_home 1
+expect sc_glo 1
 tap GLO
 wait 30
 tap SEQ
 wait 60
 expect sc_page 1
 expect sc_stage 1
-expect sc_glo 0
+# (SEQ keeps the knobs' bank: GLO's second)
+expect sc_glo 2
 expect sc_stage_frame 0
 expect sc_stage_pend 0
 # no clash on: Player1 walks in from the right (106 px off, one step in by now; 9 px a step every 100 ms, its idle on at 200 ms), the crew grooving
@@ -68,7 +70,7 @@ expect sc_clash 1
 wait 4100
 expect sc_clash 2
 # side A's round: the crew holds its frame 0 (a stare-down) until two pull-ups (or stamps) unlock its groove
-# (Clash mode: a pull-up restarts on the next bar line, so the second waits for the first's restart)
+# (a pull-up: SEL's REWIND held, taken mid-volley; two of them hype the crew)
 wait 600
 expect sc_stage_groove 0
 expect sc_stage_speaker 0
@@ -98,19 +100,17 @@ tap SEQ
 wait 2500
 expect sc_stage 1
 shot stage-back.png
-# GLO on the clash page: the settings (the main page, its first subpage)
+# GLO on the clash page: the settings' bank, the stage stays up
 tap GLO
 wait 30
-expect sc_stage 0
-expect sc_page 0
-expect sc_glo 1
-tap GLO
-tap GLO
+expect sc_stage 1
+expect sc_page 1
+expect sc_glo 3
 tap GLO
 tap GLO
 tap GLO
 wait 1500
 expect sc_glo 0
-expect sc_home 1
+expect sc_stage 1
 expect sc_drops 0
 expect sc_dry_clips 0

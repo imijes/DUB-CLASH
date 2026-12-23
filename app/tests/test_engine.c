@@ -2574,9 +2574,14 @@ static void test_scrub(void)
     CHECK("scrub: GO cancels a hold (START)", e.scrub.cancel == c0 + 1u);
     while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 50, 1);
-    sc_evq_push(&r.in, &ev); ev.d1 = SC_CLASH_BACK; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("scrub: mid-volley REWIND and BACK refused (counted), nothing asked", e.scrub.req == rq && e.scrub.held[SC_HO_MIDVOLLEY] == 2
-          && e.clash.rejected == rej + 2u && e.tune_falls == tf);
+    { const uint32_t rw = e.scrub.rewinds;
+      sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+      CHECK("scrub: a mid-volley REWIND (the pull-up) taken: the BT tune rewound", e.scrub.req != rq && e.scrub.rewinds == rw + 1u
+            && e.clash.rejected == rej);
+      rq = e.scrub.req; }
+    ev.d1 = SC_CLASH_BACK; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub: mid-volley BACK refused (counted), nothing asked", e.scrub.req == rq && e.scrub.held[SC_HO_MIDVOLLEY] == 1
+          && e.clash.rejected == rej + 1u && e.tune_falls == tf);
     CC10X(SC_CC_CLASH_RELOAD, 127); tune_run(&e, out, 1, 1);
     ev.d1 = SC_CLASH_REWIND; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
     CHECK("scrub: in a reload REWIND is held back as RELOAD", e.clash.state == SC_CLASH_RELOAD && e.scrub.req == rq && e.scrub.held[SC_HO_RELOAD] == 1);
@@ -2655,10 +2660,10 @@ static void test_scrub_duck(void)   // after test_bank: bank_raw holds the baked
     CC10X(SC_CC_CLASH_START, 127); while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 50, 1); uint32_t p1 = e.shot.played;
     ev.d1 = SC_CLASH_REWIND; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("scrub sfx: a mid-volley REWIND refused: no SFX", e.scrub.sfx == 2 && e.shot.played == p1 && e.scrub.held[SC_HO_MIDVOLLEY] == 1);
+    CHECK("scrub sfx: a mid-volley REWIND (the pull-up) fires it too", e.scrub.sfx == 3 && e.shot.played == p1 + 1u && e.scrub.held[SC_HO_MIDVOLLEY] == 0);
     sc_bank none; sc_bank_load(&none, 0, 0); sc_engine_bank(&e, &none);
     CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 600, 1); sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("scrub sfx: the slot gone with the bank: counted missed, nothing played", e.scrub.sfx == 3 && e.scrub.sfx_miss == 2 && e.shot.played == p1);
+    CHECK("scrub sfx: the slot gone with the bank: counted missed, nothing played", e.scrub.sfx == 4 && e.scrub.sfx_miss == 2 && e.shot.played == p1 + 1u);
 }
 // v2 slice 5: a bank shaped like the baked one (BASS, SKANK loops, HORN, then REWIND last: a 16 kHz one-shot), so the
 // boot rule and the SFX can be checked without .staging/ (the real rewind.wav is local only)
@@ -2746,7 +2751,7 @@ static void test_guards(void)
     CHECK("guard section: the SFX slot off (NONE), the stab is 3 again",
           sc_engine_scrub_sfx_slot(&e, SC_SCRUB_SFX_NONE, SC_SCRUB_SFX_VEL) && e.section.stab == 3);
     sc_section_avoid(&e.section, 2);
-    CHECK("guard section: avoiding the callout's slot leaves the stab alone", e.section.callout == 2 && e.section.stab == 3);
+    CHECK("guard section: the avoided slot is no callout either: the next one-shot takes both", e.section.callout == 3 && e.section.stab == 3);
     // the stamp slot: one-shots only, the default the first one-shot (index 0 is a loop here)
     CHECK("guard stamp: the default slot is the first one-shot, not loop 0", e.clash.cfg.stamp_idx == 2);
     CHECK("guard stamp: loop slots refused, the slot kept", !sc_engine_clash_stamp_slot(&e, 0, 127)
@@ -2773,7 +2778,7 @@ static void test_guards(void)
     CHECK("guard abort: the abort stops it (ramped)", e.clash.state == SC_CLASH_IDLE && sc_shot_quiet(&e.shot));
     // only one non-loop, and it is the SFX's: no stab at all (never the SFX)
     sc_bank_load(&b3, sfx_raw, sfx_bank(3)); sc_engine_bank(&e, &b3); sc_section_avoid(&e.section, 2);
-    CHECK("guard section: the only one-shot is the SFX's: callout 2, no stab", e.section.callout == 2 && e.section.stab == SC_SECTION_NONE);
+    CHECK("guard section: the only one-shot is the SFX's (the scratch-only bank): no callout, no stab", e.section.callout == SC_SECTION_NONE && e.section.stab == SC_SECTION_NONE);
     #undef SETTLE
     #undef CC10
 }

@@ -288,12 +288,12 @@ expect bt_hold_why 1
 expect bt_rew_rel 2
 expect sc_scrub_duck 0
 expect bt_hold_rels 3
-# mid-volley and in a pull-up: refused, nothing pressed
+# mid-volley: REWIND taken (the pull-up: one press, its own hold); in a pull-up (RELOAD) refused
 wait 4200
 expect sc_clash 2
 clash 10 2
 wait 30
-expect sc_scrub_why 2
+expect sc_scrub_why 0
 clash 2
 wait 10
 clash 10 2
@@ -302,8 +302,8 @@ expect sc_scrub_why 3
 clash 9
 wait 30
 expect sc_scrub_backs 3
-expect sc_scrub_rews 4
-expect bt_rew_press 4
+expect sc_scrub_rews 5
+expect bt_rew_press 5
 expect bt_back_sent 1
 press HOME
 wait 1100
@@ -318,17 +318,17 @@ midi B9 75 40
 wait 600
 clash 10 2
 wait 30
-expect bt_rew_press 5
+expect bt_rew_press 6
 wait 2000
 expect bt_hold 1
 wait 300
 expect bt_hold 2
 expect bt_hold_why 3
-expect bt_rew_rel 3
+expect bt_rew_rel 4
 expect sc_scrub_duck 1
-expect bt_hold_rels 4
-expect sc_scrub_sfx 5
-expect sc_scrub_sfx_miss 5
+expect bt_hold_rels 5
+expect sc_scrub_sfx 6
+expect sc_scrub_sfx_miss 6
 midi B9 75 00
 wait 30
 expect sc_clk_src 0

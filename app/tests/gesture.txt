@@ -49,8 +49,8 @@ expect sc_pop 1
 expect sc_msg 21586
 midi B9 14 00
 wait 1600
-# out of HOME (GLO's pages): nothing read, the popup gone
-tap GLO
+# out of HOME (the clash page, no clash on): nothing read, the popup gone (GLO keeps HOME now: no screen)
+tap SEQ
 wait 30
 expect sc_home 0
 midi B9 14 7F

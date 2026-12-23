@@ -7,6 +7,7 @@
 # build.py. The committed app/ stays receiver-off, so ./build.sh and ./tests/run_tests.sh are unchanged.
 #   tools/rx_build.sh [build.py flags]     e.g. --host, or nothing for the device image
 #   tools/rx_build.sh --export-only        stop after the export (for patch work: diff against base/)
+#   RX_BANK=DIR tools/rx_build.sh          embed DIR's riddims.h / riddims.inc (a local, untracked bake) in the image
 set -eu
 cd "$(dirname "$0")/.."
 PIN=0dfcbf5
@@ -26,6 +27,10 @@ done
 [ "${1:-}" = "--export-only" ] && { echo "rx: exported to $rx/base"; exit 0; }
 rm -rf "$rx/app" && mkdir -p "$rx/app"
 (cd app && tar -c --exclude ./build .) | tar -x -C "$rx/app"
+if [ -n "${RX_BANK:-}" ]; then                 # a baked bank (tools/bake_riddims.py --out DIR) for this image only:
+    cp "$RX_BANK/riddims.h" "$RX_BANK/riddims.inc" "$rx/app/engine/"   # the committed app/ (and its tests) stay bank-less
+    echo "rx: bank from $RX_BANK"
+fi
 "${PYTHON:-python3}" - "$rx/app" <<'EOF'
 import pathlib, re, sys
 app = pathlib.Path(sys.argv[1])

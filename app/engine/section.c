@@ -8,13 +8,13 @@ void sc_section_init(sc_section *s, uint32_t rate)
     s->callouts = s->stabs = s->missing = 0;
 }
 
-static void pick(sc_section *s, uint8_t avoid)   // the first two non-loop entries; the stab never avoid's slot
+static void pick(sc_section *s, uint8_t avoid)   // the first two non-loop entries; never avoid's slot (the scratch)
 {
     const sc_bank *bank = s->shot.bank;
     sc_sample x;
     s->callout = s->stab = SC_SECTION_NONE;
     for (uint32_t i = 0; bank && i < bank->count && i < SC_SECTION_NONE && s->stab == SC_SECTION_NONE; i++) {
-        if (!sc_bank_get(bank, i, &x) || (x.flags & SC_BANK_LOOP)) continue;
+        if (i == avoid || !sc_bank_get(bank, i, &x) || (x.flags & SC_BANK_LOOP)) continue;   // (avoid's: neither)
         if (s->callout == SC_SECTION_NONE) s->callout = (uint8_t)i; else s->stab = (uint8_t)i;
     }
     if (s->stab == SC_SECTION_NONE || s->stab == avoid) s->stab = s->callout;   // one non-loop, or the stab is avoid's

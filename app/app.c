@@ -20,7 +20,7 @@
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 #define FX_CTLS 16u                      /* ...their controls, K1..K4 each at most */
-#define DECK_TRICKS 3u                   /* SEL's deck tricks: REWIND, NEXT, PULL-UP (BACK: PULL-UP's now) */
+#define DECK_TRICKS 2u                   /* SEL's deck tricks: REWIND (the pull-up: BT rewind + the scratch), NEXT */
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
@@ -951,16 +951,16 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
 /* SEL's deck tricks (the top row's SEL, either page): a tap shows the next, a 0.5 s hold fires the one shown, as the
  * clash command the engine already gates: NEXT held under live MIDI (SC_HO_LIVE), none mid-volley, none in a reload
  * (REWIND), PULL-UP only in a volley; refused ones counted and said as the page's commands are */
-static const char *const TRICK_NAME[DECK_TRICKS] = {"REWIND", "NEXT", "PULL-UP"};
+static const char *const TRICK_NAME[DECK_TRICKS] = {"REWIND", "NEXT"};
 static void trick_fire(void)
 {
-    sc_event e = sc_hud_event(ui.trick == 1u ? SC_HUD_REPULL : SC_HUD_RELOAD);
-    if (ui.trick == 0u) {                    /* REWIND (its default beats, as CC 92) */
+    sc_event e = sc_hud_event(SC_HUD_REPULL);
+    if (ui.trick == 0u) {                    /* REWIND, the pull-up (its default beats, as CC 92): mid-volley too */
         e.d1 = SC_CLASH_REWIND;
         e.d2 = 0;
     }
     clash_send(e);
-    if (ui.trick == 0u || ui.trick == 2u) {  /* REWIND / PULL-UP: the pull-up gesture */
+    if (ui.trick == 0u) {                    /* the pull-up gesture */
         gest_cc(SC_CC_REWIND, 127);
         gest_cc(SC_CC_REWIND, 0);
     }
@@ -1024,6 +1024,8 @@ static void bank_text(char *t)
         text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
     else if (ui.mix)
         text_cat(t, ui.mix == 1u ? "MIXER" : "SENDS");
+    else if (ui.glo)
+        text_cat(t, GLO_NAME[(ui.glo - 1u) % GLO_PAGES]);
 }
 
 /* REC held a second: Bluetooth off or on (kept with the settings, so it stays so at the next power-on) */
@@ -1196,28 +1198,27 @@ static void input(void)
         if (k == B_SEQ) {                    /* the clash page, straight to its stage view */
             ui.page ^= 1u;
             ui.stage = ui.page;
-            ui.home_t = 0;
-            ui.glo = ui.fx = ui.mix = ui.kill = 0;
+            ui.home_t = 0;                   /* (the knobs keep their bank) */
             app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
             continue;
         }
         if (k == B_EDIT) {                   /* either page: K1..K4 and the encoders to the MIXER's levels, or back */
             ui.mix = ui.mix == 1u ? 2u : 1u;    /* LEVELS, SENDS, round (FX, ENV, HOME or SEQ take the knobs away) */
-            ui.fx = ui.kill = 0;
+            ui.fx = ui.kill = ui.glo = 0;
             app_say("MIXER", ui.mix == 1u ? "LEVELS" : "SENDS");
             ui.redraw = 1;
             continue;
         }
         if (k == B_FX) {                     /* either page: the next FX bank, round (ENV, EDIT or HOME take the knobs away) */
             ui.fx = (uint8_t)(ui.fx % FX_PAGES + 1u);
-            ui.kill = ui.mix = 0;                         /* one bank on the knobs at a time; no screen changes */
+            ui.kill = ui.mix = ui.glo = 0;                /* one bank on the knobs at a time; no screen changes */
             fx_say();
             ui.redraw = 1;
             continue;
         }
         if (k == B_ENV) {                    /* either page: K1..K4 to the band kills, or back */
             ui.kill = ui.kill == 1u ? 2u : 1u;  /* MUTES, EQ LEVELS, round (FX, EDIT, HOME or SEQ take the knobs away) */
-            ui.fx = ui.mix = 0;
+            ui.fx = ui.mix = ui.glo = 0;
             app_say(ui.kill == 2u ? "EQ" : "PREAMP", ui.kill == 2u ? "LEVELS" : "MUTES");
             ui.redraw = 1;
             continue;
@@ -1272,15 +1273,15 @@ static void input(void)
             uint8_t a;
             for (a = 0; a < SC_HUD_ACTIONS && HUD_BTN[a] != k; a++)
                 ;
-            if (k == B_GLO)                      /* GLO is the settings': the main page, its first subpage */
-                ui.page = ui.stage = 0;
             if (a < SC_HUD_ACTIONS) {
                 clash_post(a);
                 continue;
             }
         }
-        if (k == B_GLO) {                    /* the main page: tap to cycle the MIDI-channel subpages, then closed */
+        if (k == B_GLO) {                    /* either page, no screen of its own: the settings' bank on the knobs, round */
             ui.glo = (uint8_t)((ui.glo + 1u) % (GLO_PAGES + 1u));
+            ui.fx = ui.kill = ui.mix = 0;
+            ui.redraw = 1;
             if (ui.glo)
                 glo_say();
             else
@@ -1381,8 +1382,8 @@ static void input(void)
             }
         } else {
             ui.home_t = 0;
-            if (!round && (ui.page || ui.glo || ui.fx || ui.kill || ui.mix)) {   /* (and the knobs' page closed) */
-                ui.page = ui.stage = ui.glo = ui.fx = ui.kill = ui.mix = 0;
+            if (!round && ui.page) {         /* (the knobs keep their bank: HOME and CLASH map none of their own) */
+                ui.page = ui.stage = 0;
                 app_say("HOME", "");
                 ui.redraw = 1;
             }
@@ -1444,11 +1445,6 @@ static void input(void)
             rv_type_turn(e);
         } else if (ui.fx == FX_REVERB && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* REVERB: its band-pass */
             bp_turn(1, k == EN_ALGO, e);
-        } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot (K3, K4: nothing) */
-            if (k == EN_K1)
-                clash_select(SC_CLASH_SEL_RIDDIM, sc_eng.riddim.idx, e);
-            else if (k == EN_K2)
-                clash_select(SC_CLASH_SEL_SLOT, sc_eng.clash.cfg.stamp_idx, e);
         } else if (k == EN_SELECT && ui.glo) {
             glo_turn(e);
         } else if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
@@ -1680,8 +1676,12 @@ static void stage_turn(uint32_t now)
     const sc_clash *cl = &sc_eng.clash;
     if (!ui.page || !ui.stage || !ui.stage_up)
         return;
-    groove = sc_art_crew_groove(cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE, cl->side, cl->stamps,
-                                cl->reloads, cl->pen[0]);
+    {
+        static uint32_t pulls0;              /* the pull-ups (SEL's REWIND, taken: the scratch at least) since the clash began */
+        const uint32_t live = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;
+        if (!live) pulls0 = sc_eng.scrub.sfx;
+        groove = sc_art_crew_groove(live, cl->side, cl->stamps, cl->reloads + (sc_eng.scrub.sfx - pulls0), cl->pen[0]);
+    }
     ui.stage_groove = (uint8_t)groove;
     const int side_b = cl->side && cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;   /* only the NPC dubbing moves */
     if (ui.stage_pend.y0 < ui.stage_pend.y1) {
@@ -1845,7 +1845,7 @@ static void status_lines(int32_t y, uint32_t pct)
  * under the header (which carries the top row's state and the knobs' feedback). Painted whole in bands when it comes up; then Player1
  * steps through its clips (art.h sc_home_next): SQUAT 5 in silence, the walk-in up to GROOVIN while audio plays
  * (sc_engine_audible: a BT / USB stream past its silence gate, or the engine's own), DUB while touched, back down after. GLO (settings) and FX put their pages over it. Main loop only. */
-static int home_on(void) { return !ui.page && !ui.glo; }   /* the top row's banks never leave it */
+static int home_on(void) { return !ui.page; }   /* the top row's banks never leave it */
 /* HOME's action popup, fighting-game style (Street Fighter's combo counter and announcer, the look only; engine/gesture.h):
  * drawn over the scene with outlined text, never on Player1 (x 75..166, from row 70) or the header (a TRICK NEXT /
  * NEXT GO / BPM ARM / CLOCK SET message there stays). Across the top, a slanted banner slides in: the block's icon, the
@@ -2451,14 +2451,16 @@ static const npc_rec NPC_REC[NPC_PRESETS] = {
     {{60, 66, 60, 0, 56, 60, 72, 52, 50, 56, 60, 0, 0, 64, 0, 0}, 1, SC_RV_SPRING, 54, 36, 116, 116, 72, 60, 96,
      {12, 36}, {76, 104, 68, 72}, 64, 58, 56, 8, SC_ECHO_D4, 24, 56, 56, 52},
     /* NPC_PRESET_ARK_201: Lee Perry's Black Ark: the Space Echo on every head with its spring, driven and saturated,
-     * dark and murky, wobbling on the dotted eighth; the long spring wash; the Bi-Phase always turning, slow */
-    {{52, 80, 70, 0, 72, 80, 84, 84, 72, 48, 52, 0, 64, 36, 60, 48}, 10, SC_RV_SPRING, 86, 78, 116, 116, 84, 80, 90,
-     {20, 24}, {70, 92, 84, 78}, 64, 82, 80, 46, SC_ECHO_D8D, 16, 46, 84, 76},
+     * dark and murky, wobbling on the dotted eighth; the long spring wash; the Bi-Phase always turning, slow. All three
+     * heads sum into the loop: INTENS 58, FEEDBACK 56, SPACE 12 keep it near 57 (its RUNAWAY trick lifts it past, briefly) */
+    {{52, 58, 56, 0, 72, 72, 84, 84, 72, 48, 52, 0, 64, 36, 60, 28}, 10, SC_RV_SPRING, 86, 78, 116, 116, 84, 80, 90,
+     {20, 24}, {70, 92, 84, 78}, 64, 82, 80, 46, SC_ECHO_D8D, 12, 46, 84, 76},
     /* NPC_PRESET_PROF_VOX: Mad Professor's Ariwa / U-Sound: clean and hi-fi, bright mids and tops; the digital-era
      * multi-tap (heads 2 + 3, no spring) on the eighth, little tape; a bright plate; the flanger set deep and quick; the
-     * siren up front; the filter bank's Q set for its sweeps */
-    {{70, 62, 58, 0, 64, 40, 48, 60, 70, 80, 76, 0, 96, 80, 68, 40}, 3, SC_RV_PLATE, 64, 44, 124, 124, 76, 70, 112,
-     {26, 40}, {64, 84, 96, 92}, 80, 66, 40, 14, SC_ECHO_D8, 48, 78, 40, 40},
+     * siren up front; the filter bank's Q set for its sweeps. Its two heads sum into the loop: INTENS 48, FEEDBACK 52
+     * and SPACE 32 keep the loop near 58 (unity ~90), the flanger's feedback low (clean, no ringing) */
+    {{70, 48, 52, 0, 64, 40, 48, 60, 70, 80, 76, 0, 96, 80, 68, 20}, 3, SC_RV_PLATE, 64, 44, 124, 124, 76, 70, 112,
+     {26, 40}, {64, 84, 96, 92}, 80, 66, 40, 14, SC_ECHO_D8, 32, 78, 40, 40},
 };
 static void npc_preset(uint32_t n, fx_rec_t *f)
 {

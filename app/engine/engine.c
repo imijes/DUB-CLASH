@@ -217,20 +217,25 @@ static int handoff(sc_engine *e, int boundary)   // a skip taken (not one held b
     if (e->bpm) sc_bpm_restart(e->bpm);
     return 1;
 }
-// v2 slice 3 (scrub.h): BACK / REWIND between volleys only (no boundary of their own), on their own counters
-// slice 4: an accepted REWIND plays the record-rewind SFX (a bank one-shot on the voice bus, not ducked)
+// v2 slice 3 (scrub.h): BACK between volleys only (no boundary of its own), on its own counters. REWIND is the
+// pull-up: mid-volley too (a boundary of its own; still never in a reload, a fade or under live MIDI), the BT tune
+// rewound and ducked; its record-rewind SFX (a bank one-shot on the voice bus, not ducked) plays whatever the tune
+// (no BT, or the stream fading: the scratch alone), unless refused for a reload or live MIDI
 static int scrub(sc_engine *e, uint8_t kind, uint8_t beats)
 {
-    if (!sc_scrub_try(&e->scrub, gate(e, 0), kind, beats)) return 0;
-    if (kind == SC_SCRUB_REWIND) {
+    const uint8_t g = gate(e, kind == SC_SCRUB_REWIND);
+    const int ok = sc_scrub_try(&e->scrub, g, kind, beats);
+    const int alone = kind == SC_SCRUB_REWIND && !ok && (g == SC_HO_NOT_BT || g == SC_HO_FADE);   // no BT hold: the scratch alone
+    if (kind == SC_SCRUB_REWIND && (ok || alone)) {
         sc_sample x;
         e->combo_armed = 1; e->combo_rw_at = e->clock.tick;   // the combo: a fader slam may follow
+        if (alone) e->scrub.sfx++;           // (counted as a REWIND's would be)
         if (e->scrub.sfx_idx != SC_SCRUB_SFX_NONE && sc_bank_get(e->shot.bank, e->scrub.sfx_idx, &x))
             sc_shot_trigger(&e->shot, e->scrub.sfx_idx, e->scrub.sfx_vel);
         else
             e->scrub.sfx_miss++;
     }
-    return 1;
+    return ok || alone;                  // (the scratch alone: not refused)
 }
 int sc_engine_scrub_sfx_slot(sc_engine *e, uint8_t idx, uint8_t vel)
 {
@@ -419,7 +424,9 @@ static void clash_cues(sc_engine *e)
     }
     sc_clash_step(&e->clash, e->clock.tick);
     uint8_t q = sc_clash_take_cues(&e->clash);
-    if (q & SC_CUE_RELOAD) { sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section); }
+    if (q & SC_CUE_RELOAD) {
+        sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section);
+    }
     if (q & SC_CUE_ROUND_END) { sc_riddim_stop(&e->riddim); sc_groove_stop(&e->groove); sc_section_end(&e->section); }
     if ((q & SC_CUE_ROUND_END) && e->clash.state == SC_CLASH_JUDGE) { sc_shot_stop(&e->shot); sc_siren_stop(&e->dsiren); sc_phaser_set_depth(&e->phaser, 0); sc_preamp_reset(&e->pre, 0); sc_sweep_set_mode(&e->sweep, SC_SWEEP_OFF); vcancel(e, 0); sc_echo_release(&e->echo); sc_reverb_release(&e->reverb); }   // judging: bands open, the echo's tails ring
     if (q & SC_CUE_ROUND_START) {
