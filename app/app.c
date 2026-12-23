@@ -2449,9 +2449,11 @@ typedef struct { uint8_t fxv[FX_CTLS], se_mode, rv_type, se_send, rv_send, mx_ex
 static const npc_rec NPC_REC[NPC_PRESETS] = {
     /* NPC_PRESET_TUBBY_BOX: King Tubby's engineers: the sub and bass up, the big HPF resting low; one tape head, a
      * quarter, almost no wobble, its throws loud and long (return 92, INTENS 74 with SPACE 24's lift: ~82 % of unity,
-     * one head); the spring short but heard, its send high-passed out of the bass; no phaser */
+     * one head); the spring short but heard, its send high-passed out of the bass; no phaser. The EQ leans the mix on
+     * the low end (SUB / BASS +3.4 dB, MIDS -5.1, TOPS 0) so its drop-outs and slams take a big share away (and the
+     * mids' cut keeps the level, the meter, where it was) */
     {{60, 74, 60, 0, 56, 60, 72, 52, 50, 56, 60, 0, 0, 64, 0, 0}, 1, SC_RV_SPRING, 54, 52, 116, 116, 92, 76, 96,
-     {12, 36}, {76, 104, 68, 72}, 64, 58, 56, 8, SC_ECHO_D4, 24, 56, 56, 52},
+     {12, 36}, {100, 100, 56, 64}, 64, 58, 56, 8, SC_ECHO_D4, 24, 56, 56, 52},
     /* NPC_PRESET_ARK_201: Lee Perry's Black Ark: the Space Echo on every head with its spring, driven and saturated,
      * dark and murky, wobbling on the dotted eighth; the long spring wash; the Bi-Phase always turning, slow. All three
      * heads sum in phase at the loop's comb peaks (x 3): INTENS 40, FEEDBACK 48, MULTI-HEAD 24, SPACE 8 rest it at ~86 %
