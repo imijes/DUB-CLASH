@@ -37,7 +37,7 @@ typedef struct {
     uint32_t hist_t[SC_GEST_HIST];
     uint32_t last_t[SC_GM_N];            // each move's last scored landing (0: never)
     sc_gest_hit out;                     // the hit for the screen (out.move 0: none)
-    uint32_t score, hits, spam, combos;
+    uint32_t score, hits, spam, combos;  // score: the chain's (from 0 at each new trick, combo or chain)
     uint32_t chain_t;                    // the last scored landing (the chain's)
     uint8_t  chain;                      // its HITS so far
 } sc_gest;

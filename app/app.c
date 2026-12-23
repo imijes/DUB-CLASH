@@ -1954,7 +1954,7 @@ static void pop_show(const sc_gest_hit *h, uint32_t now)
         ui.pop.chain = h->chain, ui.pop.mult = h->mult, ui.pop.points = h->points;
     }
     ui.pop_t = now;
-    ui.score_from = shown;
+    ui.score_from = h->chain > 1u ? shown : 0u;   /* a new chain's score counts up from 0 */
     ui.score_to = sc_gest_st.score;
     ui.chain_until = now + SC_GEST_CHAIN_MS;
     ui.pop_up |= POP_SCORE | (h->chain >= 2u ? POP_HITS : 0u);

@@ -86,6 +86,7 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint32_t ms)
     if (g->last_t[move] && ms - g->last_t[move] < SC_GEST_COOL_MS) { g->spam++; return 0; }
     g->last_t[move] = ms;
     g->chain = g->chain && ms - g->chain_t <= SC_GEST_CHAIN_MS && g->chain < 255u ? g->chain + 1u : 1u;
+    if (g->chain == 1u) g->score = 0;                // a new trick, combo or chain: its own score
     g->chain_t = ms;
     const uint8_t m = (uint8_t)(4u + g->chain - 1u < SC_GEST_MULT_MAX ? 4u + g->chain - 1u : SC_GEST_MULT_MAX);
     for (c = SC_GEST_HIST - 1u; c; c--) { g->hist[c] = g->hist[c - 1u]; g->hist_t[c] = g->hist_t[c - 1u]; }

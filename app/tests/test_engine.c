@@ -4266,7 +4266,8 @@ static void test_gesture(void)   // HOME's gestures (gesture.h): classification,
       for (i = 0; i < 12u; i++, t += 2000u) { sc_gest_cc(&g, SC_CC_ISO_SUB, i & 1u ? 0 : 127, t, 0); sc_gest_take(&g, &h); ok &= h.chain == i + 1u && h.mult == (i < 8u ? 4u + i : 12u); }
       ok &= h.points == 100u * 3u * 12u / 8u;
       sc_gest_cc(&g, SC_CC_ISO_SUB, 127, t + SC_GEST_CHAIN_MS, 0); sc_gest_take(&g, &h);
-      CHECK("gest: the chain's HITS and multiplier (x1.0 .. x3.0), reset by a gap", ok && h.chain == 1u && h.mult == 4u && h.points == 150u); }
+      CHECK("gest: the chain's HITS and multiplier (x1.0 .. x3.0), reset by a gap", ok && h.chain == 1u && h.mult == 4u && h.points == 150u);
+      CHECK("gest: a new chain's score starts from 0 (the trick's own)", g.score == 150u); }
     CHECK("gest: names and tags", !strcmp(sc_gest_name(SC_GM_TUBBY), "TUBBY SPECIAL") && !strcmp(sc_gest_tag(SC_GM_BLACK_ARK), "LEE PERRY") && !strcmp(sc_gest_tag(SC_GM_DROPOUT), "TAKEAWAY") && sc_gest_name(200)[0] == 0);
 }
 
