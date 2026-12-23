@@ -42,6 +42,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
 {
     if (!in || !sc_echo_init(&e->echo, dub_buf, dub_len, SC_DUB_SEND_BYTES)) return 0;
     sc_reverb_init(&e->reverb);   // detached until sc_engine_attach_reverb: adds nothing (nor the echo's spring)
+    e->space.ok = e->space.amt = 0;   // SPACE off: the knobs' values taken at its first CC
     sc_clock_init(&e->clock, rate, bpm_x100);
     sc_clocksrc_init(&e->csrc);
     sc_synth_init(&e->synth, rate);
@@ -98,6 +99,7 @@ static void dub_shut(sc_dub *d) { sc_ramp_set(&d->send, 0); d->fb = 0; }
 
 void sc_engine_panic(sc_engine *e)
 {
+    e->space.send = e->space.fb = 0;      // SPACE: the panic zeroes the sends' knobs below (its amount waits for them)
     sc_synth_silence(&e->synth);
     sc_shot_silence(&e->shot);
     sc_riddim_silence(&e->riddim);
@@ -263,8 +265,37 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     }
 }
 
+/* CC 86 SPACE (reverb.h): more reverb send, DECAY and echo INTENSITY on top of their knobs (87, 89, 28), the echo's
+ * TREBLE (78) darker, the reverb's LEVEL (84) eased; the knobs' own values kept here, so either order lands the same */
+static void space_apply(sc_engine *e)
+{
+    const uint8_t s = e->space.amt;
+    sc_reverb_set_send(&e->reverb, (int16_t)sc_space_up(e->space.send, SC_Q15_ONE, s));
+    sc_reverb_set(&e->reverb, 0, (uint8_t)sc_space_up(e->space.decay, 127, s));
+    sc_reverb_cc(&e->reverb, SC_CC_REVERB_LEVEL, sc_space_level(e->space.level, s));
+    sc_echo_set_fb(&e->echo, (int16_t)sc_space_up(e->space.fb, SC_ECHO_FB_SPACE, s));
+    sc_echo_set_tone(&e->echo, sc_space_tone(e->space.tone, s));
+}
+static void space_cc(sc_engine *e, uint8_t cc, uint8_t v)
+{
+    if (!e->space.ok) {                          // the knobs as they stand (the first time)
+        e->space.ok = 1;
+        e->space.send = e->reverb.send_set; e->space.decay = e->reverb.par[0]; e->space.level = e->reverb.level;
+        e->space.fb = e->echo.fb_set; e->space.tone = e->echo.tone;
+    }
+    v &= 127u;
+    if (cc == SC_CC_SPACE) e->space.amt = v;
+    else if (cc == SC_CC_REVERB_SEND) e->space.send = (int16_t)(v * 258);
+    else if (cc == SC_CC_REVERB_DECAY) e->space.decay = v;
+    else if (cc == SC_CC_REVERB_LEVEL) e->space.level = v;
+    else if (cc == SC_CC_ECHO_FB) e->space.fb = (int16_t)(v * SC_ECHO_FB_MAX / 127);
+    else e->space.tone = v;
+    space_apply(e);
+}
 static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
 {
+    if (cc == SC_CC_SPACE || cc == SC_CC_REVERB_SEND || cc == SC_CC_REVERB_DECAY || cc == SC_CC_REVERB_LEVEL
+        || cc == SC_CC_ECHO_FB || cc == SC_CC_ECHO_TREBLE) { space_cc(e, cc, v); return; }   // CC 86 SPACE and the knobs under it
     if (sc_preamp_cc(&e->pre, cc, v)) return;   // CC 20-25: isolator keys, key mode, the echo send's HPF (preamp.h)
     if (cc == SC_CC_SPRING_HPF) { sc_hpf_set(&e->spring_hpf, sc_hpf_step_of(v)); return; }   // CC 91: the spring send's
     if (sc_echo_cc(&e->echo, cc, v)) return;    // CC 26-31, 85: the Space Echo (echo.h)
@@ -272,10 +303,6 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (sc_sweep_cc(&e->sweep, cc, v)) return;     // CC 14-16: the sweep filter (sweep.h)
     if (cc == SC_CC_VCANCEL) { vcancel(e, v >= 64u); return; }   // CC 17: B6 vocal cancel on both stereo inputs (vcancel.h)
     if (cc == SC_CC_USB_ROUTE) { sc_usbroute_want(&e->usbr, v >= 64u); return; }   // CC 3: USB audio routed in (usbroute.h)
-    if (cc == SC_CC_SPACE) {                     // CC 86 SPACE: the reverb send, DECAY and the echo's TREBLE together
-        sc_reverb_set_send(&e->reverb, sc_space_send(v)); sc_reverb_set(&e->reverb, 0, sc_space_decay(v));
-        sc_echo_set_tone(&e->echo, sc_space_tone(v)); return;
-    }
     if (cc == SC_CC_CLASH_VERDICT) { clash_cmd(e, SC_CLASH_VERDICT, v); return; }
     if (sc_phaser_cc(&e->phaser, cc, v)) return;   // CC 93-95: the phaser (phaser.h)
     if (cc == SC_CC_DSIREN) { if (v >= 64u) sc_siren_fire(&e->dsiren, v); else sc_siren_release(&e->dsiren); return; }

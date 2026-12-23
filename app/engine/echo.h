@@ -41,6 +41,7 @@
 #define SC_ECHO_SP_FLOATS SC_TANK_FLOATS   // its spring's pool lines (tank.h)
 #define SC_ECHO_FB_ONE   16384     // the loop's gain is Q14: 1.0
 #define SC_ECHO_FB_MAX   22938     // INTENSITY 127: 1.4 (unity near 90: the tape's filters lose the rest)
+#define SC_ECHO_FB_SPACE (88 * SC_ECHO_FB_MAX / 127)   // SPACE's INTENSITY top: 88, just under unity: tails drift, then die (test_space_wash)
 #define SC_ECHO_FB_PUSH  17203     // 1.05
 #define SC_ECHO_RAMP     441u      // samples: 10 ms (the send, INTENSITY, HOLD's crossfade)
 #define SC_ECHO_FB_GLIDE 6615u     // samples: 150 ms (PUSH's intensity)

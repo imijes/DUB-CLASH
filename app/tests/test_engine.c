@@ -3211,10 +3211,16 @@ static void test_reverb(void)
       CHECK("reverb CCs: 87 send, 89 DECAY, 90 TONE, 82 the third, 81 TYPE (ROOM .. GATED, SPRING); 85, 86, 88 not its; attached once", ok);
       int16_t out[SC_BLOCK];
       #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
-      CC10(SC_CC_SPACE, 127); sc_engine_render(&en, out, SC_BLOCK);
-      ok = en.reverb.send_set == 25400 && en.reverb.par[0] == 127 && en.echo.tone == 33 && en.echo.treble < 0.5f;
+      CC10(SC_CC_SPACE, 127); sc_engine_render(&en, out, SC_BLOCK);   // over the knobs as set: send 127, DECAY 100
+      ok = en.reverb.send_set == SC_Q15_ONE && en.reverb.par[0] == 127 && en.echo.tone == 33 && en.echo.treble < 0.5f
+           && en.reverb.level == 48 && en.echo.fb_set == SC_ECHO_FB_SPACE;
       CC10(SC_CC_SPACE, 0); sc_engine_render(&en, out, SC_BLOCK);
-      ok &= en.reverb.send_set == 0 && en.reverb.par[0] == 32 && en.echo.tone == 64;
+      ok &= en.reverb.send_set == 32766 && en.reverb.par[0] == 100 && en.echo.tone == 64 && en.reverb.level == 64 && en.echo.fb_set == SC_ECHO_FB_MAX / 2;
+      CC10(SC_CC_SPACE, 64); CC10(SC_CC_REVERB_SEND, 0); CC10(SC_CC_REVERB_DECAY, 0); sc_engine_render(&en, out, SC_BLOCK);
+      ok &= en.reverb.send_set == SC_Q15_ONE * 64 / 127 && en.reverb.par[0] == 64;   // a knob turned after: SPACE stays on top
+      CC10(SC_CC_ECHO_FB, 127); CC10(SC_CC_SPACE, 127); sc_engine_render(&en, out, SC_BLOCK);
+      ok &= en.echo.fb_set == SC_ECHO_FB_MAX;                                       // a knob past SPACE's top: kept
+      CC10(SC_CC_ECHO_FB, 64); CC10(SC_CC_SPACE, 0); sc_engine_render(&en, out, SC_BLOCK);
       CC10(SC_CC_EXT_LEVEL, 64); sc_engine_render(&en, out, SC_BLOCK); int xl = en.ext.target == 64 * 258;
       CC10(SC_CC_EXT_LEVEL, 127); sc_engine_render(&en, out, SC_BLOCK); xl &= en.ext.target == SC_Q15_ONE && sc_cc_fx(SC_CC_EXT_LEVEL);
       { static sc_echo ew; double r[3]; const uint8_t fv[3] = {0, 64, 127};
@@ -3274,7 +3280,7 @@ static void test_reverb(void)
       CC10(SC_CC_INT_LEVEL, 64); sc_engine_render(&en, out, SC_BLOCK); int il = en.intl.target == 64 * 258;
       CC10(SC_CC_INT_LEVEL, 127); sc_engine_render(&en, out, SC_BLOCK); il &= en.intl.target == SC_Q15_ONE && sc_cc_fx(SC_CC_INT_LEVEL);
       CHECK("SYNTH LEVEL (CC 53): the internal stream's level, 127 unity (bit for bit), FX-gated", il);
-      CHECK("SPACE (CC 86): reverb send 0 .. 0.78, DECAY 32 .. 127, the echo's TREBLE 64 .. 33 (darker)", ok);
+      CHECK("SPACE (CC 86): more on top of the knobs (send, DECAY, INTENSITY to its top), TREBLE darker, LEVEL eased; 0: the knobs", ok);
       // the engine: parallel sends; nothing is quiet while either rings; JUDGE / ABORT ring, PANIC clears
       sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2); sc_engine_attach_reverb(&en, fx_buf, rv_pre);
       CC10(SC_CC_ECHO_SEND, 127); CC10(SC_CC_ECHO_FB, 60); CC10(SC_CC_SPACE, 96);
@@ -4122,6 +4128,37 @@ static void test_plate(void)   // dub plates (patrec.h): the record, its checks,
           && (sc_groove_set_pat(&g, SC_GROOVE_REC), g.pat == SC_GROOVE_REC));
 }
 
+static void space_wash(uint8_t space, int32_t pk[3], uint32_t *clips)   // a chord through every send at full, then its tail
+{   // pk: the output's peak 1..2 s, 3..4 s and 9..10 s after the release
+    static sc_midi_router r; static sc_engine en; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07u, 0u, 0xFFFFu);
+    sc_engine_init(&en, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
+    sc_engine_attach_reverb(&en, fx_buf, rv_pre);
+    #define CCW(cc, v) sc_midi_ingress(&r, SC_PORT_USB, en.clock.tick, 0xB9, (cc), (v))
+    CCW(SC_CC_ECHO_SEND, 127); CCW(SC_CC_ECHO_FB, 60); CCW(SC_CC_REVERB_SEND, 127); CCW(SC_CC_REVERB_DECAY, 127); CCW(SC_CC_SPACE, space);
+    #undef CCW
+    for (uint8_t nt = 57; nt < 64; nt += 3) { sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, nt, 127, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &on); }
+    for (uint32_t b = 0; b < 44100u / 2u / SC_BLOCK; b++) sc_engine_render(&en, out, SC_BLOCK);
+    for (uint8_t nt = 57; nt < 64; nt += 3) { sc_event off = { en.clock.tick, SC_EV_NOTE_OFF, 0, 0, nt, 0, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &off); }
+    pk[0] = pk[1] = pk[2] = 0;
+    for (uint32_t b = 0; b < 10u * 44100u / SC_BLOCK; b++) {
+        sc_engine_render(&en, out, SC_BLOCK);
+        const uint32_t sec = b * SC_BLOCK / 44100u, w = sec == 1u ? 0u : sec == 3u ? 1u : sec == 9u ? 2u : 3u;
+        if (w < 3u) for (uint32_t i = 0; i < SC_BLOCK; i++) { int32_t a = out[i] < 0 ? -out[i] : out[i]; if (a > pk[w]) pk[w] = a; }
+    }
+    *clips = en.bus.clips;
+}
+static void test_space_wash(void)   // SPACE 127 over every send at full: a longer wash, no runaway, no clipping
+{
+    int32_t dry[3], wash[3]; uint32_t c0, c1;
+    space_wash(0, dry, &c0); space_wash(127, wash, &c1);
+    printf("   SPACE wash: peaks 1-2 / 3-4 / 9-10 s after: SPACE 0 %d / %d / %d, SPACE 127 %d / %d / %d; clips %u / %u\n",
+           dry[0], dry[1], dry[2], wash[0], wash[1], wash[2], c0, c1);
+    CHECK("SPACE 127: a longer tail than the knobs alone (3-4 s)", wash[1] > dry[1]);
+    CHECK("SPACE 127: the wash dies away (9-10 s under a quarter of 1-2 s: no runaway)", wash[2] * 4 < wash[0]);
+    CHECK("SPACE 127: no bus clipping with every send at full", c1 == 0u);
+}
+
 static void test_gesture(void)   // HOME's gestures (gesture.h): classification, beat-phase tiers, cooldowns, combos
 {
     static sc_gest g; sc_gest_hit h;
@@ -4203,6 +4240,7 @@ int main(int argc, char **argv)
     test_art();
     test_plate();
     test_gesture();
+    test_space_wash();
     test_patrec_crate();
     test_art_cam();
     return fails ? 1 : 0;

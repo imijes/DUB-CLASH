@@ -74,10 +74,12 @@ void sc_reverb_throw(sc_reverb *r, int on);              // THROW: the send to u
 void sc_reverb_kill(sc_reverb *r);                        // KILL TAIL: faded out, then cleared (the FX job)
 SC_AI void sc_reverb_release(sc_reverb *r) { sc_reverb_throw(r, 0); }   // JUDGE / ABORT: THROW let go, the tail rings
 int  sc_reverb_cc(sc_reverb *r, uint8_t cc, uint8_t v);   // 87, 89, 90, 81, 82, 84, 12, 13
-// The SPACE macro's map, v 0..127: the reverb send 0 .. 0.78, DECAY 32 .. 127, the echo's TREBLE 64 .. 33 (darker)
-SC_AI int16_t sc_space_send(uint8_t v)  { return (int16_t)((v & 127u) * 200u); }
-SC_AI uint8_t sc_space_decay(uint8_t v) { return (uint8_t)(32u + (v & 127u) * 3u / 4u); }
-SC_AI uint8_t sc_space_tone(uint8_t v)  { return (uint8_t)(64u - (v & 127u) / 4u); }
+// The SPACE macro (engine.c space_apply), s 0..127: MORE space on top of the knobs, never less. Each of the reverb send,
+// DECAY and the echo's INTENSITY goes from its knob's value toward a top (a knob already past it stays); the echo's
+// TREBLE darkens by s / 4 and the reverb's return eases off by up to -2.5 dB (headroom for the wash). SPACE 0: the knobs.
+SC_AI int32_t sc_space_up(int32_t base, int32_t top, uint8_t s) { return base >= top ? base : base + (top - base) * (int32_t)(s & 127u) / 127; }
+SC_AI uint8_t sc_space_tone(uint8_t base, uint8_t s) { return (uint8_t)(base > (s & 127u) / 4u ? base - (s & 127u) / 4u : 0u); }
+SC_AI uint8_t sc_space_level(uint8_t base, uint8_t s) { return (uint8_t)((uint32_t)base * (512u - (s & 127u)) / 512u); }
 SC_AI int sc_reverb_idle(const sc_reverb *r) { return !r->buf || r->idle >= r->idle_n; }
 SC_AI int sc_reverb_silent(const sc_reverb *r) { return sc_reverb_idle(r); }
 #endif

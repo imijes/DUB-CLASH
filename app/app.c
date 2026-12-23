@@ -2094,7 +2094,7 @@ static void fx_load(void)                /* the record's knobs into the UI, each
     ui.se_in = set.fx.se_in; ui.se_sp = set.fx.se_sp; ui.se_wow = set.fx.se_wow; ui.se_sync = set.fx.se_sync; ui.space = set.fx.space;
     fx_defaults_to(&d);                  /* (only those off their defaults: the engine starts at those) */
 #define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
-    FX_POST(SC_CC_SPACE, ui.space, d.space);   /* (first: the reverb send and DECAY, the echo's tone after it are its own) */
+    FX_POST(SC_CC_SPACE, ui.space, d.space);   /* (SPACE adds on top of the knobs posted after it: either order lands the same) */
     for (i = 0; i < FX_CTLS; i++) if (FX_CTL[i].cc != SC_CC_ECHO_VOL) FX_POST(FX_CTL[i].cc, ui.fxv[i], d.fxv[i]);   /* (ECHO K4: mx_echo's) */
     FX_POST(SC_CC_ECHO_MODE, sc_echo_mode_cc(ui.se_mode), sc_echo_mode_cc(d.se_mode));
     FX_POST(SC_CC_REVERB_TYPE, (ui.rv_type * 128u + 64u) / SC_RV_NTYPE, (d.rv_type * 128u + 64u) / SC_RV_NTYPE);

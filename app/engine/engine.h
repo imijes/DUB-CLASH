@@ -60,6 +60,7 @@ typedef struct {
     sc_groove groove;             // synthesized bass + dub drums (groove.h): into dry too; AUTO: rounds with no riddim
     sc_section section;           // round-section callouts / stabs from the bank (section.h): into dry; empty bank: silent
     sc_clkauto cauto;             // the clock source picked by itself (clkauto.h; off by default) + beat telemetry
+    struct { uint8_t ok, amt, decay, tone, level; int16_t send, fb; } space;   // SPACE (reverb.h): its amount over the knobs' values (ok: taken)
     uint8_t  bpm_say;             // CC 41 (clkauto.h): the BPM toast on (main loop reads it)
     int32_t  bpm_hp[2];           // the BPM tap's high-pass states (CPU0's, bpm.h sc_bpm_energy)
     sc_bpm  *bpm;                 // NULL, or the audio BPM detector (bpm.h, sc_engine_attach_bpm): taps the BT / USB sum
