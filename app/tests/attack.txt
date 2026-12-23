@@ -39,16 +39,17 @@ expect sc_stage_clip_p1 6
 # then the knock-out: the camera on the Speaker, its fade, then side B's shot on its NPC dubbing
 wait 1500
 expect sc_stage_ko 1
-# side B's round (armed a bar after the verdict): its NPC (the MC: the crew standing in turn) attacks on its bar 5
+# side B's round (armed a bar after the verdict): its NPC (the MC: the crew standing in turn) attacks on each of its tricks
 expect sc_battler 2
-wait 6600
+# its first trick (heard, scored for side B, a popup): its attack under the camera on it, then its idle again
+wait 500
 expect sc_clash 2
 expect sc_stage_shot 4
-expect sc_stage_clip_mc 5
 expect sc_stage_sway 0
-wait 600
+expect sc_npc_hits 1
+expect sc_stage_clip_mc 5
 shot attack-mc.png
-wait 1400
+wait 1500
 expect sc_stage_clip_mc 4
 expect sc_drops 0
 expect sc_dry_clips 0

@@ -369,9 +369,8 @@ static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wi
  * SC_ART_HYPE_UNLOCK. No clash on (idle, done): they groove. Player1 always plays. */
 #define SC_ART_HYPE_UNLOCK 2u
 /* The attacks: Player1's Attack1 on each side A round win (the camera wide first, at rest; the knock-out after it),
- * the MC's attack on side B's attack beats (a bar every SC_ART_MC_BARS from the round's first, the MC standing, the
- * camera at rest on the crew). Each plays once, then the idle again: never started on a pass a move or cut draws. */
-#define SC_ART_MC_BARS 4u
+ * side B's NPC dubbing's on each of its tricks (app.c npc_turn; the camera at rest on it). Each plays once, then the
+ * idle again: never started on a pass a move or cut draws. */
 static inline uint32_t sc_art_crew_groove(uint32_t live, uint32_t side, uint32_t stamps, uint32_t reloads, uint32_t pen)
 {
     return !live || side || stamps + reloads >= pen + SC_ART_HYPE_UNLOCK;

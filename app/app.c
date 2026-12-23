@@ -99,6 +99,8 @@ uint32_t app_bt_pcm(const int16_t *lr, uint32_t frames) { return sc_btin_write(&
 static sc_midi_router sc_router;         /* in: the engine's queue */
 static sc_evq sc_keys_q;                 /* keys -> engine */
 static sc_gest sc_gest_st;               /* HOME's gestures (main loop only) */
+static sc_gest npc_gest;                 /* CLASH: side B's NPC's, its own tricks read the same way */
+static void npc_turn(uint32_t now);
 static sc_cpu2 sc_cpu2_st;               /* the FX bus's worker (engine.h fx_in): fm1-base's second core, below */
 /* fm1-base's second core (fm1.toml cpu2 = true, cpu2_fallback = true; base/docs/SECOND-CORE.md), as Bass Something 2
  * hands it its block: started once in app_init; the engine's adapter sees it on while plat_cpu2_on and not barred.
@@ -421,7 +423,7 @@ static struct {
     uint8_t stage_groove;                /* ...the crew grooving (1) or held on frame 0 (side A, under the hype unlock) */
     uint8_t stage_wins;                  /* ...side A's wins its Player1 has attacked for */
     uint8_t stage_p1;                    /* ...Player1's attack: 0 none, 1 due (the camera going wide), 2 playing */
-    uint16_t stage_mc_key;               /* ...the MC's last attack beat (round, beat), so one each */
+    uint8_t npc_atk;                     /* ...side B's NPC owed its attack (a popup of its trick) */
     uint8_t stage_walk, stage_walk_n;    /* ...Player1's walk-in: px still to its place (0: there), its steps */
     uint8_t stage_sway;                  /* ...Player1's footwork phase at home (art.h: 0 still, 1..6 under way) */
     uint8_t stage_combo, stage_tier;     /* ...its combo: 0 none, 1 zooming in, 2 playing; the highest tier played in
@@ -1733,15 +1735,13 @@ static void stage_turn(uint32_t now)
         stage_attack(SC_ART_PLAYER1, SC_ART_PLAYER1_ATTACK1, now);
         return;
     }
-    if (cl->state == SC_CLASH_PLAYING && cl->side && m->to == SC_ART_SHOT_KO + ui.battler && !(m->ko >> ui.battler & 1u)
-        && m->fade != ui.battler + 1u && ui.stage_clip[ui.battler] == SC_ART_IDLE[ui.battler]) {   /* side B: the NPC dubbing's beat */
-        const uint32_t bar = (sc_eng.clock.tick - cl->t0) / SC_CLASH_BAR;
-        const uint16_t key = (uint16_t)(cl->round * 16u + bar / SC_ART_MC_BARS + 1u);
-        if (bar % SC_ART_MC_BARS == 0u && key != ui.stage_mc_key) {
-            ui.stage_mc_key = key;
-            stage_attack(ui.battler, SC_ART_IDLE[ui.battler] + 1u, now);   /* (its attack: the clip after its idle) */
-            return;
-        }
+    if (!cl->side || (cl->state != SC_CLASH_PLAYING && cl->state != SC_CLASH_RELOAD))
+        ui.npc_atk = 0;                      /* outside side B's round: no NPC attack owed */
+    else if (ui.npc_atk && m->to == SC_ART_SHOT_KO + ui.battler && !(m->ko >> ui.battler & 1u)
+             && m->fade != ui.battler + 1u && ui.stage_clip[ui.battler] == SC_ART_IDLE[ui.battler]) {   /* side B: its trick's attack */
+        ui.npc_atk = 0;
+        stage_attack(ui.battler, SC_ART_IDLE[ui.battler] + 1u, now);   /* (its attack: the clip after its idle) */
+        return;
     }
     for (i = 0; i < SC_ART_CHARS; i++) {     /* an NPC held: due at once while off its frame 0, then not at all */
         const int held = i < SC_ART_PLAYER1 && (!groove || (side_b && i != ui.battler));
@@ -2069,6 +2069,8 @@ static void pop_show(const sc_gest_hit *h, uint32_t now)
         ui.match_score[side] += h->points;
         ui.score_to = ui.match_score[side];
         vs_paint();
+        if (side)                            /* the NPC dubbing attacks */
+            ui.npc_atk = 1;
         if (!side) {                         /* Player1 attacks: a single Attack1, a combo bigger (the WHEEL the biggest) */
             const uint8_t t = (uint8_t)(!h->combo ? 1u : h->move == SC_GM_WHEEL ? 3u : 2u);
             if (ui.stage_combo == 1u && t > ui.stage_tier) ui.stage_tier = t;   /* still zooming in: the bigger attack */
@@ -2094,6 +2096,10 @@ static int clash_live(void)              /* the clash page in a round (playing o
 {
     return ui.page && (sc_eng.clash.state == SC_CLASH_PLAYING || sc_eng.clash.state == SC_CLASH_RELOAD);
 }
+static int npc_on(void)                  /* side B's round in CLASH: its NPC's tricks */
+{
+    return sc_ok && clash_live() && sc_eng.clash.side;
+}
 static int gest_on(void)                 /* the player's tricks read: HOME (practice), or side A's round in CLASH */
 {
     return sc_ok && (home_on() || (clash_live() && !sc_eng.clash.side));
@@ -2117,6 +2123,7 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
     if (cl->state == SC_CLASH_PLAYING && rk != round_seen) {   /* a round under way: the tricks' uses this round from 0, CLASH's rules */
         round_seen = rk;
         sc_gest_round(&sc_gest_st, 1);
+        sc_gest_round(&npc_gest, 1);
     } else if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
         round_seen = UINT32_MAX;
     npc_fx_turn(cl);
@@ -2158,16 +2165,18 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         if (gest_on())
             sc_gest_cc(&sc_gest_st, (uint8_t)e, (uint8_t)(e >> 8), now, (uint8_t)(e >> 16));
     }
-    if (sc_ok)
+    if (sc_ok) {
+        npc_turn(now);                       /* (before the judge: a trick cut short gives its knobs back first) */
         clash_judge(now);
-    if (!gest_on() && !(ui.page && ui.pop_up)) {   /* out of HOME and side A's round: forgotten (a knob's value is new when it comes back) */
+    }
+    if (!gest_on() && !npc_on() && !(ui.page && ui.pop_up)) {   /* out of HOME and side A's round: forgotten (a knob's value is new when it comes back) */
         if (was) { sc_gest_init(&sc_gest_st); ui.score_from = ui.score_to = 0; }
         was = 0;
         ui.pop_up = 0;
         return;
     }
     was = 1;
-    if (sc_gest_take(&sc_gest_st, &h))
+    if (sc_gest_take(&sc_gest_st, &h) || sc_gest_take(&npc_gest, &h))
         pop_show(&h, now);
     if (!ui.pop_up || !pop_scene())
         return;
@@ -2456,6 +2465,92 @@ static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset 
     if (want) npc_preset(want - 1u, &f); else f = set.fx;
     fx_switch_to(&f);
     ui.npc_fx = want;
+}
+/* Side B's NPC dubbing: its tricks played on the knobs (heard, as the player's) and read by its own detector (npc_gest,
+ * CLASH's rules), its popups scoring for side B. A trick: steps a number of clock ticks apart, started on a beat, each
+ * a little off the grid (the NPC's feel); one every bar or two. Each NPC has its own: the Speaker the takeaways, the
+ * Selector the echo, the MC the siren and the spring. A knob a trick moves goes back to the NPC's setting after it, and
+ * at once when the round ends mid-trick. Main loop only. */
+enum { NS_ABS, NS_REL, NS_BASE, NS_QUIET };   /* a value; the knob's setting + v; the setting; read, not posted */
+typedef struct { uint8_t dt, cc, kind; int8_t v; } npc_step;
+typedef struct { uint8_t move, n; npc_step s[8]; } npc_trick;   /* move: what it lands as (SC_GM_*) */
+static const npc_trick NPC_TRICK[] = {
+    {SC_GM_DROPOUT, 2, {{0, SC_CC_ISO_SUB, NS_ABS, 127}, {24, SC_CC_ISO_SUB, NS_ABS, 0}}},                       /* 0 DROP-OUT, SLAM BACK */
+    {SC_GM_HPF_SWEEP, 5, {{0, SC_CC_HPF, NS_BASE, 0}, {2, SC_CC_HPF, NS_REL, 24}, {2, SC_CC_HPF, NS_REL, 44}, {2, SC_CC_HPF, NS_REL, 64},
+         {24, SC_CC_HPF, NS_BASE, 0}}},                                                         /* 1 HPF SWEEP */
+    {SC_GM_TUBBY, 4, {{0, SC_CC_ISO_BASS, NS_ABS, 127}, {12, SC_CC_ECHO_PUSH, NS_ABS, 127}, {12, SC_CC_ECHO_PUSH, NS_ABS, 0},
+         {12, SC_CC_ISO_BASS, NS_ABS, 0}}},                                                     /* 2 TUBBY SPECIAL */
+    {SC_GM_ECHO_THROW, 2, {{0, SC_CC_ECHO_PUSH, NS_ABS, 127}, {12, SC_CC_ECHO_PUSH, NS_ABS, 0}}},                   /* 3 ECHO THROW */
+    {SC_GM_TAPE_GLIDE, 4, {{0, SC_CC_ECHO_RATE, NS_BASE, 0}, {2, SC_CC_ECHO_RATE, NS_REL, 20}, {2, SC_CC_ECHO_RATE, NS_REL, 40},
+         {24, SC_CC_ECHO_RATE, NS_BASE, 0}}},                                                   /* 4 TAPE GLIDE */
+    {SC_GM_FB_SWELL, 4, {{0, SC_CC_ECHO_FB, NS_BASE, 0}, {3, SC_CC_ECHO_FB, NS_REL, 24}, {3, SC_CC_ECHO_FB, NS_REL, 44},
+         {18, SC_CC_ECHO_FB, NS_BASE, 0}}},                                                     /* 5 FEEDBACK SWELL */
+    {SC_GM_BLACK_ARK, 6, {{0, SC_CC_ECHO_PUSH, NS_ABS, 127}, {12, SC_CC_ECHO_PUSH, NS_ABS, 0}, {12, SC_CC_ECHO_RATE, NS_BASE, 0},
+         {2, SC_CC_ECHO_RATE, NS_REL, 20}, {2, SC_CC_ECHO_RATE, NS_REL, 40}, {24, SC_CC_ECHO_RATE, NS_BASE, 0}}},   /* 6 BLACK ARK */
+    {SC_GM_SIREN_STAB, 2, {{0, SC_CC_DSIREN, NS_ABS, 127}, {6, SC_CC_DSIREN, NS_ABS, 0}}},                          /* 7 SIREN STAB */
+    {SC_GM_SPRING_SPLASH, 2, {{0, SC_CC_REVERB_THROW, NS_ABS, 127}, {12, SC_CC_REVERB_THROW, NS_ABS, 0}}},             /* 8 SPRING SPLASH */
+    {SC_GM_WHEEL, 4, {{0, SC_CC_DSIREN, NS_ABS, 127}, {6, SC_CC_DSIREN, NS_ABS, 0}, {18, SC_CC_REWIND, NS_QUIET, 127},
+         {2, SC_CC_REWIND, NS_QUIET, 0}}},                                                      /* 9 SOUND SYSTEM WHEEL */
+    {SC_GM_PHASER_SWEEP, 4, {{0, SC_CC_PHASER_DEPTH, NS_BASE, 0}, {3, SC_CC_PHASER_DEPTH, NS_REL, 24}, {3, SC_CC_PHASER_DEPTH, NS_REL, 48},
+         {24, SC_CC_PHASER_DEPTH, NS_BASE, 0}}},                                                /* 10 PHASER SWEEP */
+};
+static const uint8_t NPC_SET[NPC_PRESETS][4] = {   /* each NPC's tricks: the least used this round, ties at random */
+    {0, 1, 2, 5}, {3, 4, 6, 10}, {7, 8, 9, 3}};
+static struct { const npc_trick *t; uint8_t i, who; uint32_t at, next, rng; } npc;
+static uint8_t npc_base(uint8_t cc)      /* the knob's setting (the NPC's preset on the knobs: the UI's) */
+{
+    uint32_t i;
+    for (i = 0; i < FX_CTLS; i++) if (FX_CTL[i].cc == cc) return ui.fxv[i];
+    return cc == SC_CC_HPF ? ui.hpf[0] : 64u;
+}
+static void npc_post(const npc_step *st, uint32_t now)
+{
+    int32_t v = st->kind == NS_ABS || st->kind == NS_QUIET ? st->v + (st->v < 0 ? 256 : 0)
+              : st->kind == NS_REL ? npc_base(st->cc) + st->v : npc_base(st->cc);
+    v = v < 0 ? 0 : v > 127 ? 127 : v;
+    if (st->kind != NS_QUIET) fx_cc(st->cc, (uint8_t)v);
+    sc_gest_cc(&npc_gest, st->cc, (uint8_t)v, now, sc_eng.cauto.tick_in_beat);
+}
+static void npc_stop(void)               /* a trick cut short: its knobs back, its holds let go */
+{
+    uint32_t k;
+    if (!npc.t) return;
+    for (k = npc.i; k < npc.t->n; k++)
+        if (npc.t->s[k].kind == NS_BASE || (npc.t->s[k].kind == NS_ABS && !npc.t->s[k].v)) fx_cc(npc.t->s[k].cc, npc.t->s[k].kind == NS_BASE ? npc_base(npc.t->s[k].cc) : 0u);
+    npc.t = 0;
+}
+static void npc_turn(uint32_t now)
+{
+    const uint32_t tick = sc_eng.clock.tick;
+    if (!npc_on() || ui.npc_fx != 1u + ui.battler) {   /* (its preset on the knobs first) */
+        npc_stop();
+        npc.next = 0;
+        return;
+    }
+    if (!npc.rng) npc.rng = now | 1u;
+    if (!npc.next) npc.next = tick + SC_PPQN * 2u;   /* a couple of beats in, the first */
+    if (!npc.t) {
+        if ((int32_t)(tick - npc.next) < 0) return;
+        {
+            const uint8_t *set = NPC_SET[ui.battler % NPC_PRESETS];
+            uint32_t k, at = sc_art_rand(&npc.rng), best = set[at % 4u];
+            for (k = 0; k < 4u; k++) {       /* (CLASH's cap: a move's repeats score half, the fourth nothing) */
+                const uint32_t c = set[(at + k) % 4u];
+                if (npc_gest.uses[NPC_TRICK[c].move] < npc_gest.uses[NPC_TRICK[best].move]) best = c;
+            }
+            npc.t = &NPC_TRICK[best];
+        }
+        npc.i = 0;
+        npc.at = (tick / SC_PPQN + 1u) * SC_PPQN + sc_art_rand(&npc.rng) % 4u;   /* the next beat, a little late */
+    }
+    while (npc.t && (int32_t)(tick - npc.at) >= 0) {
+        npc_post(&npc.t->s[npc.i], now);
+        if (++npc.i >= npc.t->n) {
+            npc.t = 0;                       /* done: the next in a bar or two */
+            npc.next = tick + SC_CLASH_BAR + sc_art_rand(&npc.rng) % SC_CLASH_BAR;
+        } else
+            npc.at += npc.t->s[npc.i].dt + sc_art_rand(&npc.rng) % 3u;
+    }
 }
 _Static_assert(FX_CTLS == 16u, "settings_t.fx.fxv: FX_CTL's ten (a new knob: a new record version)");
 
@@ -3123,6 +3218,8 @@ int app_expect(const char *what, int *got)
         *got = ui.vs_up;
     else if (!strcmp(what, "sc_final"))
         *got = ui.final_up ? 1 + 16 * (ui.final_who == FINAL_DRAW ? 15 : ui.final_who) : 0;
+    else if (!strcmp(what, "sc_npc_hits"))   /* side B's NPC: its tricks scored */
+        *got = (int)npc_gest.hits;
     else if (!strcmp(what, "sc_battler"))    /* side B's NPC dubbing (SC_ART_SPEAKER, SELECTOR, MC) */
         *got = ui.battler;
     else if (!strcmp(what, "sc_match_a"))    /* the VS bar's points: the clash's, each side */
