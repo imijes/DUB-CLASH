@@ -304,7 +304,8 @@ typedef struct {
     uint8_t ko;                // the NPCs knocked out, a bit each
     uint8_t wins;              // side A's wins seen
     uint8_t fade, lvl;         // the NPC going (1 + its index; 0: none) and its step
-    uint8_t u, pad;            // the move's progress for the frame drawn (Q8)
+    uint8_t u;                 // the move's progress for the frame drawn (Q8)
+    uint8_t want_ko;           // the caller's: the NPCs beaten, a bit each (the one to fade); 0: the next standing
     uint32_t t;                // the move's start; at rest, the fade's last step
 } sc_art_cam;
 _Static_assert(sizeof(sc_art_cam) <= 16u, "the camera's state");
@@ -339,7 +340,8 @@ static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wi
     }
     if (!c->fade && !hold && wins_a > c->wins) {   // side B lost a round: the next one standing goes
         c->wins++;
-        for (i = 0; i < SC_ART_PLAYER1 && (c->ko >> i & 1u); i++) {}
+        const uint32_t beaten = c->want_ko & ~c->ko & ((1u << SC_ART_PLAYER1) - 1u);   // the one who lost it, if told
+        for (i = 0; i < SC_ART_PLAYER1 && (beaten ? !(beaten >> i & 1u) : (c->ko >> i & 1u)); i++) {}
         if (i < SC_ART_PLAYER1) c->fade = (uint8_t)(i + 1u), c->lvl = 0;
     }
     want = sc_art_cam_want(c, side, hold);

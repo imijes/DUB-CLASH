@@ -444,6 +444,7 @@ static struct {
     uint32_t final_t;                    /* ...its end: the winner's card from then, FINAL_MS */
     uint8_t vs_up, final_up, final_who;  /* the VS bar up; the final card up, its winner (a character, FINAL_DRAW none) */
     uint8_t battler;                     /* side B's NPC dubbing this volley (SC_ART_SPEAKER..MC) */
+    uint8_t npc_ko;                      /* the NPCs knocked out this clash (the ones who lost a round), a bit each */
     uint32_t pop_t, pop_until, chain_until, pop_anim, score_from, score_to;   /* the banner's end, the chain's; the count */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -2152,6 +2153,13 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
         sc_gest_round(&npc_gest, 1);
     } else if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
         round_seen = UINT32_MAX;
+    {                                        /* side A won the round: the NPC who lost it is out (not the next in order) */
+        static uint8_t wins_seen;
+        if (cl->wins[0] < wins_seen || cl->state == SC_CLASH_IDLE) ui.npc_ko = 0;   /* a new clash: the crew back */
+        else if (cl->wins[0] > wins_seen) ui.npc_ko |= (uint8_t)(1u << (ui.battler % SC_CLASH_CREW));   /* (still its NPC) */
+        wins_seen = cl->wins[0];
+        ui.stage_cam.want_ko = ui.npc_ko;
+    }
     npc_fx_turn(cl);
     if (cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && npc_battler(cl) != ui.battler) {
         ui.battler = (uint8_t)npc_battler(cl);   /* the next NPC up: the bar's name */
@@ -2502,10 +2510,13 @@ static void fx_switch_to(const fx_rec_t *to)   /* the knobs as they are -> to */
     ui.redraw = 1;
 }
 /* side B's NPC this volley: the crew standing (side A's wins knock them out in order) in turn, a pair of volleys each */
-static uint32_t npc_battler(const sc_clash *cl)
+static uint32_t npc_battler(const sc_clash *cl)   /* the round's NPC: the standing ones in turn, a round each */
 {
-    const uint32_t ko = cl->wins[0] < SC_CLASH_CREW ? cl->wins[0] : SC_CLASH_CREW - 1u;
-    return ko + ((uint32_t)cl->round >> (cl->cfg.chain ? 1 : 0)) % (SC_CLASH_CREW - ko);
+    uint32_t st[SC_CLASH_CREW], n = 0, i;
+    for (i = 0; i < SC_CLASH_CREW; i++)
+        if (!(ui.npc_ko >> i & 1u)) st[n++] = i;
+    if (!n) return SC_CLASH_CREW - 1u;       /* (all knocked out: the clash is over) */
+    return st[((uint32_t)cl->round >> (cl->cfg.chain ? 1 : 0)) % n];
 }
 _Static_assert(SC_ART_SPEAKER == NPC_SPEAKER && SC_ART_SELECTOR == NPC_SELECTOR && SC_ART_MC == NPC_MC && SC_CLASH_CREW == NPC_PRESETS,
                "the NPCs: the stage's, the presets', the clash's crew");

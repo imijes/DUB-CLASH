@@ -4014,6 +4014,19 @@ static void test_art_cam(void)
     seq &= sc_art_cam_tick(&c, 1, 0, 1, t) == SC_ART_CAM_IDLE && c.to == SC_ART_SHOT_WIDE;
     seq &= sc_art_cam_tick(&c, 1, 1, 1, t + 20) == SC_ART_CAM_IDLE && c.fade == 0u && c.wins == 0u;
     seq &= sc_art_cam_tick(&c, 1, 1, 0, t + 40) == SC_ART_CAM_FRAME && c.fade == 1u && c.to == SC_ART_SHOT_KO;
+    {                                             // the one who lost the round goes, not the next in order (hw 2026-12-23)
+        sc_art_cam k2; uint32_t t2 = t;
+        memset(&k2, 0, sizeof k2);
+        sc_art_cam_tick(&k2, 0, 0, 0, t2);
+        k2.want_ko = 1u << SC_ART_MC;             // the MC (PROF-VOX) lost the first round
+        int kb = sc_art_cam_tick(&k2, 1, 1, 0, t2 += 20) == SC_ART_CAM_FRAME && k2.fade == SC_ART_MC + 1u;
+        for (; k2.fade && t2 < 200000u; t2 += 20) sc_art_cam_tick(&k2, 1, 1, 0, t2);
+        k2.want_ko |= 1u << SC_ART_SPEAKER;       // then the Speaker (TUBBY-BOT)
+        kb &= sc_art_cam_tick(&k2, 1, 2, 0, t2 += 20) == SC_ART_CAM_FRAME && k2.fade == SC_ART_SPEAKER + 1u && k2.ko == 1u << SC_ART_MC;
+        for (; k2.fade && t2 < 400000u; t2 += 20) sc_art_cam_tick(&k2, 1, 2, 0, t2);
+        CHECK("art cam: the NPC who lost the round fades (MC, then Speaker), the Selector still standing",
+              kb && k2.ko == (1u << SC_ART_MC | 1u << SC_ART_SPEAKER));
+    }
     {                                             // the dither at 2x: about half the pixels at 8, mixed inside 2x2 blocks
         sc_art_view v = sc_art_shot(SC_ART_SHOT_CREW, 0);
         uint32_t f = sc_art_frame_of(SC_ART_SPEAKER, SC_ART_IDLE[SC_ART_SPEAKER], 0);
