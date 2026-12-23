@@ -46,6 +46,11 @@ expect sc_clash_round 1
 expect sc_battler 0
 expect sc_npc_fx 1
 expect sc_vs 1
+# NPC_PRESET_TUBBY_BOX on the knobs (INTENS 66); SAVE locked: refused, the player's record untouched
+expect sc_fxv1 66
+tap SAVE
+wait 30
+expect sc_save_refused 1
 expect sc_tune 1
 # a verdict out of turn is refused (only after side B's volley)
 midi B9 69 00
@@ -61,13 +66,18 @@ expect sc_clash_round 1
 midi B9 75 00
 wait 30
 expect sc_clk_src 0
-wait 96000
+wait 33000
+# side A's round: the player's knobs back
+expect sc_clash_side 0
+expect sc_npc_fx 0
+expect sc_fxv1 64
+wait 63000
 # judged at once by the scores (no verdict by hand): the NPCs' tricks (heard, scored) take both pairs, the crew in turn
 expect sc_clash 1
 expect sc_clash_round 4
 expect sc_clash_draws 0
 expect sc_clash_wins1 2
-expect sc_npc_hits 22
+expect sc_npc_hits 21
 expect sc_battler 2
 # an abort ends it here
 midi B9 6A 7F
@@ -76,6 +86,7 @@ expect sc_clash 0
 # the clash over: the player's saved knobs back
 expect sc_npc_fx 0
 expect sc_tune 0
+expect sc_fxv1 64
 btin off
 wait 300
 expect sc_drops 0

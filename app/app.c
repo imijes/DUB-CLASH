@@ -48,6 +48,7 @@ typedef struct {
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
 static settings_t set;
+static uint32_t save_refused;           /* SAVE pressed while side B's NPC preset is up: refused */
 static uint8_t set_dirty;                /* changed since the last save: SAVE is lit */
 static uint8_t set_reset;                /* the last load found a record it could not use: defaults instead */
 static uint8_t set_reset_say;            /* ...said once, by the next frame (SETTINGS RESET) */
@@ -1292,8 +1293,10 @@ static void input(void)
         else if (k == B_PLAY && plat_bt_receiver_connected())
             bt_transport_tap();                  /* the main page: the source's PLAY / PAUSE (AVRCP) */
 #endif
-        else if (k == B_SAVE && ui.npc_fx)   /* the NPC's knobs up: never saved as the player's */
-            app_say("SAVE", "NPC'S SET");
+        else if (k == B_SAVE && ui.npc_fx) { /* the NPC's knobs up: never saved as the player's (SAVE locked) */
+            save_refused++;
+            app_say("SAVE LOCKED", "NPC'S SET");
+        }
         else if (k == B_SAVE) {
             fx_snap();                           /* every mapped knob too, at once (audio or not) */
             if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
@@ -1457,7 +1460,7 @@ static void input(void)
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);                            /* the unlit buttons glow, readable in the dark */
-    plat_leds(btn | rec_led() | (set_dirty || fx_unsaved() ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
+    plat_leds(btn | rec_led() | (!ui.npc_fx && (set_dirty || fx_unsaved()) ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
 }
 
 void app_input_only(void) { input(); }
@@ -2426,22 +2429,39 @@ static void fx_load(void)                /* the saved record's knobs (the engine
  * side A's round, and the clash's end, the player's saved record again. A switch posts only what differs from the
  * knobs as they are, after the held / momentary ones let go (kills, PUSH, HOLD, THROW, the siren). Main loop only */
 enum { NPC_SPEAKER, NPC_SELECTOR, NPC_MC, NPC_PRESETS };
+/* The NPCs' presets (read-only, in flash: never the player's record): every knob SAVE keeps, set in each studio's style.
+ * fxv: ECHO RATE, INTENS, FEEDBACK, (VOLUME: mx_echo), MULTI-HEAD, SATURATION, SPRING DRIP, SPRING DECAY; REVERB DECAY,
+ * TONE, INPUT TONE, K4; PHASER STAGES, RATE, DEPTH, FEEDBACK. eq: sub, bass, mids, tops (64 unity). The echo's loop
+ * (INTENS x FEEDBACK) stays under unity; the levels trimmed where the EQ lifts the low end (headroom). Each resting
+ * value leaves its NPC's tricks their throw (gesture.c's thresholds over it). */
+typedef struct { uint8_t fxv[FX_CTLS], se_mode, rv_type, se_send, rv_send, mx_ext, mx_int, mx_echo, rv_lvl, siren_lvl,
+                 hpf[2], eq[4], sw_q, se_in, se_sp, se_wow, se_sync, space, tilt, wowa, flut; } npc_rec;
+static const npc_rec NPC_REC[NPC_PRESETS] = {
+    /* NPC_PRESET_TUBBY_BOX: King Tubby's engineers: the sub and bass up, the big HPF resting low; one tape head, a
+     * quarter, a tight dry slap, almost no wobble; the spring short, its send high-passed out of the bass; no phaser */
+    {{60, 66, 60, 0, 56, 60, 72, 52, 50, 56, 60, 0, 0, 64, 0, 0}, 1, SC_RV_SPRING, 54, 36, 116, 116, 72, 60, 96,
+     {12, 36}, {76, 104, 68, 72}, 64, 58, 56, 8, SC_ECHO_D4, 24, 56, 56, 52},
+    /* NPC_PRESET_ARK_201: Lee Perry's Black Ark: the Space Echo on every head with its spring, driven and saturated,
+     * dark and murky, wobbling on the dotted eighth; the long spring wash; the Bi-Phase always turning, slow */
+    {{52, 80, 70, 0, 72, 80, 84, 84, 72, 48, 52, 0, 64, 36, 60, 48}, 10, SC_RV_SPRING, 86, 78, 116, 116, 84, 80, 90,
+     {20, 24}, {70, 92, 84, 78}, 64, 82, 80, 46, SC_ECHO_D8D, 16, 46, 84, 76},
+    /* NPC_PRESET_PROF_VOX: Mad Professor's Ariwa / U-Sound: clean and hi-fi, bright mids and tops; the digital-era
+     * multi-tap (heads 2 + 3, no spring) on the eighth, little tape; a bright plate; the flanger set deep and quick; the
+     * siren up front; the filter bank's Q set for its sweeps */
+    {{70, 62, 58, 0, 64, 40, 48, 60, 70, 80, 76, 0, 96, 80, 68, 40}, 3, SC_RV_PLATE, 64, 44, 124, 124, 76, 70, 112,
+     {26, 40}, {64, 84, 96, 92}, 80, 66, 40, 14, SC_ECHO_D8, 48, 78, 40, 40},
+};
 static void npc_preset(uint32_t n, fx_rec_t *f)
 {
+    const npc_rec *r = &NPC_REC[n % NPC_PRESETS];
     fx_defaults_to(f);
-    switch (n % NPC_PRESETS) {
-    case NPC_SPEAKER:                        /* the box man: weight in the sub and bass, a dark short room */
-        f->eq[0] = 84u; f->eq[1] = 76u; f->eq[3] = 56u;
-        f->rv_send = 24u; f->space = 24u; f->se_send = 32u; f->hpf[0] = 24u;
-        break;
-    case NPC_SELECTOR:                       /* the selector: the tape echo up front, wobbly, on the tempo */
-        f->se_send = 72u; f->se_in = 80u; f->se_wow = 28u; f->se_sync = 3u; f->space = 16u; f->eq[3] = 70u;
-        break;
-    default:                                 /* the MC: siren loud, spring splashy, bright */
-        f->siren_lvl = 110u; f->rv_send = 64u; f->rv_type = (uint8_t)SC_RV_SPRING;
-        f->space = 48u; f->eq[2] = 72u; f->eq[3] = 72u;
-        break;
-    }
+    memcpy(f->fxv, r->fxv, sizeof f->fxv);
+    f->fxv[3] = FX_INIT[3];                  /* (ECHO K4: the MIXER's ECHO LEVEL, mx_echo's) */
+    f->se_mode = r->se_mode; f->rv_type = r->rv_type; f->se_send = r->se_send; f->rv_send = r->rv_send;
+    f->mx_ext = r->mx_ext; f->mx_int = r->mx_int; f->mx_echo = r->mx_echo; f->rv_lvl = r->rv_lvl; f->siren_lvl = r->siren_lvl;
+    memcpy(f->hpf, r->hpf, sizeof f->hpf); memcpy(f->eq, r->eq, sizeof f->eq);
+    f->sw_q = r->sw_q; f->se_in = r->se_in; f->se_sp = r->se_sp; f->se_wow = r->se_wow; f->se_sync = r->se_sync;
+    f->space = r->space; f->tilt64 = r->tilt ^ 64u; f->wowa64 = r->wowa ^ 64u; f->flut64 = r->flut ^ 64u;
 }
 static void fx_let_go(void)              /* the held and momentary FX released (a preset switch) */
 {
@@ -2471,10 +2491,13 @@ static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset 
 {
     const uint8_t want = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && cl->side
                        ? (uint8_t)(1u + npc_battler(cl)) : 0u;
+    static fx_rec_t p1;                  /* the player's knobs as side B found them (RAM; SAVE's record untouched) */
+    static uint8_t p1_held;
     fx_rec_t f;
     if (want == ui.npc_fx)
         return;
-    if (want) npc_preset(want - 1u, &f); else f = set.fx;
+    if (want && !ui.npc_fx) { fx_snap_to(&p1); p1_held = 1; }   /* (before any NPC knob: the player's as they were) */
+    if (want) npc_preset(want - 1u, &f); else { f = p1_held ? p1 : set.fx; p1_held = 0; }
     fx_switch_to(&f);
     ui.npc_fx = want;
 }
@@ -2485,35 +2508,120 @@ static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset 
  * at once when the round ends mid-trick. Main loop only. */
 enum { NS_ABS, NS_REL, NS_BASE, NS_QUIET };   /* a value; the knob's setting + v; the setting; read, not posted */
 typedef struct { uint8_t dt, cc, kind; int8_t v; } npc_step;
-typedef struct { uint8_t move, n; npc_step s[8]; } npc_trick;   /* move: what it lands as (SC_GM_*) */
+typedef struct { uint8_t move, beat, n; npc_step s[8]; } npc_trick;   /* move: what it lands as (SC_GM_*); beat: the bar's
+                                                                        * beat it starts on (0: 1; 4 the next); s[0].dt its offset */
+#define T_(dt, cc, k, v) {dt, SC_CC_##cc, NS_##k, v}
+#define T_SUB(dt, v)  T_(dt, ISO_SUB, ABS, v)
+#define T_BASS(dt, v) T_(dt, ISO_BASS, ABS, v)
+#define T_PUSH(dt, v) T_(dt, ECHO_PUSH, ABS, v)
+#define T_RT(dt, v)   T_(dt, REVERB_THROW, ABS, v)
+#define T_SIR(dt, v)  T_(dt, DSIREN, ABS, v)
+#define T_RISE(cc, a, b, c) T_(0, cc, BASE, 0), T_(3, cc, REL, a), T_(3, cc, REL, b), T_(24, cc, BASE, c)
+/* the pools (gesture.h's catalog: the technique each lands as, its beat; combos last), one NPC's after another */
 static const npc_trick NPC_TRICK[] = {
-    {SC_GM_DROPOUT, 2, {{0, SC_CC_ISO_SUB, NS_ABS, 127}, {24, SC_CC_ISO_SUB, NS_ABS, 0}}},                       /* 0 DROP-OUT, SLAM BACK */
-    {SC_GM_HPF_SWEEP, 5, {{0, SC_CC_HPF, NS_BASE, 0}, {2, SC_CC_HPF, NS_REL, 24}, {2, SC_CC_HPF, NS_REL, 44}, {2, SC_CC_HPF, NS_REL, 64},
-         {24, SC_CC_HPF, NS_BASE, 0}}},                                                         /* 1 HPF SWEEP */
-    {SC_GM_TUBBY, 4, {{0, SC_CC_ISO_BASS, NS_ABS, 127}, {12, SC_CC_ECHO_PUSH, NS_ABS, 127}, {12, SC_CC_ECHO_PUSH, NS_ABS, 0},
-         {12, SC_CC_ISO_BASS, NS_ABS, 0}}},                                                     /* 2 TUBBY SPECIAL */
-    {SC_GM_ECHO_THROW, 2, {{0, SC_CC_ECHO_PUSH, NS_ABS, 127}, {12, SC_CC_ECHO_PUSH, NS_ABS, 0}}},                   /* 3 ECHO THROW */
-    {SC_GM_TAPE_GLIDE, 4, {{0, SC_CC_ECHO_RATE, NS_BASE, 0}, {2, SC_CC_ECHO_RATE, NS_REL, 20}, {2, SC_CC_ECHO_RATE, NS_REL, 40},
-         {24, SC_CC_ECHO_RATE, NS_BASE, 0}}},                                                   /* 4 TAPE GLIDE */
-    {SC_GM_FB_SWELL, 4, {{0, SC_CC_ECHO_FB, NS_BASE, 0}, {3, SC_CC_ECHO_FB, NS_REL, 24}, {3, SC_CC_ECHO_FB, NS_REL, 44},
-         {18, SC_CC_ECHO_FB, NS_BASE, 0}}},                                                     /* 5 FEEDBACK SWELL */
-    {SC_GM_BLACK_ARK, 6, {{0, SC_CC_ECHO_PUSH, NS_ABS, 127}, {12, SC_CC_ECHO_PUSH, NS_ABS, 0}, {12, SC_CC_ECHO_RATE, NS_BASE, 0},
-         {2, SC_CC_ECHO_RATE, NS_REL, 20}, {2, SC_CC_ECHO_RATE, NS_REL, 40}, {24, SC_CC_ECHO_RATE, NS_BASE, 0}}},   /* 6 BLACK ARK */
-    {SC_GM_SIREN_STAB, 2, {{0, SC_CC_DSIREN, NS_ABS, 127}, {6, SC_CC_DSIREN, NS_ABS, 0}}},                          /* 7 SIREN STAB */
-    {SC_GM_SPRING_SPLASH, 2, {{0, SC_CC_REVERB_THROW, NS_ABS, 127}, {12, SC_CC_REVERB_THROW, NS_ABS, 0}}},             /* 8 SPRING SPLASH */
-    {SC_GM_WHEEL, 4, {{0, SC_CC_DSIREN, NS_ABS, 127}, {6, SC_CC_DSIREN, NS_ABS, 0}, {18, SC_CC_REWIND, NS_QUIET, 127},
-         {2, SC_CC_REWIND, NS_QUIET, 0}}},                                                      /* 9 SOUND SYSTEM WHEEL */
-    {SC_GM_PHASER_SWEEP, 4, {{0, SC_CC_PHASER_DEPTH, NS_BASE, 0}, {3, SC_CC_PHASER_DEPTH, NS_REL, 24}, {3, SC_CC_PHASER_DEPTH, NS_REL, 48},
-         {24, SC_CC_PHASER_DEPTH, NS_BASE, 0}}},                                                /* 10 PHASER SWEEP */
+    /* TUBBY-BOT (the Speaker: rig, sub) */
+    {SC_GM_DROPOUT, 0, 2, {T_SUB(0, 127), T_SUB(24, 0)}},                                         /* #1 DROP-OUT */
+    {SC_GM_ECHO_THROW, 2, 2, {T_PUSH(0, 127), T_PUSH(12, 0)}},                                     /* #2 ECHO THROW */
+    {SC_GM_HPF_SWEEP, 3, 5, {T_(0, HPF, BASE, 0), T_(2, HPF, REL, 24), T_(2, HPF, REL, 44), T_(2, HPF, REL, 64),
+         T_(24, HPF, BASE, 0)}},                                                                  /* #5 HPF SWEEP */
+    {SC_GM_SLAM_BACK, 3, 2, {T_BASS(0, 127), T_BASS(24, 0)}},                                      /* #9 VERSION SLAM (on 1) */
+    {SC_GM_DROPOUT, 1, 3, {T_(0, EXT_LEVEL, BASE, 0), T_(1, EXT_LEVEL, ABS, 0), T_(24, EXT_LEVEL, BASE, 0)}},   /* #12 GHOST SKANK */
+    {SC_GM_SLAM_BACK, 0, 4, {T_(0, ISO_MIDS, ABS, 127), T_(0, ISO_TOPS, ABS, 127), T_(192, ISO_MIDS, ABS, 0),
+         T_(0, ISO_TOPS, ABS, 0)}},                                                               /* #18 VERSION BREAK (2 bars) */
+    {SC_GM_DROPOUT, 0, 4, {T_PUSH(0, 127), T_PUSH(6, 0), T_SUB(66, 127), T_SUB(12, 0)}},          /* #21 CALL AND RESPONSE */
+    {SC_GM_DROPOUT, 0, 4, {T_PUSH(0, 127), T_PUSH(6, 0), T_SUB(42, 127), T_SUB(6, 0)}},           /* #22 SUB-DUCK (on 3) */
+    {SC_GM_ECHO_THROW, 0, 4, {T_(0, ISO_LVL + 1u, REL, -24), T_PUSH(0, 127), T_PUSH(12, 0),
+         T_(24, ISO_LVL + 1u, BASE, 0)}},                     /* #29 LOW-END GHOSTING (a stub: lands as an ECHO THROW) */
+    {SC_GM_SPRING_SPLASH, 2, 4, {T_PUSH(0, 127), T_PUSH(12, 0), T_RT(12, 127), T_RT(12, 0)}},     /* #35 CROSS-FEEDBACK */
+    {SC_GM_SLAM_BACK, 0, 2, {T_SUB(0, 127), T_SUB(48, 0)}},                                       /* #43 ONE-DROP ACCENT */
+    {SC_GM_TUBBY, 4, 4, {T_BASS(0, 127), T_PUSH(12, 127), T_PUSH(12, 0), T_BASS(12, 0)}},          /* TUBBY SPECIAL */
+    {SC_GM_VERSION, 0, 4, {T_BASS(0, 127), T_PUSH(96, 127), T_PUSH(12, 0), T_BASS(92, 0)}},        /* VERSION ARCH */
+    {SC_GM_TUBBY_QA, 0, 6, {T_BASS(0, 127), T_PUSH(12, 127), T_PUSH(12, 0), T_BASS(12, 0), T_RT(36, 127), T_RT(12, 0)}},   /* TUBBY QA */
+    {SC_GM_ONE_DROP, 0, 8, {T_SUB(0, 127), T_PUSH(48, 127), T_PUSH(4, 0), T_RT(4, 127), T_RT(4, 0), T_SIR(12, 127),
+         T_SIR(6, 0), T_SUB(18, 0)}},                                                             /* ONE-DROP HAMMER */
+    /* ARK-201 (the Selector: mixer, tape) */
+    {SC_GM_TAPE_GLIDE, 2, 4, {T_(0, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, 20), T_(2, ECHO_RATE, REL, 40),
+         T_(24, ECHO_RATE, BASE, 0)}},                                                            /* #3 TAPE RATE GLIDE */
+    {SC_GM_SPRING_SPLASH, 1, 2, {T_RT(0, 127), T_RT(12, 0)}},                                     /* #4 SPRING SPLASH */
+    {SC_GM_FREEZE_DROP, 2, 2, {T_(0, ECHO_HOLD, ABS, 127), T_(24, ECHO_HOLD, ABS, 0)}},           /* #6 INFINITE FREEZE (off on 4) */
+    {SC_GM_PHASER_SWEEP, 1, 4, {T_RISE(PHASER_DEPTH, 24, 48, 0)}},                               /* #8 PHASER DRIFT */
+    {SC_GM_FB_SWELL, 2, 4, {T_RISE(ECHO_FB, 24, 44, 0)}},                                        /* #11 RUNAWAY DUB */
+    {SC_GM_TAPE_GLIDE, 3, 4, {T_(0, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, -20), T_(2, ECHO_RATE, REL, -40),
+         T_(24, ECHO_RATE, BASE, 0)}},                                                            /* #16 TAPE-STOP (on 4) */
+    {SC_GM_SPRING_SPLASH, 1, 3, {T_(0, REVERB_DECAY, BASE, 0), T_(2, REVERB_DECAY, REL, 60), T_(12, REVERB_DECAY, BASE, 0)}},   /* #17 SPRING KICK */
+    {SC_GM_FB_SWELL, 0, 4, {T_RISE(ECHO_SAT, 24, 48, 0)}},                                       /* #24 SATURATION RIDE */
+    {SC_GM_SPRING_SPLASH, 2, 3, {T_(0, REVERB_DECAY, BASE, 0), T_(2, REVERB_DECAY, REL, 60), T_(36, REVERB_DECAY, BASE, 0)}},   /* #31 SWELL-IN */
+    {SC_GM_DROPOUT, 2, 4, {T_PUSH(0, 127), T_PUSH(4, 0), T_BASS(6, 127), T_BASS(12, 0)}},          /* #33 MICRO-FRAGMENT */
+    {SC_GM_FB_SWELL, 0, 6, {T_(0, ISO_MIDS, ABS, 127), T_(6, ECHO_FB, BASE, 0), T_(3, ECHO_FB, REL, 24), T_(3, ECHO_FB, REL, 44),
+         T_(36, ECHO_FB, BASE, 0), T_(12, ISO_MIDS, ABS, 0)}},                                     /* #34 SUB DRONE */
+    {SC_GM_FB_SWELL, 2, 4, {T_RISE(ECHO_INPUT, 24, 48, 0)}},                                     /* #44 BUS OVERDRIVE */
+    {SC_GM_BLACK_ARK, 4, 6, {T_PUSH(0, 127), T_PUSH(12, 0), T_(12, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, 20),
+         T_(2, ECHO_RATE, REL, 40), T_(24, ECHO_RATE, BASE, 0)}},                                  /* BLACK ARK SPIRAL */
+    {SC_GM_DEAD_AIR, 2, 4, {T_BASS(0, 127), T_(6, ECHO_HOLD, ABS, 127), T_(18, ECHO_HOLD, ABS, 0), T_BASS(24, 0)}},   /* DEAD-AIR AMBUSH */
+    {SC_GM_ARK_SWELL, 2, 6, {T_RT(0, 127), T_RT(12, 0), T_BASS(6, 127), T_BASS(30, 0), T_PUSH(48, 127), T_PUSH(6, 0)}},   /* BLACK ARK SWELL */
+    {SC_GM_BERLIN, 4, 8, {T_PUSH(0, 127), T_PUSH(12, 0), T_(12, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, 20),
+         T_(2, ECHO_RATE, REL, 40), T_(24, ECHO_RATE, BASE, 0), T_SUB(6, 127), T_SUB(12, 0)}},     /* BERLIN DUB CLOUD */
+    /* PROF-VOX (the MC: mic, siren) */
+    {SC_GM_SIREN_STAB, 0, 2, {T_SIR(0, 127), T_SIR(6, 0)}},                                       /* #7 SIREN STAB */
+    {SC_GM_TAPE_GLIDE, 1, 3, {T_(0, ECHO_SYNC, BASE, 0), T_(2, ECHO_SYNC, REL, 20), T_(24, ECHO_SYNC, BASE, 0)}},   /* #13 STEPPERS DRIVE */
+    {SC_GM_PHASER_SWEEP, 2, 4, {T_RISE(PHASER_DEPTH, 24, 48, 0)}},                               /* #14 PHASER WASHOUT */
+    {SC_GM_PULL_UP, 0, 2, {T_(0, REWIND, QUIET, 127), T_(2, REWIND, QUIET, 0)}},                   /* #15 PULL-UP */
+    {SC_GM_TAPE_GLIDE, 0, 6, {T_PUSH(0, 127), T_PUSH(12, 0), T_(170, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, 20),
+         T_(2, ECHO_RATE, REL, 40), T_(24, ECHO_RATE, BASE, 0)}},              /* #19 PANNING THROW (past BLACK ARK's window) */
+    {SC_GM_DROPOUT, 0, 2, {T_SUB(12, 127), T_SUB(6, 0)}},                                         /* #20 MICRO-STUTTER (the &) */
+    {SC_GM_TAPE_GLIDE, 2, 3, {T_(0, ECHO_SYNC, BASE, 0), T_(2, ECHO_SYNC, REL, 36), T_(24, ECHO_SYNC, BASE, 0)}},   /* #26 POLY DELAY SHIFT */
+    {SC_GM_DROPOUT, 3, 2, {T_BASS(0, 127), T_BASS(24, 0)}},                                       /* #27 DEAD-AIR DROP (on 4) */
+    {SC_GM_PHASER_SWEEP, 1, 6, {T_(0, SWEEP_MODE, ABS, 64), T_RISE(SWEEP_FREQ, 24, 48, 0), T_(0, SWEEP_MODE, ABS, 0)}},   /* #28 FILTER-BANK */
+    {SC_GM_SLAM_BACK, 2, 7, {T_BASS(0, 127), T_(6, HPF, BASE, 0), T_(2, HPF, REL, 24), T_(2, HPF, REL, 44), T_(2, HPF, REL, 64),
+         T_BASS(36, 0), T_(0, HPF, BASE, 0)}},                                                     /* #30 STASH AND REVEAL */
+    {SC_GM_TAPE_GLIDE, 1, 4, {T_(0, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, -16), T_(2, ECHO_RATE, REL, -32),
+         T_(24, ECHO_RATE, BASE, 0)}},                                                            /* #32 POCKET SHIFT */
+    {SC_GM_ECHO_THROW, 0, 6, {T_(0, HPF, BASE, 0), T_(2, HPF, REL, 30), T_(2, HPF, REL, 56), T_(16, HPF, BASE, 0),
+         T_PUSH(4, 127), T_PUSH(12, 0)}},                                                         /* #36 ACCENT INVERSION */
+    {SC_GM_TAPE_GLIDE, 0, 3, {T_(0, ECHO_SYNC, BASE, 0), T_(2, ECHO_SYNC, REL, 36), T_(24, ECHO_SYNC, BASE, 0)}},   /* #37 HALF-TIME DROP */
+    {SC_GM_DROPOUT, 0, 6, {T_(0, ISO_MIDS, ABS, 127), T_(12, ISO_MIDS, ABS, 0), T_(0, ISO_TOPS, ABS, 127), T_(12, ISO_TOPS, ABS, 0),
+         T_(0, ISO_MIDS, ABS, 127), T_(12, ISO_MIDS, ABS, 0)}},                                    /* #38 KILL-MELODY */
+    {SC_GM_ECHO_THROW, 0, 2, {T_PUSH(0, 127), T_PUSH(4, 0)}},                                     /* #39 SUB-PULSE STUTTER */
+    {SC_GM_FB_SWELL, 0, 6, {T_PUSH(0, 127), T_PUSH(12, 0), T_(170, ECHO_WOW_AMT, BASE, 0), T_(3, ECHO_WOW_AMT, REL, 24),
+         T_(3, ECHO_WOW_AMT, REL, 48), T_(24, ECHO_WOW_AMT, BASE, 0)}},                            /* #40 DUB TECHNO TAIL */
+    {SC_GM_PHASER_SWEEP, 2, 4, {T_RISE(PHASER_RATE, 24, 48, 0)}},                                /* #41 COMB-FILTER JET */
+    {SC_GM_SIREN_STAB, 0, 4, {T_PUSH(0, 127), T_PUSH(6, 0), T_SIR(18, 127), T_SIR(6, 0)}},        /* #42 SIREN ANSWER (on 2) */
+    {SC_GM_TAPE_GLIDE, 1, 4, {T_(0, ECHO_HEADS, BASE, 0), T_(2, ECHO_HEADS, REL, 32), T_(12, ECHO_HEADS, REL, 64),
+         T_(24, ECHO_HEADS, BASE, 0)}},                                                           /* #45 MULTI-HEAD GALLOP */
+    {SC_GM_SLAM_BACK, 3, 4, {T_BASS(0, 127), T_SIR(6, 127), T_SIR(6, 0), T_BASS(12, 0)}},          /* #46 DUBPLATE TAG */
+    {SC_GM_WHEEL, 3, 4, {T_SIR(0, 127), T_SIR(6, 0), T_(18, REWIND, QUIET, 127), T_(2, REWIND, QUIET, 0)}},   /* SOUND SYSTEM WHEEL */
+    {SC_GM_METRIC_FLIP, 2, 6, {T_(0, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, -20), T_(2, ECHO_RATE, REL, -40),
+         T_(20, ECHO_HOLD, ABS, 127), T_(72, ECHO_HOLD, ABS, 0), T_(24, ECHO_RATE, BASE, 0)}},     /* METRIC FLIP */
+    {SC_GM_HALF_TIME, 0, 6, {T_(0, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, 20), T_(2, ECHO_RATE, REL, 40),
+         T_(20, ISO_MIDS, ABS, 127), T_(12, ISO_MIDS, ABS, 0), T_(60, ECHO_RATE, BASE, 0)}},       /* HALF-TIME ANCHOR */
 };
-static const uint8_t NPC_SET[NPC_PRESETS][4] = {   /* each NPC's tricks: the least used this round, ties at random */
-    {0, 1, 2, 5}, {3, 4, 6, 10}, {7, 8, 9, 3}};
-static struct { const npc_trick *t; uint8_t i, who; uint32_t at, next, rng; } npc;
+#undef T_RISE
+#undef T_SIR
+#undef T_RT
+#undef T_PUSH
+#undef T_BASS
+#undef T_SUB
+#undef T_
+static const uint8_t NPC_POOL[NPC_PRESETS][2] = {{0, 15}, {15, 16}, {31, 23}};   /* each NPC's: first, count */
+_Static_assert(sizeof NPC_TRICK / sizeof NPC_TRICK[0] == 54u, "the pools: 15 + 16 + 23 tricks");
+static struct { const npc_trick *t; uint8_t i, who, heads0; uint32_t at, next, rng; } npc;
 static uint8_t npc_base(uint8_t cc)      /* the knob's setting (the NPC's preset on the knobs: the UI's) */
 {
     uint32_t i;
     for (i = 0; i < FX_CTLS; i++) if (FX_CTL[i].cc == cc) return ui.fxv[i];
-    return cc == SC_CC_HPF ? ui.hpf[0] : 64u;
+    if (cc >= SC_CC_ISO_LVL && cc < SC_CC_ISO_LVL + SC_ISO_BANDS) return ui.eq[cc - SC_CC_ISO_LVL];
+    switch (cc) {
+    case SC_CC_HPF: return ui.hpf[0];
+    case SC_CC_EXT_LEVEL: return ui.mx_ext;
+    case SC_CC_INT_LEVEL: return ui.mx_int;
+    case SC_CC_ECHO_INPUT: return ui.se_in;
+    case SC_CC_ECHO_DEPTH: return ui.se_wow;
+    case SC_CC_ECHO_WOW_AMT: return ui.se_wowa;
+    case SC_CC_SWEEP_FREQ: return ui.sw_f;
+    case SC_CC_ECHO_SYNC: return sync_cc(ui.se_sync);
+    case SC_CC_ECHO_HEADS: return (uint8_t)(npc.heads0 << 4 | 8u);   /* (the mode's, as the trick found them) */
+    default: return 64u;
+    }
 }
 static void npc_post(const npc_step *st, uint32_t now)
 {
@@ -2545,16 +2653,20 @@ static void npc_turn(uint32_t now)
     if (!npc.t) {
         if ((int32_t)(tick - npc.next) < 0) return;
         {
-            const uint8_t *set = NPC_SET[ui.battler % NPC_PRESETS];
-            uint32_t k, at = sc_art_rand(&npc.rng), best = set[at % 4u];
-            for (k = 0; k < 4u; k++) {       /* (CLASH's cap: a move's repeats score half, the fourth nothing) */
-                const uint32_t c = set[(at + k) % 4u];
+            const uint8_t *pool = NPC_POOL[ui.battler % NPC_PRESETS];
+            const uint32_t nb = pool[1];
+            uint32_t k, at = sc_art_rand(&npc.rng), best = pool[0] + at % nb;
+            for (k = 0; k < nb; k++) {       /* (CLASH's cap: a move's repeats score half, the fourth nothing) */
+                const uint32_t c = pool[0] + (at + k) % nb;
                 if (npc_gest.uses[NPC_TRICK[c].move] < npc_gest.uses[NPC_TRICK[best].move]) best = c;
             }
             npc.t = &NPC_TRICK[best];
         }
         npc.i = 0;
-        npc.at = (tick / SC_PPQN + 1u) * SC_PPQN + sc_art_rand(&npc.rng) % 4u;   /* the next beat, a little late */
+        npc.heads0 = sc_eng.echo.heads;
+        npc.at = (tick / SC_PPQN + 1u) * SC_PPQN;    /* the next beat (or the bar's beat the trick wants), a little late */
+        if (npc.t->beat < 4u) npc.at += ((npc.t->beat - (sc_eng.cauto.beat + 1u)) & 3u) * SC_PPQN;
+        npc.at += sc_art_rand(&npc.rng) % 4u + npc.t->s[0].dt;
     }
     while (npc.t && (int32_t)(tick - npc.at) >= 0) {
         npc_post(&npc.t->s[npc.i], now);
@@ -3239,6 +3351,8 @@ int app_expect(const char *what, int *got)
         *got = (int)ui.match_score[0];
     else if (!strcmp(what, "sc_match_b"))
         *got = (int)ui.match_score[1];
+    else if (!strcmp(what, "sc_save_refused")) /* SAVE pressed during side B (the NPC's preset up): refused */
+        *got = (int)save_refused;
     else if (!strcmp(what, "sc_npc_fx"))     /* CLASH: the NPC preset on the knobs (1 + SPEAKER / SELECTOR / MC), 0 the player's */
         *got = ui.npc_fx;
     else if (!strcmp(what, "sc_clash_score_a")) /* CLASH: each side's trick points this pair of rounds */
