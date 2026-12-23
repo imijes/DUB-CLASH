@@ -1985,7 +1985,7 @@ static void pop_clear(uint32_t which)    /* parts gone: their rows the scene's a
 static const sc_art_rect VS_R = {0, SC_ART_TOP, 240, SC_ART_TOP + 31};   /* the names, then the plates under them */
 static const sc_art_rect FIN_R = {0, 136, 240, 196};
 #define FINAL_MS 10000u
-static const char *const NPC_NAME[SC_ART_CHARS] = {"TUBBY-BOT", "ARK-201", "PROF-VOX", "PLAYER 1"};   /* the Speaker, Selector, MC; the player */
+static const char *const NPC_NAME[SC_ART_CHARS] = {"TUBBY-BOT", "ARK-201", "PROF-VOX", "DUB-1"};   /* the Speaker, Selector, MC; the player (DUB-1) */
 static int vs_on(void) { return ui.page && ui.stage_up && (sc_eng.clash.state != SC_CLASH_IDLE || ui.final_up); }
 static void vs_draw(const sc_art_rect *band)   /* the bar, whole on the screen (band 0) or its share of a band */
 {
