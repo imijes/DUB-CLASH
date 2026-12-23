@@ -667,6 +667,14 @@ static void speak(void)
             text_cat(t, " ");
             text_cat(t, h);
         }
+        if (ui.pop.move) {                   /* HOME's popup up: its move and points */
+            char n[8];
+            text_cat(t, ". POPUP ");
+            text_cat(t, sc_gest_name(ui.pop.move));
+            text_cat(t, " +");
+            int_text((int32_t)ui.pop.points, n);
+            text_cat(t, n);
+        }
         if (sc_mon.latched)                  /* B3: a hard clip in the last 2 s */
             text_cat(t, ". CLIP");
         text_cat(t, ". CPU0 ");
