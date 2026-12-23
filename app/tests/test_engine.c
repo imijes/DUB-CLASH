@@ -2980,7 +2980,7 @@ static double ec_rms(const int16_t *y, uint32_t from, uint32_t to)
 }
 static void ec_fresh(sc_echo *e, uint32_t len)   // a fresh echo, WOW off (an exact motor), the send up
 {
-    sc_echo_init(e, dub_buf, len, SC_DUB_SEND_BYTES); sc_echo_cc(e, SC_CC_ECHO_WOW, 0); sc_echo_set_send(e, SC_Q15_ONE);
+    sc_echo_init(e, dub_buf, len, SC_DUB_SEND_BYTES); sc_echo_cc(e, SC_CC_ECHO_DEPTH, 0); sc_echo_set_send(e, SC_Q15_ONE);
 }
 static void test_echo(void)
 {
@@ -3059,7 +3059,7 @@ static void test_echo(void)
       ok &= sc_echo_cc(&e, SC_CC_ECHO_HOLD, 64) && e.held && sc_echo_cc(&e, SC_CC_ECHO_HOLD, 63) && !e.held;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_VOL, 127) && e.vol == 1.0f && sc_echo_cc(&e, SC_CC_ECHO_INPUT, 127) && fabsf(e.ig - 4.0f) < 1e-4f;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_BASS, 0) && e.bass == 0.0f && sc_echo_cc(&e, SC_CC_ECHO_TREBLE, 127) && e.tone == 127 && e.treble == 1.0f;
-      ok &= sc_echo_cc(&e, SC_CC_ECHO_WOW, 127) && e.wow == 1.0f && sc_echo_cc(&e, SC_CC_ECHO_SPRING, 127) && e.spring == 1.0f;
+      ok &= sc_echo_cc(&e, SC_CC_ECHO_DEPTH, 127) && e.wow == 1.0f && sc_echo_cc(&e, SC_CC_ECHO_SPRING, 127) && e.spring == 1.0f;
       ok &= e.mode == 0 && !e.sp_on && sc_echo_cc(&e, SC_CC_ECHO_MODE, sc_echo_mode_cc(6)) && e.mode == 6 && e.heads == 4 && e.sp_on;
       ok &= sc_echo_cc(&e, SC_CC_ECHO_MODE, 127) && e.mode == 11 && !e.heads && e.sp_on && sc_echo_cc(&e, SC_CC_ECHO_MODE, 0) && e.heads == 1 && !e.sp_on;
       for (uint8_t m = 0; m < SC_ECHO_MODES; m++) { sc_echo_cc(&e, SC_CC_ECHO_MODE, sc_echo_mode_cc(m)); ok &= e.mode == m; }
@@ -3222,9 +3222,9 @@ static void test_reverb(void)
             sc_echo_init(&ew, dub_buf, SC_DUB_SEND_BYTES / 2, SC_DUB_SEND_BYTES); sc_echo_set_send(&ew, SC_Q15_ONE);
             sc_echo_cc(&ew, SC_CC_ECHO_FB, 90); sc_echo_cc(&ew, SC_CC_ECHO_FEEDBACK, fv[k]);
             ec_run(&ew, ec_in, ec_out, 44100 * 2); r[k] = ec_rms(ec_out, 44100, 88200); }
-        sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 0); int wb = ew.ww == 2.0f && ew.wf == 0.0f;
-        sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 64); wb &= ew.ww == 1.0f && ew.wf == 1.0f;
-        sc_echo_cc(&ew, SC_CC_ECHO_WOBBLE, 127); wb &= ew.ww == 0.0f && ew.wf == 2.0f;
+        sc_echo_cc(&ew, SC_CC_ECHO_WOW_AMT, 0); int wb = ew.ww == 0.0f && ew.wf == 1.0f;     // apart: WOW leaves FLUTTER alone
+        sc_echo_cc(&ew, SC_CC_ECHO_FLUT_AMT, 128); wb &= ew.ww == 0.0f && ew.wf == 0.0f;    // (128 & 127: 0)
+        sc_echo_cc(&ew, SC_CC_ECHO_WOW_AMT, 64); sc_echo_cc(&ew, SC_CC_ECHO_FLUT_AMT, 127); wb &= ew.ww == 1.0f && ew.wf > 1.98f;
         { double bpr[3]; for (int k = 0; k < 3; k++) {   // the send band-pass: off bit for bit; at Q 8 round 2 kHz a 150 Hz tone cut
               rv_fresh(SC_RV_ROOM, 64, 64, 64); ec_sine(ec_in, 22050, 150, 12000, 0);
               if (k) { sc_reverb_cc(&rv, SC_CC_REVERB_BPF, 108); sc_reverb_cc(&rv, SC_CC_REVERB_BPQ, k == 1 ? 127 : 0); }
@@ -3233,8 +3233,8 @@ static void test_reverb(void)
           CHECK("send band-pass (CC 59-62): Q 0 off (as before, bit for bit), Q 8 far from its centre cuts the send > 20 dB, FX-gated",
                 bpr[2] == bpr[0] && bpr[1] < bpr[0] * 0.1 && sc_cc_fx(SC_CC_ECHO_BPQ) && sc_cc_fx(SC_CC_REVERB_BPF)); }
         printf("   echo FEEDBACK 0 / 64 / 127 at INTENSITY 90: tail rms 1-2 s %.1f / %.1f / %.1f\n", r[0], r[1], r[2]);
-        CHECK("echo FEEDBACK (CC 8) scales the loop (0 dies sooner, 127 longer), WOW/FLUTTER (CC 58) crossfades 2/0 .. 1/1 .. 0/2, both FX-gated",
-              r[0] < r[1] && r[1] < r[2] && wb && sc_cc_fx(SC_CC_ECHO_FEEDBACK) && sc_cc_fx(SC_CC_ECHO_WOBBLE)); }
+        CHECK("echo FEEDBACK (CC 8) scales the loop (0 dies sooner, 127 longer), WOW (CC 58) and FLUTTER (CC 57) apart, 64 x 1, all FX-gated",
+              r[0] < r[1] && r[1] < r[2] && wb && sc_cc_fx(SC_CC_ECHO_FEEDBACK) && sc_cc_fx(SC_CC_ECHO_WOW_AMT) && sc_cc_fx(SC_CC_ECHO_FLUT_AMT)); }
       { static sc_preamp pq; static int16_t qb[8192], qr[8192]; double eq[3]; const uint8_t lv[3] = {127, 0, 64}; uint32_t cl = 0;
         sc_preamp_init(&pq); ec_sine(qr, 8192, 1000, 8000, 0);
         for (int k = 0; k < 3; k++) {          // a 1 kHz tone (MIDS) through the isolator, its MIDS level at +6 dB, off, 0 dB

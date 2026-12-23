@@ -51,11 +51,11 @@ enum { SC_ECHO_FREE, SC_ECHO_D16, SC_ECHO_D8, SC_ECHO_D8D, SC_ECHO_D4, SC_ECHO_D
 // 28 INTENSITY (0 .. 1.4), 29 heads (v >> 4: bit 0 head 1, bit 1 head 2, bit 2 head 3; 0 none), 30 PUSH (>= 64
 // held), 31 HOLD (>= 64 on), 85 sync (0-15 free, then 1/16 1/8 1/8. 1/4 1/4. 1/2 over the rest); the RE-201's other
 // knobs (sound controllers 6-10, then 80): 75 ECHO VOLUME, 76 INPUT (-12 .. +12 dB), 77 BASS, 78 TREBLE (64 flat),
-// 79 WOW, 80 REVERB VOLUME (its spring's level), 83 MODE (v * 12 / 128: the RE-201's selector, as Bass Something
+// 79 WOBBLE DEPTH (the wow and flutter together), 80 REVERB VOLUME (its spring's level), 83 MODE (v * 12 / 128: the RE-201's selector, as Bass Something
 // 2's: 1-4 a head each or 2 + 3 with no spring, 5-11 heads with the spring, 12 the spring alone; it sets CC 29's heads).
 enum { SC_CC_ECHO_SEND = 26, SC_CC_ECHO_RATE, SC_CC_ECHO_FB, SC_CC_ECHO_HEADS, SC_CC_ECHO_PUSH, SC_CC_ECHO_HOLD };
 #define SC_CC_ECHO_SYNC 85
-enum { SC_CC_ECHO_VOL = 75, SC_CC_ECHO_INPUT, SC_CC_ECHO_BASS, SC_CC_ECHO_TREBLE, SC_CC_ECHO_WOW, SC_CC_ECHO_SPRING };
+enum { SC_CC_ECHO_VOL = 75, SC_CC_ECHO_INPUT, SC_CC_ECHO_BASS, SC_CC_ECHO_TREBLE, SC_CC_ECHO_DEPTH, SC_CC_ECHO_SPRING };
 #define SC_CC_ECHO_MODE 83
 #define SC_CC_ECHO_BPQ 59        // the send's band-pass (fmath.h sc_sbp): its Q (0 off), its centre
 #define SC_CC_ECHO_BPF 60
@@ -64,8 +64,8 @@ enum { SC_CC_ECHO_VOL = 75, SC_CC_ECHO_INPUT, SC_CC_ECHO_BASS, SC_CC_ECHO_TREBLE
 #define SC_CC_ECHO_SP_DRIP 50     // ...the spring's DRIP (dispersion) and DECAY (RT60), as the reverb's SPRING (tank.h)
 #define SC_CC_ECHO_SP_DECAY 51
 #define SC_CC_ECHO_FEEDBACK 8    // BS2 ECHO VOICE's FEEDBACK: the loop gain x 0.5 .. 1.5 (64 x 1: as modelled)
-#define SC_CC_ECHO_WOBBLE 58     // WOW / FLUTTER on one knob: 0 the slow wow x 2 and no flutter, 64 both as modelled,
-                                 // 127 no wow and the flutter x 2 (BS2 ECHO VOICE's WOW DEPTH and FLUTTER); WOW the depth
+#define SC_CC_ECHO_WOW_AMT 58    // WOW: the slow wow's share x 0 .. 2 (64 x 1, as modelled; MIXER SENDS PRESET)
+#define SC_CC_ECHO_FLUT_AMT 88   // (54-57: the preamp's band levels; 88 the reverb's gap) FLUTTER: the fast flutter's share x 0 .. 2 (64 x 1; MIXER SENDS ALGO); DEPTH scales both
 #define SC_ECHO_MODES 12u
 
 typedef struct {

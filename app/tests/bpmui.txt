@@ -1,0 +1,97 @@
+# The BPM sync on the FM-1's own buttons (app.c rec_tap, bpm.h) and the MIXER SENDS wobble (echo.h CC 79 / 58 / 57).
+# REC, off the GLO pages: each press a TAP (three in a run set a tempo, at the next bar line), held 0.5 s an ARM.
+# On a GLO page REC keeps Bluetooth's (a press a device, a 1 s hold on / off). CC 40 sets the mode; CC 117 turns AUTO off.
+listen
+wait 300
+expect sc_clock_bpm 12000
+expect sc_bpm_mode 0
+expect sc_rec_led 0
+press REC
+wait 40
+said TAP 1
+expect sc_rec_led 1
+release REC
+wait 560
+press REC
+wait 40
+release REC
+wait 560
+press REC
+wait 40
+said TAP 3
+release REC
+wait 560
+press REC
+wait 40
+release REC
+wait 100
+# 600 ms taps: ~100 BPM (the frames' timing: 99.x), set at the next bar line (120 BPM: within 2 s)
+wait 2100
+said CLOCK SET 99
+expect sc_clock_bpm >9900
+expect sc_clock_bpm <10100
+unsaid BPM SYNC
+# held 0.5 s: ARM (no audio: it waits for a lock)
+wait 2500
+press REC
+wait 600
+said BPM ARM WAITS FOR A LOCK
+release REC
+expect sc_bpm_mode 1
+# CC 40 (one-shot channel 10): 0 off, 64 FOLLOW, 127 AUTO; CC 117 a hand-picked source: AUTO off
+midi B9 28 00
+wait 40
+expect sc_bpm_mode 0
+said BPM SYNC OFF
+midi B9 28 7F
+wait 40
+expect sc_clk_auto 1
+said BPM SYNC AUTO
+midi B9 75 28
+wait 40
+expect sc_clk_auto 0
+midi B9 75 00
+midi B9 28 46
+wait 40
+expect sc_bpm_mode 2
+said BPM SYNC FOLLOW
+midi B9 28 00
+wait 40
+# a GLO page: REC is Bluetooth's, no TAP
+tap GLO
+wait 40
+press REC
+wait 40
+release REC
+wait 40
+unsaid TAP
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 40
+# MIXER SENDS (EDIT twice): SELECT the WOBBLE DEPTH, PRESET the WOW, ALGO the FLUTTER (64 x 1 each)
+tap EDIT
+tap EDIT
+wait 40
+said MIXER SENDS
+expect sc_echo_wwf 100100
+turn PRESET -4
+wait 30
+said WOW 48
+expect sc_echo_wwf 75100
+turn ALGO 4
+wait 30
+said FLUTTER 80
+expect sc_echo_wwf 75125
+turn SELECT 1
+wait 30
+said WOBBLE DEPTH 17
+# the ECHO page's K4 is the echo's VOLUME now (the MIXER's ECHO LEVEL, one value: 64 at boot)
+tap FX
+wait 30
+turn K4 -2
+wait 30
+said VOLUME 56
+unsaid WOW-FLUT

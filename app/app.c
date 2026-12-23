@@ -40,7 +40,8 @@ typedef struct {
         uint8_t mute_mode, vc;           /* PREAMP: the mutes' mode, the vocal cancel */
         uint8_t se_in, se_sp, se_wow, se_sync, space;   /* MIXER: the echo's drive, spring, WOW, TEMPO SYNC; SPACE */
         uint8_t tilt64;                  /* ECHO VOICE: the tape's TILT, XOR 64 (a record's spare 0 reads as 64, flat) */
-        uint8_t rsv[18];                 /* (room for more knobs: 0 until used; store a non-zero default XORed, as above) */
+        uint8_t wowa64, flut64;          /* MIXER SENDS PRESET / ALGO: WOW, FLUTTER, XOR 64 (a spare 0 reads as 64, x 1) */
+        uint8_t rsv[16];                 /* (room for more knobs: 0 until used; store a non-zero default XORed, as above) */
     } fx;
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
@@ -371,7 +372,10 @@ static struct {
     uint8_t mute_mode, vc;               /* PREAMP: the mutes' mode (CC 24 only now: stays 0, held), OCT- vocal cancel */
     uint8_t se_tilt;                     /* ECHO VOICE SELECT: the tape's TILT (0 all bass .. 64 flat .. 127 all treble) */
     uint8_t se_in, se_sp;                /* ECHO VOICE PRESET / ALGO: the echo's INPUT drive, its spring's level */
-    uint8_t se_wow, se_sync, space;      /* MIXER SENDS SELECT / K3 / K4: the echo's WOW depth, TEMPO SYNC (0..6), SPACE */
+    uint8_t se_wow, se_sync, space;      /* MIXER SENDS SELECT / K3 / K4: the echo's WOBBLE DEPTH, TEMPO SYNC (0..6), SPACE */
+    uint8_t se_wowa, se_flut;            /* MIXER SENDS PRESET / ALGO: the echo's WOW and FLUTTER (64 x 1) */
+    uint32_t tap_t, tap_last, lit_t, say_at;   /* REC: down (TAP / ARM), the last tap; its LED's confirm; app_say's last */
+    uint8_t taps, bpm_wait;              /* REC's taps in a run (said); a TAP / ARM waiting for its bar (said when set) */
     uint8_t bp[2][2];                    /* the ECHO / REVERB band-pass: [0 echo, 1 reverb][0 Q (PRESET), 1 centre (ALGO)] */
     uint8_t mix, mx_ext, mx_echo, mx_int;                 /* EDIT: the MIXER page (K1..K4 and the encoders its levels); SELECT's level */
     uint8_t rv_type, rv_send, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (TYPE), PRESET (SEND); its LEVEL (MIXER K2); OCT- */
@@ -521,6 +525,7 @@ static void int_text(int32_t v, char *b)     /* signed, no padding */
 void app_say(const char *a, const char *b)
 {
     uint32_t i;
+    ui.say_at = plat_ms();
     char t[48];
     for (i = 0; i < 23u && a && a[i]; i++)
         ui.msg[0][i] = a[i];
@@ -728,7 +733,7 @@ static void glo_turn(int32_t d)
  * state where it keeps one (MIDI may move it too), else the knob's value */
 static const char *const FX_NAME[FX_PAGES] = {"ECHO", "ECHO VOICE", "REVERB", "PHASER"};
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
-    {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"}, {SC_CC_ECHO_FEEDBACK, "FEEDBACK"}, {SC_CC_ECHO_WOBBLE, "WOW-FLUT"},
+    {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"}, {SC_CC_ECHO_FEEDBACK, "FEEDBACK"}, {SC_CC_ECHO_VOL, "VOLUME"},
     {SC_CC_ECHO_MULTI, "MULTI-HEAD"}, {SC_CC_ECHO_SAT, "SATURATION"}, {SC_CC_ECHO_SP_DRIP, "SPRING DRIP"},
     {SC_CC_ECHO_SP_DECAY, "SPRING DECAY"},
     {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"}, {SC_CC_REVERB_K3, "INPUT TONE"}, {SC_CC_REVERB_K4, "K4"},
@@ -880,7 +885,9 @@ static void mix_turn(uint32_t k, int32_t d)
             return;
         }
         if (k == EN_K4) { val_turn(&ui.space, SC_CC_SPACE, "SPACE", d); return; }
-        if (k == EN_SELECT) { val_turn(&ui.se_wow, SC_CC_ECHO_WOW, "WOW", d); return; }
+        if (k == EN_SELECT) { val_turn(&ui.se_wow, SC_CC_ECHO_DEPTH, "WOBBLE DEPTH", d); return; }
+        if (k == EN_PRESET) { val_turn(&ui.se_wowa, SC_CC_ECHO_WOW_AMT, "WOW", d); return; }   /* the wobble's parts */
+        if (k == EN_ALGO) { val_turn(&ui.se_flut, SC_CC_ECHO_FLUT_AMT, "FLUTTER", d); return; }
         if (k != EN_K1 && k != EN_K2) return;
         *sv = (uint8_t)sc_art_clamp((int32_t)*sv + d * 4, 0, 127);
         fx_cc(s ? SC_CC_REVERB_SEND : SC_CC_ECHO_SEND, *sv);
@@ -889,6 +896,7 @@ static void mix_turn(uint32_t k, int32_t d)
         ui.redraw = 1;
         return;
     }
+    if (k == EN_PRESET || k == EN_ALGO) return;   /* (LEVELS: free) */
     static const char *const NAME[5] = {"EXT LEVEL", "ECHO LEVEL", "REVERB LEVEL", "SIREN LEVEL", "SYNTH LEVEL"};
     static const uint8_t CC[5] = {SC_CC_EXT_LEVEL, SC_CC_ECHO_VOL, SC_CC_REVERB_LEVEL, SC_CC_DSIREN_LEVEL, SC_CC_INT_LEVEL};
     const uint32_t i = k == EN_SELECT ? 0u : k - EN_K1 + 1u;
@@ -907,13 +915,14 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
     int32_t v;
     if (i >= FX_FIRST[ui.fx])
         return;
+    uint8_t *pv = FX_CTL[i].cc == SC_CC_ECHO_VOL ? &ui.mx_echo : &ui.fxv[i];   /* ECHO K4: the MIXER's ECHO LEVEL, one value */
     if (fx_switch(FX_CTL[i].cc))
         v = d > 0 ? 127 : 0;                 /* a switch: right on (six stages, bright), left off */
     else
-        v = sc_art_clamp((int32_t)ui.fxv[i] + d * 4, 0, 127);
-    ui.fxv[i] = (uint8_t)v;
+        v = sc_art_clamp((int32_t)*pv + d * 4, 0, 127);
+    *pv = (uint8_t)v;
     fx_cc(FX_CTL[i].cc, (uint8_t)v);
-    int_text(FX_CTL[i].cc == SC_CC_ECHO_WOBBLE ? v - 64 : v, t);   /* (WOW-FLUT: -64 all wow .. +63 all flutter) */
+    int_text(v, t);
     app_say(ui.fx == FX_REVERB ? RV_PN[ui.rv_type][knob] : FX_CTL[i].name, t);
     ui.redraw = 1;
 }
@@ -993,6 +1002,32 @@ static void bank_text(char *t)
 }
 
 /* REC held a second: Bluetooth off or on (kept with the settings, so it stays so at the next power-on) */
+static void bpm_post(uint8_t cmd, uint8_t arg)   /* an SC_EV_BPM command to the engine, through the keys queue */
+{
+    sc_event e = {0, SC_EV_BPM, 0, SC_PORT_LOCAL, cmd, arg, SC_TRACK_GLOBAL};
+    sc_evq_push(&sc_keys_q, &e);             /* full: dropped (as an FX CC) */
+}
+/* REC (off the GLO pages): each press a TAP (the engine times it; 3 in a run set a tempo, at the next bar line),
+ * held 0.5 s an ARM (the lock, once, at the next bar line). Said as it goes; the LED confirms each */
+static void rec_tap(void)
+{
+    char n[8];
+    const uint32_t now = plat_ms();
+    bpm_post(SC_BPM_CMD_TAP, 0);
+    ui.taps = ui.taps && now - ui.tap_last <= 2000u && ui.taps < 99u ? (uint8_t)(ui.taps + 1u) : 1u;
+    ui.tap_last = ui.tap_t = ui.lit_t = now;
+    if (ui.taps >= 3u) ui.bpm_wait = 1;
+    int_text(ui.taps, n);
+    app_say("TAP", n);
+}
+/* REC's LED: lit 150 ms on a TAP / ARM; else a beat flash (the clock's first sixth of each beat) while BT or routed
+ * USB audio comes in (dark on silence, a dropout or the route off) */
+static uint32_t rec_led(void)
+{
+    const uint8_t h = sc_bpm_st.hold;
+    const int in = sc_engine_stream_audible(&sc_eng) && h != SC_BPM_HOLD_USB_OFF && h != SC_BPM_HOLD_NOSTREAM;
+    return plat_ms() - ui.lit_t < 150u || (in && sc_eng.cauto.tick_in_beat < SC_PPQN / 6u) ? 1u << B_REC : 0u;
+}
 static void ble_toggle(void)
 {
     set.ble_off = (uint8_t)!set.ble_off;
@@ -1217,8 +1252,10 @@ static void input(void)
             octave_step(-1);
         else if (k == B_OCTUP)
             octave_step(1);
-        else if (k == B_REC && FM1B_BLE)
-            ui.rec_t = plat_ms();                /* a press: on release (a hold switches Bluetooth) */
+        else if (k == B_REC && ui.glo && FM1B_BLE)
+            ui.rec_t = plat_ms();                /* a GLO page: Bluetooth's (a press a device; a 1 s hold on / off) */
+        else if (k == B_REC)
+            rec_tap();                           /* else (either page): a TAP, and a 0.5 s hold ARMs */
 #ifdef APP_BT_RECEIVER
         else if (k == B_PLAY && plat_bt_receiver_connected())
             bt_transport_tap();                  /* the main page: the source's PLAY / PAUSE (AVRCP) */
@@ -1234,6 +1271,14 @@ static void input(void)
         } else {
             app_say("BUTTON", BTN_NAME[k]);
         }
+    }
+    if (ui.tap_t && (!(btn >> B_REC & 1u) || plat_ms() - ui.tap_t >= 500u)) {   /* REC let go: a tap; held 0.5 s: ARM */
+        if (btn >> B_REC & 1u) {
+            bpm_post(SC_BPM_CMD_ARM, 0);
+            ui.lit_t = plat_ms(); ui.bpm_wait = 1; ui.taps = 0;
+            app_say("BPM ARM", sc_bpm_st.state == SC_BPM_LOCKED ? "AT THE BAR" : "WAITS FOR A LOCK");
+        }
+        ui.tap_t = 0;
     }
     if (FM1B_BLE && ui.rec_t) {             /* REC: held a second, Bluetooth on / off; a press, a device */
         if (btn >> B_REC & 1u) {
@@ -1311,7 +1356,7 @@ static void input(void)
             else kill_turn(k - EN_K1, e);
         } else if (ui.kill && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* ...PRESET, ALGO its HPFs */
             hpf_turn(k == EN_ALGO, e);
-        } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K4))) {   /* the MIXER page */
+        } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K4) || (ui.mix == 2u && (k == EN_PRESET || k == EN_ALGO)))) {   /* the MIXER page */
             mix_turn(k, e);
         } else if (ui.fx == FX_PHASER && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
             sweep_enc(k, e);
@@ -1370,7 +1415,7 @@ static void input(void)
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);                            /* the unlit buttons glow, readable in the dark */
-    plat_leds(btn | (set_dirty || fx_unsaved() ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
+    plat_leds(btn | rec_led() | (set_dirty || fx_unsaved() ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
 }
 
 void app_input_only(void) { input(); }
@@ -1868,7 +1913,7 @@ static void fx_defaults_to(fx_rec_t *f)
     memset(f->eq, 64, sizeof f->eq);
     f->mx_ext = f->mx_int = f->siren_lvl = 127u;   /* (the siren at unity: siren.h's default) */
     f->sw_q = f->sw_f = f->se_in = f->se_sp = 64u;  /* (the engine's own defaults: sweep.c, echo.c) */
-    f->se_wow = 13u;                     /* (echo.c's WOW 0.1) */
+    f->se_wow = 13u;                     /* (echo.c's WOBBLE DEPTH 0.1; WOW / FLUTTER 64, XOR 64: 0) */
 }
 static void fx_defaults(void) { fx_defaults_to(&set.fx); }
 static int fx_ok(void)
@@ -1889,7 +1934,7 @@ static void fx_snap(void)                /* the UI's knobs into the record (SAVE
     memcpy(set.fx.hpf, ui.hpf, sizeof set.fx.hpf); memcpy(set.fx.eq, ui.eq, sizeof set.fx.eq);
     set.fx.sw_mode = ui.sw_mode; set.fx.sw_q = ui.sw_q; set.fx.sw_f = ui.sw_f;
     set.fx.mute_mode = ui.mute_mode; set.fx.vc = ui.vc;
-    set.fx.tilt64 = ui.se_tilt ^ 64u;
+    set.fx.tilt64 = ui.se_tilt ^ 64u; set.fx.wowa64 = ui.se_wowa ^ 64u; set.fx.flut64 = ui.se_flut ^ 64u;
     set.fx.se_in = ui.se_in; set.fx.se_sp = ui.se_sp; set.fx.se_wow = ui.se_wow; set.fx.se_sync = ui.se_sync; set.fx.space = ui.space;
 }
 static int fx_unsaved(void)              /* a knob moved since the record was saved or loaded: SAVE lit */
@@ -1914,12 +1959,12 @@ static void fx_load(void)                /* the record's knobs into the UI, each
     memcpy(ui.hpf, set.fx.hpf, sizeof ui.hpf); memcpy(ui.eq, set.fx.eq, sizeof ui.eq);
     ui.sw_mode = set.fx.sw_mode; ui.sw_q = set.fx.sw_q; ui.sw_f = set.fx.sw_f;
     ui.mute_mode = set.fx.mute_mode; ui.vc = set.fx.vc;
-    ui.se_tilt = set.fx.tilt64 ^ 64u;
+    ui.se_tilt = set.fx.tilt64 ^ 64u; ui.se_wowa = set.fx.wowa64 ^ 64u; ui.se_flut = set.fx.flut64 ^ 64u;
     ui.se_in = set.fx.se_in; ui.se_sp = set.fx.se_sp; ui.se_wow = set.fx.se_wow; ui.se_sync = set.fx.se_sync; ui.space = set.fx.space;
     fx_defaults_to(&d);                  /* (only those off their defaults: the engine starts at those) */
 #define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
     FX_POST(SC_CC_SPACE, ui.space, d.space);   /* (first: the reverb send and DECAY, the echo's tone after it are its own) */
-    for (i = 0; i < FX_CTLS; i++) FX_POST(FX_CTL[i].cc, ui.fxv[i], d.fxv[i]);
+    for (i = 0; i < FX_CTLS; i++) if (FX_CTL[i].cc != SC_CC_ECHO_VOL) FX_POST(FX_CTL[i].cc, ui.fxv[i], d.fxv[i]);   /* (ECHO K4: mx_echo's) */
     FX_POST(SC_CC_ECHO_MODE, sc_echo_mode_cc(ui.se_mode), sc_echo_mode_cc(d.se_mode));
     FX_POST(SC_CC_REVERB_TYPE, (ui.rv_type * 128u + 64u) / SC_RV_NTYPE, (d.rv_type * 128u + 64u) / SC_RV_NTYPE);
     FX_POST(SC_CC_ECHO_BPQ, ui.bp[0][0], d.bp[0][0]); FX_POST(SC_CC_ECHO_BPF, ui.bp[0][1], d.bp[0][1]);
@@ -1936,7 +1981,8 @@ static void fx_load(void)                /* the record's knobs into the UI, each
     FX_POST(SC_CC_VCANCEL, ui.vc ? 127u : 0u, d.vc ? 127u : 0u);
     FX_POST(SC_CC_ECHO_BASS, 127u - ui.se_tilt, 127u - (d.tilt64 ^ 64u)); FX_POST(SC_CC_ECHO_TREBLE, ui.se_tilt, d.tilt64 ^ 64u);
     FX_POST(SC_CC_ECHO_INPUT, ui.se_in, d.se_in); FX_POST(SC_CC_ECHO_SPRING, ui.se_sp, d.se_sp);
-    FX_POST(SC_CC_ECHO_WOW, ui.se_wow, d.se_wow); FX_POST(SC_CC_ECHO_SYNC, sync_cc(ui.se_sync), sync_cc(d.se_sync));
+    FX_POST(SC_CC_ECHO_DEPTH, ui.se_wow, d.se_wow);
+    FX_POST(SC_CC_ECHO_WOW_AMT, ui.se_wowa, d.wowa64 ^ 64u); FX_POST(SC_CC_ECHO_FLUT_AMT, ui.se_flut, d.flut64 ^ 64u); FX_POST(SC_CC_ECHO_SYNC, sync_cc(ui.se_sync), sync_cc(d.se_sync));
 #undef FX_POST
 }
 _Static_assert(FX_CTLS == 16u, "settings_t.fx.fxv: FX_CTL's ten (a new knob: a new record version)");
@@ -2054,7 +2100,20 @@ void app_frame(void)
     btin_poll();
     input();
     speak();
-    {   /* debug (CC 41, off by default): the audio BPM and the clock, said when they move (read-only: the render's) */
+    {   /* the BPM sync's mode (CC 40 / REC), a tap tempo found, a TAP / ARM landing on its bar line: said */
+        static uint8_t mode_seen = 0xFFu; static uint32_t tap_seen, nudge_seen;
+        static const char *const MODE[4] = {"OFF", "ARM", "FOLLOW", "AUTO"};
+        const uint8_t m = sc_eng.cauto.on ? 3u : sc_bpm_st.mode, landed = sc_bpm_st.nudges != nudge_seen;
+        char n[10];
+        if (m != mode_seen) { if (mode_seen != 0xFFu && !(m == 1u && ui.bpm_wait) && !(m == 0u && mode_seen == 1u && landed))   /* (ARM: said by REC / CLOCK SET) */ app_say("BPM SYNC", MODE[m & 3u]); mode_seen = m; }
+        if (sc_bpm_st.tap_x100 != tap_seen) { tap_seen = sc_bpm_st.tap_x100; dec_text(n, (int32_t)(tap_seen / 10u)); app_say("TAP TEMPO", n); }
+        if (sc_bpm_st.nudges != nudge_seen) {
+            nudge_seen = sc_bpm_st.nudges;
+            if (ui.bpm_wait) { ui.bpm_wait = 0; dec_text(n, (int32_t)(sc_eng.clock.bpm_x100 / 10u)); app_say("CLOCK SET", n); }
+        }
+    }
+    {   /* debug (CC 41, off by default): the audio BPM and the clock, said when they move (read-only: the render's);
+         * held back 1.5 s after any other message (a TRICK NEXT / NEXT GO is never covered) */
         static uint32_t said = UINT32_MAX;
         static const char *const TIER[3] = {"INT", "MIDI", "AUDIO"};
         const uint32_t lk = sc_bpm_st.lock_x100 / 10u, ck = sc_eng.clock.bpm_x100 / 10u, tr = sc_eng.cauto.tier;
@@ -2065,8 +2124,10 @@ void app_frame(void)
             text_cat(a, sc_bpm_st.state == SC_BPM_LOCKED ? " LOCK" : " SEARCH");
             text_cat(b, TIER[tr < 3u ? tr : 0u]); text_cat(b, " ");
             { char n[10]; dec_text(n, (int32_t)ck); text_cat(b, n); }
+            if (said != UINT32_MAX && sc_eng.bpm_say && now - ui.say_at < 1500u) goto bpm_later;   /* (tried again next frame) */
             if (said != UINT32_MAX && sc_eng.bpm_say) app_say(a, b);
             said = key;
+        bpm_later:;
         }
     }
     for (i = 0; i < NE; i++)                 /* an encoder's light goes out */
@@ -2328,6 +2389,18 @@ int app_expect(const char *what, int *got)
         *got = sc_btin_quiet(&sc_bt);
     else if (!strcmp(what, "sc_fallback"))   /* blocks CPU0 rendered: grows while CPU2 is not running */
         *got = sc_eng.fallback_blocks > 0;
+    else if (!strcmp(what, "sc_clock_bpm"))  /* the engine clock's tempo, x100 */
+        *got = (int)sc_eng.clock.bpm_x100;
+    else if (!strcmp(what, "sc_bpm_mode"))   /* bpm.h SC_BPM_DISPLAY / ARM / FOLLOW */
+        *got = sc_bpm_st.mode;
+    else if (!strcmp(what, "sc_clk_auto"))   /* clkauto.h: AUTO on */
+        *got = sc_eng.cauto.on;
+    else if (!strcmp(what, "sc_bpm_taps"))   /* the engine's taps in its current run */
+        *got = sc_bpm_st.taps;
+    else if (!strcmp(what, "sc_rec_led"))    /* REC's LED this frame (1 lit) */
+        *got = rec_led() != 0u;
+    else if (!strcmp(what, "sc_echo_wwf"))   /* WOW x 100 x 1000 + FLUTTER x 100 */
+        *got = (int)(sc_eng.echo.ww * 100.0f + 0.5f) * 1000 + (int)(sc_eng.echo.wf * 100.0f + 0.5f);
     else if (!strcmp(what, "sc_bpm"))        /* the audio BPM's lock (x100; 0: none yet) */
         *got = (int)sc_bpm_st.lock_x100;
     else if (!strcmp(what, "sc_bpm_lock"))   /* bpm.h SC_BPM_SEARCH / SC_BPM_LOCKED */

@@ -158,7 +158,7 @@ int sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v)
     else if (cc == SC_CC_ECHO_INPUT) e->ig = fm_exp2f(4.0f * u - 2.0f);
     else if (cc == SC_CC_ECHO_BASS) e->bass = u;
     else if (cc == SC_CC_ECHO_TREBLE) sc_echo_set_tone(e, v);
-    else if (cc == SC_CC_ECHO_WOW) e->wow = u;
+    else if (cc == SC_CC_ECHO_DEPTH) e->wow = u;
     else if (cc == SC_CC_ECHO_BPQ) sc_sbp_set(&e->bp, e->bp.f, v);
     else if (cc == SC_CC_ECHO_BPF) sc_sbp_set(&e->bp, v, e->bp.r);
     else if (cc == SC_CC_ECHO_MULTI) e->multi = 0.5f + (float)(v & 127u) * (1.0f / 128.0f);
@@ -172,11 +172,8 @@ int sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v)
         if (asleep) e->sidle = e->sp_idle;
     }
     else if (cc == SC_CC_ECHO_FEEDBACK) e->fbk = 0.5f + (float)(v & 127u) * (1.0f / 128.0f);
-    else if (cc == SC_CC_ECHO_WOBBLE) {   // a crossfade, 64 both x 1, as TILT's bass / treble
-        const float b = (float)(v & 127u);
-        e->ww = b <= 64.0f ? 1.0f + (64.0f - b) * (1.0f / 64.0f) : (127.0f - b) * (1.0f / 63.0f);
-        e->wf = b <= 64.0f ? b * (1.0f / 64.0f) : 1.0f + (b - 64.0f) * (1.0f / 63.0f);
-    }
+    else if (cc == SC_CC_ECHO_WOW_AMT) e->ww = (float)(v & 127u) * (1.0f / 64.0f);    // WOW and FLUTTER apart (64 x 1)
+    else if (cc == SC_CC_ECHO_FLUT_AMT) e->wf = (float)(v & 127u) * (1.0f / 64.0f);
     else if (cc == SC_CC_ECHO_SPRING) e->spring = u;
     else if (cc == SC_CC_ECHO_MODE) sc_echo_set_mode(e, (uint8_t)((v & 127u) * SC_ECHO_MODES >> 7));
     else return 0;

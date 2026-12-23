@@ -141,9 +141,12 @@ expect prs >40
 shot touch.png
 key 7 up
 wait 50
-# REC held a second: Bluetooth off (and saved: off after a restart too), then on again
+# REC on a GLO page (elsewhere it is the BPM's TAP / ARM, bpmui.txt) held a second: Bluetooth off (and saved: off after
+# a restart too), then on again
 listen
 wait 1200
+tap GLO
+wait 30
 press REC
 wait 1100
 release REC
@@ -155,6 +158,7 @@ wait 30
 reboot
 wait 1200
 expect ble 0
+# (the GLO page still open: the host's reboot keeps the UI's state)
 press REC
 wait 1100
 release REC
@@ -176,6 +180,13 @@ said BLE DISCONNECTED
 wait 100
 expect ble_dev 0
 unsaid LOST
+unsaid TAP
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 30
 # each port's messages counted (plat_midi_count): this is the eleventh from USB in this script
 midi USB 90 40 50
 wait 20
@@ -184,6 +195,8 @@ midi USB 80 40 00
 # Bluetooth's two links, the computer's and the device's: TO_BLE goes to both, each with its own room; their MIDI
 # comes in on PORT_BLE, and plat_midi_in_from says which link (MIDI thru sends it to every other)
 ble connect
+tap GLO
+wait 30
 tap REC
 wait 700
 tap REC
@@ -227,6 +240,12 @@ tap REC
 wait 100
 expect ble_dev 0
 expect room_ble_dev 0
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 30
 # the header's dropout count (beside both cores' load)
 expect sc_drops 0
 # GLO's MIDI-channel subpages (main page): a tap each, SELECT sets the value (OFF, OMNI, 1..16); the router follows
