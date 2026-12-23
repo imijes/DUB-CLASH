@@ -935,7 +935,8 @@ static void trick_fire(void)
  * by the engine (0 FLAT); and the kill switches: the preamp's 4-band isolator, the bus insert every source passes (the synth,
  * riddims, BT, USB routed): K1..K4 SUB / BASS / MIDS / TOPS, right a kill (the band key pressed, CC 20-23 127),
  * left open (released, 0), on the FX track as FX-channel CCs; the isolator ramps each over 10 ms (preamp.h) */
-static const char *const KILL_NAME[SC_ISO_BANDS] = {"SUB", "BASS", "MIDS", "TOPS"};
+/* each band said with its range (preamp.h: the isolator's crossovers at 90 / 300 / 3000 Hz) */
+static const char *const KILL_NAME[SC_ISO_BANDS] = {"SUB <90HZ", "BASS 90-300HZ", "MIDS 300HZ-3KHZ", "TOPS >3KHZ"};
 static void kill_turn(uint32_t band, int32_t d)
 {
     fx_cc((uint8_t)(SC_CC_ISO_SUB + band), d > 0 ? 127 : 0);

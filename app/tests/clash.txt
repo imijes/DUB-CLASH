@@ -297,11 +297,11 @@ said EQ LEVELS
 expect sc_kill 2
 turn K1 -4
 wait 60
-said SUB -10.1DB
+said SUB <90HZ -10.1DB
 expect sc_eq_lvl 1638405087
 turn K4 1
 wait 30
-said TOPS +0.3DB
+said TOPS >3KHZ +0.3DB
 turn K1 4
 turn K4 -1
 wait 60
