@@ -1936,12 +1936,18 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or Player
         return;
     if (ui.home_pend.y0 < ui.home_pend.y1)
         home_band();
-    else if ((int32_t)(now - ui.home_due) >= 0) {
-        const uint32_t to = sc_home_next(ui.home_pos, sc_ok && sc_engine_audible(&sc_eng), ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS);
-        if (to != ui.home_pos)
-            home_step(to, now);
-        else
-            ui.home_due = now + SC_HOME_FRAME_MS;   /* SQUAT 5 held in silence */
+    else {                                   /* the tempo: the engine clock's (the audio's under BPM SYNC FOLLOW / AUTO) */
+        const int aud = sc_ok && sc_engine_audible(&sc_eng), tch = ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS;
+        const uint32_t loop = sc_home_loop_at(ui.home_pos, sc_eng.clock.tick, aud, tch);
+        if (loop < SC_HOME_SEQ_LEN) {        /* a loop playing on: its step on the beat */
+            if (loop != ui.home_pos)
+                home_step(loop, now);
+        } else if ((int32_t)(now - ui.home_due) >= 0) {
+            const uint32_t to = sc_home_next(ui.home_pos, aud, tch);
+            if (to != ui.home_pos)
+                home_step(to, now);
+            ui.home_due = now + sc_home_step_ms(sc_eng.clock.bpm_x100);   /* (SQUAT 5 held in silence) */
+        }
     }
 }
 static void home_draw(uint32_t now)       /* the scene fills the screen under the header (its state up there) */

@@ -1,5 +1,5 @@
 # The main page's Home scene (ui/art.h, home_art.h): it comes up after the boot, painted whole in bands. Player1 at the
-# desk holds frame 0 in silence and steps its idle (200 ms) only while audio plays (sc_engine_audible: the BT / USB
+# desk holds SQUAT 5 (step 0) in silence and walks in (a step 2 beats / 9: 111 ms at the clock's 120 BPM) only while audio plays (sc_engine_audible: the BT / USB
 # stream past its silence gate, or the engine's own sound). GLO's settings subpages cover it; the top row (FX, SEL, ENV, LFO) only
 # changes the knobs' bank, shown in the header. HOME returns to it from any screen outside a round.
 wait 600
@@ -13,7 +13,7 @@ midi 90 3C 64
 wait 30
 expect sc_audible 1
 wait 420
-expect sc_home_pos 2
+expect sc_home_pos 4
 shot home-play.png
 midi 80 3C 00
 wait 1500

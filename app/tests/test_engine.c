@@ -4178,6 +4178,15 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
     ok = sc_home_next(SC_HOME_SPIN + 1u, 1, 0) == SC_HOME_SPIN + 2u && sc_home_next(SC_HOME_SPIN + 2u, 0, 0) == SC_HOME_SPIN + 1u
          && sc_home_next(SC_HOME_SPIN, 1, 1) == SC_HOME_SPIN + 1u;
     CHECK("home clips: a change midway turns round where it is; a touch in the walk-in waits for GROOVIN", ok);
+    ok = sc_home_step_ms(7500) == 177u && sc_home_step_ms(12000) == 111u && sc_home_step_ms(3000) == 320u && sc_home_step_ms(30000) == 80u
+         && sc_home_step_ms(0) == SC_HOME_FRAME_MS;
+    CHECK("home clips: a step 2 beats / 9 at the clock's tempo (80 .. 320 ms)", ok);
+    ok = sc_home_loop_at(SC_HOME_GROOVIN + 4u, 0, 1, 0) == SC_HOME_GROOVIN && sc_home_loop_at(SC_HOME_GROOVIN, 47, 1, 0) == SC_HOME_DUB - 1u
+         && sc_home_loop_at(SC_HOME_GROOVIN, 48 * 7 + 24, 1, 0) == SC_HOME_GROOVIN + 4u
+         && sc_home_loop_at(SC_HOME_DUB, 24, 1, 1) == SC_HOME_DUB + 3u && sc_home_loop_at(SC_HOME_DUB, 47, 1, 1) == SC_HOME_SEQ_LEN - 1u;
+    ok &= sc_home_loop_at(SC_HOME_GROOVIN, 5, 1, 1) == SC_HOME_SEQ_LEN && sc_home_loop_at(SC_HOME_DUB, 5, 1, 0) == SC_HOME_SEQ_LEN
+          && sc_home_loop_at(SC_HOME_GROOVIN, 5, 0, 0) == SC_HOME_SEQ_LEN && sc_home_loop_at(3, 5, 1, 0) == SC_HOME_SEQ_LEN;
+    CHECK("home clips: GROOVIN / DUB once in two beats, locked to the clock; a change of loop or silence left to the steps", ok);
 }
 
 static void test_gesture(void)   // HOME's gestures (gesture.h): classification, beat-phase tiers, cooldowns, combos

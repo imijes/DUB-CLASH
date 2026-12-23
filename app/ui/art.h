@@ -393,6 +393,23 @@ static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched)
     if (touched) return SC_HOME_DUB;
     return pos + 1u < SC_HOME_DUB ? pos + 1u : SC_HOME_GROOVIN;
 }
+/* ...tied to the tempo: a loop (GROOVIN, DUB) once in two beats, its step locked to the clock's tick (24 a beat);
+ * the walk-in's steps as long as GROOVIN's (2 beats / 9: 178 ms at 75 BPM), held to 80 .. 320 ms */
+#define SC_HOME_LOOP_TICKS (2u * 24u)
+static inline uint32_t sc_home_step_ms(uint32_t bpm_x100)
+{
+    const uint32_t ms = bpm_x100 ? 2u * 60u * 100000u / (bpm_x100 * (SC_HOME_DUB - SC_HOME_GROOVIN)) : SC_HOME_FRAME_MS;
+    return ms < 80u ? 80u : ms > 320u ? 320u : ms;
+}
+// the loop's step at this tick while it plays on (GROOVIN untouched, DUB touched, audio on); else SC_HOME_SEQ_LEN
+static inline uint32_t sc_home_loop_at(uint32_t pos, uint32_t tick, int audible, int touched)
+{
+    const uint32_t ph = tick % SC_HOME_LOOP_TICKS;
+    if (!audible) return SC_HOME_SEQ_LEN;
+    if (pos >= SC_HOME_GROOVIN && pos < SC_HOME_DUB && !touched) return SC_HOME_GROOVIN + ph * (SC_HOME_DUB - SC_HOME_GROOVIN) / SC_HOME_LOOP_TICKS;
+    if (pos >= SC_HOME_DUB && pos < SC_HOME_SEQ_LEN && touched) return SC_HOME_DUB + ph * (SC_HOME_SEQ_LEN - SC_HOME_DUB) / SC_HOME_LOOP_TICKS;
+    return SC_HOME_SEQ_LEN;
+}
 _Static_assert(SC_HOME_SQUAT == 0u && SC_HOME_SPIN < SC_HOME_GROOVIN && SC_HOME_GROOVIN < SC_HOME_DUB && SC_HOME_DUB < SC_HOME_SEQ_LEN,
                "Player1's clips: the walk-in, GROOVIN, then DUB last");
 static inline void sc_home_draw(uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)   // r: stage rows
