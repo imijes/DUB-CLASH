@@ -72,6 +72,8 @@ midi B9 75 00
 wait 30
 expect sc_clk_src 0
 wait 33000
+# the meter never red 3 s on this volley: the NPC rode nothing (sc_ride: test_engine.c)
+expect sc_npc_rides 0
 # side A's round: the player's knobs back
 expect sc_clash_side 0
 expect sc_npc_fx 0

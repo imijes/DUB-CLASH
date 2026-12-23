@@ -110,7 +110,21 @@ void sc_echo_set_tone(sc_echo *e, uint8_t v);        // TREBLE: 0 dark .. 64 fla
 void sc_echo_push(sc_echo *e, int on);
 void sc_echo_hold(sc_echo *e, int on);
 void sc_echo_release(sc_echo *e);                    // JUDGE / ABORT: PUSH and HOLD off, the tails ring
-void sc_echo_panic(sc_echo *e);                      // send and intensity 0 now, the tape cleared over the next blocks
+void sc_echo_panic(sc_echo *e);
+// The loop's worst gain (its comb peak, the heads summed in phase), in percent: heads (1..3) x INTENSITY's 1.4 / 127
+// x FEEDBACK (0.5 + v / 128) x MULTI-HEAD (0.5 + v / 128, two heads or more). Under 100 the echo dies away. And the
+// INTENSITY that puts that peak at pct (FEEDBACK and MULTI-HEAD as they are). 32-bit, main loop (the NPC's ride).
+static inline uint32_t sc_echo_loop_pct(uint32_t intens, uint32_t heads, uint32_t fbk, uint32_t multi)
+{
+    const uint32_t mh = heads > 1u ? 64u + (multi & 127u) : 128u;
+    return intens * 140u * heads * (64u + (fbk & 127u)) * mh / (127u * 16384u);
+}
+static inline uint8_t sc_echo_intens_for(uint32_t pct, uint32_t heads, uint32_t fbk, uint32_t multi)
+{
+    const uint32_t mh = heads > 1u ? 64u + (multi & 127u) : 128u, n = heads ? heads : 1u;
+    const uint32_t v = pct * 127u * 16384u / (140u * n * (64u + (fbk & 127u)) * mh);
+    return (uint8_t)(v > 127u ? 127u : v);
+}                      // send and intensity 0 now, the tape cleared over the next blocks
 uint32_t sc_echo_clear_samples(const sc_echo *e);    // output samples a panic's clear takes (the master's hold)
 float sc_echo_target(const sc_echo *e);              // head 1's time the motor heads for, samples
 int  sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v);  // 1 when cc was the echo's

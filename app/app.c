@@ -2452,14 +2452,16 @@ static const npc_rec NPC_REC[NPC_PRESETS] = {
      {12, 36}, {76, 104, 68, 72}, 64, 58, 56, 8, SC_ECHO_D4, 24, 56, 56, 52},
     /* NPC_PRESET_ARK_201: Lee Perry's Black Ark: the Space Echo on every head with its spring, driven and saturated,
      * dark and murky, wobbling on the dotted eighth; the long spring wash; the Bi-Phase always turning, slow. All three
-     * heads sum into the loop: INTENS 58, FEEDBACK 56, SPACE 12 keep it near 57 (its RUNAWAY trick lifts it past, briefly) */
-    {{52, 58, 56, 0, 72, 72, 84, 84, 72, 48, 52, 0, 64, 36, 60, 28}, 10, SC_RV_SPRING, 86, 78, 116, 116, 84, 80, 90,
-     {20, 24}, {70, 92, 84, 78}, 64, 82, 80, 46, SC_ECHO_D8D, 12, 46, 84, 76},
+     * heads sum in phase at the loop's comb peaks (x 3): INTENS 40, FEEDBACK 48, MULTI-HEAD 24, SPACE 8 rest it at ~86 %
+     * of unity (sc_echo_loop_pct; 58 / 56 / 72 was ~180 %: it swelled at once). Its RUNAWAY trick lifts it past, briefly */
+    {{52, 40, 48, 0, 24, 72, 84, 84, 72, 48, 52, 0, 64, 36, 60, 28}, 10, SC_RV_SPRING, 86, 78, 116, 116, 84, 80, 90,
+     {20, 24}, {70, 92, 84, 78}, 64, 82, 80, 46, SC_ECHO_D8D, 8, 46, 84, 76},
     /* NPC_PRESET_PROF_VOX: Mad Professor's Ariwa / U-Sound: clean and hi-fi, bright mids and tops; the digital-era
      * multi-tap (heads 2 + 3, no spring) on the eighth, little tape; a bright plate; the flanger set deep and quick; the
-     * siren up front; the filter bank's Q set for its sweeps. Its two heads sum into the loop: INTENS 48, FEEDBACK 52
-     * and SPACE 32 keep the loop near 58 (unity ~90), the flanger's feedback low (clean, no ringing) */
-    {{70, 48, 52, 0, 64, 40, 48, 60, 70, 80, 76, 0, 96, 80, 68, 20}, 3, SC_RV_PLATE, 64, 44, 124, 124, 76, 70, 112,
+     * siren up front; the filter bank's Q set for its sweeps. Its two heads sum at the comb peaks (x 2): INTENS 40,
+     * FEEDBACK 48, MULTI-HEAD 40 with SPACE 32's lift rest it at ~82 % of unity (48 / 52 / 64 was ~116 %); the
+     * flanger's feedback low (clean, no ringing) */
+    {{70, 40, 48, 0, 40, 40, 48, 60, 70, 80, 76, 0, 96, 80, 68, 20}, 3, SC_RV_PLATE, 64, 44, 124, 124, 76, 70, 112,
      {26, 40}, {64, 84, 96, 92}, 80, 66, 40, 14, SC_ECHO_D8, 32, 78, 40, 40},
 };
 static void npc_preset(uint32_t n, fx_rec_t *f)
@@ -2655,12 +2657,33 @@ static void npc_stop(void)               /* a trick cut short: its knobs back, i
         if (npc.t->s[k].kind == NS_BASE || (npc.t->s[k].kind == NS_ABS && !npc.t->s[k].v)) fx_cc(npc.t->s[k].cc, npc.t->s[k].kind == NS_BASE ? npc_base(npc.t->s[k].cc) : 0u);
     npc.t = 0;
 }
+static sc_ride npc_ride;
+static uint32_t npc_rides;                /* rides fired (the host checks) */
+static void npc_ride_down(void)          /* the meter red too long: the trick cut short, the echo under self-feedback */
+{
+    const uint32_t h = sc_eng.echo.heads, n = (h & 1u) + (h >> 1 & 1u) + (h >> 2 & 1u);
+    uint8_t cap;
+    npc_stop();                              /* (its knobs back first: the setting is what gets ridden) */
+    if (ui.fxv[2] > 56u) { ui.fxv[2] = 56u; fx_cc(FX_CTL[2].cc, 56u); }   /* FEEDBACK x 0.94 at most */
+    cap = sc_echo_intens_for(sc_ride_pct(&npc_ride), n, ui.fxv[2], ui.fxv[4]);
+    if (ui.fxv[1] > cap) { ui.fxv[1] = cap; fx_cc(FX_CTL[1].cc, cap); }  /* INTENS: the NPC's setting itself (later tricks ride on it) */
+    if (ui.space) { ui.space = 0; fx_cc(SC_CC_SPACE, 0); }
+    npc_rides++;
+    ui.redraw = 1;
+    app_say("ECHO RIDE", NPC_NAME[ui.battler % NPC_PRESETS]);
+}
 static void npc_turn(uint32_t now)
 {
     const uint32_t tick = sc_eng.clock.tick;
     if (!npc_on() || ui.npc_fx != 1u + ui.battler) {   /* (its preset on the knobs first) */
         npc_stop();
         npc.next = 0;
+        sc_ride_reset(&npc_ride, now);
+        return;
+    }
+    if (sc_ride_poll(&npc_ride, sc_mon.colour == SC_MTR_RED, now) && sc_evq_room(&sc_keys_q) >= 3u + 8u) {
+        npc_ride_down();                     /* (and a bar before its next trick: the room to hear it settle) */
+        npc.next = tick + SC_CLASH_BAR;
         return;
     }
     if (!npc.rng) npc.rng = now | 1u;
@@ -3370,6 +3393,8 @@ int app_expect(const char *what, int *got)
         *got = (int)knob_locked;
     else if (!strcmp(what, "sc_save_refused")) /* SAVE pressed during side B (the NPC's preset up): refused */
         *got = (int)save_refused;
+    else if (!strcmp(what, "sc_npc_rides"))  /* side B: the NPC pulled its echo back (the meter red 3 s) */
+        *got = (int32_t)npc_rides;
     else if (!strcmp(what, "sc_npc_fx"))     /* CLASH: the NPC preset on the knobs (1 + SPEAKER / SELECTOR / MC), 0 the player's */
         *got = ui.npc_fx;
     else if (!strcmp(what, "sc_clash_score_a")) /* CLASH: each side's trick points this pair of rounds */

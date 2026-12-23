@@ -91,4 +91,25 @@ static inline int sc_clipmon_due(const sc_clipmon *m, uint32_t sig_last, uint32_
     if (m->colour == SC_MTR_RED && (sig_last >> 16 & 15u) != SC_MTR_RED) return 1;
     return (uint32_t)(now - m->drawn_at) >= SC_MTR_FRAME_MS;
 }
+
+// The NPC's ride (side B): the meter red too long -> the echo pulled back under self-feedback. Red time builds while the
+// strip is red and drains at half speed otherwise (a swell flickering red/amber still counts); at SC_RIDE_RED_MS it
+// fires and starts again. Each ride of a turn aims the echo's loop peak lower (sc_ride_pct: 80, 60, then 45 % of
+// unity, sc_echo_loop_pct), SPACE to 0 (its lift rides INTENS back up). Main loop only, 32-bit.
+#define SC_RIDE_RED_MS  3000u
+typedef struct { uint32_t red_ms, at; uint8_t n; } sc_ride;
+static inline void sc_ride_reset(sc_ride *r, uint32_t now) { r->red_ms = 0; r->at = now; r->n = 0; }
+static inline int sc_ride_poll(sc_ride *r, int red, uint32_t now)   // 1: ride now
+{
+    uint32_t dt = now - r->at;
+    r->at = now;
+    if (dt > 500u) dt = 500u;                // (a stalled loop counts no more than half a second)
+    if (red) r->red_ms += dt;
+    else r->red_ms = r->red_ms > dt / 2u ? r->red_ms - dt / 2u : 0u;
+    if (r->red_ms < SC_RIDE_RED_MS) return 0;
+    r->red_ms = 0;
+    if (r->n < 255u) r->n++;
+    return 1;
+}
+static inline uint32_t sc_ride_pct(const sc_ride *r) { return r->n <= 1u ? 80u : r->n == 2u ? 60u : 45u; }   // (n >= 1)
 #endif

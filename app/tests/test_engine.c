@@ -3331,6 +3331,34 @@ static void test_reverb(void)
 }
 
 // ---- Stage B3: meter conventions and the CLIP readout (ui/meter.h)
+static void test_ride(void)   // the NPC's ride: 3 s red (flicker counted at half drain) -> fire, caps 40, 28, 16, 16
+{
+    sc_ride r; uint32_t t = 1000, k; int fired = 0;
+    sc_ride_reset(&r, t);
+    for (k = 0; k < 29; k++) fired |= sc_ride_poll(&r, 1, t += 100);
+    CHECK("ride: 2.9 s red: not yet", !fired && r.red_ms == 2900u);
+    CHECK("ride: at 3 s red it fires, aims 80 %, the count restarts", sc_ride_poll(&r, 1, t += 100) && sc_ride_pct(&r) == 80u && !r.red_ms);
+    for (k = 0; k < 40; k++) fired |= sc_ride_poll(&r, (int)(k & 1u), t += 100);   // red half the time: +100, -50
+    CHECK("ride: a red/amber flicker builds slowly (2 s in 4 s: 1.05 s)", !fired && r.red_ms == 1050u);
+    for (k = 0; k < 40; k++) sc_ride_poll(&r, 0, t += 100);
+    CHECK("ride: green drains it to 0", r.red_ms == 0u);
+    CHECK("ride: a stall counts half a second at most", !sc_ride_poll(&r, 1, t += 60000u) && r.red_ms == 500u);
+    for (k = 0; k < 25; k++) fired |= sc_ride_poll(&r, 1, t += 100);
+    CHECK("ride: the second ride aims lower (60 %)", fired && r.n == 2u && sc_ride_pct(&r) == 60u);
+    r.n = 3; CHECK("ride: the third 45 %", sc_ride_pct(&r) == 45u);
+    r.n = 9; CHECK("ride: never below 45 %", sc_ride_pct(&r) == 45u);
+    // the loop's peak: unity near INTENS 90 on one head (FEEDBACK 64); heads sum; the presets' old and new
+    CHECK("echo loop: one head at INTENS 90, FEEDBACK 64: ~99 %", sc_echo_loop_pct(90, 1, 64, 0) == 99u);
+    CHECK("echo loop: ARK-201's old 58 / 56 / 72 on three heads ~180 %; its new 43 (SPACE 8's lift) / 48 / 24 ~85 %",
+          sc_echo_loop_pct(58, 3, 56, 72) >= 175u && sc_echo_loop_pct(43, 3, 48, 24) <= 86u);
+    CHECK("echo loop: PROF-VOX's old (SPACE 32: 58) / 52 / 64 on two heads over unity; its new 52 / 48 / 40 under 85 %",
+          sc_echo_loop_pct(58, 2, 52, 64) > 100u && sc_echo_loop_pct(52, 2, 48, 40) <= 85u);
+    CHECK("echo loop: the INTENS for 80 % of ARK-201's three heads (48 / 24) is 40, and gives <= 80 %",
+          sc_echo_intens_for(80, 3, 48, 24) == 40u && sc_echo_loop_pct(40, 3, 48, 24) <= 80u);
+    CHECK("echo loop: one head ignores MULTI-HEAD; no heads counts as one", sc_echo_intens_for(80, 1, 64, 0) == sc_echo_intens_for(80, 1, 64, 127)
+          && sc_echo_intens_for(80, 0, 64, 0) == sc_echo_intens_for(80, 1, 64, 0));
+    sc_ride_reset(&r, t); CHECK("ride: a new turn starts clean", !r.n && !r.red_ms);
+}
 static void test_meter(void)
 {
     CHECK("meter dB: full scale 0, -1 dB step at 29204, -12 at 8231, floor -48",
@@ -4378,7 +4406,7 @@ int main(int argc, char **argv)
     test_preamp();
     test_echo();
     test_reverb();
-    test_meter();
+    test_meter(); test_ride();
     test_synth_skip();
     test_sweep();
     test_usbroute();
