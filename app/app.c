@@ -2527,7 +2527,8 @@ static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset 
  * a little off the grid (the NPC's feel); one every bar or two. Each NPC has its own: the Speaker the takeaways, the
  * Selector the echo, the MC the siren and the spring. A knob a trick moves goes back to the NPC's setting after it, and
  * at once when the round ends mid-trick. Main loop only. */
-enum { NS_ABS, NS_REL, NS_BASE, NS_QUIET };   /* a value; the knob's setting + v; the setting; read, not posted */
+enum { NS_ABS, NS_REL, NS_BASE, NS_QUIET, NS_PULL };   /* a value; the knob's setting + v; the setting; read, not posted;
+                                                      * the pull-up itself (BT rewind + backspin, as SEL's) */
 typedef struct { uint8_t dt, cc, kind; int8_t v; } npc_step;
 typedef struct { uint8_t move, beat, n; npc_step s[8]; } npc_trick;   /* move: what it lands as (SC_GM_*); beat: the bar's
                                                                         * beat it starts on (0: 1; 4 the next); s[0].dt its offset */
@@ -2610,7 +2611,7 @@ static const npc_trick NPC_TRICK[] = {
     {SC_GM_TAPE_GLIDE, 1, 4, {T_(0, ECHO_HEADS, BASE, 0), T_(2, ECHO_HEADS, REL, 32), T_(12, ECHO_HEADS, REL, 64),
          T_(24, ECHO_HEADS, BASE, 0)}},                                                           /* #45 MULTI-HEAD GALLOP */
     {SC_GM_SLAM_BACK, 3, 4, {T_BASS(0, 127), T_SIR(6, 127), T_SIR(6, 0), T_BASS(12, 0)}},          /* #46 DUBPLATE TAG */
-    {SC_GM_WHEEL, 3, 4, {T_SIR(0, 127), T_SIR(6, 0), T_(18, REWIND, QUIET, 127), T_(2, REWIND, QUIET, 0)}},   /* SOUND SYSTEM WHEEL */
+    {SC_GM_WHEEL, 3, 4, {T_SIR(0, 127), T_SIR(6, 0), T_(18, REWIND, PULL, 127), T_(2, REWIND, QUIET, 0)}},    /* SOUND SYSTEM WHEEL (a real pull-up) */
     {SC_GM_METRIC_FLIP, 2, 6, {T_(0, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, -20), T_(2, ECHO_RATE, REL, -40),
          T_(20, ECHO_HOLD, ABS, 127), T_(72, ECHO_HOLD, ABS, 0), T_(24, ECHO_RATE, BASE, 0)}},     /* METRIC FLIP */
     {SC_GM_HALF_TIME, 0, 6, {T_(0, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, 20), T_(2, ECHO_RATE, REL, 40),
@@ -2625,7 +2626,7 @@ static const npc_trick NPC_TRICK[] = {
 #undef T_
 static const uint8_t NPC_POOL[NPC_PRESETS][2] = {{0, 15}, {15, 16}, {31, 23}};   /* each NPC's: first, count */
 _Static_assert(sizeof NPC_TRICK / sizeof NPC_TRICK[0] == 54u, "the pools: 15 + 16 + 23 tricks");
-static struct { const npc_trick *t; uint8_t i, who, heads0; uint32_t at, next, rng; } npc;
+static struct { const npc_trick *t; uint8_t i, who, heads0, pulled; uint32_t at, next, rng; } npc;
 static uint8_t npc_base(uint8_t cc)      /* the knob's setting (the NPC's preset on the knobs: the UI's) */
 {
     uint32_t i;
@@ -2646,16 +2647,22 @@ static uint8_t npc_base(uint8_t cc)      /* the knob's setting (the NPC's preset
 }
 static void npc_post(const npc_step *st, uint32_t now)
 {
-    int32_t v = st->kind == NS_ABS || st->kind == NS_QUIET ? st->v + (st->v < 0 ? 256 : 0)
+    int32_t v = st->kind == NS_ABS || st->kind == NS_QUIET || st->kind == NS_PULL ? st->v + (st->v < 0 ? 256 : 0)
               : st->kind == NS_REL ? npc_base(st->cc) + st->v : npc_base(st->cc);
     v = v < 0 ? 0 : v > 127 ? 127 : v;
-    if (st->kind != NS_QUIET) fx_cc(st->cc, (uint8_t)v);
+    if (st->kind == NS_PULL) {               /* the pull-up: the BT tune rewound and the backspin, as SEL's (trick_fire) */
+        sc_event e = sc_hud_event(SC_HUD_REPULL);
+        e.d1 = SC_CLASH_REWIND; e.d2 = 0;
+        clash_send(e);
+        npc.pulled = 1;
+    } else if (st->kind != NS_QUIET) fx_cc(st->cc, (uint8_t)v);
     sc_gest_bar(&npc_gest, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
     sc_gest_cc(&npc_gest, st->cc, (uint8_t)v, now, sc_eng.cauto.tick_in_beat);
 }
 static void npc_stop(void)               /* a trick cut short: its knobs back, its holds let go */
 {
     uint32_t k;
+    npc.pulled = 0;
     if (!npc.t) return;
     for (k = npc.i; k < npc.t->n; k++)
         if (npc.t->s[k].kind == NS_BASE || (npc.t->s[k].kind == NS_ABS && !npc.t->s[k].v)) fx_cc(npc.t->s[k].cc, npc.t->s[k].kind == NS_BASE ? npc_base(npc.t->s[k].cc) : 0u);
@@ -2713,8 +2720,10 @@ static void npc_turn(uint32_t now)
     while (npc.t && (int32_t)(tick - npc.at) >= 0) {
         npc_post(&npc.t->s[npc.i], now);
         if (++npc.i >= npc.t->n) {
-            npc.t = 0;                       /* done: the next in a bar or two */
-            npc.next = tick + SC_CLASH_BAR + sc_art_rand(&npc.rng) % SC_CLASH_BAR;
+            npc.t = 0;                       /* done: the next in a bar or two (after a pull-up, two or three: the
+                                              * rewind and its backspin heard out, the tune back in) */
+            npc.next = tick + SC_CLASH_BAR * (npc.pulled ? 2u : 1u) + sc_art_rand(&npc.rng) % SC_CLASH_BAR;
+            npc.pulled = 0;
         } else
             npc.at += npc.t->s[npc.i].dt + sc_art_rand(&npc.rng) % 3u;
     }
