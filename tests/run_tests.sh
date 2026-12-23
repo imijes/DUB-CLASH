@@ -23,6 +23,31 @@ fi
 cmp -s -n 136 "$bk/riddims.bin" "$bk/fade/riddims.bin"
 if cmp -s "$bk/riddims.bin" "$bk/fade/riddims.bin"; then echo "FAIL bake_riddims --seam-fade changed nothing"; exit 1; fi
 echo "ok   bake_riddims loop seams: warned, strict fails, fade fixes, non-loops untouched"
+# 8-bit storage: an 8-bit WAV (and a 16-bit one, "bits": 8) bake to one byte a frame, flag bit1 (PCM8), exact
+"${PYTHON:-python3}" - "$bk/pcm8" <<'PY'
+import json, pathlib, struct, sys, wave
+d = pathlib.Path(sys.argv[1]); d.mkdir(parents=True, exist_ok=True)
+w = wave.open(str(d / "u8.wav"), "wb"); w.setnchannels(1); w.setsampwidth(1); w.setframerate(16000)
+w.writeframes(bytes([128, 255, 0, 64, 192])); w.close()
+w = wave.open(str(d / "s16.wav"), "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(struct.pack("<3h", 32767, -32768, 127)); w.close()
+(d / "manifest.json").write_text(json.dumps({"samples": [{"file": "u8.wav", "name": "U8", "bits": 8},
+                                                         {"file": "s16.wav", "name": "S16", "bits": 8}]}))
+PY
+"${PYTHON:-python3}" tools/bake_riddims.py "$bk/pcm8" --out "$bk/pcm8/out" >/dev/null
+"${PYTHON:-python3}" - "$bk/pcm8/out/riddims.bin" <<'PY'
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+e = [struct.unpack_from("<IIHH", b, 12 + 12 * i) for i in range(2)]
+assert [x[1:] for x in e] == [(5, 16000, 2), (3, 16000, 2)], e
+assert struct.unpack_from("<5b", b, e[0][0]) == (0, 127, -128, -64, 64)
+assert struct.unpack_from("<3b", b, e[1][0]) == (127, -128, 0) and e[1][0] == e[0][0] + 8 and len(b) == e[1][0] + 4
+PY
+if printf '{"samples": [{"file": "u8.wav", "bits": 12}]}' > "$bk/pcm8/manifest.json" \
+   && "${PYTHON:-python3}" tools/bake_riddims.py "$bk/pcm8" --check 2>/dev/null; then
+    echo "FAIL bake_riddims accepted bits 12"; exit 1
+fi
+echo "ok   bake_riddims 8-bit: a byte a frame, flagged PCM8, exact; bits 12 refused"
 ./build.sh --host
 host=app/build/host/soundclash_host
 "${PYTHON:-python3}" - <<'PY'   # usbroute.txt's tone: 1 kHz at -12 dBFS, stereo 16-bit 44.1 kHz, 8 s

@@ -9,9 +9,11 @@ Soundclash is MPL-2.0. These are the parts it is built on, and their authors.
 
 ## Samples
 
-- **Record-rewind SFX** (bank slot `REWIND`, v2 slice 5): Soundclash's own, synthesized procedurally by the local
-  staging script `.staging/gen_rewind_sfx.py` (stdlib Python, fixed seed, no source recordings). It is not
-  committed: like the rest of the MC/riddim bank it is baked locally by `tools/bake_riddims.py`.
+- **Record backspin** (bank slot `REWIND`, the pull-up's scratch): "backspin" by **il112** on Freesound
+  (<https://freesound.org/s/182316/>), CC0 1.0 (public domain dedication). Trimmed to 0.755 s, mixed to mono,
+  resampled to 16 kHz and stored 8-bit with TPDF dither by a local staging script (numpy); not committed, baked
+  locally by `tools/bake_riddims.py` (`"bits": 8`). It replaces the earlier synthesized rewind
+  (`.staging/gen_rewind_sfx.py`, Soundclash's own).
 
 ## Artwork
 

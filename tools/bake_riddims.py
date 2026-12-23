@@ -4,9 +4,10 @@
 
 CLI:
   bake_riddims.py SRC [--out DIR] [--max-bytes N] [--check]
-    SRC          folder of 16-bit PCM WAV files, normally under .staging/ (ignored, never committed);
-                 optional SRC/manifest.json: {"samples": [{"file": "a.wav", "name": "A", "loop": false}, ...]}
-                 sets order, names and loop flags; without it every *.wav is baked in name order, no loop
+    SRC          folder of 8- or 16-bit PCM WAV files, normally under .staging/ (ignored, never committed);
+                 optional SRC/manifest.json: {"samples": [{"file": "a.wav", "name": "A", "loop": false, "bits": 8}, ...]}
+                 sets order, names, loop flags and storage ("bits": 8 stores signed 8-bit frames, half the flash;
+                 default 16); without it every *.wav is baked in name order, no loop, 16-bit
     --out        where riddims.bin, riddims.h and riddims.inc go (default app/engine; app.c embeds riddims.inc)
     --max-bytes  bank cap; default and upper bound SC_MC_BANK_BYTES from app/engine/budgets.h
     --check      validate (the contract; with SRC, also the bake and its size) and write nothing
@@ -19,8 +20,9 @@ CLI:
 
 Output schema, version 1 (SCHEMA_VERSION), little-endian:
   riddims.bin  header: magic "SCRB", u16 schema, u16 count, u32 total_bytes (the whole file)
-               then count entries: u32 offset (from file start), u32 frames, u16 rate_hz, u16 flags (bit0 loop)
-               then int16 mono sample data, each sample 4-byte aligned (zero pad); total_bytes <= --max-bytes
+               then count entries: u32 offset (from file start), u32 frames, u16 rate_hz, u16 flags (bit0 loop,
+               bit1 PCM8) then mono sample data, int16 (or int8 with PCM8), each sample 4-byte aligned (zero pad);
+               total_bytes <= --max-bytes
   riddims.h    SC_RIDDIM_SCHEMA, SC_RIDDIM_COUNT, SC_RIDDIM_BYTES and one SC_RIDDIM_<NAME> index per sample
   riddims.inc  riddims.bin's bytes as a C initializer list (app.c: an aligned const array, in flash)
 Stereo is downmixed to mono as floor((L + R) / 2). Same input, same bytes: no timestamps, sorted order.
@@ -50,6 +52,7 @@ MAGIC = b"SCRB"
 HEADER = struct.Struct("<4sHHI")
 ENTRY = struct.Struct("<IIHH")
 FLAG_LOOP = 1
+FLAG_PCM8 = 2
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -78,11 +81,14 @@ def entries(src: pathlib.Path):
     if man.exists():
         try:
             items = json.loads(man.read_text())["samples"]
-            return [(src / i["file"], c_name(i.get("name", pathlib.Path(i["file"]).stem)), bool(i.get("loop")))
-                    for i in items]
+            out = [(src / i["file"], c_name(i.get("name", pathlib.Path(i["file"]).stem)), bool(i.get("loop")),
+                    int(i.get("bits", 16))) for i in items]
+            if any(b not in (8, 16) for *_, b in out):
+                raise BakeError(f"{man}: bits must be 8 or 16")
+            return out
         except (ValueError, KeyError, TypeError) as e:
             raise BakeError(f"{man}: {e}")
-    return [(p, c_name(p.stem), False) for p in sorted(src.glob("*.wav"))]
+    return [(p, c_name(p.stem), False, 16) for p in sorted(src.glob("*.wav"))]
 
 
 def read_mono(path: pathlib.Path):
@@ -92,9 +98,9 @@ def read_mono(path: pathlib.Path):
             raw = w.readframes(frames)
     except (OSError, wave.Error, EOFError) as e:
         raise BakeError(f"{path}: {e}")
-    if width != 2 or ch not in (1, 2) or not 0 < rate <= 0xFFFF or frames == 0:
-        raise BakeError(f"{path}: need 16-bit mono/stereo PCM, rate 1..65535, >0 frames")
-    s = struct.unpack(f"<{frames * ch}h", raw)
+    if width not in (1, 2) or ch not in (1, 2) or not 0 < rate <= 0xFFFF or frames == 0:
+        raise BakeError(f"{path}: need 8- or 16-bit mono/stereo PCM, rate 1..65535, >0 frames")
+    s = struct.unpack(f"<{frames * ch}h", raw) if width == 2 else [(b - 128) << 8 for b in raw]   # (8-bit WAV: unsigned)
     if ch == 2:
         s = [(s[i] + s[i + 1]) >> 1 for i in range(0, len(s), 2)]
     return rate, s
@@ -129,14 +135,14 @@ def bake(src: pathlib.Path, cap: int, seam_max: int = SEAM_MAX, fade: int = 0, s
     items = entries(src)
     if not items or len(items) > 0xFFFF:
         raise BakeError(f"{src}: no samples (or too many)")
-    names = [n for _, n, _ in items]
+    names = [n for _, n, _, _ in items]
     if len(set(names)) != len(names):
         raise BakeError("duplicate sample names")
     off = HEADER.size + ENTRY.size * len(items)
     off = (off + 3) & ~3
     table, data = [], bytearray()
     warns, seams = [], []
-    for path, name, loop in items:
+    for path, name, loop, bits in items:
         rate, s = read_mono(path)
         peak = max(abs(min(s)), max(s))
         kind = "loop" if loop else "sample"
@@ -152,8 +158,12 @@ def bake(src: pathlib.Path, cap: int, seam_max: int = SEAM_MAX, fade: int = 0, s
             if d > seam_max:
                 seams.append(f"loop {name}: seam step {d} LSB > {seam_max} (ends {s[-1]} -> {s[0]}); "
                              "trim to zero crossings or --seam-fade")
-        table.append(ENTRY.pack(off + len(data), len(s), rate, FLAG_LOOP if loop else 0))
-        data += struct.pack(f"<{len(s)}h", *s)
+        flags = (FLAG_LOOP if loop else 0) | (FLAG_PCM8 if bits == 8 else 0)
+        table.append(ENTRY.pack(off + len(data), len(s), rate, flags))
+        if bits == 8:                                # round to the nearest 8-bit step (an 8-bit source: exact)
+            data += struct.pack(f"<{len(s)}b", *(max(-128, min(127, (x + 128) >> 8)) for x in s))
+        else:
+            data += struct.pack(f"<{len(s)}h", *s)
         data += b"\0" * (-len(data) & 3)
     head = HEADER.pack(MAGIC, SCHEMA_VERSION, len(items), 0) + b"".join(table)
     head += b"\0" * (-len(head) & 3)

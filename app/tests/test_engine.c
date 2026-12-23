@@ -2685,6 +2685,28 @@ static uint32_t sfx_bank(uint16_t count)   // count 3: the bank without REWIND; 
     b[8] = (uint8_t)off; b[9] = (uint8_t)(off >> 8);
     return off;
 }
+static void test_bank_pcm8(void)   // flags bit1: signed 8-bit frames, a byte each, played as v * 256
+{
+    static uint32_t raw[(SC_BANK_HEAD + SC_BANK_ENTRY + 2000u) / 4u + 1u]; uint8_t *b = (uint8_t *)raw;
+    const uint32_t fr = 2000u, off = SC_BANK_HEAD + SC_BANK_ENTRY, len = off + fr;
+    memset(raw, 0, sizeof raw); memcpy(b, "SCRB", 4); b[4] = 1; b[6] = 1; b[8] = (uint8_t)len; b[9] = (uint8_t)(len >> 8);
+    uint8_t *en = b + SC_BANK_HEAD; en[0] = (uint8_t)off; en[4] = (uint8_t)fr; en[5] = (uint8_t)(fr >> 8);
+    en[8] = 0x80; en[9] = 0x3E; en[10] = SC_BANK_PCM8;                                   // 16000 Hz, 8-bit
+    for (uint32_t k = 0; k < fr; k++) ((int8_t *)(b + off))[k] = k & 1u ? -100 : 64;
+    sc_bank bk; sc_sample x;
+    CHECK("bank pcm8: an 8-bit entry (a byte a frame) loads", sc_bank_load(&bk, raw, len) == SC_BANK_OK
+          && sc_bank_get(&bk, 0, &x) && x.frames == fr && (x.flags & SC_BANK_PCM8));
+    en[10] = 0;
+    CHECK("bank pcm8: the same frames as 16-bit run past the end: refused", sc_bank_load(&bk, raw, len) == SC_BANK_BAD_ENTRY);
+    en[10] = SC_BANK_PCM8; sc_bank_load(&bk, raw, len);
+    static sc_shot s; int16_t out[1200]; sc_shot_init(&s, 16000, &bk); sc_shot_trigger(&s, 0, 127);
+    sc_shot_render(&s, out, 1200);
+    const int16_t g = (int16_t)(127 << 8);
+    CHECK("bank pcm8: plays v * 256 (64 -> 16384, -100 -> -25600) at the velocity's gain",
+          s.pcm8 && out[1000] == sc_mul_q15(16384, g) && out[1001] == sc_mul_q15(-25600, g));
+    sc_shot_render(&s, out, 1200);
+    CHECK("bank pcm8: it ends on its frames (one play)", !s.active && s.played == 1u);
+}
 static void test_scrub_sfx(void)
 {
     static sc_midi_router r; static sc_engine e; static sc_btin eb; static int16_t ering[2 * 4096]; int16_t out[SC_BLOCK];
@@ -4352,7 +4374,7 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_bank_pcm8(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
     test_reverb();
