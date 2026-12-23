@@ -46,8 +46,8 @@ expect sc_clash_round 1
 expect sc_battler 0
 expect sc_npc_fx 1
 expect sc_vs 1
-# NPC_PRESET_TUBBY_BOX on the knobs (INTENS 66); SAVE locked: refused, the player's record untouched
-expect sc_fxv1 66
+# NPC_PRESET_TUBBY_BOX on the knobs (INTENS 74); SAVE locked: refused, the player's record untouched
+expect sc_fxv1 74
 tap SAVE
 wait 30
 expect sc_save_refused 1
@@ -55,7 +55,7 @@ expect sc_save_refused 1
 turn K4 1
 wait 30
 expect sc_knob_locked 1
-expect sc_fxv1 66
+expect sc_fxv1 74
 expect sc_tune 1
 # a verdict out of turn is refused (only after side B's volley)
 midi B9 69 00

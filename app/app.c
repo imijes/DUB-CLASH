@@ -2448,8 +2448,9 @@ typedef struct { uint8_t fxv[FX_CTLS], se_mode, rv_type, se_send, rv_send, mx_ex
                  hpf[2], eq[4], sw_q, se_in, se_sp, se_wow, se_sync, space, tilt, wowa, flut; } npc_rec;
 static const npc_rec NPC_REC[NPC_PRESETS] = {
     /* NPC_PRESET_TUBBY_BOX: King Tubby's engineers: the sub and bass up, the big HPF resting low; one tape head, a
-     * quarter, a tight dry slap, almost no wobble; the spring short, its send high-passed out of the bass; no phaser */
-    {{60, 66, 60, 0, 56, 60, 72, 52, 50, 56, 60, 0, 0, 64, 0, 0}, 1, SC_RV_SPRING, 54, 36, 116, 116, 72, 60, 96,
+     * quarter, almost no wobble, its throws loud and long (return 92, INTENS 74 with SPACE 24's lift: ~82 % of unity,
+     * one head); the spring short but heard, its send high-passed out of the bass; no phaser */
+    {{60, 74, 60, 0, 56, 60, 72, 52, 50, 56, 60, 0, 0, 64, 0, 0}, 1, SC_RV_SPRING, 54, 52, 116, 116, 92, 76, 96,
      {12, 36}, {76, 104, 68, 72}, 64, 58, 56, 8, SC_ECHO_D4, 24, 56, 56, 52},
     /* NPC_PRESET_ARK_201: Lee Perry's Black Ark: the Space Echo on every head with its spring, driven and saturated,
      * dark and murky, wobbling on the dotted eighth; the long spring wash; the Bi-Phase always turning, slow. All three
@@ -2538,11 +2539,11 @@ typedef struct { uint8_t move, beat, n; npc_step s[8]; } npc_trick;   /* move: w
 /* the pools (gesture.h's catalog: the technique each lands as, its beat; combos last), one NPC's after another */
 static const npc_trick NPC_TRICK[] = {
     /* TUBBY-BOT (the Speaker: rig, sub) */
-    {SC_GM_DROPOUT, 0, 2, {T_SUB(0, 127), T_SUB(24, 0)}},                                         /* #1 DROP-OUT */
-    {SC_GM_ECHO_THROW, 2, 2, {T_PUSH(0, 127), T_PUSH(12, 0)}},                                     /* #2 ECHO THROW */
-    {SC_GM_HPF_SWEEP, 3, 5, {T_(0, HPF, BASE, 0), T_(2, HPF, REL, 24), T_(2, HPF, REL, 44), T_(2, HPF, REL, 64),
-         T_(24, HPF, BASE, 0)}},                                                                  /* #5 HPF SWEEP */
-    {SC_GM_SLAM_BACK, 3, 2, {T_BASS(0, 127), T_BASS(24, 0)}},                                      /* #9 VERSION SLAM (on 1) */
+    {SC_GM_DROPOUT, 0, 2, {T_SUB(0, 127), T_SUB(48, 0)}},                                         /* #1 DROP-OUT (2 beats) */
+    {SC_GM_ECHO_THROW, 2, 2, {T_PUSH(0, 127), T_PUSH(24, 0)}},                                     /* #2 ECHO THROW (a beat in) */
+    {SC_GM_HPF_SWEEP, 3, 5, {T_(0, HPF, BASE, 0), T_(3, HPF, REL, 32), T_(3, HPF, REL, 64), T_(3, HPF, REL, 96),
+         T_(48, HPF, BASE, 0)}},                                                                  /* #5 HPF SWEEP (held 2 beats) */
+    {SC_GM_SLAM_BACK, 3, 2, {T_BASS(0, 127), T_BASS(48, 0)}},                                      /* #9 VERSION SLAM (on 1) */
     {SC_GM_DROPOUT, 1, 3, {T_(0, EXT_LEVEL, BASE, 0), T_(1, EXT_LEVEL, ABS, 0), T_(24, EXT_LEVEL, BASE, 0)}},   /* #12 GHOST SKANK */
     {SC_GM_SLAM_BACK, 0, 4, {T_(0, ISO_MIDS, ABS, 127), T_(0, ISO_TOPS, ABS, 127), T_(192, ISO_MIDS, ABS, 0),
          T_(0, ISO_TOPS, ABS, 0)}},                                                               /* #18 VERSION BREAK (2 bars) */
