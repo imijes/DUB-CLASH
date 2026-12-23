@@ -51,6 +51,11 @@ expect sc_fxv1 66
 tap SAVE
 wait 30
 expect sc_save_refused 1
+# the player's knobs locked on side B (the turn spent, nothing moves); the top row's tricks too
+turn K4 1
+wait 30
+expect sc_knob_locked 1
+expect sc_fxv1 66
 expect sc_tune 1
 # a verdict out of turn is refused (only after side B's volley)
 midi B9 69 00
@@ -71,7 +76,7 @@ wait 33000
 expect sc_clash_side 0
 expect sc_npc_fx 0
 expect sc_fxv1 64
-wait 63000
+wait 62890
 # judged at once by the scores (no verdict by hand): the NPCs' tricks (heard, scored) take both pairs, the crew in turn
 expect sc_clash 1
 expect sc_clash_round 4

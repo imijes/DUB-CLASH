@@ -48,7 +48,7 @@ typedef struct {
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
 static settings_t set;
-static uint32_t save_refused;           /* SAVE pressed while side B's NPC preset is up: refused */
+static uint32_t save_refused, knob_locked;   /* side B: SAVE presses refused, knob turns spent (locked) */
 static uint8_t set_dirty;                /* changed since the last save: SAVE is lit */
 static uint8_t set_reset;                /* the last load found a record it could not use: defaults instead */
 static uint8_t set_reset_say;            /* ...said once, by the next frame (SETTINGS RESET) */
@@ -102,6 +102,7 @@ static sc_evq sc_keys_q;                 /* keys -> engine */
 static sc_gest sc_gest_st;               /* HOME's gestures (main loop only) */
 static sc_gest npc_gest;                 /* CLASH: side B's NPC's, its own tricks read the same way */
 static void npc_turn(uint32_t now);
+static int npc_on(void);
 static sc_cpu2 sc_cpu2_st;               /* the FX bus's worker (engine.h fx_in): fm1-base's second core, below */
 /* fm1-base's second core (fm1.toml cpu2 = true, cpu2_fallback = true; base/docs/SECOND-CORE.md), as Bass Something 2
  * hands it its block: started once in app_init; the engine's adapter sees it on while plat_cpu2_on and not barred.
@@ -1162,6 +1163,9 @@ static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
     int32_t e;
+    const int locked = sc_ok && (ui.npc_fx || npc_on());   /* side B's volley: the NPC's knobs; the player's wait */
+    if (locked)                              /* the top row's tricks (GLO kept) read as up; the bottom row and keys play */
+        btn &= ~(uint32_t)(1u << B_FX | 1u << B_SEL | 1u << B_ENV | 1u << B_LFO | 1u << B_EDIT);
     touch_poll();                            /* the sensed keys' presses, velocities and pressure */
     keys = touch_keys();
     for (k = 0; k < NKEYS; k++) {            /* key 0 is F3 (MIDI 53) */
@@ -1388,6 +1392,11 @@ static void input(void)
         char t[12];
         if ((e = plat_enc((int)k)) == 0)
             continue;
+        if (locked) {                        /* (the turn spent: nothing waits for side A) */
+            knob_locked++;
+            app_say("SIDE B", "KNOBS LOCKED");
+            continue;
+        }
         ui.touch_t = plat_ms() | 1u;         /* HOME: Player1 dubs */
         ui.turns[k] += e;
         ui.turned_at[k] = plat_ms();
@@ -2471,6 +2480,8 @@ static void fx_let_go(void)              /* the held and momentary FX released (
     if (sc_eng.echo.held) fx_cc(SC_CC_ECHO_HOLD, 0);
     ui.se_push = 0;
 }
+#define FX_SWITCH_EVENTS 56u              /* the most a switch posts: fx_let_go's 8 and fx_apply's 48 */
+_Static_assert(FX_SWITCH_EVENTS <= SC_EVQ_LEN, "a preset switch fits the keys' queue");
 static void fx_switch_to(const fx_rec_t *to)   /* the knobs as they are -> to */
 {
     fx_rec_t cur;
@@ -2496,6 +2507,8 @@ static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset 
     fx_rec_t f;
     if (want == ui.npc_fx)
         return;
+    if (sc_evq_room(&sc_keys_q) < FX_SWITCH_EVENTS)
+        return;                              /* the whole switch at once or not yet: none of its CCs dropped */
     if (want && !ui.npc_fx) { fx_snap_to(&p1); p1_held = 1; }   /* (before any NPC knob: the player's as they were) */
     if (want) npc_preset(want - 1u, &f); else { f = p1_held ? p1 : set.fx; p1_held = 0; }
     fx_switch_to(&f);
@@ -3351,6 +3364,8 @@ int app_expect(const char *what, int *got)
         *got = (int)ui.match_score[0];
     else if (!strcmp(what, "sc_match_b"))
         *got = (int)ui.match_score[1];
+    else if (!strcmp(what, "sc_knob_locked")) /* knob turns spent while side B's NPC plays (locked) */
+        *got = (int)knob_locked;
     else if (!strcmp(what, "sc_save_refused")) /* SAVE pressed during side B (the NPC's preset up): refused */
         *got = (int)save_refused;
     else if (!strcmp(what, "sc_npc_fx"))     /* CLASH: the NPC preset on the knobs (1 + SPEAKER / SELECTOR / MC), 0 the player's */
