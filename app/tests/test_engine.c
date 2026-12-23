@@ -2215,6 +2215,46 @@ static void tune_run(sc_engine *e, int16_t *out, uint32_t blocks, int feed)
 {
     for (uint32_t i = 0; i < blocks; i++) { if (feed) bt_feed(e->bt, SC_BLOCK); sc_engine_render(e, out, SC_BLOCK); }
 }
+static void test_next_owed(void)   // hw 2026-12-23: a pull-up's duck on a volley boundary held its NEXT: the old tune played on
+{
+    static sc_midi_router r; static sc_engine e; static sc_btin b; static int16_t ring[2 * 4096]; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); e.clash.cfg.chain = 1;
+    sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);
+    CC10X(SC_CC_CLASH_START, 127);
+    for (int i = 0; i < 20000 && e.clash.state != SC_CLASH_PLAYING; i++) tune_run(&e, out, 1, 1);
+    CHECK("next owed: BT plays, the first volley on", e.tune == SC_TUNE_BT && e.clash.state == SC_CLASH_PLAYING && e.clash.round == 0);
+    const uint32_t req = e.handoff.req, fade = e.handoff.held[SC_HO_FADE];
+    // one song a round: side A to B asks nothing
+    for (int i = 0; i < 100000 && e.clash.round == 0; i++) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 50, 1);
+    CHECK("next owed: A to B (the same round): no NEXT", e.clash.round == 1 && e.clash.side == 1 && e.handoff.req == req && !e.next_owed);
+    // the round's end (side B's volley over, into its judge), a pull-up's duck starting on its block (its ramp still
+    // moving: the gate's FADE): held and owed, then asked once the ramp is done (still in the judge)
+#define B_END() for (int i = 0; i < 100000 && e.clash.state == SC_CLASH_PLAYING; i++) { \
+        if (e.clash.side == 1u && e.clock.tick + 1u - e.clash.t0 >= e.clash.cfg.round_ticks) e.scrub.duck ^= 1u; \
+        tune_run(&e, out, 1, 1); } \
+    e.scrub.duck = 1;   /* (its last tick toggled: the ramp still moving on the boundary's block; then held) */
+    B_END()
+    CHECK("next owed: the round's end in a duck's ramp: its NEXT held (FADE) and owed", e.clash.state == SC_CLASH_JUDGE
+          && e.handoff.req == req && e.handoff.held[SC_HO_FADE] == fade + 1u && e.next_owed && !e.next_late);
+    for (int i = 0; i < 2000 && e.next_owed; i++) tune_run(&e, out, 1, 1);
+    CHECK("next owed: the ramp done: NEXT asked once, late, inside its 2 bars", e.handoff.req == req + 1u && e.handoff.why == SC_HO_OK
+          && e.next_late == 1u && !e.next_lost && e.clash.state == SC_CLASH_JUDGE);
+    e.scrub.duck = 0; CC10X(SC_CC_CLASH_VERDICT, 2); tune_run(&e, out, 500, 1);
+    CHECK("next owed: nothing more into the next round", e.handoff.req == req + 1u && !e.next_owed && e.clash.round == 2);
+    // the next round: A to B nothing; its end owed, then the source gone from BT: dropped (counted), never a late skip
+    for (int i = 0; i < 100000 && e.clash.round == 2; i++) tune_run(&e, out, 1, 1);
+    CHECK("next owed: A to B again: nothing", e.clash.round == 3 && e.handoff.req == req + 1u);
+    B_END()
+    CHECK("next owed: the next round's end in a duck's ramp: owed", e.next_owed);
+    sc_engine_usb_in(&e, 1); tune_run(&e, out, 1, 1);           // USB audio in before the fade ends: no longer BT's
+    e.scrub.duck = 0; tune_run(&e, out, 200, 1);
+    CHECK("next owed: the source gone from BT while owed: dropped (lost), no NEXT", e.next_lost == 1u && e.next_late == 1u && e.handoff.req == req + 1u);
+    sc_engine_usb_in(&e, 0);
+#undef B_END
+}
 static void test_live_bt(void)   // hw 2026-12-21: a paused phone's silent frames must not keep live MIDI notes cut
 {
     static sc_evq q; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
@@ -2447,53 +2487,58 @@ static void test_handoff(void)
     while (e.clash.state == SC_CLASH_RELOAD) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 20, 1);
     CHECK("handoff: the pull-up's restart asks nothing", e.clash.state == SC_CLASH_PLAYING && e.handoff.req == 0 && e.clash.round == 0);
-    // the chained boundary: exactly one NEXT, on the block the next volley starts
+    // one song a round: side A to B asks nothing; the round's end (B to the next pair's A) exactly one NEXT, on the
+    // block the next volley starts
+    for (int i = 0; i < 100000 && e.clash.round == 0; i++) tune_run(&e, out, 1, 1);
+    CHECK("handoff: A to B, the same round: no NEXT", e.clash.round == 1 && e.handoff.req == 0);
     int seen_mid = 0;
-    for (int i = 0; i < 100000 && e.clash.round == 0; i++) { tune_run(&e, out, 1, 1); seen_mid |= e.clash.round == 0 && e.handoff.req; }
-    CHECK("handoff: the turn handoff asks NEXT once, at the boundary, not before", !seen_mid && e.handoff.req == 1 && e.handoff.why == SC_HO_OK
-          && e.clash.round == 1 && e.handoff.repulls == 0);
+    for (int i = 0; i < 300000 && e.clash.state != SC_CLASH_JUDGE; i++) { tune_run(&e, out, 1, 1); seen_mid |= e.clash.state != SC_CLASH_JUDGE && e.handoff.req; }
+    CHECK("handoff: the round's end asks NEXT once, as side B's volley ends, not before", !seen_mid && e.handoff.req == 1
+          && e.handoff.why == SC_HO_OK && e.clash.round == 1 && e.handoff.repulls == 0);
+    CC10X(SC_CC_CLASH_VERDICT, 2);
+    for (int i = 0; i < 100000 && e.clash.state != SC_CLASH_PLAYING; i++) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 500, 1);
     CHECK("handoff: ... and nothing more inside the volley", e.handoff.req == 1);
     // synth fallback: the stream starves; the next boundary is no handoff
     for (int i = 0; i < 4000 && e.tune != SC_TUNE_SYNTH; i++) tune_run(&e, out, 1, 0);
     CHECK("handoff: the stream starved: the synth is the source", e.tune == SC_TUNE_SYNTH && sc_engine_source(&e) == SC_SRC_SYNTH);
     uint32_t held = e.handoff.held[SC_HO_NOT_BT] + e.handoff.held[SC_HO_FADE];
-    // (a pair is judged after side B's volley: a tie, and the next pair's A-to-B boundary is the next handoff)
-    for (int i = 0; i < 300000 && e.clash.round < 3; i++) {
+    // (a pair is judged after side B's volley: a tie, and the next pair's start is the next handoff)
+    for (int i = 0; i < 300000 && e.clash.round < 4; i++) {
         if (e.clash.state == SC_CLASH_JUDGE) CC10X(SC_CC_CLASH_VERDICT, 2);
         tune_run(&e, out, 1, 0);
     }
-    CHECK("handoff: a boundary on the synth fallback asks no NEXT (held back)", e.clash.round == 3 && e.handoff.req == 1
+    CHECK("handoff: the round's end on the synth fallback asks no NEXT (held back)", e.clash.round == 4 && e.handoff.req == 1
           && e.handoff.held[SC_HO_NOT_BT] + e.handoff.held[SC_HO_FADE] == held + 1u);
     // the stream back, but USB audio in present: USB has priority, no NEXT to the phone
     bt_feed(&b, 2048);
     for (int i = 0; i < 20000 && e.tune != SC_TUNE_BT; i++) tune_run(&e, out, 1, 1);
     sc_engine_usb_in(&e, 1);
     CHECK("handoff: USB in over the stream", e.tune == SC_TUNE_BT && sc_engine_source(&e) == SC_SRC_USB);
-    for (int i = 0; i < 300000 && e.clash.round < 5; i++) {
+    for (int i = 0; i < 300000 && e.clash.round < 6; i++) {
         if (e.clash.state == SC_CLASH_JUDGE) CC10X(SC_CC_CLASH_VERDICT, 2);
         tune_run(&e, out, 1, 1);
     }
-    CHECK("handoff: a boundary with USB the source asks no NEXT", e.clash.round == 5 && e.handoff.req == 1 && e.handoff.why == SC_HO_NOT_BT);
+    CHECK("handoff: a round's end with USB the source asks no NEXT", e.clash.round == 6 && e.handoff.req == 1 && e.handoff.why == SC_HO_NOT_BT);
     sc_engine_usb_in(&e, 0);
     // between volleys (JUDGE): an explicit re-pull with the stream clean is a NEXT
     for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 600, 1);
     ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
-    CHECK("handoff: a re-pull between volleys asks NEXT", hb.restarts == 2u && e.clash.state == SC_CLASH_JUDGE && e.handoff.req == 2 && e.handoff.repulls == 1);
+    CHECK("handoff: a re-pull between volleys asks NEXT (after the round's own)", hb.restarts == 3u && e.clash.state == SC_CLASH_JUDGE && e.handoff.req == 3 && e.handoff.repulls == 1);
     sc_engine_usb_in(&e, 1); ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
-    CHECK("handoff: ... but not with USB the source", hb.restarts == 2u && e.handoff.req == 2 && e.handoff.why == SC_HO_NOT_BT);
+    CHECK("handoff: ... but not with USB the source", hb.restarts == 3u && e.handoff.req == 3 && e.handoff.why == SC_HO_NOT_BT);
     // v2 slice 2: the bindings. CC 119 (a press) and the clash page's ARP are SC_CLASH_REPULL, through the same gate
     sc_engine_usb_in(&e, 0);
     CC10X(SC_CC_CLASH_REPULL, 0); tune_run(&e, out, 1, 1);
-    CHECK("repull: CC 119 released asks nothing", e.handoff.req == 2 && e.handoff.repulls == 1);
+    CHECK("repull: CC 119 released asks nothing", e.handoff.req == 3 && e.handoff.repulls == 1);
     CC10X(SC_CC_CLASH_REPULL, 127); tune_run(&e, out, 1, 1);
-    CHECK("repull: CC 119 pressed between volleys asks NEXT", e.handoff.req == 3 && e.handoff.repulls == 2 && e.handoff.why == SC_HO_OK);
+    CHECK("repull: CC 119 pressed between volleys asks NEXT", e.handoff.req == 4 && e.handoff.repulls == 2 && e.handoff.why == SC_HO_OK);
     sc_event hv = sc_hud_event(SC_HUD_REPULL);
     CHECK("repull: the page's ARP is the re-pull, lit between volleys, not mid-volley",
           hv.d1 == SC_CLASH_REPULL && hv.d2 == 0 && (sc_hud_allowed(&e.clash) >> SC_HUD_REPULL & 1u));
     sc_evq_push(&r.in, &hv); tune_run(&e, out, 1, 1);
-    CHECK("repull: ... and asks NEXT through the queue", e.handoff.req == 4 && e.handoff.repulls == 3);
+    CHECK("repull: ... and asks NEXT through the queue", e.handoff.req == 5 && e.handoff.repulls == 3);
     sc_clash lit = e.clash; lit.state = SC_CLASH_PLAYING;
     CHECK("repull: not lit while a volley plays", !(sc_hud_allowed(&lit) >> SC_HUD_REPULL & 1u));
     CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 600, 1);
@@ -2502,7 +2547,7 @@ static void test_handoff(void)
     CHECK("repull: a fresh clash playing", e.clash.state == SC_CLASH_PLAYING);
     rej = e.clash.rejected; uint32_t mid = e.handoff.held[SC_HO_MIDVOLLEY];
     CC10X(SC_CC_CLASH_REPULL, 127); tune_run(&e, out, 1, 1);
-    CHECK("repull: CC 119 mid-volley refused (counted), no NEXT", e.handoff.req == 4 && e.handoff.held[SC_HO_MIDVOLLEY] == mid + 1u
+    CHECK("repull: CC 119 mid-volley refused (counted), no NEXT", e.handoff.req == 5 && e.handoff.held[SC_HO_MIDVOLLEY] == mid + 1u
           && e.clash.rejected == rej + 1u);
 }
 
@@ -4402,7 +4447,7 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_bank_pcm8(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_crate(); test_tune(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_bank_pcm8(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
     test_reverb();

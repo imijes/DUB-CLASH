@@ -59,6 +59,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_bus_set_insert(&e->bus, bus_insert, e);   // the preamp, then the sweep (B4)
     sc_phaser_init(&e->phaser, rate); sc_siren_init(&e->dsiren, e->synth.inc_tab, rate);
     e->slam_lo = 0; e->combo_armed = e->combo_pending = 0; e->slam_lo_at = e->combo_rw_at = e->combos = 0;
+    e->next_owed = 0; e->next_owed_by = e->next_late = e->next_lost = 0;
     sc_sweep_init(&e->sweep); sc_usbroute_init(&e->usbr); e->usb_src = 0; e->usb_off = 0;
     sc_ramp_set(&e->master, SC_Q15_ONE);
     sc_ramp_set(&e->ext, SC_Q15_ONE); sc_ramp_set(&e->intl, SC_Q15_ONE);
@@ -405,6 +406,16 @@ static int clash_live(const sc_clash *c)
     return c->state == SC_CLASH_ARMED || c->state == SC_CLASH_PLAYING || c->state == SC_CLASH_RELOAD;
 }
 
+static void next_boundary(sc_engine *e)   // a boundary's NEXT; held back by a fade only (a pull-up's duck on it): owed
+{
+    if (e->next_owed) e->next_lost++;    // (the last one's owed NEXT is this one)
+    e->next_owed = 0;
+    e->combo_pending = 0;                // a queued combo: this boundary's NEXT is its NEXT (never a double skip)
+    if (!handoff(e, 1) && gate(e, 1) == SC_HO_FADE) {
+        e->next_owed = 1;                // sent once the fade is done, at most SC_NEXT_OWED_TICKS on (the old song plays on
+        e->next_owed_by = e->clock.tick + SC_NEXT_OWED_TICKS;   // otherwise)
+    }
+}
 static void clash_cues(sc_engine *e)
 {
     const int due = e->clash.cfg.chain && sc_clash_volley_due(&e->clash, e->clock.tick);
@@ -414,15 +425,29 @@ static void clash_cues(sc_engine *e)
         if (e->live) e->live_held++;
         else sc_engine_riddim(e, sc_crate_slot(&e->crate, e->clash.round / 2u));
     }
-    if (due && e->clash.state == SC_CLASH_PLAYING) {   // the A-to-B side handoff (not the first volley: the stream plays it)
-        handoff(e, 1);                               // NEXT, if the gate lets it (never mid-volley, reload or fade)
-        e->combo_pending = 0;                        // a queued combo: this boundary's NEXT is its NEXT
+    // the song changes when a round ends (side B's volley over, into its judge): sides A and B of a round play the same
+    // song (A to B: no NEXT, unless a REWIND + slam combo asked one: that boundary serves it)
+    if (due && e->clash.state == SC_CLASH_PLAYING && e->combo_pending) {
+        next_boundary(e);
+    } else if (e->next_owed) {
+        const uint8_t g = gate(e, 1), st = e->clash.state;
+        if (st == SC_CLASH_IDLE || st == SC_CLASH_DONE || (int32_t)(e->clock.tick - e->next_owed_by) > 0
+            || (g != SC_HO_OK && g != SC_HO_FADE)) { e->next_owed = 0; e->next_lost++; }   // too late, or no longer BT's
+        else if (g == SC_HO_OK) {
+            e->next_owed = 0;
+            if (handoff(e, 1)) e->next_late++;
+        }
     }
     if (e->combo_pending) {                          // REWIND + fader slam: NEXT now between volleys, else at the boundary
         const uint8_t g = gate(e, 0);
         if (g != SC_HO_MIDVOLLEY) { sc_handoff_try(&e->handoff, g, 1); e->combo_pending = 0; }   // LIVE / RELOAD: held, counted
     }
-    sc_clash_step(&e->clash, e->clock.tick);
+    {
+        const uint8_t was = e->clash.state, side = e->clash.side;
+        sc_clash_step(&e->clash, e->clock.tick);
+        if (e->clash.cfg.chain && was == SC_CLASH_PLAYING && side == 1u && e->clash.state == SC_CLASH_JUDGE)
+            next_boundary(e);                // the round over: the next song (the stream as it plays, before the judge)
+    }
     uint8_t q = sc_clash_take_cues(&e->clash);
     if (q & SC_CUE_RELOAD) {
         sc_synth_release_all(&e->synth); sc_shot_stop(&e->shot); sc_riddim_pull(&e->riddim); sc_groove_stop(&e->groove); sc_section_stop(&e->section);

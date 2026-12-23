@@ -102,6 +102,10 @@ typedef struct {
     // boundary (that boundary's NEXT serves it); LIVE MIDI or a reload hold it back (counted, as handoff.h)
     uint8_t  slam_lo, combo_armed, combo_pending;
     uint32_t slam_lo_at, combo_rw_at, combos;
+    // A volley boundary's NEXT held back only by a fade (a pull-up's duck ending on it): owed, taken the block the
+    // fade is done while the next volley plays, at most SC_NEXT_OWED_TICKS on; else dropped (counted)
+    uint8_t  next_owed;
+    uint32_t next_owed_by, next_late, next_lost;
 } sc_engine;
 
 // dub_buf/dub_len: pool buffer for the dub send (<= SC_DUB_SEND_BYTES). 0 on bad buffer.
@@ -144,6 +148,7 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_SLAM_HI 120u
 #define SC_SLAM_TICKS 6u     // a sixteenth (24 PPQN)
 #define SC_COMBO_TICKS 96u   // a bar after the REWIND
+#define SC_NEXT_OWED_TICKS 192u   // a boundary NEXT owed through a fade: at most 2 bars late
 #define SC_CC_DSIREN 18u      // >= 64 fires the dub siren, < 64 releases it
 #define SC_CC_DSIREN_LEVEL 19u
 #define SC_CC_INT_LEVEL 53u    // the internal stream's level (the synth and the MIDI riddim's instruments), as CC 9

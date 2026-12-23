@@ -1857,6 +1857,7 @@ static int home_on(void) { return !ui.page; }   /* the top row's banks never lea
 #define POP_COUNT_MS 400u
 #define POP_FLASH_MS 120u
 #define POP_ANIM_MS 40u
+static uint8_t pop_ban_home;            /* the banner painted whole at rest since it was shown (a busy loop skips frames) */
 #define RASTA_RED RGB(214, 24, 40)          /* reggae's red, gold and green */
 #define RASTA_GOLD RGB(252, 206, 22)
 #define RASTA_GREEN RGB(0, 158, 60)
@@ -1945,6 +1946,7 @@ static void pop_paint(uint32_t which, uint32_t now, const sc_art_rect *band)
                 if (ic[y] >> (7 - x) & 1u)
                     pop_rect(dx + 14 + 2 * x, 4 + 2 * y, 2, 2, C_WHITE);
         pop_text(dx + 34, 3, &FONT_B, sc_gest_name(ui.pop.move), C_WHITE, ui.pop.combo ? RASTA_RED : C_BLACK);
+        if (!dx && !band) pop_ban_home = 1;  /* a whole frame at rest: no slide frame left under a band's repaint */
         x = text_w(&FONT_B, GRADE[ui.pop.timing % 3u]);
         pop_text(dx + w - 12 - x, 19, &FONT_B, GRADE[ui.pop.timing % 3u],
                  ui.pop.timing == SC_GT_PERFECT ? RASTA_GOLD : ui.pop.timing == SC_GT_GOOD ? RASTA_GREEN : RGB(170, 170, 180), RASTA_RED);
@@ -2079,6 +2081,7 @@ static void pop_show(const sc_gest_hit *h, uint32_t now)
         ui.pop = *h;
         ui.pop_until = now + (h->combo ? POP_COMBO_MS : POP_MS);
         ui.pop_up |= POP_BAN;
+        pop_ban_home = 0;                    /* (the slide: painted on until a frame lands it home) */
     } else {
         ui.pop.chain = h->chain, ui.pop.mult = h->mult, ui.pop.points = h->points;
     }
@@ -2211,7 +2214,7 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         pop_clear(POP_HITS | POP_SCORE);
     if ((int32_t)(now - ui.pop_anim) >= 0 && now - ui.pop_t <= POP_COUNT_MS + POP_ANIM_MS) {   /* the slide, the flash, the count */
         const uint32_t el = now - ui.pop_t;
-        pop_paint((el <= POP_SLIDE_MS + POP_ANIM_MS ? POP_BAN : 0u) | (el <= POP_FLASH_MS + POP_ANIM_MS ? POP_HITS : 0u) | POP_SCORE, now, 0);
+        pop_paint((el <= POP_SLIDE_MS + POP_ANIM_MS || !pop_ban_home ? POP_BAN : 0u) | (el <= POP_FLASH_MS + POP_ANIM_MS ? POP_HITS : 0u) | POP_SCORE, now, 0);
         ui.pop_anim = now + POP_ANIM_MS;
     }
 }
