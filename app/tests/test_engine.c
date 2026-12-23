@@ -1922,7 +1922,7 @@ static void test_bpm(void)
     static sc_engine n0; static sc_bpm nb; sc_evq_init(&q);
     sc_engine_init(&n0, 44100, 12000, &q, 0, dub_buf, 1024); sc_engine_attach_bpm(&n0, &nb); sc_engine_usb_in(&n0, 1); sc_usbroute_want(&n0.usbr, 1);
     t = 0; bpm_usb_s(&n0, &t, 29400, 8, 0);
-    CHECK("bpm engine: no CPU2: held (no CPU1), no analysis on CPU0", nb.hold == SC_BPM_HOLD_NO_CPU1 && nb.analyses == 0 && n0.clock.bpm_x100 == 12000);
+    CHECK("bpm engine: no CPU2: held (no CPU2), no analysis on CPU0", nb.hold == SC_BPM_HOLD_NO_CPU2 && nb.analyses == 0 && n0.clock.bpm_x100 == 12000);
 }
 static void test_clocksrc(void)
 {

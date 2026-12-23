@@ -2,8 +2,8 @@
 #include "bpm.h"
 #include "hot.h"
 
-static uint32_t udiff(uint32_t a, uint32_t b) { return a > b ? a - b : b - a; }
-static int near_pct(uint32_t a, uint32_t ref, uint32_t pct) { return ref && udiff(a, ref) * 100u <= ref * pct; }
+static inline __attribute__((always_inline)) uint32_t udiff(uint32_t a, uint32_t b) { return a > b ? a - b : b - a; }
+static inline __attribute__((always_inline)) int near_pct(uint32_t a, uint32_t ref, uint32_t pct) { return ref && udiff(a, ref) * 100u <= ref * pct; }
 
 void sc_bpm_reset(sc_bpm *b)
 {
@@ -39,22 +39,22 @@ void sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold)
 }
 int sc_bpm_wants_work(const sc_bpm *b) { return b->due || b->busy; }
 
-static uint32_t median(const uint32_t *h, uint32_t n)
+SC_HOT static uint32_t median(const uint32_t *h, uint32_t n)
 {
     uint32_t s[SC_BPM_HIST];
     for (uint32_t i = 0; i < n; i++) { uint32_t v = h[i], j = i; for (; j && s[j - 1] > v; j--) s[j] = s[j - 1]; s[j] = v; }
     return s[n / 2u];
 }
-static uint32_t acf_at(const sc_bpm *b, uint32_t lag)   // the stronger of lag and its neighbours (0 off the range)
+SC_HOT static uint32_t acf_at(const sc_bpm *b, uint32_t lag)   // the stronger of lag and its neighbours (0 off the range)
 {
     uint32_t best = 0;
     for (uint32_t l = lag ? lag - 1u : 0u; l <= lag + 1u; l++)
         if (l >= b->lag_lo && l < (uint32_t)b->lag_lo + b->nlag && b->acf[l - b->lag_lo] > best) best = b->acf[l - b->lag_lo];
     return best;
 }
-static uint32_t ratio_x1000(uint32_t a, uint32_t r) { return a > r ? a * 1000u / (r ? r : 1u) : r * 1000u / (a ? a : 1u); }   // >= 1000
+SC_HOT static uint32_t ratio_x1000(uint32_t a, uint32_t r) { return a > r ? a * 1000u / (r ? r : 1u) : r * 1000u / (a ? a : 1u); }   // >= 1000
 
-static void conclude(sc_bpm *b)
+SC_HOT static void conclude(sc_bpm *b)
 {
     uint32_t bi = 0, sum = 0;
     for (uint32_t i = 0; i < b->nlag; i++) { sum += b->acf[i] >> 6; if (b->acf[i] > b->acf[bi]) bi = i; }
@@ -111,7 +111,7 @@ SC_HOT void sc_bpm_work(sc_bpm *b)
             sum += (uint32_t)b->ring[(base + i) & (SC_BPM_RING - 1u)] * b->ring[(base + i + lag) & (SC_BPM_RING - 1u)];
         b->acf[b->lag_i] = sum;
     }
-    if (b->lag_i >= b->nlag) { b->busy = 0; SC_FAR(conclude)(b); }   // flash, from the app_ram loop: a far call
+    if (b->lag_i >= b->nlag) { b->busy = 0; conclude(b); }   // RAM code too: a direct call, no ram_code_allow
 }
 
 void sc_bpm_cmd(sc_bpm *b, uint8_t cmd, uint8_t arg)

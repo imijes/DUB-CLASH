@@ -7,7 +7,10 @@
 //    autocorrelation over the 60..180 BPM lags, SC_BPM_STEP_LAGS lags a block; the peak, parabolic-refined, its
 //    x2 / x0.5 octave picked nearest the lock (else the clock), folded onto a lock; a median of 5, confidence-gated.
 // The clock moves only at a bar line (sc_bpm_bar): a tap tempo, or the lock when ARMed (once) or FOLLOW, past the
-// hysteresis. DISPLAY (default) never moves it. 32-bit integer only; no heap, locks, logging or store writes.
+// hysteresis. DISPLAY (default) never moves it.
+// Cores, as fm1-base names them (plat.h): CPU0 runs the render and the main loop; CPU2 is "the second core"
+// (fm1.toml cpu2, plat_cpu2_run / _wait; felucca-bsp's chip file is fm1_cpu1.h, its hardware index, not a name used
+// here). sc_bpm_work is a CPU2 job: RAM code (SC_HOT), run only inside the FX job handed over by plat_cpu2_run. 32-bit integer only; no heap, locks, logging or store writes.
 #ifndef SC_BPM_H
 #define SC_BPM_H
 #include <stdint.h>
@@ -32,7 +35,7 @@
 enum { SC_BPM_DISPLAY = 0, SC_BPM_ARM, SC_BPM_FOLLOW, SC_BPM_MODES };                // clock modes
 enum { SC_BPM_SEARCH = 0, SC_BPM_LOCKED };                                          // lock state
 enum { SC_BPM_HOLD_NONE = 0, SC_BPM_HOLD_NOSTREAM, SC_BPM_HOLD_USB_OFF, SC_BPM_HOLD_LIVE,   // hold reasons
-       SC_BPM_HOLD_REWIND, SC_BPM_HOLD_PULLUP, SC_BPM_HOLD_JUDGE, SC_BPM_HOLD_NO_CPU1 };
+       SC_BPM_HOLD_REWIND, SC_BPM_HOLD_PULLUP, SC_BPM_HOLD_JUDGE, SC_BPM_HOLD_NO_CPU2 };
 enum { SC_BPM_CMD_MODE = 1, SC_BPM_CMD_ARM, SC_BPM_CMD_TAP, SC_BPM_CMD_RESET };       // SC_EV_BPM d1 (d2: MODE's)
 
 typedef struct {

@@ -169,7 +169,7 @@ uint8_t sc_engine_bpm_hold(const sc_engine *e)
     const uint8_t s = sc_engine_source(e);
     if (s == SC_SRC_USB && (!e->usbr.route || !e->usb_src)) return SC_BPM_HOLD_USB_OFF;
     if (!sc_engine_stream_audible(e)) return e->live ? SC_BPM_HOLD_LIVE : SC_BPM_HOLD_NOSTREAM;
-    if (!sc_cpu2_offloaded(e->cpu2 ? e->cpu2 : &(const sc_cpu2){ .state = SC_CPU2_BARRED })) return SC_BPM_HOLD_NO_CPU1;
+    if (!sc_cpu2_offloaded(e->cpu2 ? e->cpu2 : &(const sc_cpu2){ .state = SC_CPU2_BARRED })) return SC_BPM_HOLD_NO_CPU2;
     return SC_BPM_HOLD_NONE;
 }
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
