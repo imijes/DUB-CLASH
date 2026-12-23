@@ -154,7 +154,7 @@ the screen.
 
 **FX and SEL (either page).** Tap FX to step through ECHO (K1 rate, K2 intensity, K3 FEEDBACK (the loop's gain x 0.5 to 1.5, noon as modelled), K4 WOW-FLUT (noon both as
 modelled, left more slow wow and less flutter, right the reverse; WOW, CC 79, sets the depth); SELECT the RE-201 MODE 1-12, PRESET the send band-pass's Q
-(0 OFF, then 0.5 to 8), ALGO its centre (100 Hz to 8 kHz); hold OCT- to PUSH, tap OCT+ for HOLD), ECHO VOICE (Bass Something 2's, 64 as modelled: K1 MULTI-HEAD, the loop x 0.5 to 1.5
+(0 OFF, then 0.5 to 8), ALGO its centre (100 Hz to 8 kHz); hold OCT- to PUSH, tap OCT+ for HOLD), ECHO VOICE (SELECT the MODE, as on ECHO; Bass Something 2's, 64 as modelled: K1 MULTI-HEAD, the loop x 0.5 to 1.5
 while two or more heads play; K2 SATURATION, the tape's knee x 0.25 to 4; K3 SPRING DRIP and K4 SPRING DECAY, the echo's own spring), REVERB (SELECT the TYPE: ROOM, PLATE, HALL, CHAMBER, GATED, SPRING (a second RE-201 spring, apart from the echo's:
 K1 DECAY, K2 TONE, K3 DRIP); K1-K4 the type's own four, e.g. DECAY, TONE,
 INPUT TONE and PRE-DELAY on ROOM (K4: PRE-DELAY on ROOM, CHAMBER and GATED, MOD DEPTH on PLATE and HALL, DWELL on SPRING;

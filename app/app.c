@@ -1335,7 +1335,8 @@ static void input(void)
             mute_mode_turn(e);
         } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 4u) {   /* an FX subpage open (either page): its controls */
             fx_turn(k - EN_K1, e);
-        } else if (ui.fx == FX_ECHO && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
+        } else if ((ui.fx == FX_ECHO && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO))
+                   || (ui.fx == FX_VOICE && !ui.glo && k == EN_SELECT)) {   /* (ECHO VOICE's SELECT: the MODE too) */
             echo_enc(k, e);
         } else if (ui.fx == FX_REVERB && !ui.glo && k == EN_SELECT) {
             rv_type_turn(e);
