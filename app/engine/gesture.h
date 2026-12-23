@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MPL-2.0
+// HOME-mode dub gestures (free-play training): the FX controls' CC deltas read as the four building blocks
+// (TAKEAWAY, THROW, WARP, RESET), each a named move scored against the clock's beat phase (cauto's tick in the beat:
+// the eighth-note grid, beats and offbeats), and three signature combos that preempt the single move that completes
+// them. Main loop only (app.c home mode): fed after the fact, never on the render path; no heap, locks, logging or
+// store writes; 32-bit integer only.
+#ifndef SC_GESTURE_H
+#define SC_GESTURE_H
+#include <stdint.h>
+
+enum { SC_GB_TAKEAWAY, SC_GB_THROW, SC_GB_WARP, SC_GB_RESET, SC_GB_N };   // the building blocks
+enum { SC_GM_NONE,                                                // the moves: singles (tier 1-2), then the combos
+       SC_GM_DROPOUT, SC_GM_HPF_SWEEP, SC_GM_ECHO_THROW, SC_GM_SPRING_SPLASH, SC_GM_TAPE_GLIDE, SC_GM_PHASER_SWEEP,
+       SC_GM_FB_SWELL, SC_GM_SIREN_STAB, SC_GM_PULL_UP, SC_GM_SLAM_BACK, SC_GM_FREEZE_DROP,
+       SC_GM_SINGLES,
+       SC_GM_TUBBY = SC_GM_SINGLES, SC_GM_BLACK_ARK, SC_GM_WHEEL,
+       SC_GM_N };
+enum { SC_GT_PERFECT, SC_GT_GOOD, SC_GT_LOOSE };                  // timing tiers: x1.5, x1.0, x0.5
+
+#define SC_GEST_PERFECT_TICKS 2u    // within this many ticks (24 a beat) of a beat or an offbeat: PERFECT
+#define SC_GEST_GOOD_TICKS    4u    // ...this many: GOOD (the grace window); further: loose / off-grid
+#define SC_GEST_COOL_MS       1500u // the same move again inside this: not scored (anti-spam)
+#define SC_GEST_COMBO_COOL_MS 4000u // a combo again inside this: not a combo (its steps scored as singles)
+#define SC_GEST_HIST          3u    // the moves a combo looks back over
+#define SC_GEST_SLOTS         19u   // the controls watched
+
+typedef struct { uint8_t move, block, timing, combo; uint16_t points; } sc_gest_hit;
+typedef struct {
+    uint8_t  v, ref, armed, ref_tick, seen;   // the last value; the window's start, a spike / gate held, its tick; a value seen
+    uint32_t ref_t;                     // the window's start (ms)
+} sc_gest_slot;
+typedef struct {
+    sc_gest_slot s[SC_GEST_SLOTS];
+    uint8_t  hist[SC_GEST_HIST];         // the last moves (newest first) and when they landed
+    uint32_t hist_t[SC_GEST_HIST];
+    uint32_t last_t[SC_GM_N];            // each move's last scored landing (0: never)
+    sc_gest_hit out;                     // the hit for the screen (out.move 0: none)
+    uint32_t score, hits, spam, combos;
+} sc_gest;
+
+void    sc_gest_init(sc_gest *g);
+uint8_t sc_gest_timing(uint8_t tick_in_beat);     // SC_GT_* for a landing at this tick of the beat
+// a control's new value (an FX CC: knob, button or MIDI) at ms, the clock at tick_in_beat: 1 if a hit is now out
+int     sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick_in_beat);
+int     sc_gest_take(sc_gest *g, sc_gest_hit *h);  // the newest hit, once (a combo preempts an untaken single)
+const char *sc_gest_name(uint8_t move);
+const char *sc_gest_tag(uint8_t move);             // the lineage tag (combos) or the block (singles)
+uint8_t sc_gest_block(uint8_t move);
+#endif

@@ -1,0 +1,53 @@
+# HOME's dub gestures and their popup (engine/gesture.h, app.c pop_*): MIDI FX CCs on the one-shots' channel read on
+# the main loop; sc_pop: the move up (SC_GM_*: 1 DROP-OUT, 3 ECHO THROW, 10 SLAM BACK, 12 TUBBY SPECIAL). The popup
+# sits over the scene, never the header: a TRICK message there stays (sc_msg: its first two letters, "TR" 21586).
+wait 600
+expect sc_home 1
+expect sc_pop 0
+# a kill: DROP-OUT; its release: SLAM BACK
+midi B9 14 7F
+wait 30
+expect sc_pop 1
+shot gesture-pop.png
+midi B9 14 00
+wait 30
+expect sc_pop 10
+wait 1600
+expect sc_pop 0
+# drop, throw (PUSH), back in (a siren stab): TUBBY SPECIAL preempts the stab
+midi B9 15 7F
+wait 30
+midi B9 1E 7F
+wait 100
+midi B9 1E 00
+wait 30
+expect sc_pop 3
+midi B9 12 7F
+wait 100
+midi B9 12 00
+wait 30
+expect sc_pop 12
+shot gesture-combo.png
+# a single while the combo is up: scored, not shown
+midi B9 15 00
+wait 30
+expect sc_pop 12
+wait 2300
+expect sc_pop 0
+# a TRICK message in the header stays under a popup
+tap SEL
+wait 30
+expect sc_msg 21586
+midi B9 14 7F
+wait 30
+expect sc_pop 1
+expect sc_msg 21586
+midi B9 14 00
+wait 1600
+# out of HOME (GLO's pages): nothing read, the popup gone
+tap GLO
+wait 30
+expect sc_home 0
+midi B9 14 7F
+wait 30
+expect sc_pop 0

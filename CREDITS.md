@@ -61,3 +61,9 @@ with fm1-base's `web/fm1ports.js` (Charles Vestal, Chris Farrell; MPL-2.0), impo
 copied. No MIDI file is part of SOUNDCLASH: the tests write their own. A plate made from someone's file carries the
 terms its maker gives in the package's manifest (`.dubplate.json`), never in the firmware or this repository.
 
+
+## HOME gestures
+
+The HOME-mode gesture names, combos and building-block icons (`app/engine/gesture.c`, `app/ui/gest_art.h`, 8 x 8
+1-bit) are original to SOUNDCLASH. The combo names nod to King Tubby, Lee Perry (the Black Ark) and the sound-system
+wheel-up tradition as lineage tags only; no code, art or audio from them or anyone else is used.

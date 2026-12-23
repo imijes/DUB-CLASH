@@ -10,6 +10,7 @@
 #include "../engine/btin_feed.h"
 #include "../engine/patrec.h"
 #include "../engine/asrc_fir.h"
+#include "../engine/gesture.h"
 #include <math.h>
 #include "../midi/midi_route.h"
 #include "../engine/bank.h"
@@ -4121,6 +4122,56 @@ static void test_plate(void)   // dub plates (patrec.h): the record, its checks,
           && (sc_groove_set_pat(&g, SC_GROOVE_REC), g.pat == SC_GROOVE_REC));
 }
 
+static void test_gesture(void)   // HOME's gestures (gesture.h): classification, beat-phase tiers, cooldowns, combos
+{
+    static sc_gest g; sc_gest_hit h;
+    CHECK("gest timing: on the beat / offbeat PERFECT", sc_gest_timing(0) == SC_GT_PERFECT && sc_gest_timing(12) == SC_GT_PERFECT && sc_gest_timing(23) == SC_GT_PERFECT && sc_gest_timing(2) == SC_GT_PERFECT);
+    CHECK("gest timing: the grace window GOOD", sc_gest_timing(3) == SC_GT_GOOD && sc_gest_timing(4) == SC_GT_GOOD && sc_gest_timing(20) == SC_GT_GOOD);
+    CHECK("gest timing: off the grid LOOSE", sc_gest_timing(6) == SC_GT_LOOSE && sc_gest_timing(17) == SC_GT_LOOSE && sc_gest_timing(18) == SC_GT_LOOSE);
+    sc_gest_init(&g);
+    CHECK("gest: an unwatched CC is nothing", !sc_gest_cc(&g, 7, 127, 100, 0) && !sc_gest_take(&g, &h));
+    CHECK("gest: a kill is a DROP-OUT (x1.5)", sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.block == SC_GB_TAKEAWAY && h.timing == SC_GT_PERFECT && h.points == 150 && !h.combo);
+    CHECK("gest: its release a SLAM BACK (x1.0)", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 1500, 3) && sc_gest_take(&g, &h) && h.move == SC_GM_SLAM_BACK && h.block == SC_GB_RESET && h.points == 100);
+    CHECK("gest: taken once", !sc_gest_take(&g, &h));
+    CHECK("gest: the same move inside its cooldown not scored", !sc_gest_cc(&g, SC_CC_ISO_BASS, 127, 1600, 0) && g.spam == 1u && g.score == 250u);
+    CHECK("gest: after the cooldown it scores again", !sc_gest_cc(&g, SC_CC_ISO_BASS, 0, 1700, 0) && sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 2600, 6) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.timing == SC_GT_LOOSE && h.points == 50);
+    sc_gest_init(&g);
+    CHECK("gest: a knob's first value is where it is", !sc_gest_cc(&g, SC_CC_HPF, 100, 0, 0));
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_HPF, 0, 0, 0); sc_gest_cc(&g, SC_CC_HPF, 30, 100, 0);
+    CHECK("gest: an HPF up fast is an HPF SWEEP", sc_gest_cc(&g, SC_CC_HPF, 60, 200, 6) && sc_gest_take(&g, &h) && h.move == SC_GM_HPF_SWEEP && h.points == 100);
+    sc_gest_cc(&g, SC_CC_HPF, 0, 3000, 0); sc_gest_cc(&g, SC_CC_HPF, 20, 4000, 0); sc_gest_cc(&g, SC_CC_HPF, 40, 5000, 0); sc_gest_cc(&g, SC_CC_HPF, 60, 6000, 0);
+    CHECK("gest: an HPF up slowly is not", !sc_gest_take(&g, &h));
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_ECHO_SEND, 10, 0, 0);
+    CHECK("gest: the echo send's spike waits for its release", !sc_gest_cc(&g, SC_CC_ECHO_SEND, 70, 100, 12) && !sc_gest_cc(&g, SC_CC_ECHO_SEND, 100, 200, 5));
+    CHECK("gest: ...released: an ECHO THROW timed on its onset", sc_gest_cc(&g, SC_CC_ECHO_SEND, 20, 600, 7) && sc_gest_take(&g, &h) && h.move == SC_GM_ECHO_THROW && h.block == SC_GB_THROW && h.timing == SC_GT_PERFECT && h.points == 300);
+    CHECK("gest: a short siren press is a SIREN STAB", !sc_gest_cc(&g, SC_CC_DSIREN, 127, 5000, 1) && sc_gest_cc(&g, SC_CC_DSIREN, 0, 5300, 9) && sc_gest_take(&g, &h) && h.move == SC_GM_SIREN_STAB && h.timing == SC_GT_PERFECT);
+    CHECK("gest: a held siren (a wail) is not", !sc_gest_cc(&g, SC_CC_DSIREN, 127, 9000, 1) && !sc_gest_cc(&g, SC_CC_DSIREN, 0, 10000, 0));
+    sc_gest_cc(&g, SC_CC_ECHO_RATE, 64, 20000, 0);
+    CHECK("gest: a rate glide either way is a TAPE GLIDE", sc_gest_cc(&g, SC_CC_ECHO_RATE, 30, 20400, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_TAPE_GLIDE && h.block == SC_GB_WARP);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0); sc_gest_take(&g, &h);
+    sc_gest_cc(&g, SC_CC_ECHO_PUSH, 127, 1500, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 0, 1700, 0);   // a single, untaken
+    sc_gest_cc(&g, SC_CC_DSIREN, 127, 2500, 0);
+    CHECK("gest: drop, throw, back in: a TUBBY SPECIAL preempts the single", sc_gest_cc(&g, SC_CC_DSIREN, 0, 2600, 0) && g.out.move == SC_GM_TUBBY && g.out.combo && g.out.points == 900 && g.combos == 1u);
+    CHECK("gest: an untaken combo is not covered by a single (still scored)", !sc_gest_cc(&g, SC_CC_REWIND, 127, 2800, 0) && g.out.move == SC_GM_TUBBY && g.score == 150u + 300u + 900u + 150u);
+    CHECK("gest: the combo taken, then nothing", sc_gest_take(&g, &h) && h.move == SC_GM_TUBBY && !sc_gest_take(&g, &h));
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_DSIREN, 127, 1000, 0); sc_gest_cc(&g, SC_CC_DSIREN, 0, 1100, 0);
+    CHECK("gest: siren then pull-up: a SOUND SYSTEM WHEEL", sc_gest_cc(&g, SC_CC_REWIND, 127, 2000, 12) && sc_gest_take(&g, &h) && h.move == SC_GM_WHEEL && h.combo && h.points == 1200);
+    sc_gest_cc(&g, SC_CC_REWIND, 0, 2100, 0);
+    sc_gest_cc(&g, SC_CC_DSIREN, 127, 3700, 0); sc_gest_cc(&g, SC_CC_DSIREN, 0, 3800, 0);
+    CHECK("gest: a combo again inside its cooldown: singles", sc_gest_cc(&g, SC_CC_REWIND, 127, 4100, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_PULL_UP && !h.combo);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_REVERB_THROW, 127, 1000, 0); sc_gest_cc(&g, SC_CC_REVERB_THROW, 0, 1400, 0); sc_gest_cc(&g, SC_CC_PHASER_DEPTH, 0, 1500, 0);
+    CHECK("gest: a splash into the phaser: a BLACK ARK SPIRAL", sc_gest_cc(&g, SC_CC_PHASER_DEPTH, 90, 2200, 3) && sc_gest_take(&g, &h) && h.move == SC_GM_BLACK_ARK && h.combo && h.timing == SC_GT_GOOD && h.points == 700);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_DSIREN, 127, 1000, 0); sc_gest_cc(&g, SC_CC_DSIREN, 0, 1100, 0);
+    CHECK("gest: a combo's steps past its window are singles", sc_gest_cc(&g, SC_CC_REWIND, 127, 4200, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_PULL_UP);
+    CHECK("gest: names and tags", !strcmp(sc_gest_name(SC_GM_TUBBY), "TUBBY SPECIAL") && !strcmp(sc_gest_tag(SC_GM_BLACK_ARK), "LEE PERRY") && !strcmp(sc_gest_tag(SC_GM_DROPOUT), "TAKEAWAY") && sc_gest_name(200)[0] == 0);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -4151,6 +4202,7 @@ int main(int argc, char **argv)
     test_fx_c2();
     test_art();
     test_plate();
+    test_gesture();
     test_patrec_crate();
     test_art_cam();
     return fails ? 1 : 0;

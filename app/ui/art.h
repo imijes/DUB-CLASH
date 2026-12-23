@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include "clash_art.h"
 #include "home_art.h"
+#include "gest_art.h"
 #include "../engine/budgets.h"
 #define SC_ART_W 240
 #define SC_ART_MTR0 26   // the meter strip's rows (meter.h): never drawn by the art
@@ -15,7 +16,7 @@
 _Static_assert(sizeof SC_ART_BG == (240u - (SC_ART_MTR1 - SC_ART_MTR0)) * SC_ART_W / 2u, "the background's rows");
 _Static_assert(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ
                + sizeof SC_ART_IDLE + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM
-               + sizeof SC_HOME_BG + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ <= SC_ART_BYTES,
+               + sizeof SC_HOME_BG + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_GEST_ICON <= SC_ART_BYTES,
                "the art (the stage's and the Home scene's) over SC_ART_BYTES");
 _Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u && SC_ART_REDRAW_PX >= 240u, "the art's tables");
 typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;

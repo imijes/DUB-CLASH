@@ -67,6 +67,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "engine/btin_feed.h"
 #include "engine/patrec.h"
 #include "engine/vcancel.h"
+#include "engine/gesture.h"
 #include "midi/midi_route.h"
 #include "ui/status.h"
 #include "ui/meter.h"
@@ -97,6 +98,7 @@ uint32_t app_bt_pcm(const int16_t *lr, uint32_t frames) { return sc_btin_write(&
 #endif
 static sc_midi_router sc_router;         /* in: the engine's queue */
 static sc_evq sc_keys_q;                 /* keys -> engine */
+static sc_gest sc_gest_st;               /* HOME's gestures (main loop only) */
 static sc_cpu2 sc_cpu2_st;               /* the FX bus's worker (engine.h fx_in): fm1-base's second core, below */
 /* fm1-base's second core (fm1.toml cpu2 = true, cpu2_fallback = true; base/docs/SECOND-CORE.md), as Bass Something 2
  * hands it its block: started once in app_init; the engine's adapter sees it on while plat_cpu2_on and not barred.
@@ -174,6 +176,7 @@ static void engine_init(void)
 {
     sc_midi_init(&sc_router, 0x07u, 0u, 0xFFFFu);   /* every port, every channel, no thru (as the template) */
     sc_evq_init(&sc_keys_q);
+    sc_gest_init(&sc_gest_st);
     sc_cpu2_init(&sc_cpu2_st, plat_cpu2_set(1) == 0 ? &sc_c2_ops : 0);   /* at power-on only: else one core (barred) */
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
                       sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN) &&
@@ -222,6 +225,20 @@ static void note_off(int32_t note)
 static uint8_t sc_port(int port) { return port == PORT_BLE ? SC_PORT_BLE : port == PORT_TRS ? SC_PORT_UART : SC_PORT_USB; }
 
 static volatile uint32_t midi_last, midi_last_port, midi_count;   /* the last message in (shown), and how many */
+/* HOME's gestures (engine/gesture.h): the MIDI-in FX CCs handed to the main loop, each with the clock's tick in the
+ * beat when it came. Single producer (this render), single consumer (gest_turn); full: dropped and counted */
+#define GEST_RING 16u
+static volatile uint32_t gest_ring[GEST_RING];
+static volatile uint8_t gest_w, gest_r;
+static uint32_t gest_drop;
+static void gest_put(uint8_t ch, uint8_t cc, uint8_t v)
+{
+    const uint8_t t = sc_midi_track_of(&sc_router, ch);
+    if (t != SC_TRACK_SHOT && t != SC_TRACK_FX) return;
+    if ((uint8_t)(gest_w - gest_r) >= GEST_RING) { gest_drop++; return; }
+    gest_ring[gest_w % GEST_RING] = (uint32_t)cc | (uint32_t)v << 8 | (uint32_t)sc_eng.cauto.tick_in_beat << 16;
+    gest_w++;
+}
 static void midi_in(void)                    /* audio interrupt: the packets that came in */
 {
     uint32_t pkt;
@@ -235,6 +252,8 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
         }
         if (hi != 0x80u && hi != 0x90u && hi != 0xB0u && (st < 0xF8u || st > 0xFCu || st == 0xF9u))
             continue;                        /* only what the engine reads (clock, Start / Continue / Stop: clocksrc.h) */
+        if (hi == 0xB0u)
+            gest_put((uint8_t)(st & 0x0Fu), (uint8_t)d1, (uint8_t)d2);   /* HOME's gestures: read on the main loop */
         if (st >= 0xF8u)
             ;                                /* realtime: nothing on the screen */
         else if (hi != 0xB0u && sc_midi_track_of(&sc_router, (uint8_t)(st & 0x0Fu)) != SC_TRACK_SYNTH)
@@ -409,6 +428,8 @@ static struct {
     uint32_t stage_sway_due, stage_rng;  /* ...when the next may start (a random dwell), or leave an end (a random
                                             hold); its random state */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
+    sc_gest_hit pop;                     /* HOME's action popup up (pop.move 0: none), until pop_until */
+    uint32_t pop_until;
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
     uint8_t clash_rpt;                   /* ...its repeated riddims */
@@ -743,9 +764,11 @@ static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
 static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 4, 8, 12, FX_CTLS};   /* each subpage's first control */
 static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 0, 0, 64, 0, 0};
 static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES; }
+static void gest_cc(uint8_t cc, uint8_t v);
 static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
 {
     sc_event e = {0, SC_EV_CC, 0, SC_PORT_LOCAL, cc, v, SC_TRACK_FX};
+    gest_cc(cc, v);                          /* HOME's gestures (main loop) */
     sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted */
 }
 static uint32_t q15_pct(int16_t q) { return q > 0 ? (uint32_t)q * 100u / 32767u : 0u; }
@@ -941,6 +964,10 @@ static void trick_fire(void)
         e.d2 = 0;
     }
     clash_send(e);
+    if (ui.trick == 0u || ui.trick == 3u) {  /* REWIND / PULL-UP: HOME's pull-up gesture */
+        gest_cc(SC_CC_REWIND, 127);
+        gest_cc(SC_CC_REWIND, 0);
+    }
     app_say(TRICK_NAME[ui.trick % DECK_TRICKS], "GO");
 }
 
@@ -1798,6 +1825,81 @@ static void status_lines(int32_t y, uint32_t pct)
  * steps only while audio plays (sc_engine_audible: a BT / USB stream past its silence gate, or the engine's own),
  * and holds frame 0 in silence. GLO (settings) and FX put their pages over it. Main loop only. */
 static int home_on(void) { return !ui.page && !ui.glo; }   /* the top row's banks never leave it */
+/* HOME's action popup (engine/gesture.h): a 3-line retro badge over the scene's top: the move or combo, its timing and
+ * points, its lineage / block; a 1-bit border and drop shadow, the block's icon (ui/gest_art.h). Never the header: a
+ * TRICK NEXT / NEXT GO / BPM ARM / CLOCK SET message there stays; a combo is not covered by a single */
+#define POP_X 20
+#define POP_Y 38
+#define POP_W 200
+#define POP_H 42
+#define POP_MS 1500u
+#define POP_COMBO_MS 2200u
+static void pop_draw(void)
+{
+    static const char *const TM[3] = {"PERFECT x1.5", "GOOD x1.0", "LOOSE x0.5"};
+    const uint16_t c = ui.pop.combo ? C_HI : C_WHITE;
+    const uint8_t *ic = SC_GEST_ICON[ui.pop.block & 3u];
+    char t[24], n[8];
+    uint32_t x, y;
+    cv_begin(POP_W, POP_H, C_BLACK);         /* black: the shadow, 3 px right and below */
+    cv_rect(0, 0, POP_W - 3, POP_H - 3, c);  /* the border */
+    cv_rect(1, 1, POP_W - 5, POP_H - 5, C_BLACK);
+    for (y = 0; y < 8u; y++)
+        for (x = 0; x < 8u; x++)
+            if (ic[y] >> (7u - x) & 1u)
+                cv_rect((int32_t)(6u + 2u * x), (int32_t)(5u + 2u * y), 2, 2, c);
+    cv_text(26, 1, &FONT_B, sc_gest_name(ui.pop.move), c);
+    t[0] = 0;
+    text_cat(t, TM[ui.pop.timing % 3u]);
+    text_cat(t, "  +");
+    int_text((int32_t)ui.pop.points, n);
+    text_cat(t, n);
+    cv_text(26, 17, &FONT_XS, t, ui.pop.timing ? C_WHITE : C_HI);
+    cv_text(26, 28, &FONT_XS, sc_gest_tag(ui.pop.move), C_GRAY);
+    cv_blit(POP_X, POP_Y);
+}
+static void pop_show(const sc_gest_hit *h, uint32_t now)
+{
+    if (ui.pop.move && ui.pop.combo && !h->combo)
+        return;                              /* a combo up: not covered by a single */
+    ui.pop = *h;
+    ui.pop_until = now + (h->combo ? POP_COMBO_MS : POP_MS);
+    if (ui.home_up)
+        pop_draw();
+    if (ann_on() && (int32_t)(now - ui.msg_until) >= 0)   /* (a header message still being read: not cut off) */
+        ann_say(sc_gest_name(h->move), 0, ANN_NOW);
+}
+static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC: HOME only (its tick: the clock's now) */
+{
+    if (home_on() && sc_ok)
+        sc_gest_cc(&sc_gest_st, cc, v, plat_ms(), sc_eng.cauto.tick_in_beat);
+}
+static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit shown, the popup's end repainted */
+{
+    static uint8_t was;
+    sc_gest_hit h;
+    while (gest_r != gest_w) {
+        const uint32_t e = gest_ring[gest_r % GEST_RING];
+        gest_r++;
+        if (home_on() && sc_ok)
+            sc_gest_cc(&sc_gest_st, (uint8_t)e, (uint8_t)(e >> 8), now, (uint8_t)(e >> 16));
+    }
+    if (!home_on()) {                        /* out of HOME: forgotten (a knob's value is new when it comes back) */
+        if (was) sc_gest_init(&sc_gest_st);
+        was = 0;
+        ui.pop.move = 0;
+        return;
+    }
+    was = 1;
+    if (sc_gest_take(&sc_gest_st, &h))
+        pop_show(&h, now);
+    if (ui.pop.move && (int32_t)(now - ui.pop_until) >= 0) {   /* its rows: the scene's again */
+        const sc_art_rect r = {POP_X, POP_Y, POP_X + POP_W, POP_Y + POP_H};
+        ui.pop.move = 0;
+        if (ui.home_up)
+            ui.home_pend = ui.home_pend.y0 < ui.home_pend.y1 ? sc_art_join(ui.home_pend, r) : r;
+    }
+}
 static void home_band(void)              /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.home_pend, ui.home_pend.y0);
@@ -1805,6 +1907,8 @@ static void home_band(void)              /* the next band of what is pending */
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+    if (ui.pop.move && r.y0 < POP_Y + POP_H && r.y1 > POP_Y && r.x0 < POP_X + POP_W && r.x1 > POP_X)
+        pop_draw();                          /* the popup stays on top of the scene's bands */
 }
 static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its dirty box, the first band now */
 {
@@ -2246,6 +2350,7 @@ void app_frame(void)
     else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
         meter_strip(now);                    /* the strip alone, at most 20 times a second */
     stage_turn(now);
+    gest_turn(now);
     home_turn(now);
 }
 
@@ -2557,6 +2662,18 @@ int app_expect(const char *what, int *got)
         *got = ui.trick;
     else if (!strcmp(what, "sc_hpf"))        /* the preamp's stepped HPF position (0 FLAT) */
         *got = sc_eng.pre.hpf.step;
+    else if (!strcmp(what, "sc_pop"))        /* HOME's popup: its move (gesture.h SC_GM_*, 0 none) */
+        *got = ui.pop.move;
+    else if (!strcmp(what, "sc_pop_pts"))
+        *got = ui.pop.points;
+    else if (!strcmp(what, "sc_pop_timing")) /* SC_GT_*: 0 PERFECT, 1 GOOD, 2 LOOSE */
+        *got = ui.pop.timing;
+    else if (!strcmp(what, "sc_gest_score"))
+        *got = (int)sc_gest_st.score;
+    else if (!strcmp(what, "sc_gest_spam"))  /* moves again inside the cooldown: not scored */
+        *got = (int)sc_gest_st.spam;
+    else if (!strcmp(what, "sc_msg"))        /* the header's message up: its first two letters (0: none) */
+        *got = (int32_t)(plat_ms() - ui.msg_until) < 0 ? ui.msg[0][0] << 8 | ui.msg[0][1] : 0;
     else if (!strcmp(what, "sc_home"))       /* the Home scene: 1 on the screen (its paint done), 0 not */
         *got = ui.home_up && ui.home_pend.y0 >= ui.home_pend.y1;
     else if (!strcmp(what, "sc_home_pos"))   /* ...Player1's idle step (0 held in silence) */

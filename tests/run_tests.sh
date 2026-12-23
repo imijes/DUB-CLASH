@@ -31,7 +31,7 @@ w = wave.open("app/build/host/usbtone.wav", "wb"); w.setnchannels(2); w.setsampw
 w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(352800))))
 w.close()
 PY
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done
@@ -52,6 +52,14 @@ if grep -nE 'int64_t|uint64_t|long long|double|float|malloc|printf|mutex|_lock' 
     echo "FAIL a 64-bit / float type, heap, lock or log in bpm"; exit 1
 fi
 echo "ok   bpm + clkauto: no external calls, 32-bit integer only"
+echo "== HOME gestures (gesture.c: main loop only) call nothing outside the engine but memset / memmove, 32-bit only"
+"${CC:-cc}" -std=c11 -O2 -fno-stack-protector -Wall -Wextra -Werror -Ibase/include -c app/engine/gesture.c -o app/build/host/rp_gesture.o
+ext=$(nm -u app/build/host/rp_gesture.o | sed 's/^ *U //; s/^_//' | grep -vE '^(memset|memmove|bzero)?$' || true)
+if [ -n "$ext" ]; then echo "FAIL gesture calls out: $ext"; exit 1; fi
+if grep -nE 'int64_t|uint64_t|long long|double|float|malloc|printf|mutex|_lock' app/engine/gesture.c app/engine/gesture.h; then
+    echo "FAIL a 64-bit / float type, heap, lock or log in gesture"; exit 1
+fi
+echo "ok   gesture: no external calls, 32-bit integer only"
 echo "== render path: preamp + voice_bus call nothing outside the engine; preamp, voice_bus and fx.h hold no 64-bit type"
 for f in preamp voice_bus; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
 ext=$(nm -u app/build/host/rp_preamp.o app/build/host/rp_voice_bus.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^$' || true)
