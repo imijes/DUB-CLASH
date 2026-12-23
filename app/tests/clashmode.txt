@@ -42,6 +42,8 @@ wait 30000
 expect sc_clash 2
 expect sc_clash_side 1
 expect sc_clash_round 1
+# side B's turn: its NPC's preamp + FX preset on the knobs (round 1: the SELECTOR's), SAVE refused meanwhile
+expect sc_npc_fx 2
 expect sc_tune 1
 # a verdict out of turn is refused (only after side B's volley)
 midi B9 69 00
@@ -70,6 +72,8 @@ expect sc_clash_wins1 1
 midi B9 6A 7F
 wait 30
 expect sc_clash 0
+# the clash over: the player's saved knobs back
+expect sc_npc_fx 0
 expect sc_tune 0
 btin off
 wait 300

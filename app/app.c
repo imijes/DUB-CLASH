@@ -431,6 +431,7 @@ static struct {
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     sc_gest_hit pop;                     /* HOME's action popup: the hit shown, its parts up (POP_*), shown at pop_t */
     uint8_t pop_up;
+    uint8_t npc_fx;                      /* CLASH: the NPC preset on the knobs (1 + npc_preset's), 0 the player's */
     uint8_t atk_tier;                    /* CLASH: Player1's attack a popup owes (1 a single: Attack1; 2, 3 a combo) */
     uint8_t judge_sent;                  /* CLASH: the verdict by score sent for this JUDGE */
     uint32_t clash_score[2], judge_t;    /* CLASH: each side's points this pair of rounds (they add up, never reset per trick) */
@@ -1311,6 +1312,8 @@ static void input(void)
         else if (k == B_PLAY && plat_bt_receiver_connected())
             bt_transport_tap();                  /* the main page: the source's PLAY / PAUSE (AVRCP) */
 #endif
+        else if (k == B_SAVE && ui.npc_fx)   /* the NPC's knobs up: never saved as the player's */
+            app_say("SAVE", "NPC'S SET");
         else if (k == B_SAVE) {
             fx_snap();                           /* every mapped knob too, at once (audio or not) */
             if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
@@ -1598,6 +1601,7 @@ static void stage_part(sc_art_rect r)    /* ...and on the screen */
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void pop_into(sc_art_rect band);
+static void npc_fx_turn(const sc_clash *cl);
 static void stage_band(void)             /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
@@ -2039,6 +2043,7 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
         sc_gest_round(&sc_gest_st, 1);
     } else if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
         round_seen = UINT32_MAX;
+    npc_fx_turn(cl);
     if (cl->state != seen) {
         if ((cl->state == SC_CLASH_ARMED || cl->state == SC_CLASH_PLAYING) && !cl->side && seen != SC_CLASH_RELOAD && seen != SC_CLASH_PLAYING)
             ui.clash_score[0] = ui.clash_score[1] = 0;
@@ -2239,20 +2244,21 @@ static int fx_ok(void)
     return set.fx.se_mode < SC_ECHO_MODES && set.fx.rv_type < SC_RV_NTYPE && set.fx.sw_mode < 3u && set.fx.mute_mode < 3u
         && set.fx.vc < 2u && set.fx.se_sync < SC_ECHO_NSYNC;
 }
-static void fx_snap(void)                /* the UI's knobs into the record (SAVE) */
+static void fx_snap_to(fx_rec_t *f)     /* the UI's knobs into a record */
 {
-    memcpy(set.fx.fxv, ui.fxv, sizeof set.fx.fxv);
-    set.fx.se_mode = ui.se_mode; set.fx.rv_type = ui.rv_type;
-    memcpy(set.fx.bp, ui.bp, sizeof set.fx.bp);
-    set.fx.se_send = ui.se_send; set.fx.rv_send = ui.rv_send;
-    set.fx.mx_ext = ui.mx_ext; set.fx.mx_echo = ui.mx_echo; set.fx.rv_lvl = ui.rv_lvl;
-    set.fx.siren_lvl = ui.siren_lvl; set.fx.mx_int = ui.mx_int;
-    memcpy(set.fx.hpf, ui.hpf, sizeof set.fx.hpf); memcpy(set.fx.eq, ui.eq, sizeof set.fx.eq);
-    set.fx.sw_mode = ui.sw_mode; set.fx.sw_q = ui.sw_q; set.fx.sw_f = ui.sw_f;
-    set.fx.mute_mode = ui.mute_mode; set.fx.vc = ui.vc;
-    set.fx.tilt64 = ui.se_tilt ^ 64u; set.fx.wowa64 = ui.se_wowa ^ 64u; set.fx.flut64 = ui.se_flut ^ 64u;
-    set.fx.se_in = ui.se_in; set.fx.se_sp = ui.se_sp; set.fx.se_wow = ui.se_wow; set.fx.se_sync = ui.se_sync; set.fx.space = ui.space;
+    memcpy(f->fxv, ui.fxv, sizeof f->fxv);
+    f->se_mode = ui.se_mode; f->rv_type = ui.rv_type;
+    memcpy(f->bp, ui.bp, sizeof f->bp);
+    f->se_send = ui.se_send; f->rv_send = ui.rv_send;
+    f->mx_ext = ui.mx_ext; f->mx_echo = ui.mx_echo; f->rv_lvl = ui.rv_lvl;
+    f->siren_lvl = ui.siren_lvl; f->mx_int = ui.mx_int;
+    memcpy(f->hpf, ui.hpf, sizeof f->hpf); memcpy(f->eq, ui.eq, sizeof f->eq);
+    f->sw_mode = ui.sw_mode; f->sw_q = ui.sw_q; f->sw_f = ui.sw_f;
+    f->mute_mode = ui.mute_mode; f->vc = ui.vc;
+    f->tilt64 = ui.se_tilt ^ 64u; f->wowa64 = ui.se_wowa ^ 64u; f->flut64 = ui.se_flut ^ 64u;
+    f->se_in = ui.se_in; f->se_sp = ui.se_sp; f->se_wow = ui.se_wow; f->se_sync = ui.se_sync; f->space = ui.space;
 }
+static void fx_snap(void) { fx_snap_to(&set.fx); }   /* ...the saved one's (SAVE) */
 static int fx_unsaved(void)              /* a knob moved since the record was saved or loaded: SAVE lit */
 {
     const settings_t was = set;
@@ -2262,44 +2268,97 @@ static int fx_unsaved(void)              /* a knob moved since the record was sa
     set.fx = was.fx;
     return d;
 }
-static void fx_load(void)                /* the record's knobs into the UI, each posted as its CC */
+/* a record's knobs into the UI, each that differs from the record the engine has (from) posted as its CC */
+static void fx_apply(const fx_rec_t *to, const fx_rec_t *from)
+{
+    uint32_t i;
+    memcpy(ui.fxv, to->fxv, sizeof ui.fxv);
+    ui.se_mode = to->se_mode; ui.rv_type = to->rv_type;
+    memcpy(ui.bp, to->bp, sizeof ui.bp);
+    ui.se_send = to->se_send; ui.rv_send = to->rv_send;
+    ui.mx_ext = to->mx_ext; ui.mx_echo = to->mx_echo; ui.rv_lvl = to->rv_lvl;
+    ui.siren_lvl = to->siren_lvl; ui.mx_int = to->mx_int;
+    memcpy(ui.hpf, to->hpf, sizeof ui.hpf); memcpy(ui.eq, to->eq, sizeof ui.eq);
+    ui.sw_mode = to->sw_mode; ui.sw_q = to->sw_q; ui.sw_f = to->sw_f;
+    ui.mute_mode = to->mute_mode; ui.vc = to->vc;
+    ui.se_tilt = to->tilt64 ^ 64u; ui.se_wowa = to->wowa64 ^ 64u; ui.se_flut = to->flut64 ^ 64u;
+    ui.se_in = to->se_in; ui.se_sp = to->se_sp; ui.se_wow = to->se_wow; ui.se_sync = to->se_sync; ui.space = to->space;
+#define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
+    FX_POST(SC_CC_SPACE, ui.space, from->space);   /* (SPACE adds on top of the knobs posted after it: either order lands the same) */
+    for (i = 0; i < FX_CTLS; i++) if (FX_CTL[i].cc != SC_CC_ECHO_VOL) FX_POST(FX_CTL[i].cc, ui.fxv[i], from->fxv[i]);   /* (ECHO K4: mx_echo's) */
+    FX_POST(SC_CC_ECHO_MODE, sc_echo_mode_cc(ui.se_mode), sc_echo_mode_cc(from->se_mode));
+    FX_POST(SC_CC_REVERB_TYPE, (ui.rv_type * 128u + 64u) / SC_RV_NTYPE, (from->rv_type * 128u + 64u) / SC_RV_NTYPE);
+    FX_POST(SC_CC_ECHO_BPQ, ui.bp[0][0], from->bp[0][0]); FX_POST(SC_CC_ECHO_BPF, ui.bp[0][1], from->bp[0][1]);
+    FX_POST(SC_CC_REVERB_BPQ, ui.bp[1][0], from->bp[1][0]); FX_POST(SC_CC_REVERB_BPF, ui.bp[1][1], from->bp[1][1]);
+    FX_POST(SC_CC_ECHO_SEND, ui.se_send, from->se_send); FX_POST(SC_CC_REVERB_SEND, ui.rv_send, from->rv_send);
+    FX_POST(SC_CC_EXT_LEVEL, ui.mx_ext, from->mx_ext); FX_POST(SC_CC_ECHO_VOL, ui.mx_echo, from->mx_echo);
+    FX_POST(SC_CC_REVERB_LEVEL, ui.rv_lvl, from->rv_lvl); FX_POST(SC_CC_DSIREN_LEVEL, ui.siren_lvl, from->siren_lvl);
+    FX_POST(SC_CC_INT_LEVEL, ui.mx_int, from->mx_int);
+    FX_POST(SC_CC_HPF, ui.hpf[0], from->hpf[0]); FX_POST(SC_CC_SPRING_HPF, ui.hpf[1], from->hpf[1]);
+    for (i = 0; i < SC_ISO_BANDS; i++) FX_POST(SC_CC_ISO_LVL + i, ui.eq[i], from->eq[i]);
+    FX_POST(SC_CC_SWEEP_Q, ui.sw_q, from->sw_q); FX_POST(SC_CC_SWEEP_FREQ, ui.sw_f, from->sw_f);
+    FX_POST(SC_CC_SWEEP_MODE, ui.sw_mode * 64u - (ui.sw_mode == 2u), from->sw_mode * 64u - (from->sw_mode == 2u));
+    FX_POST(SC_CC_ISO_MODE, ui.mute_mode * 64u - (ui.mute_mode == 2u), from->mute_mode * 64u - (from->mute_mode == 2u));
+    FX_POST(SC_CC_VCANCEL, ui.vc ? 127u : 0u, from->vc ? 127u : 0u);
+    FX_POST(SC_CC_ECHO_BASS, 127u - ui.se_tilt, 127u - (from->tilt64 ^ 64u)); FX_POST(SC_CC_ECHO_TREBLE, ui.se_tilt, from->tilt64 ^ 64u);
+    FX_POST(SC_CC_ECHO_INPUT, ui.se_in, from->se_in); FX_POST(SC_CC_ECHO_SPRING, ui.se_sp, from->se_sp);
+    FX_POST(SC_CC_ECHO_DEPTH, ui.se_wow, from->se_wow);
+    FX_POST(SC_CC_ECHO_WOW_AMT, ui.se_wowa, from->wowa64 ^ 64u); FX_POST(SC_CC_ECHO_FLUT_AMT, ui.se_flut, from->flut64 ^ 64u); FX_POST(SC_CC_ECHO_SYNC, sync_cc(ui.se_sync), sync_cc(from->se_sync));
+#undef FX_POST
+}
+static void fx_load(void)                /* the saved record's knobs (the engine at its defaults: only those off them posted) */
 {
     fx_rec_t d;
-    uint32_t i;
-    memcpy(ui.fxv, set.fx.fxv, sizeof ui.fxv);
-    ui.se_mode = set.fx.se_mode; ui.rv_type = set.fx.rv_type;
-    memcpy(ui.bp, set.fx.bp, sizeof ui.bp);
-    ui.se_send = set.fx.se_send; ui.rv_send = set.fx.rv_send;
-    ui.mx_ext = set.fx.mx_ext; ui.mx_echo = set.fx.mx_echo; ui.rv_lvl = set.fx.rv_lvl;
-    ui.siren_lvl = set.fx.siren_lvl; ui.mx_int = set.fx.mx_int;
-    memcpy(ui.hpf, set.fx.hpf, sizeof ui.hpf); memcpy(ui.eq, set.fx.eq, sizeof ui.eq);
-    ui.sw_mode = set.fx.sw_mode; ui.sw_q = set.fx.sw_q; ui.sw_f = set.fx.sw_f;
-    ui.mute_mode = set.fx.mute_mode; ui.vc = set.fx.vc;
-    ui.se_tilt = set.fx.tilt64 ^ 64u; ui.se_wowa = set.fx.wowa64 ^ 64u; ui.se_flut = set.fx.flut64 ^ 64u;
-    ui.se_in = set.fx.se_in; ui.se_sp = set.fx.se_sp; ui.se_wow = set.fx.se_wow; ui.se_sync = set.fx.se_sync; ui.space = set.fx.space;
-    fx_defaults_to(&d);                  /* (only those off their defaults: the engine starts at those) */
-#define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
-    FX_POST(SC_CC_SPACE, ui.space, d.space);   /* (SPACE adds on top of the knobs posted after it: either order lands the same) */
-    for (i = 0; i < FX_CTLS; i++) if (FX_CTL[i].cc != SC_CC_ECHO_VOL) FX_POST(FX_CTL[i].cc, ui.fxv[i], d.fxv[i]);   /* (ECHO K4: mx_echo's) */
-    FX_POST(SC_CC_ECHO_MODE, sc_echo_mode_cc(ui.se_mode), sc_echo_mode_cc(d.se_mode));
-    FX_POST(SC_CC_REVERB_TYPE, (ui.rv_type * 128u + 64u) / SC_RV_NTYPE, (d.rv_type * 128u + 64u) / SC_RV_NTYPE);
-    FX_POST(SC_CC_ECHO_BPQ, ui.bp[0][0], d.bp[0][0]); FX_POST(SC_CC_ECHO_BPF, ui.bp[0][1], d.bp[0][1]);
-    FX_POST(SC_CC_REVERB_BPQ, ui.bp[1][0], d.bp[1][0]); FX_POST(SC_CC_REVERB_BPF, ui.bp[1][1], d.bp[1][1]);
-    FX_POST(SC_CC_ECHO_SEND, ui.se_send, d.se_send); FX_POST(SC_CC_REVERB_SEND, ui.rv_send, d.rv_send);
-    FX_POST(SC_CC_EXT_LEVEL, ui.mx_ext, d.mx_ext); FX_POST(SC_CC_ECHO_VOL, ui.mx_echo, d.mx_echo);
-    FX_POST(SC_CC_REVERB_LEVEL, ui.rv_lvl, d.rv_lvl); FX_POST(SC_CC_DSIREN_LEVEL, ui.siren_lvl, d.siren_lvl);
-    FX_POST(SC_CC_INT_LEVEL, ui.mx_int, d.mx_int);
-    FX_POST(SC_CC_HPF, ui.hpf[0], d.hpf[0]); FX_POST(SC_CC_SPRING_HPF, ui.hpf[1], d.hpf[1]);
-    for (i = 0; i < SC_ISO_BANDS; i++) FX_POST(SC_CC_ISO_LVL + i, ui.eq[i], d.eq[i]);
-    FX_POST(SC_CC_SWEEP_Q, ui.sw_q, d.sw_q); FX_POST(SC_CC_SWEEP_FREQ, ui.sw_f, d.sw_f);
-    FX_POST(SC_CC_SWEEP_MODE, ui.sw_mode * 64u - (ui.sw_mode == 2u), d.sw_mode * 64u - (d.sw_mode == 2u));
-    FX_POST(SC_CC_ISO_MODE, ui.mute_mode * 64u - (ui.mute_mode == 2u), d.mute_mode * 64u - (d.mute_mode == 2u));
-    FX_POST(SC_CC_VCANCEL, ui.vc ? 127u : 0u, d.vc ? 127u : 0u);
-    FX_POST(SC_CC_ECHO_BASS, 127u - ui.se_tilt, 127u - (d.tilt64 ^ 64u)); FX_POST(SC_CC_ECHO_TREBLE, ui.se_tilt, d.tilt64 ^ 64u);
-    FX_POST(SC_CC_ECHO_INPUT, ui.se_in, d.se_in); FX_POST(SC_CC_ECHO_SPRING, ui.se_sp, d.se_sp);
-    FX_POST(SC_CC_ECHO_DEPTH, ui.se_wow, d.se_wow);
-    FX_POST(SC_CC_ECHO_WOW_AMT, ui.se_wowa, d.wowa64 ^ 64u); FX_POST(SC_CC_ECHO_FLUT_AMT, ui.se_flut, d.flut64 ^ 64u); FX_POST(SC_CC_ECHO_SYNC, sync_cc(ui.se_sync), sync_cc(d.se_sync));
-#undef FX_POST
+    fx_defaults_to(&d);
+    fx_apply(&set.fx, &d);
+}
+/* CLASH's presets: side B's NPC brings its own preamp + FX (the one facing side A: its wins so far, each NPC in turn);
+ * side A's round, and the clash's end, the player's saved record again. A switch posts only what differs from the
+ * knobs as they are, after the held / momentary ones let go (kills, PUSH, HOLD, THROW, the siren). Main loop only */
+enum { NPC_SPEAKER, NPC_SELECTOR, NPC_MC, NPC_PRESETS };
+static void npc_preset(uint32_t n, fx_rec_t *f)
+{
+    fx_defaults_to(f);
+    switch (n % NPC_PRESETS) {
+    case NPC_SPEAKER:                        /* the box man: weight in the sub and bass, a dark short room */
+        f->eq[0] = 84u; f->eq[1] = 76u; f->eq[3] = 56u;
+        f->rv_send = 24u; f->space = 24u; f->se_send = 32u; f->hpf[0] = 24u;
+        break;
+    case NPC_SELECTOR:                       /* the selector: the tape echo up front, wobbly, on the tempo */
+        f->se_send = 72u; f->se_in = 80u; f->se_wow = 28u; f->se_sync = 3u; f->space = 16u; f->eq[3] = 70u;
+        break;
+    default:                                 /* the MC: siren loud, spring splashy, bright */
+        f->siren_lvl = 110u; f->rv_send = 64u; f->rv_type = (uint8_t)SC_RV_SPRING;
+        f->space = 48u; f->eq[2] = 72u; f->eq[3] = 72u;
+        break;
+    }
+}
+static void fx_let_go(void)              /* the held and momentary FX released (a preset switch) */
+{
+    uint32_t b;
+    for (b = 0; b < SC_ISO_BANDS; b++) fx_cc((uint8_t)(SC_CC_ISO_SUB + b), 0);
+    fx_cc(SC_CC_ECHO_PUSH, 0); fx_cc(SC_CC_REVERB_THROW, 0); fx_cc(SC_CC_DSIREN, 0);
+    if (sc_eng.echo.held) fx_cc(SC_CC_ECHO_HOLD, 0);
+    ui.se_push = 0;
+}
+static void fx_switch_to(const fx_rec_t *to)   /* the knobs as they are -> to */
+{
+    fx_rec_t cur;
+    fx_snap_to(&cur);
+    fx_let_go();
+    fx_apply(to, &cur);
+    ui.redraw = 1;
+}
+static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset from its turn on; side A's, the clash over: the player's saved */
+{
+    const uint8_t want = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && cl->side
+                       ? (uint8_t)(1u + cl->round % NPC_PRESETS) : 0u;
+    fx_rec_t f;
+    if (want == ui.npc_fx)
+        return;
+    if (want) npc_preset(want - 1u, &f); else f = set.fx;
+    fx_switch_to(&f);
+    ui.npc_fx = want;
 }
 _Static_assert(FX_CTLS == 16u, "settings_t.fx.fxv: FX_CTL's ten (a new knob: a new record version)");
 
@@ -2963,6 +3022,8 @@ int app_expect(const char *what, int *got)
         *got = (uint32_t)(ui.stage_pend.y1 > ui.stage_pend.y0 ? ui.stage_pend.y1 - ui.stage_pend.y0 : 0);
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
+    else if (!strcmp(what, "sc_npc_fx"))     /* CLASH: the NPC preset on the knobs (1 + SPEAKER / SELECTOR / MC), 0 the player's */
+        *got = ui.npc_fx;
     else if (!strcmp(what, "sc_clash_score_a")) /* CLASH: each side's trick points this pair of rounds */
         *got = (int)ui.clash_score[0];
     else if (!strcmp(what, "sc_clash_score_b"))
