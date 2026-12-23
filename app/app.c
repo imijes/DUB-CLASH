@@ -238,7 +238,8 @@ static void gest_put(uint8_t ch, uint8_t cc, uint8_t v)
     const uint8_t t = sc_midi_track_of(&sc_router, ch);
     if (t != SC_TRACK_SHOT && t != SC_TRACK_FX) return;
     if ((uint8_t)(gest_w - gest_r) >= GEST_RING) { gest_drop++; return; }
-    gest_ring[gest_w % GEST_RING] = (uint32_t)cc | (uint32_t)v << 8 | (uint32_t)sc_eng.cauto.tick_in_beat << 16;
+    gest_ring[gest_w % GEST_RING] = (uint32_t)cc | (uint32_t)v << 8 | (uint32_t)sc_eng.cauto.tick_in_beat << 16
+                                  | (uint32_t)(sc_eng.cauto.beat & 3u) << 24;   /* the bar's beat: the catalog's phase */
     gest_w++;
 }
 static void midi_in(void)                    /* audio interrupt: the packets that came in */
@@ -2113,8 +2114,10 @@ static int gest_on(void)                 /* the player's tricks read: HOME (prac
 }
 static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC (its tick: the clock's now) */
 {
-    if (gest_on())
+    if (gest_on()) {
+        sc_gest_bar(&sc_gest_st, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
         sc_gest_cc(&sc_gest_st, cc, v, plat_ms(), sc_eng.cauto.tick_in_beat);
+    }
 }
 static void pop_into(sc_art_rect band)   /* a scene band in the canvas: the popup's parts over it, before it is shown */
 {
@@ -2169,8 +2172,10 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         const uint32_t e = gest_ring[gest_r % GEST_RING];
         gest_r++;
         ui.touch_t = now | 1u;               /* a MIDI FX CC: HOME's Player1 dubs too */
-        if (gest_on())
+        if (gest_on()) {
+            sc_gest_bar(&sc_gest_st, (uint8_t)(e >> 24), sc_eng.clock.bpm_x100);
             sc_gest_cc(&sc_gest_st, (uint8_t)e, (uint8_t)(e >> 8), now, (uint8_t)(e >> 16));
+        }
     }
     if (sc_ok) {
         npc_turn(now);                       /* (before the judge: a trick cut short gives its knobs back first) */
@@ -2516,6 +2521,7 @@ static void npc_post(const npc_step *st, uint32_t now)
               : st->kind == NS_REL ? npc_base(st->cc) + st->v : npc_base(st->cc);
     v = v < 0 ? 0 : v > 127 ? 127 : v;
     if (st->kind != NS_QUIET) fx_cc(st->cc, (uint8_t)v);
+    sc_gest_bar(&npc_gest, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
     sc_gest_cc(&npc_gest, st->cc, (uint8_t)v, now, sc_eng.cauto.tick_in_beat);
 }
 static void npc_stop(void)               /* a trick cut short: its knobs back, its holds let go */

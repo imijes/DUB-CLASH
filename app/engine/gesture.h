@@ -13,24 +13,42 @@ enum { SC_GM_NONE,                                                // the moves: 
        SC_GM_DROPOUT, SC_GM_HPF_SWEEP, SC_GM_ECHO_THROW, SC_GM_SPRING_SPLASH, SC_GM_TAPE_GLIDE, SC_GM_PHASER_SWEEP,
        SC_GM_FB_SWELL, SC_GM_SIREN_STAB, SC_GM_PULL_UP, SC_GM_SLAM_BACK, SC_GM_FREEZE_DROP,
        SC_GM_SINGLES,
-       SC_GM_TUBBY = SC_GM_SINGLES, SC_GM_BLACK_ARK, SC_GM_WHEEL,
+       SC_GM_TUBBY = SC_GM_SINGLES, SC_GM_BLACK_ARK, SC_GM_WHEEL,   // (3 the first: their ids kept)
+       SC_GM_VERSION, SC_GM_DEAD_AIR, SC_GM_TUBBY_QA, SC_GM_METRIC_FLIP, SC_GM_ARK_SWELL, SC_GM_HALF_TIME,
+       SC_GM_BERLIN, SC_GM_ONE_DROP,
        SC_GM_N };
+// The Dub Clash catalog (1-46): each a named technique the landing single resolves to (gesture.c TECH / RES), from its
+// primitive move (above), the control, the move before it and the beat it lands on. No detector of its own: the 4
+// blocks and the 11 primitives do the reading. SC_GT_ST_*: LIVE its own control / phase signature; ALIAS resolved by
+// phase and context on a shared primitive (its nuance not checked); STUB a control not exposed yet (never resolved).
+#define SC_GT_N 46u
+enum { SC_GT_ST_LIVE, SC_GT_ST_ALIAS, SC_GT_ST_STUB };
+// metric phase masks (a landing's: the beat it is within the grace of, or the eighth's "&"): beats 1-4, then the &
+enum { SC_GP_B1 = 1, SC_GP_B2 = 2, SC_GP_B3 = 4, SC_GP_B4 = 8, SC_GP_AND = 16,
+       SC_GP_DOWN = SC_GP_B1 | SC_GP_B3, SC_GP_OFF = SC_GP_B2 | SC_GP_B4, SC_GP_TURN = SC_GP_B3 | SC_GP_B4,
+       SC_GP_BEATS = 15 };
 enum { SC_GT_PERFECT, SC_GT_GOOD, SC_GT_LOOSE };                  // timing tiers: x1.5, x1.0, x0.5, times the chain's
 
 #define SC_GEST_PERFECT_TICKS 2u    // within this many ticks (24 a beat) of a beat or an offbeat: PERFECT
 #define SC_GEST_GOOD_TICKS    4u    // ...this many: GOOD (the grace window); further: loose / off-grid
 #define SC_GEST_COOL_MS       1500u // the same move again inside this: not scored (anti-spam)
 #define SC_GEST_COMBO_COOL_MS 4000u // a combo again inside this: not a combo (its steps scored as singles)
-#define SC_GEST_HIST          3u    // the moves a combo looks back over
+#define SC_GEST_HIST          4u    // the moves a combo looks back over (a combo landed stays, as a step of the next)
 #define SC_GEST_CHAIN_MS      2500u // a move inside this of the last one scored: the chain goes on (HITS + 1)
 #define SC_GEST_MULT_MAX      12u   // the chain's multiplier in quarters: x1.0 (4) + x0.25 a hit after the first, up to x3.0
-#define SC_GEST_SLOTS         19u   // the controls watched
+#define SC_GEST_SLOTS         29u   // the controls watched
 #define SC_GEST_ROUND_MAX     3u    // CLASH (rules on): a move or combo scores at most this often a round (as the 3 pull-ups);
                                     // each repeat in the round at half the last one's points (as a repeated riddim's penalty)
+#define SC_GEST_GRACE_MS      100u  // the phase's grace window (in ticks at the tempo, 80-120 ms at reggae tempos)
+#define SC_GEST_GRACE_MIN     2u
+#define SC_GEST_GRACE_MAX     6u
 
-typedef struct { uint8_t move, block, timing, combo, chain, mult; uint16_t points; } sc_gest_hit;   // mult: quarters
+typedef struct { uint8_t move, block, timing, combo, chain, mult, tech, phase; uint16_t points; } sc_gest_hit;
+// mult: quarters; tech: the catalog's 1-46 (0 none), the single's or the combo's last step; phase: its target beat
+// hit (x1.25 on the points; only with the bar known, sc_gest_bar)
 typedef struct {
-    uint8_t  v, ref, armed, ref_tick, seen;   // the last value; the window's start, a spike / gate held, its tick; a value seen
+    uint8_t  v, ref, armed, ref_tick, seen, ref_beat;   // the last value; the window's start, a spike / gate held, its tick
+                                        // (and beat); a value seen
     uint32_t ref_t;                     // the window's start (ms)
 } sc_gest_slot;
 typedef struct {
@@ -45,6 +63,7 @@ typedef struct {
     uint8_t  rules;                      // CLASH's rules on (HOME: free play)
     uint8_t  uses[SC_GM_N];              // ...each move's and combo's scores this round
     uint32_t refused;                    // ...moves over their cap this round (not scored, counted)
+    uint8_t  beat, grace, cc;            // the bar's beat (1-4, 0 unknown: no phase), its grace (ticks); the CC landing
 } sc_gest;
 
 void    sc_gest_init(sc_gest *g);
@@ -56,4 +75,11 @@ void    sc_gest_round(sc_gest *g, int rules);       // a new round: the uses cle
 const char *sc_gest_name(uint8_t move);
 const char *sc_gest_tag(uint8_t move);             // the lineage tag (combos) or the block (singles)
 uint8_t sc_gest_block(uint8_t move);
+// before sc_gest_cc: the clock's beat in the bar (0: beat 1) and tempo (bpm x 100, 0: the default grace); beat 0xFF: unknown
+void    sc_gest_bar(sc_gest *g, uint8_t beat, uint32_t bpm_x100);
+uint8_t sc_gest_phase(uint8_t beat, uint8_t tick_in_beat, uint8_t grace);   // SC_GP_* of a landing (0: off the grid)
+const char *sc_gest_tech_name(uint8_t tech);       // "" past the catalog
+uint8_t sc_gest_tech_block(uint8_t tech);
+uint8_t sc_gest_tech_status(uint8_t tech);         // SC_GT_ST_*
+uint8_t sc_gest_tech_phase(uint8_t tech);          // its target SC_GP_* mask (0: sustained, no phase)
 #endif

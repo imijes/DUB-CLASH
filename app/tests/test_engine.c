@@ -4267,6 +4267,68 @@ static void test_gesture(void)   // HOME's gestures (gesture.h): classification,
     CHECK("gest: names and tags", !strcmp(sc_gest_name(SC_GM_TUBBY), "TUBBY SPECIAL") && !strcmp(sc_gest_tag(SC_GM_BLACK_ARK), "LEE PERRY") && !strcmp(sc_gest_tag(SC_GM_DROPOUT), "TAKEAWAY") && sc_gest_name(200)[0] == 0);
 }
 
+static void test_gest_catalog(void)   /* gesture.h: the 46-technique catalog, the metric phase, the 8 new combos */
+{
+    static sc_gest g; sc_gest_hit h;
+    uint32_t i, n[3] = {0};
+    for (i = 1; i <= SC_GT_N; i++) n[sc_gest_tech_status((uint8_t)i)] += sc_gest_tech_name((uint8_t)i)[0] != 0;
+    CHECK("cat: 46 named: 19 live, 25 aliased, 2 stubbed", n[SC_GT_ST_LIVE] == 19u && n[SC_GT_ST_ALIAS] == 25u && n[SC_GT_ST_STUB] == 2u && !sc_gest_tech_name(SC_GT_N + 1u)[0]);
+    CHECK("cat: blocks and target phases", sc_gest_tech_block(1) == SC_GB_TAKEAWAY && sc_gest_tech_block(46) == SC_GB_RESET && sc_gest_tech_phase(9) == SC_GP_B1 && sc_gest_tech_phase(20) == SC_GP_AND);
+    sc_gest_init(&g);
+    sc_gest_bar(&g, 0, 12000); i = g.grace; sc_gest_bar(&g, 0, 7500);
+    CHECK("cat: the grace ~100 ms in ticks (120 BPM 5, 75 BPM 3), clamped; no tempo: GOOD's", i == 5u && g.grace == 3u && (sc_gest_bar(&g, 0, 30000), g.grace == SC_GEST_GRACE_MAX) && (sc_gest_bar(&g, 0, 0), g.grace == SC_GEST_GOOD_TICKS));
+    CHECK("cat: the phase: on a beat, early for the next, the &, off the grid, unknown", sc_gest_phase(1, 0, 4) == SC_GP_B1 && sc_gest_phase(1, 23, 4) == SC_GP_B2 && sc_gest_phase(4, 22, 4) == SC_GP_B1 && sc_gest_phase(2, 12, 4) == SC_GP_AND && !sc_gest_phase(2, 6, 4) && !sc_gest_phase(0, 0, 4));
+    sc_gest_init(&g);
+    CHECK("cat: no bar: the canonical technique, no phase bonus (as before)", sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0) && sc_gest_take(&g, &h) && h.tech == 1u && !h.phase && h.points == 150u);
+    sc_gest_init(&g); sc_gest_bar(&g, 0, 12000);
+    CHECK("cat: a kill on 1: DROP-OUT on its beat (x1.25)", sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.tech == 1u && h.phase && h.points == 187u);
+    sc_gest_bar(&g, 2, 12000);
+    CHECK("cat: ...the weight back on 3: ONE-DROP ACCENT", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 1500, 1) && sc_gest_take(&g, &h) && h.move == SC_GM_SLAM_BACK && h.tech == 43u && h.phase && h.points == 233u);
+    sc_gest_bar(&g, 3, 12000);
+    CHECK("cat: a kill on 4: DEAD-AIR DROP", sc_gest_cc(&g, SC_CC_ISO_BASS, 127, 4000, 0) && sc_gest_take(&g, &h) && h.tech == 27u && h.phase);
+    CHECK("cat: a strip held past a bar: VERSION BREAK", sc_gest_cc(&g, SC_CC_ISO_BASS, 0, 7000, 7) && sc_gest_take(&g, &h) && h.tech == 18u);
+    CHECK("cat: a band kill: KILL-MELODY", sc_gest_cc(&g, SC_CC_ISO_MIDS, 127, 9000, 7) && sc_gest_take(&g, &h) && h.tech == 38u && h.move == SC_GM_DROPOUT);
+    sc_gest_init(&g); sc_gest_bar(&g, 1, 12000);
+    CHECK("cat: a kill on the &: MICRO-STUTTER", sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 11) && sc_gest_take(&g, &h) && h.tech == 20u && h.phase);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_REVERB_DECAY, 10, 0, 0); sc_gest_cc(&g, SC_CC_REVERB_DECAY, 70, 100, 0);
+    CHECK("cat: the spring's decay bumped and back: SPRING KICK", sc_gest_cc(&g, SC_CC_REVERB_DECAY, 20, 500, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_SPRING_SPLASH && h.tech == 17u);
+    sc_gest_init(&g); sc_gest_cc(&g, SC_CC_ECHO_HEADS, 16, 1000, 0);
+    CHECK("cat: the heads stepped: MULTI-HEAD GALLOP (a warp)", sc_gest_cc(&g, SC_CC_ECHO_HEADS, 48, 1200, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_TAPE_GLIDE && h.tech == 45u && h.block == SC_GB_WARP);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0); sc_gest_cc(&g, SC_CC_ECHO_HOLD, 127, 1500, 0); sc_gest_cc(&g, SC_CC_ECHO_HOLD, 0, 2000, 0);
+    CHECK("cat: mute, the tail choked, slam: DEAD-AIR AMBUSH", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 2500, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DEAD_AIR && h.combo && h.tech == 18u - 9u);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 127, 3000, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 0, 3200, 0);
+    CHECK("cat: the TUBBY's shape held past its window: VERSION ARCH", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 5500, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_VERSION && h.combo);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 127, 1500, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 0, 1700, 0);
+    sc_gest_cc(&g, SC_CC_DSIREN, 127, 2500, 0); sc_gest_cc(&g, SC_CC_DSIREN, 0, 2600, 0);
+    CHECK("cat: TUBBY SPECIAL unchanged", g.out.move == SC_GM_TUBBY && g.out.points == 1350u);
+    sc_gest_cc(&g, SC_CC_REVERB_THROW, 127, 3000, 0);
+    CHECK("cat: ...answered by the spring: TUBBY QA (upgrades the untaken special)", sc_gest_cc(&g, SC_CC_REVERB_THROW, 0, 3200, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_TUBBY_QA && g.combos == 2u);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_REVERB_THROW, 127, 1000, 0); sc_gest_cc(&g, SC_CC_REVERB_THROW, 0, 1400, 0); sc_gest_cc(&g, SC_CC_PHASER_DEPTH, 0, 1500, 0);
+    CHECK("cat: BLACK ARK SPIRAL unchanged", sc_gest_cc(&g, SC_CC_PHASER_DEPTH, 90, 2200, 3) && sc_gest_take(&g, &h) && h.move == SC_GM_BLACK_ARK && h.points == 875u);
+    sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 2600, 0); sc_gest_take(&g, &h);
+    CHECK("cat: ...a kill and the slam: BERLIN DUB CLOUD", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 3200, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_BERLIN && h.combo);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 127, 1500, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 0, 1700, 0);
+    sc_gest_cc(&g, SC_CC_REVERB_THROW, 127, 2000, 0); sc_gest_cc(&g, SC_CC_REVERB_THROW, 0, 2200, 0); sc_gest_cc(&g, SC_CC_DSIREN, 127, 2800, 0);
+    CHECK("cat: empty 1, throw + spring, siren: ONE-DROP HAMMER", sc_gest_cc(&g, SC_CC_DSIREN, 0, 2900, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_ONE_DROP && h.tech == 7u);
+    sc_gest_init(&g);
+    sc_gest_cc(&g, SC_CC_ECHO_RATE, 64, 0, 0); sc_gest_cc(&g, SC_CC_ECHO_RATE, 20, 500, 0);
+    sc_gest_cc(&g, SC_CC_ECHO_HOLD, 127, 1000, 0); sc_gest_cc(&g, SC_CC_ECHO_HOLD, 0, 1500, 0); sc_gest_cc(&g, SC_CC_ECHO_RATE, 64, 2500, 0);
+    CHECK("cat: glide, freeze, glide back: METRIC FLIP", sc_gest_take(&g, &h) && h.move == SC_GM_METRIC_FLIP && h.combo);
+    sc_gest_init(&g); sc_gest_round(&g, 1);
+    { uint32_t t = 1000, k, c = 0;
+      for (k = 0; k < 5u; k++, t += 7000u) {
+          sc_gest_cc(&g, SC_CC_ISO_SUB, 127, t, 0); sc_gest_cc(&g, SC_CC_ECHO_HOLD, 127, t + 500u, 0); sc_gest_cc(&g, SC_CC_ECHO_HOLD, 0, t + 1000u, 0);
+          c += sc_gest_cc(&g, SC_CC_ISO_SUB, 0, t + 1500u, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DEAD_AIR; sc_gest_take(&g, &h); }
+      CHECK("cat: CLASH: a new combo capped at 3 a round", c == 3u && g.uses[SC_GM_DEAD_AIR] == 3u); }
+    CHECK("cat: the new combos' names", !strcmp(sc_gest_name(SC_GM_ONE_DROP), "ONE-DROP HAMMER") && !strcmp(sc_gest_name(SC_GM_WHEEL), "SOUND SYSTEM WHEEL") && SC_GM_TUBBY == 12 && SC_GM_WHEEL == 14);
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -4297,7 +4359,7 @@ int main(int argc, char **argv)
     test_fx_c2();
     test_art();
     test_plate();
-    test_gesture();
+    test_gesture(); test_gest_catalog();
     test_home_art();
     test_home_clips();
     test_space_wash();
