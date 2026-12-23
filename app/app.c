@@ -435,6 +435,10 @@ static struct {
     uint8_t atk_tier;                    /* CLASH: Player1's attack a popup owes (1 a single: Attack1; 2, 3 a combo) */
     uint8_t judge_sent;                  /* CLASH: the verdict by score sent for this JUDGE */
     uint32_t clash_score[2], judge_t;    /* CLASH: each side's points this pair of rounds (they add up, never reset per trick) */
+    uint32_t match_score[2];             /* ...and over the whole clash (the VS bar's) */
+    uint32_t final_t;                    /* ...its end: the winner's card from then, FINAL_MS */
+    uint8_t vs_up, final_up, final_who;  /* the VS bar up; the final card up, its winner (a character, FINAL_DRAW none) */
+    uint8_t battler;                     /* side B's NPC dubbing this volley (SC_ART_SPEAKER..MC) */
     uint32_t pop_t, pop_until, chain_until, pop_anim, score_from, score_to;   /* the banner's end, the chain's; the count */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -1601,6 +1605,11 @@ static void stage_part(sc_art_rect r)    /* ...and on the screen */
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void pop_into(sc_art_rect band);
+static void hud_into(sc_art_rect band);
+static void vs_paint(void);
+static int vs_on(void);
+#define FINAL_DRAW 0xFFu
+static uint32_t npc_battler(const sc_clash *cl);
 static void npc_fx_turn(const sc_clash *cl);
 static void stage_band(void)             /* the next band of what is pending */
 {
@@ -1608,6 +1617,7 @@ static void stage_band(void)             /* the next band of what is pending */
     ui.stage_pend.y0 = r.y1;
     stage_paint(r);
     pop_into(r);
+    hud_into(r);
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void stage_pending(sc_art_rect r)  /* r to be drawn, its first band now (nothing, if it is off the stage) */
@@ -1668,6 +1678,7 @@ static void stage_draw(uint32_t now)
         if (ui.stage_walk)
             ui.stage_due[SC_ART_PLAYER1] = now + SC_ART_WALK_MS;
         ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};   /* painted whole, a band a pass */
+        ui.vs_up = (uint8_t)vs_on();         /* (the VS bar drawn into those bands) */
     }
     stage_hud();
 }
@@ -1686,6 +1697,7 @@ static void stage_turn(uint32_t now)
     groove = sc_art_crew_groove(cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE, cl->side, cl->stamps,
                                 cl->reloads, cl->pen[0]);
     ui.stage_groove = (uint8_t)groove;
+    const int side_b = cl->side && cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;   /* only the NPC dubbing moves */
     if (ui.stage_pend.y0 < ui.stage_pend.y1) {
         stage_band();
         return;
@@ -1727,7 +1739,9 @@ static void stage_turn(uint32_t now)
         return;
     }
     k = sc_art_cam_tick(&ui.stage_cam, cl->side, cl->wins[0],
-                        ui.stage_p1 ? SC_ART_HOLD_WIDE : ui.stage_combo ? SC_ART_HOLD_P1 : SC_ART_HOLD_NONE, now);
+                        ui.stage_p1 ? SC_ART_HOLD_WIDE : ui.stage_combo ? SC_ART_HOLD_P1
+                        : ui.final_up && ui.final_who != FINAL_DRAW && !m->fade && m->wins == cl->wins[0] ? SC_ART_HOLD_FACE + ui.final_who
+                        : SC_ART_HOLD_NONE, now);
     if (k == SC_ART_CAM_FRAME) {
         stage_pending((sc_art_rect){0, SC_ART_TOP, 240, STAGE_HUD_Y});
         return;
@@ -1748,18 +1762,18 @@ static void stage_turn(uint32_t now)
         stage_attack(SC_ART_PLAYER1, SC_ART_PLAYER1_ATTACK1, now);
         return;
     }
-    if (cl->state == SC_CLASH_PLAYING && cl->side && m->to == SC_ART_SHOT_CREW && !(m->ko >> SC_ART_MC & 1u)
-        && m->fade != SC_ART_MC + 1u && ui.stage_clip[SC_ART_MC] == SC_ART_IDLE[SC_ART_MC]) {   /* side B: the MC's beat */
+    if (cl->state == SC_CLASH_PLAYING && cl->side && m->to == SC_ART_SHOT_CREW && !(m->ko >> ui.battler & 1u)
+        && m->fade != ui.battler + 1u && ui.stage_clip[ui.battler] == SC_ART_IDLE[ui.battler]) {   /* side B: the NPC dubbing's beat */
         const uint32_t bar = (sc_eng.clock.tick - cl->t0) / SC_CLASH_BAR;
         const uint16_t key = (uint16_t)(cl->round * 16u + bar / SC_ART_MC_BARS + 1u);
         if (bar % SC_ART_MC_BARS == 0u && key != ui.stage_mc_key) {
             ui.stage_mc_key = key;
-            stage_attack(SC_ART_MC, SC_ART_MC_ATTACK, now);
+            stage_attack(ui.battler, SC_ART_IDLE[ui.battler] + 1u, now);   /* (its attack: the clip after its idle) */
             return;
         }
     }
     for (i = 0; i < SC_ART_CHARS; i++) {     /* an NPC held: due at once while off its frame 0, then not at all */
-        const int held = i < SC_ART_PLAYER1 && !groove;
+        const int held = i < SC_ART_PLAYER1 && (!groove || (side_b && i != ui.battler));
         if (!(m->ko >> i & 1u) && m->fade != i + 1u && (held ? ui.stage_pos[i] != 0u : (int32_t)(now - ui.stage_due[i]) >= 0))
             break;
     }
@@ -1777,7 +1791,7 @@ static void stage_turn(uint32_t now)
                                                    sc_art_shift(sc_art_box(stage_frame(i)), ui.stage_walk)), sc_art_cam_view(m)));
         return;
     }
-    if (i < SC_ART_PLAYER1 && !groove) {     /* held: back on its idle's frame 0 */
+    if (i < SC_ART_PLAYER1 && (!groove || (side_b && i != ui.battler))) {   /* held: back on its idle's frame 0 */
         ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
     } else if (ui.stage_clip[i] != SC_ART_IDLE[i] && ui.stage_pos[i] + 1u >= c->frame_count) {   /* an attack played */
         ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
@@ -1864,6 +1878,13 @@ static int home_on(void) { return !ui.page && !ui.glo; }   /* the top row's bank
 #define RASTA_GREEN RGB(0, 158, 60)
 enum { POP_BAN = 1, POP_HITS = 2, POP_SCORE = 4 };
 static const sc_art_rect POP_R[3] = {{0, 36, 240, 70}, {2, 92, 74, 160}, {166, 92, 240, 148}};
+#define POP_VS_DY 22                     /* CLASH: the parts this far down, under the VS bar */
+static sc_art_rect pop_r(uint32_t i)
+{
+    sc_art_rect r = POP_R[i];
+    if (ui.page) r.y0 += POP_VS_DY, r.y1 += POP_VS_DY;
+    return r;
+}
 static int32_t pox, poy;                 /* where a part's (0, 0) is in the canvas */
 static int pop_scene(void) { return ui.page ? ui.stage_up : ui.home_up; }   /* the scene it goes over is up: the stage's or HOME's */
 static void pop_bg(sc_art_rect r)        /* the scene under it: the canvas starts as what the screen shows */
@@ -1914,7 +1935,7 @@ static void pop_paint(uint32_t which, uint32_t now, const sc_art_rect *band)
     char t[24];
     int32_t x, y;
     if (which & POP_BAN & ui.pop_up) {       /* the banner: slides in from the left, speed lines behind it */
-        const sc_art_rect r = POP_R[0];
+        const sc_art_rect r = pop_r(0);
         const int32_t w = r.x1 - r.x0, dx = el < POP_SLIDE_MS ? -(int32_t)((POP_SLIDE_MS - el) * (uint32_t)w / POP_SLIDE_MS) : 0;
         static const uint16_t BAND[3] = {RASTA_RED, RASTA_GOLD, RASTA_GREEN};
         const uint8_t *ic = SC_GEST_ICON[ui.pop.block & 3u];
@@ -1940,7 +1961,7 @@ static void pop_paint(uint32_t which, uint32_t now, const sc_art_rect *band)
     }
 next1:
     if (which & POP_HITS & ui.pop_up) {      /* N HITS: the count big, white for a moment as a hit lands */
-        const sc_art_rect r = POP_R[1];
+        const sc_art_rect r = pop_r(1);
         if (!pop_part(r, band)) goto next2;
         int_text((int32_t)ui.pop.chain, t);
         x = (r.x1 - r.x0 - text_w(&FONT_L, t)) / 2;
@@ -1954,7 +1975,7 @@ next1:
     }
 next2:
     if (which & POP_SCORE & ui.pop_up) {     /* +points, then the total counting up to it */
-        const sc_art_rect r = POP_R[2];
+        const sc_art_rect r = pop_r(2);
         const uint32_t c = el < POP_COUNT_MS ? el : POP_COUNT_MS;
         const int32_t w = r.x1 - r.x0 - 4;
         if (!pop_part(r, band)) return;
@@ -1972,10 +1993,92 @@ static void pop_clear(uint32_t which)    /* parts gone: their rows the scene's a
     uint32_t i;
     for (i = 0; i < 3u; i++)
         if (which & ui.pop_up & 1u << i) {
-            pop_bg(POP_R[i]);
-            cv_blit((uint32_t)POP_R[i].x0, (uint32_t)POP_R[i].y0);
+            pop_bg(pop_r(i));
+            cv_blit((uint32_t)pop_r(i).x0, (uint32_t)pop_r(i).y0);
         }
     ui.pop_up &= (uint8_t)~which;
+}
+/* CLASH's VS bar (under the header, through the clash and its final card): Player1's points and the NPC dubbing's,
+ * over the whole clash, the side playing edged in gold; the final card: the winner's name over the stage's foot */
+static const sc_art_rect VS_R = {0, SC_ART_TOP, 240, SC_ART_TOP + 22};
+static const sc_art_rect FIN_R = {0, 136, 240, 196};
+#define FINAL_MS 10000u
+static const char *const NPC_NAME[SC_ART_CHARS] = {"SPEAKER", "SELECTOR", "MC", "PLAYER 1"};
+static int vs_on(void) { return ui.page && ui.stage_up && (sc_eng.clash.state != SC_CLASH_IDLE || ui.final_up); }
+static void vs_draw(const sc_art_rect *band)   /* the bar, whole on the screen (band 0) or its share of a band */
+{
+    const sc_clash *cl = &sc_eng.clash;
+    const int live = cl->state == SC_CLASH_ARMED || cl->state == SC_CLASH_PLAYING || cl->state == SC_CLASH_RELOAD;
+    char t[16];
+    int32_t y;
+    if (!pop_part(VS_R, band))
+        return;
+    for (y = 2; y < 20; y++) {               /* two plates leaning in to the badge: Player1's red, the NPC's green */
+        const int32_t k = (y - 2) / 3;
+        const int a = live && !cl->side, b = live && cl->side;
+        pop_rect(2 + k, y, 98, 1, y == 2 || y == 19 ? (a ? RASTA_GOLD : C_BLACK) : RGB(120, 14, 24));
+        pop_rect(140 - k, y, 98, 1, y == 2 || y == 19 ? (b ? RASTA_GOLD : C_BLACK) : RGB(0, 92, 36));
+    }
+    pop_text(6, 6, &FONT_XS, "P1", RASTA_GOLD, C_BLACK);
+    num_text(ui.match_score[0], t);
+    pop_text(96 - text_w(&FONT_B, t), 2, &FONT_B, t, C_WHITE, C_BLACK);
+    num_text(ui.match_score[1], t);
+    pop_text(146, 2, &FONT_B, t, C_WHITE, C_BLACK);
+    pop_text(234 - text_w(&FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS]), 6, &FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS], RASTA_GOLD, C_BLACK);
+    pop_text(120 - text_w(&FONT_B, "VS") / 2, 2, &FONT_B, "VS", RASTA_GOLD, RASTA_RED);
+    if (!band) cv_blit((uint32_t)VS_R.x0, (uint32_t)VS_R.y0);
+}
+static void final_draw(const sc_art_rect *band)   /* the winner's card */
+{
+    const char *n = ui.final_who == FINAL_DRAW ? "DRAW" : NPC_NAME[ui.final_who % SC_ART_CHARS];
+    const felucca_font_t *f = text_w(&FONT_L, n) <= 232 ? &FONT_L : &FONT_B;
+    const char *w = ui.final_who == FINAL_DRAW ? "NO WINNER" : "WINS!";
+    if (!pop_part(FIN_R, band))
+        return;
+    pop_text(120 - text_w(f, n) / 2, 0, f, n, RASTA_GOLD, RASTA_RED);
+    pop_text(120 - text_w(&FONT_B, w) / 2, 36, &FONT_B, w, C_WHITE, RASTA_GREEN);
+    if (!band) cv_blit((uint32_t)FIN_R.x0, (uint32_t)FIN_R.y0);
+}
+static void vs_paint(void)               /* the bar repainted (a score, the side, the NPC changed), or gone */
+{
+    if (!ui.page || !ui.stage_up)
+        return;
+    if (vs_on())
+        vs_draw(0), ui.vs_up = 1;
+    else if (ui.vs_up) {
+        ui.vs_up = 0;
+        pop_bg(VS_R);
+        cv_blit((uint32_t)VS_R.x0, (uint32_t)VS_R.y0);
+    }
+}
+static void final_begin(const sc_clash *cl, uint32_t now)   /* the clash over: won (DONE), or stopped with points on the bar */
+{
+    if (cl->state != SC_CLASH_DONE && !ui.match_score[0] && !ui.match_score[1])
+        return;
+    ui.final_who = (uint8_t)(cl->state == SC_CLASH_DONE || ui.match_score[0] > ui.match_score[1] ? SC_ART_PLAYER1
+                             : ui.match_score[1] > ui.match_score[0] ? ui.battler : FINAL_DRAW);
+    ui.final_up = 1, ui.final_t = now | 1u;
+    if (ui.page && ui.stage_up) {
+        pop_clear(POP_BAN | POP_HITS | POP_SCORE);   /* (the last trick's popup off the card) */
+        final_draw(0);
+    } else
+        ui.pop_up = 0;
+}
+static void final_end(void)
+{
+    if (!ui.final_up)
+        return;
+    ui.final_up = 0;
+    if (ui.page && ui.stage_up) {
+        pop_bg(FIN_R);
+        cv_blit((uint32_t)FIN_R.x0, (uint32_t)FIN_R.y0);
+    }
+    vs_paint();
+}
+static void hud_into(sc_art_rect band)   /* a stage band in the canvas: the VS bar and the final card over it */
+{
+    if (ui.vs_up) vs_draw(&band);
+    if (ui.final_up) final_draw(&band);
 }
 static void pop_show(const sc_gest_hit *h, uint32_t now)
 {
@@ -1990,9 +2093,11 @@ static void pop_show(const sc_gest_hit *h, uint32_t now)
     ui.pop_t = now;
     if (ui.page) {                           /* CLASH: the side's points this pair of rounds, adding up */
         const uint32_t side = sc_eng.clash.side & 1u;
-        ui.score_from = ui.clash_score[side];
+        ui.score_from = ui.match_score[side];
         ui.clash_score[side] += h->points;
-        ui.score_to = ui.clash_score[side];
+        ui.match_score[side] += h->points;
+        ui.score_to = ui.match_score[side];
+        vs_paint();
         if (!side) {                         /* Player1 attacks: a single Attack1, a combo bigger (the WHEEL the biggest) */
             const uint8_t t = (uint8_t)(!h->combo ? 1u : h->move == SC_GM_WHEEL ? 3u : 2u);
             if (ui.stage_combo == 1u && t > ui.stage_tier) ui.stage_tier = t;   /* still zooming in: the bigger attack */
@@ -2044,15 +2149,28 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
     } else if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
         round_seen = UINT32_MAX;
     npc_fx_turn(cl);
+    if (cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && npc_battler(cl) != ui.battler) {
+        ui.battler = (uint8_t)npc_battler(cl);   /* the next NPC up: the bar's name */
+        vs_paint();
+    }
     if (cl->state != seen) {
         if ((cl->state == SC_CLASH_ARMED || cl->state == SC_CLASH_PLAYING) && !cl->side && seen != SC_CLASH_RELOAD && seen != SC_CLASH_PLAYING)
             ui.clash_score[0] = ui.clash_score[1] = 0;
         if (cl->state == SC_CLASH_JUDGE)
             ui.judge_t = now, ui.judge_sent = 0;
+        if ((cl->state == SC_CLASH_ARMED || cl->state == SC_CLASH_PLAYING) && (seen == SC_CLASH_IDLE || seen == SC_CLASH_DONE || seen == 0xFFu)) {
+            ui.match_score[0] = ui.match_score[1] = 0;   /* a new clash: the VS bar from 0, the last one's card gone */
+            final_end();
+        }
+        if ((cl->state == SC_CLASH_DONE || cl->state == SC_CLASH_IDLE) && seen != 0xFFu && seen != SC_CLASH_IDLE && seen != SC_CLASH_DONE)
+            final_begin(cl, now);            /* the clash over (won, or stopped): the winner's card, its face close up */
         seen = cl->state;
+        vs_paint();
     }
-    /* a second and a half for a verdict by hand first; none when neither side scored (the verdict stays the HUD's) */
-    if (cl->state == SC_CLASH_JUDGE && !ui.judge_sent && now - ui.judge_t >= 1500u && (ui.clash_score[0] || ui.clash_score[1])) {
+    if (ui.final_up && now - ui.final_t >= FINAL_MS)
+        final_end();
+    /* the scores judge at once (no verdict by hand: JUDGE only passes through); equal, 0 - 0 too: a draw */
+    if (cl->state == SC_CLASH_JUDGE && !ui.judge_sent) {
         const uint32_t w = ui.clash_score[0] > ui.clash_score[1] ? 0u : ui.clash_score[1] > ui.clash_score[0] ? 1u : 2u;
         ui.judge_sent = 1;
         clash_send(sc_hud_event((uint8_t)(SC_HUD_WIN_A + w)));
@@ -2349,10 +2467,18 @@ static void fx_switch_to(const fx_rec_t *to)   /* the knobs as they are -> to */
     fx_apply(to, &cur);
     ui.redraw = 1;
 }
+/* side B's NPC this volley: the crew standing (side A's wins knock them out in order) in turn, a pair of volleys each */
+static uint32_t npc_battler(const sc_clash *cl)
+{
+    const uint32_t ko = cl->wins[0] < SC_CLASH_CREW ? cl->wins[0] : SC_CLASH_CREW - 1u;
+    return ko + ((uint32_t)cl->round >> (cl->cfg.chain ? 1 : 0)) % (SC_CLASH_CREW - ko);
+}
+_Static_assert(SC_ART_SPEAKER == NPC_SPEAKER && SC_ART_SELECTOR == NPC_SELECTOR && SC_ART_MC == NPC_MC && SC_CLASH_CREW == NPC_PRESETS,
+               "the NPCs: the stage's, the presets', the clash's crew");
 static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset from its turn on; side A's, the clash over: the player's saved */
 {
     const uint8_t want = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && cl->side
-                       ? (uint8_t)(1u + cl->round % NPC_PRESETS) : 0u;
+                       ? (uint8_t)(1u + npc_battler(cl)) : 0u;
     fx_rec_t f;
     if (want == ui.npc_fx)
         return;
@@ -3022,6 +3148,16 @@ int app_expect(const char *what, int *got)
         *got = (uint32_t)(ui.stage_pend.y1 > ui.stage_pend.y0 ? ui.stage_pend.y1 - ui.stage_pend.y0 : 0);
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
+    else if (!strcmp(what, "sc_vs"))         /* CLASH: the VS bar up; the final card up (+ 16 x its winner: a character, 15 a draw) */
+        *got = ui.vs_up;
+    else if (!strcmp(what, "sc_final"))
+        *got = ui.final_up ? 1 + 16 * (ui.final_who == FINAL_DRAW ? 15 : ui.final_who) : 0;
+    else if (!strcmp(what, "sc_battler"))    /* side B's NPC dubbing (SC_ART_SPEAKER, SELECTOR, MC) */
+        *got = ui.battler;
+    else if (!strcmp(what, "sc_match_a"))    /* the VS bar's points: the clash's, each side */
+        *got = (int)ui.match_score[0];
+    else if (!strcmp(what, "sc_match_b"))
+        *got = (int)ui.match_score[1];
     else if (!strcmp(what, "sc_npc_fx"))     /* CLASH: the NPC preset on the knobs (1 + SPEAKER / SELECTOR / MC), 0 the player's */
         *got = ui.npc_fx;
     else if (!strcmp(what, "sc_clash_score_a")) /* CLASH: each side's trick points this pair of rounds */

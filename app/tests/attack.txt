@@ -21,12 +21,13 @@ expect sc_stage_walk 0
 expect sc_stage_pend 0
 wait 2200
 expect sc_clash 2
-# side A's 16 bars (32 s at 120 BPM), then judged
+# a trick (DROP-OUT and SLAM BACK) puts side A ahead; its 16 bars (32 s at 120 BPM), then judged at once
+midi B9 14 7F
+wait 30
+midi B9 14 00
 wait 32000
-expect sc_clash 4
-expect sc_stage_shot 0
-# side A wins the round: Player1 attacks (9 frames, 200 ms each), the camera wide though side B is up next
-midi B9 69 00
+# side A wins the round on points: Player1 attacks (9 frames, 200 ms each), the camera wide though side B is up next
+expect sc_clash_wins0 1
 wait 300
 expect sc_stage_clip_p1 8
 expect sc_stage_shot 0
@@ -38,7 +39,8 @@ expect sc_stage_clip_p1 6
 # then the knock-out: the camera on the Speaker, its fade, then the crew's shot for side B
 wait 1500
 expect sc_stage_ko 1
-# side B's round (armed a bar after the verdict): the MC's attack beat on its bar 5 (2 + 8 s after the verdict)
+# side B's round (armed a bar after the verdict): its NPC (the MC: the crew standing in turn) attacks on its bar 5
+expect sc_battler 2
 wait 6600
 expect sc_clash 2
 expect sc_stage_shot 1

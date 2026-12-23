@@ -78,7 +78,10 @@ wait 100
 expect sc_clash 0
 expect sc_stage_combo 0
 expect sc_stage_clip_p1 6
+# stopped with points on the VS bar: the final card, Player1 the winner, its face close up (4x)
+expect sc_final 49
 wait 700
-expect sc_stage_shot 0
+expect sc_stage_shot 9
+shot final-face.png
 expect sc_drops 0
 expect sc_dry_clips 0

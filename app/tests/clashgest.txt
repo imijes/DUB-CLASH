@@ -22,7 +22,7 @@ expect sc_pop_chain 2
 shot clashgest-pop.png
 # side A's 16 bars (32 s at 120 BPM) over: JUDGE, where nothing is read
 wait 32000
-expect sc_clash 4
+expect sc_clash_wins0 1
 midi B9 15 7F
 wait 30
 midi B9 15 00

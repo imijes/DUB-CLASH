@@ -42,8 +42,10 @@ wait 30000
 expect sc_clash 2
 expect sc_clash_side 1
 expect sc_clash_round 1
-# side B's turn: its NPC's preamp + FX preset on the knobs (round 1: the SELECTOR's), SAVE refused meanwhile
-expect sc_npc_fx 2
+# side B's turn: its NPC (the first pair's: the Speaker, the only one moving) and its preamp + FX preset on the knobs
+expect sc_battler 0
+expect sc_npc_fx 1
+expect sc_vs 1
 expect sc_tune 1
 # a verdict out of turn is refused (only after side B's volley)
 midi B9 69 00
@@ -60,14 +62,11 @@ midi B9 75 00
 wait 30
 expect sc_clk_src 0
 wait 96000
-expect sc_clash 4
-expect sc_clash_round 1
-# side B's win knocks no one out: the next pair arms, side A first (the clash ends on the crew's third knock-out)
-midi B9 69 01
-wait 30
+# judged at once by the scores (no verdict by hand): 0 - 0, a draw each pair, the next one on, the crew in turn
 expect sc_clash 1
-expect sc_clash_round 2
-expect sc_clash_wins1 1
+expect sc_clash_round 4
+expect sc_clash_draws 2
+expect sc_battler 2
 # an abort ends it here
 midi B9 6A 7F
 wait 30

@@ -166,8 +166,18 @@ static inline uint32_t sc_art_sway_dwell(uint32_t *rng) { return SC_ART_SWAY_MS 
 static inline uint32_t sc_art_sway_end(uint32_t phase) { return sc_art_sway_dx(phase) == -SC_ART_SWAY_L || sc_art_sway_dx(phase) == SC_ART_SWAY_R; }
 static inline uint32_t sc_art_sway_hold(uint32_t *rng) { return SC_ART_HOLD_MS + (sc_art_rand(rng) & (SC_ART_HOLD_RND - 1u)); }
 static inline sc_art_rect sc_art_shift(sc_art_rect r, int32_t dx) { r.x0 += dx, r.x1 += dx; return r; }
+static const uint16_t SC_ART_EXP2N[17] = { 65535, 62757, 60097, 57549, 55109, 52773, 50535, 48393, 46341, 44376,
+                                          42495, 40693, 38968, 37316, 35734, 34219, 32768 }; static inline int32_t sc_art_lstep(int32_t l)   // a zoom's log level (0 1x, 256 2x, 512 4x) as a view's step (Q16)
+{
+    const int32_t i = (l & 255) >> 4;
+    return (l & 255) ? (SC_ART_EXP2N[i] + ((SC_ART_EXP2N[i + 1] - SC_ART_EXP2N[i]) * (l & 15) >> 4)) >> (l >> 8) : 65536 >> (l >> 8);
+}
 enum { SC_ART_SHOT_WIDE, SC_ART_SHOT_CREW, SC_ART_SHOT_KO };   // SC_ART_SHOT_KO + i: locked on NPC i
 #define SC_ART_SHOT_P1 (SC_ART_SHOT_KO + SC_ART_PLAYER1)         // ...and on Player1's combo attacks
+#define SC_ART_SHOT_FACE (SC_ART_SHOT_KO + SC_ART_CHARS)         // + i: the clash's winner, a ~3x close-up on its face
+#define SC_ART_FACE_L 406                                        // (its zoom: 2^(406/256) ~ 3x, a log level as the tween's)
+#define SC_ART_FACE_DX (-16)                                        // its centre this far right of the idle's
+#define SC_ART_FACE_DY 33                                        // ...and this far under the idle's top
 static inline int32_t sc_art_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 static inline sc_art_rect sc_art_clip_box(uint32_t clip)   // a baked clip's frames, all of them
 {
@@ -203,6 +213,12 @@ static inline sc_art_view sc_art_shot(uint32_t shot, uint32_t ko)
         if (i < SC_ART_PLAYER1)
             v.x16 = sc_art_clamp(sc_art_idle_box(i).x0, 0, sc_art_idle_box(SC_ART_PLAYER1).x0 - SC_ART_WIN_W) << 16;
         v.y16 = SC_ART_CREW_Y << 16, v.step = 32768;
+    } else if (shot >= SC_ART_SHOT_FACE) {  // the face: the window on the idle's top, inside the world's stage rows
+        sc_art_rect b = sc_art_idle_box((shot - SC_ART_SHOT_FACE) % SC_ART_CHARS);
+        v.step = sc_art_lstep(SC_ART_FACE_L);   // (the window in world px: 240 and 166 screen px at step)
+        v.x16 = sc_art_clamp((((b.x0 + b.x1) / 2 + SC_ART_FACE_DX) << 16) - 120 * v.step, 0, (SC_ART_W << 16) - SC_ART_W * v.step);
+        v.y16 = sc_art_clamp(((b.y0 + SC_ART_FACE_DY) << 16) - SC_ART_STAGE_H / 2 * v.step, SC_ART_TOP << 16,
+                             ((int32_t)SC_ART_HUD_Y << 16) - SC_ART_STAGE_H * v.step);
     } else if (shot >= SC_ART_SHOT_KO) {    // the window centred on the NPC, inside the world's stage rows
         sc_art_rect b = shot == SC_ART_SHOT_P1 ? sc_art_combo_box() : sc_art_idle_box(shot - SC_ART_SHOT_KO);
         v.x16 = sc_art_clamp((b.x0 + b.x1) / 2 - SC_ART_WIN_W / 2, 0, SC_ART_W - SC_ART_WIN_W) << 16;
@@ -217,17 +233,16 @@ static inline int32_t sc_art_view_shift(sc_art_view v)   // 0 or 1 for an intege
     return v.step == 65536 ? 0 : v.step == 32768 ? 1 : -1;
 }
 static inline int32_t sc_art_ease(int32_t u) { return u * u * (768 - 2 * u) >> 16; }   // smoothstep, Q8 to Q8
-static const uint16_t SC_ART_EXP2N[17] = { 65535, 62757, 60097, 57549, 55109, 52773, 50535, 48393, 46341, 44376,
-                                          42495, 40693, 38968, 37316, 35734, 34219, 32768 };   // 2^(-i/16), Q16
+  // 2^(-i/16), Q16
 // between views a (e 0) and b (e 256): the zoom in log steps, the window's centre straight across, kept in the world
 static inline sc_art_view sc_art_tween(sc_art_view a, sc_art_view b, int32_t e)
 {
     sc_art_view v;
-    int32_t la = a.step < 65536 ? 256 : 0, l = la + ((b.step < 65536 ? 256 : 0) - la) * e / 256, i = l >> 4;
+    int32_t la = a.step < 32768 ? SC_ART_FACE_L : a.step < 65536 ? 256 : 0, lb = b.step < 32768 ? SC_ART_FACE_L : b.step < 65536 ? 256 : 0;
+    int32_t l = la + (lb - la) * e / 256;
     int32_t cax = a.x16 + 120 * a.step, cay = a.y16 + SC_ART_STAGE_H / 2 * a.step;
     int32_t cx = cax + ((b.x16 + 120 * b.step - cax) >> 8) * e, cy = cay + ((b.y16 + SC_ART_STAGE_H / 2 * b.step - cay) >> 8) * e;
-    v.step = i >= 16 ? 32768 : SC_ART_EXP2N[i] + ((SC_ART_EXP2N[i + 1] - SC_ART_EXP2N[i]) * (l & 15) >> 4);
-    if (l == 0) v.step = 65536;
+    v.step = sc_art_lstep(l);
     v.x16 = sc_art_clamp(cx - 120 * v.step, 0, (SC_ART_W << 16) - SC_ART_W * v.step);
     v.y16 = sc_art_clamp(cy - SC_ART_STAGE_H / 2 * v.step, SC_ART_TOP << 16, ((int32_t)SC_ART_HUD_Y << 16) - SC_ART_STAGE_H * v.step);
     return v;
@@ -235,8 +250,8 @@ static inline sc_art_view sc_art_tween(sc_art_view a, sc_art_view b, int32_t e)
 // a world box on the screen through an integer view, clipped to the stage (x0 >= x1: off it)
 static inline sc_art_rect sc_art_on_screen(sc_art_rect b, sc_art_view v)
 {
-    const int32_t k = v.step == 32768 ? 2 : 1, ox = v.x16 >> 16, oy = v.y16 >> 16;
-    sc_art_rect r = { (b.x0 - ox) * k, SC_ART_TOP + (b.y0 - oy) * k, (b.x1 - ox) * k, SC_ART_TOP + (b.y1 - oy) * k };
+    sc_art_rect r = { ((b.x0 << 16) - v.x16) / v.step, SC_ART_TOP + ((b.y0 << 16) - v.y16) / v.step,   // (any step: rounded out)
+                      ((b.x1 << 16) - v.x16 + v.step - 1) / v.step, SC_ART_TOP + ((b.y1 << 16) - v.y16 + v.step - 1) / v.step };
     r.x0 = sc_art_clamp(r.x0, 0, SC_ART_W), r.x1 = sc_art_clamp(r.x1, 0, SC_ART_W);
     r.y0 = sc_art_clamp(r.y0, SC_ART_TOP, (int32_t)SC_ART_HUD_Y), r.y1 = sc_art_clamp(r.y1, SC_ART_TOP, (int32_t)SC_ART_HUD_Y);
     if (r.y0 >= r.y1) r.x1 = r.x0;
@@ -299,10 +314,12 @@ static inline sc_art_view sc_art_cam_view(const sc_art_cam *c)
     return c->from == c->to ? sc_art_shot(c->to, c->ko)
                             : sc_art_tween(sc_art_shot(c->from, c->ko), sc_art_shot(c->to, c->ko), sc_art_ease(c->u));
 }
-enum { SC_ART_HOLD_NONE, SC_ART_HOLD_WIDE, SC_ART_HOLD_P1 };   // Player1's attacks: wide (a round win), on it (a combo)
+enum { SC_ART_HOLD_NONE, SC_ART_HOLD_WIDE, SC_ART_HOLD_P1, SC_ART_HOLD_FACE };   // Player1's attacks: wide (a round win),
+                                     // on it (a combo); FACE + i: the clash's winner, close up
 static inline uint32_t sc_art_cam_want(const sc_art_cam *c, uint32_t side, uint32_t hold)
 {
-    return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : hold == SC_ART_HOLD_P1 ? SC_ART_SHOT_P1
+    return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : hold >= SC_ART_HOLD_FACE ? SC_ART_SHOT_FACE + hold - SC_ART_HOLD_FACE
+                   : hold == SC_ART_HOLD_P1 ? SC_ART_SHOT_P1
                    : hold || !side ? SC_ART_SHOT_WIDE : SC_ART_SHOT_CREW;
 }
 static inline void sc_art_cam_cut(sc_art_cam *c, uint32_t side)   // the stage put up: no move, a fade done
