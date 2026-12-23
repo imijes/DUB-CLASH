@@ -29,7 +29,7 @@ enum { SC_SCRUB_NONE, SC_SCRUB_BACK, SC_SCRUB_REWIND };
 #define SC_SCRUB_CAP_PAD_MS 250u    // ...else twice its length at the clock's tempo, plus this
 #define SC_SCRUB_DUCK_Q15   4096    // -18 dB: the stream while scrubbed, under the groove ceiling (CC 107 = 32)
 #define SC_SCRUB_SFX_NONE   0xFFu   // sfx_idx: no record-rewind SFX
-#define SC_SCRUB_SFX_VEL    110u
+#define SC_SCRUB_SFX_VEL    55u
 typedef struct {
     volatile uint32_t req;          // seq << 24 | kind << 16 | ticks (audio thread writes, main loop reads)
     volatile uint32_t cancel;       // hold-ending events (free running)

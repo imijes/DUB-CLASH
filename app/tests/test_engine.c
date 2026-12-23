@@ -17,6 +17,7 @@
 #include "../ui/status.h"
 #include "../ui/meter.h"
 #include "../ui/art.h"
+#include "speech_fixture.h"   // hand-made callouts (test_callouts binds them)
 #include "riddims.h"   // baked from tests/fixtures/riddims by tests/run_tests.sh (-I app/build/riddims)
 
 static int fails;
@@ -1347,6 +1348,37 @@ static void test_skank(void)
     }
 }
 
+static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 Hz, 333 ms each), declicked, -17 dBFS
+{
+    static sc_sfx s; static int16_t o[50000]; int32_t acc[SC_BLOCK]; uint32_t n = 0;
+    sc_sfx_init(&s, 44100);
+    sc_sfx_fire(&s, 0); sc_sfx_fire(&s, SC_SFX_COUNT);
+    CHECK("sfx: id 0 / out of range ignored, idle quiet", sc_sfx_quiet(&s) && !s.hits);
+    sc_sfx_fire(&s, SC_SFX_BUSY);
+    while (!sc_sfx_quiet(&s) && n + SC_BLOCK <= 50000u) {
+        memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) o[n + i] = (int16_t)acc[i];
+        n += SC_BLOCK;
+    }
+    int peak = 0; for (uint32_t i = 0; i < n; i++) { int a = o[i] < 0 ? -o[i] : o[i]; if (a > peak) peak = a; }
+    CHECK("sfx: BUSY lasts 1.000 s, then quiet", sc_sfx_quiet(&s) && n >= 44100u && n <= 44100u + SC_RAMP_LEN + SC_BLOCK && s.hits == 1);
+    CHECK("sfx: BUSY peak <= -17 dBFS, starts from 0, no click", peak <= SC_SFX_PEAK && peak > SC_SFX_PEAK * 9 / 10
+          && (o[0] < 0 ? -o[0] : o[0]) < 200 && max_step16(o, n, 0) < 1300);
+    static const uint32_t hz[3] = {950, 1400, 1800}; int fok = 1;
+    for (int k = 0; k < 3; k++) {   // rising zero crossings across the middle 200 ms of each tone
+        uint32_t a = (uint32_t)k * 14685u + 2940u, b = a + 8820u, z = 0;
+        for (uint32_t i = a + 1; i < b; i++) z += o[i - 1] < 0 && o[i] >= 0;
+        if (z * 5u + 10u < hz[k] || z * 5u > hz[k] + 10u) fok = 0;
+    }
+    CHECK("sfx: BUSY tones are 950, 1400, 1800 Hz", fok);
+    sc_sfx_fire(&s, SC_SFX_BUSY); memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK); sc_sfx_stop(&s);
+    for (int b = 0; b < 8 && !sc_sfx_quiet(&s); b++) { memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK); }
+    CHECK("sfx: stop ramps it out within 8 blocks", sc_sfx_quiet(&s));
+    sc_sfx_fire(&s, SC_SFX_BUSY); sc_sfx_silence(&s); memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK);
+    int any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= acc[i] != 0;
+    CHECK("sfx: silence is immediate", sc_sfx_quiet(&s) && !any);
+}
+
 static int siren_run(sc_siren *s, uint32_t blocks, int *peak, int *step, uint32_t *zc_first, uint32_t *zc_last)
 {   // renders until quiet (returns the blocks) or blocks run out (0); zero crossings in the first / last 100 blocks
     static int16_t prev; int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK]; *peak = *step = 0; *zc_first = *zc_last = 0;
@@ -2407,6 +2439,10 @@ static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fade
     CHECK("dub siren: CC 18 fires it, the Space Echo's send carries it", !sc_siren_quiet(&e.dsiren) && e.dsiren.hits == 1 && ret);
     CC10X(SC_CC_DSIREN, 0); tune_run(&e, out, 200, 1);
     CHECK("dub siren: CC 18 released: quiet", sc_siren_quiet(&e.dsiren));
+    CC10X(SC_CC_SFX, SC_SFX_BUSY); tune_run(&e, out, 20, 1);
+    CHECK("sfx: CC 42 fires BUSY on the FX channel", !sc_sfx_quiet(&e.sfx) && e.sfx.hits == 1 && sc_cc_fx(SC_CC_SFX));
+    CC10X(SC_CC_SFX, 0); tune_run(&e, out, 20, 1);
+    CHECK("sfx: CC 42 at 0 stops it", sc_sfx_quiet(&e.sfx));
     const uint32_t rq = e.handoff.req;
     CC10X(SC_CC_REWIND, 127); CC10X(SC_CC_REWIND, 0); tune_run(&e, out, 2, 1);   // CC 92 (FX CCs follow the shots)
     CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
@@ -4445,6 +4481,109 @@ static void test_gest_catalog(void)   /* gesture.h: the 46-technique catalog, th
     CHECK("cat: the new combos' names", !strcmp(sc_gest_name(SC_GM_ONE_DROP), "ONE-DROP HAMMER") && !strcmp(sc_gest_name(SC_GM_WHEEL), "SOUND SYSTEM WHEEL") && SC_GM_TUBBY == 12 && SC_GM_WHEEL == 14);
 }
 
+// Speech callouts (speech_cfg.h; the fixture's hand-made clips, run_tests.sh SC_SPEECH_HDR): the queue (one pending,
+// on the beat, the cooldown, no repeat unless forced), held through a pull-up, BT ducked as the groove, ABORT / panic
+static void test_callouts(void)
+{
+    static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin bt; int16_t out[SC_BLOCK];
+    sc_bank none; sc_bank_load(&none, 0, 0);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    sc_btin_init(&bt, ring, 4096); sc_engine_attach_btin(&e, &bt); bt_feed(&bt, 2048); tune_run(&e, out, 200, 1);
+    sc_speech_test_table(sc_test_calls);
+#define CO(id, f) do { sc_event ev_ = { e.clock.tick, SC_EV_CALLOUT, 0, 0, (id), (f), SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &ev_); } while (0)
+#define UNTIL(cond, max) do { for (uint32_t n_ = 0; n_ < (max) && !(cond); n_++) tune_run(&e, out, 1, 1); } while (0)
+    CHECK("callout: the fixture bakes some ids; 0, unbaked, out of range none",
+          sc_speech_baked(SC_CALL_FORWARD) && !sc_speech_baked(SC_CALL_BOOM) && !sc_speech_baked(0) && !sc_speech_baked(SC_CALL_N) && !sc_speech_baked(255));
+    CO(SC_CALL_BOOM, 1); CO(200, 1); tune_run(&e, out, 4, 1);
+    CHECK("callout: unbaked / out-of-range ids are no-ops", !e.co_id && sc_speech_quiet(&e.speech) && !e.co_said);
+    // a round's start (the clash's cue) says FORWARD, on a beat
+    ho_cmd(&r, &e, SC_CLASH_START); UNTIL(e.clash.state == SC_CLASH_PLAYING, 20000u);
+    UNTIL(e.co_said, 4000u);
+    CHECK("callout: a round's start says FORWARD on a beat", e.co_last == SC_CALL_FORWARD && e.co_last_at % SC_PPQN == 0u && !sc_speech_quiet(&e.speech));
+    ho_cmd(&r, &e, SC_CLASH_ABORT); tune_run(&e, out, 4, 1); UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 40, 1);
+    const int16_t d0 = bt.duck.target;   /* (the groove stopped: BT undocked) */
+    CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 2, 1);
+    const int16_t dk = bt.duck.target;
+    UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 40, 1);
+    CHECK("callout: BT ducked as the groove while it talks, released after",
+          !e.groove.playing && d0 == SC_Q15_ONE && dk == SC_RIDDIM_DUCK_Q15 && bt.duck.target == SC_Q15_ONE);
+    // queued mid-beat: said on the next one, not before
+    UNTIL(e.clock.tick % SC_PPQN == 3u, 4000u);
+    CO(SC_CALL_TIME, 0);
+    const uint32_t beat = (e.clock.tick / SC_PPQN + 1u) * SC_PPQN, said = e.co_said; int early = 0;
+    while ((int32_t)(e.clock.tick - beat) < 0) { tune_run(&e, out, 1, 1); if ((int32_t)(e.clock.tick - beat) < 0) early |= e.co_said != said; }
+    tune_run(&e, out, 2, 1);
+    CHECK("callout: queued mid-beat, said on the next beat", !early && e.co_said == said + 1u && e.co_last == SC_CALL_TIME);
+    UNTIL(sc_speech_quiet(&e.speech), 4000u);
+    const uint32_t rep = e.co_repeats; CO(SC_CALL_TIME, 0); tune_run(&e, out, 4, 1);
+    CHECK("callout: the same line back to back (not forced) is dropped", e.co_repeats == rep + 1u && !e.co_id);
+    CO(SC_CALL_TIME, 1); UNTIL(e.co_said == said + 2u, 4000u);
+    CHECK("callout: forced, the same line is said again", e.co_said == said + 2u);
+    // the cooldown: two beats asked, the next one waits for it
+    UNTIL(sc_speech_quiet(&e.speech), 4000u);
+    e.clash.cfg.stamp_cooldown = 2u * SC_PPQN; const uint32_t last = e.co_last_at;
+    CO(SC_CALL_FORWARD, 0); UNTIL(e.co_said == said + 3u, 8000u);
+    CHECK("callout: the cooldown holds the next one", e.co_said == said + 3u && e.co_last_at - last >= 2u * SC_PPQN);
+    e.clash.cfg.stamp_cooldown = SC_PPQN;
+    // a pull-up: a callout talking fades, nothing said through its duck, its own (PULL UP) after the rest
+    UNTIL(sc_speech_quiet(&e.speech), 4000u);
+    CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u);
+    e.co_pull = 1; e.co_pull_duck = 0; e.co_pull_sfx = 0; e.co_pull_at = e.clock.tick; e.scrub.duck = 1;   /* (the REWIND's arming, as clash_cmd's; no backspin) */
+    sc_speech_stop(&e.speech); CO(SC_CALL_FORWARD, 0);
+    const uint32_t s0 = e.co_said; tune_run(&e, out, 600, 1);
+    CHECK("callout: nothing said through a pull-up's duck", e.co_said == s0 && sc_speech_quiet(&e.speech));
+    e.scrub.duck = 0; UNTIL(e.co_said > s0, 8000u);
+    CHECK("callout: no backspin: the pull-up's own after its rest (it wins the queue)", e.co_last == SC_CALL_PULL_UP && !e.co_pull);
+    UNTIL(sc_speech_quiet(&e.speech), 4000u); UNTIL(e.clock.tick - e.co_last_at >= 2u * SC_PPQN, 40000u);   /* past the cooldown */
+    {   /* a backspin playing (the shot busy): PULL UP the moment it ends, inside the duck, off the beat grid */
+        e.co_pull = 1; e.co_pull_duck = 0; e.co_pull_sfx = 1; e.co_pull_at = e.clock.tick; e.scrub.duck = 1;
+        const uint32_t s1 = e.co_said; tune_run(&e, out, 3, 1);
+        CHECK("callout: the backspin's shot quiet (none here): PULL UP now, in the duck", e.co_said == s1 + 1u && e.co_last == SC_CALL_PULL_UP
+              && !sc_speech_quiet(&e.speech) && e.scrub.duck);
+        e.scrub.duck = 0;
+    }
+    {   /* a callout's phrases: one at random, never the same twice running, all of them in time */
+        const sc_speech_clip *was = 0; int twice = 0; uint32_t seen = 0;
+        for (int i = 0; i < 12; i++) {
+            sc_speech_fire(&e.speech, SC_CALL_PULL_UP);
+            twice |= e.speech.c == was; was = e.speech.c;
+            for (uint32_t v = 0; v < 3u; v++) if (was == &sc_test_calls[SC_CALL_PULL_UP][v]) seen |= 1u << v;
+        }
+        sc_speech_silence(&e.speech);
+        CHECK("callout: PULL UP's three phrases, picked at random, none twice running", !twice && seen == 7u
+              && sc_speech_fire(&e.speech, SC_CALL_FORWARD) && e.speech.c == &sc_test_calls[SC_CALL_FORWARD][0]);
+        sc_speech_silence(&e.speech);
+    }
+    // ABORT: a callout talking fades out, the queue cleared; panic: silent now
+    UNTIL(sc_speech_quiet(&e.speech), 4000u);
+    ho_cmd(&r, &e, SC_CLASH_START); tune_run(&e, out, 4, 1);
+    CO(SC_CALL_WHEEL, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u); CO(SC_CALL_KNOCKOUT, 1); tune_run(&e, out, 1, 1);
+    ho_cmd(&r, &e, SC_CLASH_ABORT); tune_run(&e, out, 1, 1);
+    UNTIL(sc_speech_quiet(&e.speech), (4u * SC_RAMP_LEN) / SC_BLOCK + 2u);
+    CHECK("callout: ABORT fades the talking one out, the queue cleared", sc_speech_quiet(&e.speech) && !e.co_id && !e.co_pull);
+    CO(SC_CALL_WHEEL, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u);
+    { sc_event p = { e.clock.tick, SC_EV_CC, 0, 0, SC_CC_ALL_SOUND_OFF, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &p); }
+    tune_run(&e, out, 1, 1);
+    CHECK("callout: panic silences it now", sc_speech_quiet(&e.speech) && !e.co_id);
+    // the QA audition (CC 43; this build's SC_SPEECH_AUDITION): an id now, 0 stops, above it the next baked one
+    CHECK("callout: the audition CC is the FX channel's", SC_SPEECH_AUDITION && sc_cc_fx(SC_CC_CALLOUT));
+    CC10X(SC_CC_CALLOUT, SC_CALL_TIME); tune_run(&e, out, 2, 1);
+    const int a1 = !sc_speech_quiet(&e.speech) && e.co_aud == SC_CALL_TIME;
+    CC10X(SC_CC_CALLOUT, 0); UNTIL(sc_speech_quiet(&e.speech), 40u);
+    const int a2 = sc_speech_quiet(&e.speech);
+    CC10X(SC_CC_CALLOUT, 127); tune_run(&e, out, 2, 1);
+    const int a3 = e.co_aud == SC_CALL_KNOCKOUT;
+    CC10X(SC_CC_CALLOUT, SC_CALL_BOOM); tune_run(&e, out, 2, 1);
+    CHECK("callout: audition says an id, stops, cycles the baked ones, skips the unbaked", a1 && a2 && a3 && e.co_aud == SC_CALL_KNOCKOUT);
+    CHECK("callout: a combo's line is forced, a signature single has one, others none",
+          sc_gest_callout(SC_GM_WHEEL) == SC_CALL_WHEEL && sc_gest_callout(SC_GM_SLAM_BACK) == SC_CALL_BOOM
+          && !sc_gest_callout(SC_GM_DROPOUT) && !sc_gest_callout(SC_GM_PULL_UP) && !sc_gest_callout(SC_GM_N));
+    sc_speech_test_table(0);   // the other tests: this build's (none baked)
+#undef CO
+#undef UNTIL
+}
+
 int main(int argc, char **argv)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -4458,7 +4597,7 @@ int main(int argc, char **argv)
     test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
     test_clash_stamp();
     test_riddim();
-    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_groove(); test_guitar(); test_section(); test_btin(); test_btin_feed(); test_asrc();
+    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_sfx(); test_callouts(); test_groove(); test_guitar(); test_section(); test_btin(); test_btin_feed(); test_asrc();
     test_clash_rules();
     test_clash_select();
     test_route_cmds();

@@ -474,6 +474,11 @@ static void clash_send(sc_event e)       /* main loop: a clash command to the en
     sc_evq_push(&sc_keys_q, &e);
 }
 static void clash_post(uint8_t act) { clash_send(sc_hud_event(act)); }   /* a page action */
+static void callout_post(uint8_t id, int forced)   /* main loop: a move's speech callout to the engine (0: none) */
+{
+    sc_event e = {0, SC_EV_CALLOUT, 0, SC_PORT_LOCAL, id, (uint8_t)(forced ? 1u : 0u), SC_TRACK_GLOBAL};
+    if (id && sc_evq_room(&sc_keys_q)) sc_evq_push(&sc_keys_q, &e);   /* full: a callout is not worth a key (skipped) */
+}
 /* K1 / K2 on the clash page: the riddim / stamp slot, stepped through the bank (wrapping); the engine applies it
  * (the riddim only between rounds, else refused and said) and the frame says the result. Empty bank: NONE. */
 static void clash_select(uint8_t cmd, uint8_t cur, int32_t step)
@@ -2219,8 +2224,10 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         return;
     }
     was = 1;
-    if (sc_gest_take(&sc_gest_st, &h) || sc_gest_take(&npc_gest, &h))
+    if (sc_gest_take(&sc_gest_st, &h) || sc_gest_take(&npc_gest, &h)) {
         pop_show(&h, now);
+        callout_post(sc_gest_callout(h.move), h.move >= SC_GM_SINGLES);   /* a combo's line every time (forced) */
+    }
     if (!ui.pop_up || !pop_scene())
         return;
     if ((ui.pop_up & POP_BAN) && (int32_t)(now - ui.pop_until) >= 0)

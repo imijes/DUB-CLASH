@@ -118,9 +118,18 @@ if [ "$tab" != 2 ]; then echo "FAIL sc_tanh_tab / sc_hb_tab are not read-only da
 rl=$(nm app/build/host/rp_reverb.o | grep -E ' [a-zA-Z] _*RV_RL$' | awk '{print $2}')
 case "$rl" in r|R|s|S) ;; *) echo "FAIL the reverb's RV_RL table is not read-only data ($rl)"; exit 1;; esac
 echo "ok   echo + reverb: no external calls, single float only (f literals), tables in flash (read-only)"
-echo "== app/tests/test_engine.c"
+echo "== app/tests/test_speech.c (speech.c: the LPC callout voice, 32-bit only, no heap / logging / locks)"
 mkdir -p app/build/host
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Wdouble-promotion -Werror -Ibase/include -o app/build/host/test_speech \
+    app/tests/test_speech.c app/engine/speech.c
+app/build/host/test_speech
+if grep -nE 'int64_t|uint64_t|long long|double|float|malloc|printf|mutex|_lock' app/engine/speech.c app/engine/speech.h; then
+    echo "FAIL speech.c: 64-bit, float, heap, logging or a lock"; exit 1
+fi
+echo "== app/tests/test_engine.c"
+# (SC_SPEECH_TEST: test_callouts binds hand-made callouts; SC_SPEECH_AUDITION: the QA CC, as an rx image's)
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bk" -Ibase/include -o app/build/host/test_engine \
+    -DSC_SPEECH_TEST -DSC_SPEECH_AUDITION=1 \
     app/tests/test_engine.c app/engine/*.c app/midi/*.c -lm
 app/build/host/test_engine "$bk/riddims.bin"
 echo "== the A2DP sink build (tools/rx_build.sh: base export + platform/*.patch + platform/receiver, receiver host sim)"

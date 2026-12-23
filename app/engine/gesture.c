@@ -151,6 +151,15 @@ void sc_gest_init(sc_gest *g)
 }
 const char *sc_gest_name(uint8_t m) { return MOVE[m < SC_GM_N ? m : 0].name; }
 const char *sc_gest_tag(uint8_t m) { return MOVE[m < SC_GM_N ? m : 0].tag; }
+// each move's speech callout (speech_cfg.h; 0 none): the combos all, the singles only the signature ones (a PULL UP's
+// is the REWIND's own, said by the engine after its rest)
+static const uint8_t CALLOUT[SC_GM_N] = {
+    [SC_GM_SLAM_BACK] = SC_CALL_BOOM,
+    [SC_GM_TUBBY] = SC_CALL_TUBBY, [SC_GM_BLACK_ARK] = SC_CALL_BLACK_ARK, [SC_GM_WHEEL] = SC_CALL_WHEEL,
+    [SC_GM_VERSION] = SC_CALL_BIG_TUNE, [SC_GM_DEAD_AIR] = SC_CALL_BIG_TUNE, [SC_GM_TUBBY_QA] = SC_CALL_BIG_TUNE,
+    [SC_GM_METRIC_FLIP] = SC_CALL_BIG_TUNE, [SC_GM_ARK_SWELL] = SC_CALL_BIG_TUNE, [SC_GM_HALF_TIME] = SC_CALL_BIG_TUNE,
+    [SC_GM_BERLIN] = SC_CALL_BIG_TUNE, [SC_GM_ONE_DROP] = SC_CALL_BIG_TUNE };
+uint8_t sc_gest_callout(uint8_t m) { return m < SC_GM_N ? CALLOUT[m] : 0u; }
 uint8_t sc_gest_block(uint8_t m) { return MOVE[m < SC_GM_N ? m : 0].block; }
 const char *sc_gest_tech_name(uint8_t t) { return TECH[t <= SC_GT_N ? t : 0].name; }
 uint8_t sc_gest_tech_block(uint8_t t) { return TECH[t <= SC_GT_N ? t : 0].meta & 3u; }

@@ -8,6 +8,8 @@
 #   tools/rx_build.sh [build.py flags]     e.g. --host, or nothing for the device image
 #   tools/rx_build.sh --export-only        stop after the export (for patch work: diff against base/)
 #   RX_BANK=DIR tools/rx_build.sh          embed DIR's riddims.h / riddims.inc (a local, untracked bake) in the image
+#   RX_SPEECH_HDR=FILE tools/rx_build.sh   embed FILE's speech callouts (a local, untracked bake; CC 43 audition on,
+#                                          RX_SPEECH_AUDITION=0 off)
 set -eu
 cd "$(dirname "$0")/.."
 PIN=0dfcbf5
@@ -30,6 +32,20 @@ rm -rf "$rx/app" && mkdir -p "$rx/app"
 if [ -n "${RX_BANK:-}" ]; then                 # a baked bank (tools/bake_riddims.py --out DIR) for this image only:
     cp "$RX_BANK/riddims.h" "$RX_BANK/riddims.inc" "$rx/app/engine/"   # the committed app/ (and its tests) stay bank-less
     echo "rx: bank from $RX_BANK"
+fi
+if [ -n "${RX_SPEECH_HDR:-}" ]; then           # baked callouts (.staging/speech/encode.py's callouts.h) for this image only:
+    cp "$RX_SPEECH_HDR" "$rx/app/engine/speech_local.h"   # its copy of speech_cfg.h turns them (and the CC 43 audition,
+    a=${RX_SPEECH_AUDITION:-1}                            # RX_SPEECH_AUDITION=0: off) on; the committed app/ says nothing
+    "${PYTHON:-python3}" - "$rx/app/engine/speech_cfg.h" "$a" <<'EOF'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+hdr, aud = '/* #define SC_SPEECH_HDR "speech_local.h" */', '/* #define SC_SPEECH_AUDITION 1 */'
+assert s.count(hdr) == 1 and s.count(aud) == 1, "speech_cfg.h: a switch line is missing"
+s = s.replace(hdr, hdr[3:-3])
+if sys.argv[2] == "1": s = s.replace(aud, aud[3:-3])
+p.write_text(s)
+EOF
+    echo "rx: callouts from $RX_SPEECH_HDR (audition CC 43: ${a})"
 fi
 "${PYTHON:-python3}" - "$rx/app" <<'EOF'
 import pathlib, re, sys

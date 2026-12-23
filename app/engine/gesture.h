@@ -74,6 +74,7 @@ int     sc_gest_take(sc_gest *g, sc_gest_hit *h);  // the newest hit, once (a co
 void    sc_gest_round(sc_gest *g, int rules);       // a new round: the uses cleared; CLASH's rules on or off (HOME)
 const char *sc_gest_name(uint8_t move);
 const char *sc_gest_tag(uint8_t move);             // the lineage tag (combos) or the block (singles)
+uint8_t sc_gest_callout(uint8_t move);             // its speech callout (speech_cfg.h SC_CALL_*), 0 none; a combo's forced
 uint8_t sc_gest_block(uint8_t move);
 // before sc_gest_cc: the clock's beat in the bar (0: beat 1) and tempo (bpm x 100, 0: the default grace); beat 0xFF: unknown
 void    sc_gest_bar(sc_gest *g, uint8_t beat, uint32_t bpm_x100);

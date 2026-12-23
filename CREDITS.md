@@ -69,3 +69,10 @@ terms its maker gives in the package's manifest (`.dubplate.json`), never in the
 The HOME-mode gesture names, combos and building-block icons (`app/engine/gesture.c`, `app/ui/gest_art.h`, 8 x 8
 1-bit) are original to SOUNDCLASH. The combo names nod to King Tubby, Lee Perry (the Black Ark) and the sound-system
 wheel-up tradition as lineage tags only; no code, art or audio from them or anyone else is used.
+
+## Speech callouts (`app/engine/speech.c`)
+
+The LPC voice is original to Soundclash (MPL-2.0); no Speak37 code or data is used. Its coding tables (energy,
+pitch, K1..K10, chirp) are the TI TMS5220's as MAME documents them, `src/devices/sound/tms5110r.hxx`
+(BSD-3-Clause; copyright-holders Frank Palazzolo, Couriersud, Jonathan Gevaryahu). Callout words are spoken offline
+by espeak-ng (its output only; the program is not linked or shipped) and LPC-encoded by our own encoder.

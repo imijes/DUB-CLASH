@@ -27,6 +27,8 @@
 #include "reverb.h"
 #include "sweep.h"
 #include "phaser.h"
+#include "sfx.h"
+#include "speech.h"
 #include "usbroute.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
@@ -47,6 +49,12 @@ typedef struct {
     sc_reverb reverb;             // beside it (reverb.h, Stage B2): its own send, parallel to the echo; optional (attach_reverb)
     sc_hpf   spring_hpf;          // the reverb send's stepped HPF (CC 91; the echo's is pre.hpf, CC 25)
     sc_sweep sweep;               // Stage B4: band-pass / notch after the preamp (sweep.h); off by default
+    sc_speech speech;             // LPC callouts (speech.h): beside the sfx, in the dry block
+    // the callout queue (engine.c callout_*): one pending, said on the next beat past the cooldown, held through a
+    // pull-up; stale after SC_CALL_STALE_TICKS. forced (combos, knock-outs): no anti-repeat, cuts a callout talking
+    uint8_t  co_id, co_forced, co_last, co_pull, co_pull_duck, co_pull_sfx, co_aud;
+    uint32_t co_at, co_last_at, co_pull_at, co_said, co_dropped, co_repeats;
+    sc_sfx    sfx;                // one-shot trick / combo sfx (CC 42: 1.. fires a preset, 0 stops) in the dry block, as the siren
     sc_phaser phaser;             // Stage C: the phaser insert after the sweep (phaser.h); off by default
     sc_siren dsiren;              // Stage C: the dub siren (CC 18 fire / release, 19 level) in the dry block, so the
                                   // Space Echo and spring sends (CC 26 / 87) carry it
@@ -151,6 +159,9 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_NEXT_OWED_TICKS 192u   // a boundary NEXT owed through a fade: at most 2 bars late
 #define SC_CC_DSIREN 18u      // >= 64 fires the dub siren, < 64 releases it
 #define SC_CC_DSIREN_LEVEL 19u
+#define SC_CALL_STALE_TICKS (2u * SC_PPQN)   // a queued callout not said within two beats of its beat: dropped
+#define SC_CALL_PULL_TICKS (8u * SC_PPQN)    // a pull-up with no duck window (not BT): its callout after two bars
+#define SC_CC_SFX 42u         // 1..SC_SFX_COUNT-1 fires that one-shot sfx (sfx.h), 0 stops it (FX-gated)
 #define SC_CC_INT_LEVEL 53u    // the internal stream's level (the synth and the MIDI riddim's instruments), as CC 9
 #define SC_CC_EXT_LEVEL 9u     // the external sources' level (Bluetooth + routed USB audio), v * 258, 127 unity (FX-gated)
 #define SC_CC_SPRING_HPF 91u  // the reverb send's HPF position (v * 11 / 128, 0 Flat), as CC 25 the echo's (FX-gated)
