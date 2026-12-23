@@ -1870,7 +1870,14 @@ static void pop_bg(sc_art_rect r)        /* the scene under it: the canvas start
 static int32_t pop_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c, uint16_t shadow)
 {
     static const int8_t D[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
-    uint32_t i;
+    char w[48];
+    uint32_t i, n;
+    for (i = n = 0; s[i] && n < sizeof w - 3u; i++) {   /* a word gap twice as wide: a letter's shadow never reads as a letter */
+        w[n++] = s[i];
+        if (s[i] == ' ') w[n++] = ' ';
+    }
+    w[n] = 0;
+    s = w;
     x += pox, y += poy;
     cv_text(x + 2, y + 2, f, s, shadow);     /* a drop shadow, then a black outline, then the face */
     for (i = 0; i < 8u; i++)
