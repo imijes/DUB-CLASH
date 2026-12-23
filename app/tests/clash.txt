@@ -11,13 +11,12 @@ tap SEQ
 wait 30
 expect sc_page 1
 said CLASH PAGE
-# out of turn: RELOAD (SEL's PULL-UP trick: three taps to it, a 0.5 s hold fires it) while idle is refused, counted
+# out of turn: RELOAD (SEL's PULL-UP trick: two taps to it, a 0.5 s hold fires it) while idle is refused, counted
 # and said; the clash stays idle
 tap SEL
 tap SEL
-tap SEL
 wait 30
-expect sc_trick 3
+expect sc_trick 2
 said TRICK PULL-UP
 press SEL
 wait 520

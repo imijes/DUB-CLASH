@@ -84,6 +84,7 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint32_t ms)
     sc_gest_hit h;
     if (!ms) ms = 1u;                                // (0: never)
     if (g->last_t[move] && ms - g->last_t[move] < SC_GEST_COOL_MS) { g->spam++; return 0; }
+    if (g->rules && g->uses[move] >= SC_GEST_ROUND_MAX) { g->refused++; return 0; }   // CLASH: over its cap this round
     g->last_t[move] = ms;
     g->chain = g->chain && ms - g->chain_t <= SC_GEST_CHAIN_MS && g->chain < 255u ? g->chain + 1u : 1u;
     if (g->chain == 1u) g->score = 0;                // a new trick, combo or chain: its own score
@@ -93,13 +94,16 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint32_t ms)
     g->hist[0] = move; g->hist_t[0] = ms;
     g->hits++;
     c = combo_of(g, ms);
+    if (c && g->rules && g->uses[c] >= SC_GEST_ROUND_MAX) { g->refused++; c = 0; }   // a combo over its cap: the single
     if (c) {                                        // the combo preempts the single that completes it
-        h = (sc_gest_hit){c, MOVE[c].block, t, 1, g->chain, m, pts(c, t, m)};
+        h = (sc_gest_hit){c, MOVE[c].block, t, 1, g->chain, m, (uint16_t)(pts(c, t, m) >> (g->rules ? g->uses[c] : 0u))};
+        if (g->rules) g->uses[c]++;
         g->last_t[c] = ms; g->combos++;
         for (c = 0; c < SC_GEST_HIST; c++) g->hist[c] = 0;
         c = h.move;
     } else {
-        h = (sc_gest_hit){move, MOVE[move].block, t, 0, g->chain, m, pts(move, t, m)};
+        h = (sc_gest_hit){move, MOVE[move].block, t, 0, g->chain, m, (uint16_t)(pts(move, t, m) >> (g->rules ? g->uses[move] : 0u))};
+        if (g->rules) g->uses[move]++;
         if (g->out.move && g->out.combo) { g->score += h.points; g->out.chain = h.chain; return 0; }   // an untaken combo stays (its HITS up to date)
     }
     g->score += h.points;
@@ -158,6 +162,13 @@ int sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
         }
     }
     return hit;
+}
+
+void sc_gest_round(sc_gest *g, int rules)
+{
+    uint32_t i;
+    for (i = 0; i < SC_GM_N; i++) g->uses[i] = 0;
+    g->rules = rules != 0;
 }
 
 int sc_gest_take(sc_gest *g, sc_gest_hit *h)

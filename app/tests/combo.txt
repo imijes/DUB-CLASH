@@ -1,7 +1,8 @@
-# Player1's combo attacks (ui/art.h; app.c stage_turn): side A's hype tiers, each a 2x zoom on Player1 (the camera at
-# rest first), the attack, then wide again. Without a riddim bank stamps are refused, so the tiers are 1 / 2 / 3
-# (SC_ART_COMBO_NO_BANK): a pull-up each; with a bank they are 3 / 4 / 5 (bank-dependent tuning: this script assumes
-# none). sc_stage_combo: 0 none, 1 zooming in, 2 playing, + 16 x the tier; sc_stage_shot 5: on Player1 (+ 16 moving).
+# Player1's attacks from side A's tricks (engine/gesture.h; app.c pop_show, stage_turn): each a 2x zoom on Player1 (the
+# camera at rest first), the attack, then wide again. A single trick (a kill and its release: DROP-OUT, SLAM BACK) is
+# Attack1; a combo bigger: TUBBY SPECIAL (drop, PUSH throw, back in) Attack2, SOUND SYSTEM WHEEL (siren stab, pull-up)
+# Attack3; a combo landing while the camera zooms in for a single upgrades the attack. sc_stage_combo: 0 none, 1 zooming
+# in, 2 playing, + 16 x the tier; sc_stage_shot 5: on Player1 (+ 16 moving).
 wait 600
 midi B9 76 00
 wait 30
@@ -13,9 +14,9 @@ wait 2300
 expect sc_clash 2
 expect sc_stage_combo 0
 # tier 1: the camera moves in, at rest on Player1, Attack1 (clip 8), then wide again
-midi B9 67 7F
+midi B9 14 7F
 wait 10
-midi B9 67 00
+midi B9 14 00
 wait 100
 expect sc_stage_combo 17
 expect sc_stage_shot 21
@@ -32,9 +33,13 @@ wait 600
 expect sc_stage_shot 0
 # tier 2: Attack2 (clip 9)
 wait 1400
-midi B9 67 7F
+midi B9 15 7F
 wait 10
-midi B9 67 00
+midi B9 1E 7F
+wait 10
+midi B9 1E 00
+wait 10
+midi B9 15 00
 wait 900
 expect sc_stage_combo 34
 expect sc_stage_clip_p1 9
@@ -42,9 +47,13 @@ wait 1500
 expect sc_stage_shot 0
 # tier 3: Attack3 (clip 10)
 wait 2200
-midi B9 67 7F
+midi B9 12 7F
 wait 10
-midi B9 67 00
+midi B9 12 00
+wait 10
+midi B9 5C 7F
+wait 10
+midi B9 5C 00
 wait 700
 expect sc_stage_combo 50
 expect sc_stage_clip_p1 10
@@ -59,9 +68,9 @@ tap PLAY
 wait 2300
 expect sc_clash 2
 expect sc_stage_combo 0
-midi B9 67 7F
+midi B9 14 7F
 wait 10
-midi B9 67 00
+midi B9 14 00
 wait 1200
 expect sc_stage_clip_p1 8
 midi B9 6A 7F

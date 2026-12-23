@@ -76,7 +76,6 @@ expect sc_stage_selector 0
 expect sc_stage_mc 0
 tap SEL
 tap SEL
-tap SEL
 press SEL
 wait 520
 release SEL

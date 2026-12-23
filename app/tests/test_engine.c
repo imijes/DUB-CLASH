@@ -4268,6 +4268,15 @@ static void test_gesture(void)   // HOME's gestures (gesture.h): classification,
       sc_gest_cc(&g, SC_CC_ISO_SUB, 127, t + SC_GEST_CHAIN_MS, 0); sc_gest_take(&g, &h);
       CHECK("gest: the chain's HITS and multiplier (x1.0 .. x3.0), reset by a gap", ok && h.chain == 1u && h.mult == 4u && h.points == 150u);
       CHECK("gest: a new chain's score starts from 0 (the trick's own)", g.score == 150u); }
+    sc_gest_init(&g); sc_gest_round(&g, 1);
+    { uint32_t t = 1000, i, pt[4] = {0}, n = 0;   // CLASH's rules: 3 a round, each repeat at half; a new round from 0
+      for (i = 0; i < 8u; i++, t += 2000u) if (sc_gest_cc(&g, SC_CC_ISO_SUB, i & 1u ? 0 : 127, t, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && n < 4u) pt[n++] = h.points;
+      CHECK("gest: CLASH: a move 3 times a round, each repeat at half (x1.25 .. on the chain)", n == 3u && pt[0] == 150u && pt[1] == 225u / 2u && pt[2] == 300u / 4u && g.refused == 2u);
+      sc_gest_round(&g, 1);
+      CHECK("gest: CLASH: a new round, the move scores again", sc_gest_cc(&g, SC_CC_ISO_SUB, 127, t + 3000u, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.points == 150u);
+      sc_gest_round(&g, 0);
+      for (i = 0, n = 0; i < 10u; i++) { t += 4000u; n += sc_gest_cc(&g, SC_CC_ISO_SUB, i & 1u ? 127 : 0, t, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.points == 150u; }
+      CHECK("gest: HOME (rules off): free play, no cap, no halving", n == 5u); }
     CHECK("gest: names and tags", !strcmp(sc_gest_name(SC_GM_TUBBY), "TUBBY SPECIAL") && !strcmp(sc_gest_tag(SC_GM_BLACK_ARK), "LEE PERRY") && !strcmp(sc_gest_tag(SC_GM_DROPOUT), "TAKEAWAY") && sc_gest_name(200)[0] == 0);
 }
 

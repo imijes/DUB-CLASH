@@ -20,7 +20,7 @@
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 #define FX_CTLS 16u                      /* ...their controls, K1..K4 each at most */
-#define DECK_TRICKS 4u                   /* SEL's deck tricks: REWIND, NEXT, BACK, PULL-UP */
+#define DECK_TRICKS 3u                   /* SEL's deck tricks: REWIND, NEXT, PULL-UP (BACK: PULL-UP's now) */
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
@@ -431,6 +431,9 @@ static struct {
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     sc_gest_hit pop;                     /* HOME's action popup: the hit shown, its parts up (POP_*), shown at pop_t */
     uint8_t pop_up;
+    uint8_t atk_tier;                    /* CLASH: Player1's attack a popup owes (1 a single: Attack1; 2, 3 a combo) */
+    uint8_t judge_sent;                  /* CLASH: the verdict by score sent for this JUDGE */
+    uint32_t clash_score[2], judge_t;    /* CLASH: each side's points this pair of rounds (they add up, never reset per trick) */
     uint32_t pop_t, pop_until, chain_until, pop_anim, score_from, score_to;   /* the banner's end, the chain's; the count */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
@@ -964,17 +967,17 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
 
 /* SEL's deck tricks (the top row's SEL, either page): a tap shows the next, a 0.5 s hold fires the one shown, as the
  * clash command the engine already gates: NEXT held under live MIDI (SC_HO_LIVE), none mid-volley, none in a reload
- * (REWIND / BACK), PULL-UP only in a volley; refused ones counted and said as the page's commands are */
-static const char *const TRICK_NAME[DECK_TRICKS] = {"REWIND", "NEXT", "BACK", "PULL-UP"};
+ * (REWIND), PULL-UP only in a volley; refused ones counted and said as the page's commands are */
+static const char *const TRICK_NAME[DECK_TRICKS] = {"REWIND", "NEXT", "PULL-UP"};
 static void trick_fire(void)
 {
     sc_event e = sc_hud_event(ui.trick == 1u ? SC_HUD_REPULL : SC_HUD_RELOAD);
-    if (ui.trick == 0u || ui.trick == 2u) {  /* REWIND (its default beats, as CC 92) / BACK */
-        e.d1 = ui.trick ? SC_CLASH_BACK : SC_CLASH_REWIND;
+    if (ui.trick == 0u) {                    /* REWIND (its default beats, as CC 92) */
+        e.d1 = SC_CLASH_REWIND;
         e.d2 = 0;
     }
     clash_send(e);
-    if (ui.trick == 0u || ui.trick == 3u) {  /* REWIND / PULL-UP: HOME's pull-up gesture */
+    if (ui.trick == 0u || ui.trick == 2u) {  /* REWIND / PULL-UP: the pull-up gesture */
         gest_cc(SC_CC_REWIND, 127);
         gest_cc(SC_CC_REWIND, 0);
     }
@@ -1579,7 +1582,7 @@ static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its w
 {
     return (int32_t)ui.stage_walk + sc_art_sway_dx(ui.stage_sway);
 }
-static void stage_part(sc_art_rect r)    /* a rectangle of the stage: the background, the cast over it, through the camera */
+static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the canvas: the background, the cast, through the camera */
 {
     sc_art_scene sc;
     uint32_t i;
@@ -1588,13 +1591,20 @@ static void stage_part(sc_art_rect r)    /* a rectangle of the stage: the backgr
     sc.p1_dx = (int8_t)stage_p1_dx();
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
+}
+static void stage_part(sc_art_rect r)    /* ...and on the screen */
+{
+    stage_paint(r);
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
+static void pop_into(sc_art_rect band);
 static void stage_band(void)             /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
     ui.stage_pend.y0 = r.y1;
-    stage_part(r);
+    stage_paint(r);
+    pop_into(r);
+    cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void stage_pending(sc_art_rect r)  /* r to be drawn, its first band now (nothing, if it is off the stage) */
 {
@@ -1697,14 +1707,11 @@ static void stage_turn(uint32_t now)
             return;
         }
     }
-    if (!live_a)                             /* outside side A's round: its combo tiers anew (a rematch too) */
-        ui.stage_tier = 0;
+    if (!live_a)                             /* outside side A's round: no attack owed */
+        ui.stage_tier = ui.atk_tier = 0;
     if (!ui.stage_combo && !ui.stage_p1 && !ui.stage_walk && !m->fade && live_a && m->to == SC_ART_SHOT_WIDE && m->from == m->to
-        && ui.stage_clip[SC_ART_PLAYER1] == SC_ART_IDLE[SC_ART_PLAYER1]) {
-        const uint32_t up = (uint32_t)cl->stamps + cl->reloads, hype = up > cl->pen[0] ? up - cl->pen[0] : 0u;
-        const uint32_t tier = sc_art_combo_tier(hype, STAGE_COMBO_HYPE);
-        if (tier > ui.stage_tier)            /* a combo: the camera on Player1 first (its footwork home first) */
-            ui.stage_tier = (uint8_t)tier, ui.stage_combo = 1;
+        && ui.stage_clip[SC_ART_PLAYER1] == SC_ART_IDLE[SC_ART_PLAYER1] && ui.atk_tier) {
+        ui.stage_tier = ui.atk_tier, ui.atk_tier = 0, ui.stage_combo = 1;   /* a popup's attack: the camera on Player1 first */
     }
     if (ui.stage_sway && (cl->side || m->fade || ui.stage_p1 || ui.stage_combo || m->from != m->to
                           || ui.stage_clip[SC_ART_PLAYER1] != SC_ART_IDLE[SC_ART_PLAYER1])) {
@@ -1853,8 +1860,14 @@ static int home_on(void) { return !ui.page && !ui.glo; }   /* the top row's bank
 #define RASTA_GREEN RGB(0, 158, 60)
 enum { POP_BAN = 1, POP_HITS = 2, POP_SCORE = 4 };
 static const sc_art_rect POP_R[3] = {{0, 36, 240, 70}, {2, 92, 74, 160}, {166, 92, 240, 148}};
+static int32_t pox, poy;                 /* where a part's (0, 0) is in the canvas */
+static int pop_scene(void) { return ui.page ? ui.stage_up : ui.home_up; }   /* the scene it goes over is up: the stage's or HOME's */
 static void pop_bg(sc_art_rect r)        /* the scene under it: the canvas starts as what the screen shows */
 {
+    if (ui.page) {
+        stage_paint(r);
+        return;
+    }
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
 }
@@ -1862,10 +1875,23 @@ static int32_t pop_text(int32_t x, int32_t y, const felucca_font_t *f, const cha
 {
     static const int8_t D[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
     uint32_t i;
+    x += pox, y += poy;
     cv_text(x + 2, y + 2, f, s, shadow);     /* a drop shadow, then a black outline, then the face */
     for (i = 0; i < 8u; i++)
         cv_text(x + D[i][0], y + D[i][1], f, s, C_BLACK);
-    return cv_text(x, y, f, s, c);
+    return cv_text(x, y, f, s, c) - pox;
+}
+static int pop_part(sc_art_rect r, const sc_art_rect *band)   /* a part's canvas ready: its own, or the band's it meets */
+{
+    if (!band) {
+        pop_bg(r);
+        pox = poy = 0;
+        return 1;
+    }
+    if (r.y0 >= band->y1 || r.y1 <= band->y0 || r.x0 >= band->x1 || r.x1 <= band->x0)
+        return 0;
+    pox = r.x0 - band->x0, poy = r.y0 - band->y0;
+    return 1;
 }
 static void num_text(uint32_t v, char *b)  /* 12,450 */
 {
@@ -1875,7 +1901,9 @@ static void num_text(uint32_t v, char *b)  /* 12,450 */
     while (i) *b++ = t[--i];
     *b = 0;
 }
-static void pop_paint(uint32_t which, uint32_t now)   /* each part up in which, as at now */
+static void pop_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c) { cv_rect(x + pox, y + poy, w, h, c); }
+/* each part up in which, as at now: whole on the screen (band 0), or its share of a scene band in the canvas (band) */
+static void pop_paint(uint32_t which, uint32_t now, const sc_art_rect *band)
 {
     static const char *const GRADE[3] = {"PERFECT!", "GOOD", "LOOSE"};
     const uint32_t el = now - ui.pop_t;
@@ -1886,29 +1914,30 @@ static void pop_paint(uint32_t which, uint32_t now)   /* each part up in which, 
         const int32_t w = r.x1 - r.x0, dx = el < POP_SLIDE_MS ? -(int32_t)((POP_SLIDE_MS - el) * (uint32_t)w / POP_SLIDE_MS) : 0;
         static const uint16_t BAND[3] = {RASTA_RED, RASTA_GOLD, RASTA_GREEN};
         const uint8_t *ic = SC_GEST_ICON[ui.pop.block & 3u];
-        pop_bg(r);
+        if (!pop_part(r, band)) goto next1;
         for (y = 1; y < 23; y++) {           /* a parallelogram, leaning right: red, gold, green; a black edge (a combo's: gold) */
             const int32_t xl = dx + 4 + (23 - y) / 2, xr = dx + w - 20 + (23 - y) / 2;
-            cv_rect(xl - 1, y, xr - xl + 2, 1, ui.pop.combo && (y == 1 || y == 22) ? RASTA_GOLD : C_BLACK);
+            pop_rect(xl - 1, y, xr - xl + 2, 1, ui.pop.combo && (y == 1 || y == 22) ? RASTA_GOLD : C_BLACK);
             if (y > 1 && y < 22)
-                cv_rect(xl, y, xr - xl, 1, BAND[(uint32_t)(y - 2) * 3u / 20u]);
+                pop_rect(xl, y, xr - xl, 1, BAND[(uint32_t)(y - 2) * 3u / 20u]);
         }
         if (dx < 0)
             for (y = 4; y < 22; y += 6)      /* speed lines */
-                cv_rect(0, y, dx + w / 3 > 0 ? dx + w / 3 : 0, 1, C_WHITE);
+                pop_rect(0, y, dx + w / 3 > 0 ? dx + w / 3 : 0, 1, C_WHITE);
         for (y = 0; y < 8; y++)              /* the block's icon, 2x */
             for (x = 0; x < 8; x++)
                 if (ic[y] >> (7 - x) & 1u)
-                    cv_rect(dx + 14 + 2 * x, 4 + 2 * y, 2, 2, C_WHITE);
+                    pop_rect(dx + 14 + 2 * x, 4 + 2 * y, 2, 2, C_WHITE);
         pop_text(dx + 34, 3, &FONT_B, sc_gest_name(ui.pop.move), C_WHITE, ui.pop.combo ? RASTA_RED : C_BLACK);
         x = text_w(&FONT_B, GRADE[ui.pop.timing % 3u]);
         pop_text(dx + w - 12 - x, 19, &FONT_B, GRADE[ui.pop.timing % 3u],
                  ui.pop.timing == SC_GT_PERFECT ? RASTA_GOLD : ui.pop.timing == SC_GT_GOOD ? RASTA_GREEN : RGB(170, 170, 180), RASTA_RED);
-        cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+        if (!band) cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
     }
+next1:
     if (which & POP_HITS & ui.pop_up) {      /* N HITS: the count big, white for a moment as a hit lands */
         const sc_art_rect r = POP_R[1];
-        pop_bg(r);
+        if (!pop_part(r, band)) goto next2;
         int_text((int32_t)ui.pop.chain, t);
         x = (r.x1 - r.x0 - text_w(&FONT_L, t)) / 2;
         pop_text(x, 0, &FONT_L, t, el < POP_FLASH_MS ? C_WHITE : RASTA_GOLD, RASTA_RED);
@@ -1917,20 +1946,21 @@ static void pop_paint(uint32_t which, uint32_t now)   /* each part up in which, 
         int_text((int32_t)(ui.pop.mult / 4u), t + 1);
         if (ui.pop.mult % 4u) { text_cat(t, ui.pop.mult % 4u == 2u ? ".5" : ui.pop.mult % 4u == 1u ? ".25" : ".75"); }
         pop_text((r.x1 - r.x0 - text_w(&FONT_B, t)) / 2, 49, &FONT_B, t, C_WHITE, RASTA_RED);
-        cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+        if (!band) cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
     }
+next2:
     if (which & POP_SCORE & ui.pop_up) {     /* +points, then the total counting up to it */
         const sc_art_rect r = POP_R[2];
         const uint32_t c = el < POP_COUNT_MS ? el : POP_COUNT_MS;
         const int32_t w = r.x1 - r.x0 - 4;
-        pop_bg(r);
+        if (!pop_part(r, band)) return;
         t[0] = '+';
         num_text(ui.pop.points, t + 1);
         pop_text(w - text_w(&FONT_B, t), 0, &FONT_B, t, RASTA_GOLD, RASTA_RED);
         pop_text(w - text_w(&FONT_XS, "SCORE"), 19, &FONT_XS, "SCORE", RASTA_GREEN, C_BLACK);
         num_text(ui.score_from + (ui.score_to - ui.score_from) * c / POP_COUNT_MS, t);
         pop_text(w - text_w(&FONT_B, t), 34, &FONT_B, t, C_WHITE, C_BLACK);
-        cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+        if (!band) cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
     }
 }
 static void pop_clear(uint32_t which)    /* parts gone: their rows the scene's again */
@@ -1954,13 +1984,25 @@ static void pop_show(const sc_gest_hit *h, uint32_t now)
         ui.pop.chain = h->chain, ui.pop.mult = h->mult, ui.pop.points = h->points;
     }
     ui.pop_t = now;
-    ui.score_from = h->chain > 1u ? shown : 0u;   /* a new chain's score counts up from 0 */
-    ui.score_to = sc_gest_st.score;
+    if (ui.page) {                           /* CLASH: the side's points this pair of rounds, adding up */
+        const uint32_t side = sc_eng.clash.side & 1u;
+        ui.score_from = ui.clash_score[side];
+        ui.clash_score[side] += h->points;
+        ui.score_to = ui.clash_score[side];
+        if (!side) {                         /* Player1 attacks: a single Attack1, a combo bigger (the WHEEL the biggest) */
+            const uint8_t t = (uint8_t)(!h->combo ? 1u : h->move == SC_GM_WHEEL ? 3u : 2u);
+            if (ui.stage_combo == 1u && t > ui.stage_tier) ui.stage_tier = t;   /* still zooming in: the bigger attack */
+            else if ((!ui.stage_combo || t > ui.stage_tier) && t > ui.atk_tier) ui.atk_tier = t;   /* (one under way: only a bigger) */
+        }
+    } else {
+        ui.score_from = h->chain > 1u ? shown : 0u;   /* HOME: a new chain's score counts up from 0 */
+        ui.score_to = sc_gest_st.score;
+    }
     ui.chain_until = now + SC_GEST_CHAIN_MS;
     ui.pop_up |= POP_SCORE | (h->chain >= 2u ? POP_HITS : 0u);
     ui.pop_anim = now + POP_ANIM_MS;
-    if (ui.home_up)
-        pop_paint(POP_BAN | POP_HITS | POP_SCORE, now);
+    if (pop_scene())
+        pop_paint(POP_BAN | POP_HITS | POP_SCORE, now, 0);
     if (ann_on() && (int32_t)(now - ui.msg_until) >= 0) {   /* (a header message still being read: not cut off) */
         char t[40] = "";
         text_cat(t, sc_gest_name(h->move));
@@ -1968,10 +2010,48 @@ static void pop_show(const sc_gest_hit *h, uint32_t now)
         ann_say(t, 0, ANN_NOW);
     }
 }
-static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC: HOME only (its tick: the clock's now) */
+static int clash_live(void)              /* the clash page in a round (playing or pulled up) */
 {
-    if (home_on() && sc_ok)
+    return ui.page && (sc_eng.clash.state == SC_CLASH_PLAYING || sc_eng.clash.state == SC_CLASH_RELOAD);
+}
+static int gest_on(void)                 /* the player's tricks read: HOME (practice), or side A's round in CLASH */
+{
+    return sc_ok && (home_on() || (clash_live() && !sc_eng.clash.side));
+}
+static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC (its tick: the clock's now) */
+{
+    if (gest_on())
         sc_gest_cc(&sc_gest_st, cc, v, plat_ms(), sc_eng.cauto.tick_in_beat);
+}
+static void pop_into(sc_art_rect band)   /* a scene band in the canvas: the popup's parts over it, before it is shown */
+{
+    if (ui.pop_up)
+        pop_paint(ui.pop_up, plat_ms(), &band);
+}
+static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores from 0; JUDGE: the higher score wins */
+{
+    static uint8_t seen = 0xFFu;
+    static uint32_t round_seen = UINT32_MAX;
+    const sc_clash *cl = &sc_eng.clash;
+    const uint32_t rk = (uint32_t)cl->round << 1 | cl->side;
+    if (cl->state == SC_CLASH_PLAYING && rk != round_seen) {   /* a round under way: the tricks' uses this round from 0, CLASH's rules */
+        round_seen = rk;
+        sc_gest_round(&sc_gest_st, 1);
+    } else if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
+        round_seen = UINT32_MAX;
+    if (cl->state != seen) {
+        if ((cl->state == SC_CLASH_ARMED || cl->state == SC_CLASH_PLAYING) && !cl->side && seen != SC_CLASH_RELOAD && seen != SC_CLASH_PLAYING)
+            ui.clash_score[0] = ui.clash_score[1] = 0;
+        if (cl->state == SC_CLASH_JUDGE)
+            ui.judge_t = now, ui.judge_sent = 0;
+        seen = cl->state;
+    }
+    /* a second and a half for a verdict by hand first; none when neither side scored (the verdict stays the HUD's) */
+    if (cl->state == SC_CLASH_JUDGE && !ui.judge_sent && now - ui.judge_t >= 1500u && (ui.clash_score[0] || ui.clash_score[1])) {
+        const uint32_t w = ui.clash_score[0] > ui.clash_score[1] ? 0u : ui.clash_score[1] > ui.clash_score[0] ? 1u : 2u;
+        ui.judge_sent = 1;
+        clash_send(sc_hud_event((uint8_t)(SC_HUD_WIN_A + w)));
+    }
 }
 static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit shown, the popup animated and ended */
 {
@@ -1981,10 +2061,12 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         const uint32_t e = gest_ring[gest_r % GEST_RING];
         gest_r++;
         ui.touch_t = now | 1u;               /* a MIDI FX CC: HOME's Player1 dubs too */
-        if (home_on() && sc_ok)
+        if (gest_on())
             sc_gest_cc(&sc_gest_st, (uint8_t)e, (uint8_t)(e >> 8), now, (uint8_t)(e >> 16));
     }
-    if (!home_on()) {                        /* out of HOME: forgotten (a knob's value is new when it comes back) */
+    if (sc_ok)
+        clash_judge(now);
+    if (!gest_on() && !(ui.page && ui.pop_up)) {   /* out of HOME and side A's round: forgotten (a knob's value is new when it comes back) */
         if (was) { sc_gest_init(&sc_gest_st); ui.score_from = ui.score_to = 0; }
         was = 0;
         ui.pop_up = 0;
@@ -1993,7 +2075,7 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
     was = 1;
     if (sc_gest_take(&sc_gest_st, &h))
         pop_show(&h, now);
-    if (!ui.pop_up || !ui.home_up)
+    if (!ui.pop_up || !pop_scene())
         return;
     if ((ui.pop_up & POP_BAN) && (int32_t)(now - ui.pop_until) >= 0)
         pop_clear(POP_BAN);
@@ -2001,7 +2083,7 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         pop_clear(POP_HITS | POP_SCORE);
     if ((int32_t)(now - ui.pop_anim) >= 0 && now - ui.pop_t <= POP_COUNT_MS + POP_ANIM_MS) {   /* the slide, the flash, the count */
         const uint32_t el = now - ui.pop_t;
-        pop_paint((el <= POP_SLIDE_MS + POP_ANIM_MS ? POP_BAN : 0u) | (el <= POP_FLASH_MS + POP_ANIM_MS ? POP_HITS : 0u) | POP_SCORE, now);
+        pop_paint((el <= POP_SLIDE_MS + POP_ANIM_MS ? POP_BAN : 0u) | (el <= POP_FLASH_MS + POP_ANIM_MS ? POP_HITS : 0u) | POP_SCORE, now, 0);
         ui.pop_anim = now + POP_ANIM_MS;
     }
 }
@@ -2011,15 +2093,8 @@ static void home_band(void)              /* the next band of what is pending */
     ui.home_pend.y0 = r.y1;
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
+    pop_into(r);                             /* the popup's parts stay on top of the scene's bands */
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
-    {   /* the popup's parts stay on top of the scene's bands */
-        uint32_t i, hit = 0;
-        for (i = 0; i < 3u; i++)
-            if ((ui.pop_up >> i & 1u) && r.y0 < POP_R[i].y1 && r.y1 > POP_R[i].y0 && r.x0 < POP_R[i].x1 && r.x1 > POP_R[i].x0)
-                hit |= 1u << i;
-        if (hit)
-            pop_paint(hit, plat_ms());
-    }
 }
 static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its dirty box, the first band now */
 {
@@ -2776,7 +2851,7 @@ int app_expect(const char *what, int *got)
         *got = ui.siren_lvl;
     else if (!strcmp(what, "sc_spring_hpf")) /* the spring send's HPF position (0 FLAT) */
         *got = sc_eng.spring_hpf.step;
-    else if (!strcmp(what, "sc_trick"))      /* SEL's deck trick shown: 0 REWIND, 1 NEXT, 2 BACK, 3 PULL-UP */
+    else if (!strcmp(what, "sc_trick"))      /* SEL's deck trick shown: 0 REWIND, 1 NEXT, 2 PULL-UP */
         *got = ui.trick;
     else if (!strcmp(what, "sc_hpf"))        /* the preamp's stepped HPF position (0 FLAT) */
         *got = sc_eng.pre.hpf.step;
@@ -2790,6 +2865,8 @@ int app_expect(const char *what, int *got)
         *got = ui.pop.timing;
     else if (!strcmp(what, "sc_gest_score"))
         *got = (int)sc_gest_st.score;
+    else if (!strcmp(what, "sc_gest_refused")) /* CLASH: moves over their cap this round: not scored */
+        *got = (int)sc_gest_st.refused;
     else if (!strcmp(what, "sc_gest_spam"))  /* moves again inside the cooldown: not scored */
         *got = (int)sc_gest_st.spam;
     else if (!strcmp(what, "sc_msg"))        /* the header's message up: its first two letters (0: none) */
@@ -2886,6 +2963,10 @@ int app_expect(const char *what, int *got)
         *got = (uint32_t)(ui.stage_pend.y1 > ui.stage_pend.y0 ? ui.stage_pend.y1 - ui.stage_pend.y0 : 0);
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
+    else if (!strcmp(what, "sc_clash_score_a")) /* CLASH: each side's trick points this pair of rounds */
+        *got = (int)ui.clash_score[0];
+    else if (!strcmp(what, "sc_clash_score_b"))
+        *got = (int)ui.clash_score[1];
     else if (!strcmp(what, "sc_clash_rej"))  /* the clash's refusals, its round (0-based), the wins and draws */
         *got = (int)sc_eng.clash.rejected;
     else if (!strcmp(what, "sc_clash_round"))

@@ -25,6 +25,8 @@ enum { SC_GT_PERFECT, SC_GT_GOOD, SC_GT_LOOSE };                  // timing tier
 #define SC_GEST_CHAIN_MS      2500u // a move inside this of the last one scored: the chain goes on (HITS + 1)
 #define SC_GEST_MULT_MAX      12u   // the chain's multiplier in quarters: x1.0 (4) + x0.25 a hit after the first, up to x3.0
 #define SC_GEST_SLOTS         19u   // the controls watched
+#define SC_GEST_ROUND_MAX     3u    // CLASH (rules on): a move or combo scores at most this often a round (as the 3 pull-ups);
+                                    // each repeat in the round at half the last one's points (as a repeated riddim's penalty)
 
 typedef struct { uint8_t move, block, timing, combo, chain, mult; uint16_t points; } sc_gest_hit;   // mult: quarters
 typedef struct {
@@ -40,6 +42,9 @@ typedef struct {
     uint32_t score, hits, spam, combos;  // score: the chain's (from 0 at each new trick, combo or chain)
     uint32_t chain_t;                    // the last scored landing (the chain's)
     uint8_t  chain;                      // its HITS so far
+    uint8_t  rules;                      // CLASH's rules on (HOME: free play)
+    uint8_t  uses[SC_GM_N];              // ...each move's and combo's scores this round
+    uint32_t refused;                    // ...moves over their cap this round (not scored, counted)
 } sc_gest;
 
 void    sc_gest_init(sc_gest *g);
@@ -47,6 +52,7 @@ uint8_t sc_gest_timing(uint8_t tick_in_beat);     // SC_GT_* for a landing at th
 // a control's new value (an FX CC: knob, button or MIDI) at ms, the clock at tick_in_beat: 1 if a hit is now out
 int     sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick_in_beat);
 int     sc_gest_take(sc_gest *g, sc_gest_hit *h);  // the newest hit, once (a combo preempts an untaken single)
+void    sc_gest_round(sc_gest *g, int rules);       // a new round: the uses cleared; CLASH's rules on or off (HOME)
 const char *sc_gest_name(uint8_t move);
 const char *sc_gest_tag(uint8_t move);             // the lineage tag (combos) or the block (singles)
 uint8_t sc_gest_block(uint8_t move);
