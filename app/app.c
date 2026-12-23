@@ -28,7 +28,9 @@ typedef struct {
     uint8_t ble_off;                     /* Bluetooth switched off (REC held); 0, the default: on */
     uint8_t chan[4];                     /* MIDI channel per track (SC_TRACK_*): 0..15, SC_CHAN_OFF, SC_CHAN_OMNI */
     uint8_t follow_chan, follow_track;   /* the follow channel (0..15 or SC_CHAN_OFF) and the track it plays */
-    uint8_t rsv[3];
+    uint8_t sync3;                       /* the BPM SYNC (REC held 2 s; CC 40's v >> 5: 0 OFF, 2 FOLLOW, 3 AUTO), XOR 3:
+                                          * a spare 0 (a fresh install, an older record) reads as AUTO */
+    uint8_t rsv[2];
     struct {                             /* SCS3: every mapped FX / mixer knob, CC scale (0..127), as SAVE found them */
         uint8_t fxv[16];                 /* ECHO, ECHO VOICE, REVERB, PHASER: K1-K4 each (FX_CTL's order) */
         uint8_t se_mode, rv_type;        /* ECHO MODE (0..11), REVERB TYPE (0..SC_RV_NTYPE - 1) */
@@ -306,7 +308,7 @@ static void settings_defaults(void)
     set.chan[SC_TRACK_BASS] = set.chan[SC_TRACK_FX] = SC_CHAN_OFF;   /* FX CCs follow the one-shots, as SCS1 did */
     set.follow_chan = SC_CHAN_OFF;
     set.follow_track = SC_TRACK_SYNTH;
-    set.rsv[0] = set.rsv[1] = set.rsv[2] = 0;
+    set.sync3 = 0; set.rsv[0] = set.rsv[1] = 0;   /* (sync3 0: AUTO) */
     fx_defaults();
 }
 
@@ -333,7 +335,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     }
     for (t = 0; t < SC_TRACK_COUNT; t++)
         bad |= !sc_midi_chan_ok(set.chan[t], 1);
-    if (bad || set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u
+    if (bad || set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u || set.sync3 > 3u || set.sync3 == 2u
         || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT || !fx_ok())
     {
         reset = 1;
@@ -1007,8 +1009,16 @@ static void bpm_post(uint8_t cmd, uint8_t arg)   /* an SC_EV_BPM command to the 
     sc_event e = {0, SC_EV_BPM, 0, SC_PORT_LOCAL, cmd, arg, SC_TRACK_GLOBAL};
     sc_evq_push(&sc_keys_q, &e);             /* full: dropped (as an FX CC) */
 }
+/* the BPM SYNC as CC 40 sets it (z: 0 OFF, 2 FOLLOW, 3 AUTO; AUTO's own mode DISPLAY, the tier picks) */
+static void bpm_sync_post(uint8_t z)
+{
+    bpm_post(SC_BPM_CMD_AUTO, 0);
+    bpm_post(SC_BPM_CMD_MODE, z == 2u ? SC_BPM_FOLLOW : SC_BPM_DISPLAY);
+    if (z == 3u) bpm_post(SC_BPM_CMD_AUTO, 1);
+}
 /* REC (off the GLO pages): each press a TAP (the engine times it; 3 in a run set a tempo, at the next bar line),
- * held 0.5 s an ARM (the lock, once, at the next bar line). Said as it goes; the LED confirms each */
+ * let go after 0.5 s an ARM (the lock, once, at the next bar line), held 2 s the BPM SYNC's next (OFF, FOLLOW, AUTO;
+ * saved). Said as it goes; the LED confirms each */
 static void rec_tap(void)
 {
     char n[8];
@@ -1272,13 +1282,22 @@ static void input(void)
             app_say("BUTTON", BTN_NAME[k]);
         }
     }
-    if (ui.tap_t && (!(btn >> B_REC & 1u) || plat_ms() - ui.tap_t >= 500u)) {   /* REC let go: a tap; held 0.5 s: ARM */
-        if (btn >> B_REC & 1u) {
-            bpm_post(SC_BPM_CMD_ARM, 0);
-            ui.lit_t = plat_ms(); ui.bpm_wait = 1; ui.taps = 0;
-            app_say("BPM ARM", sc_bpm_st.state == SC_BPM_LOCKED ? "AT THE BAR" : "WAITS FOR A LOCK");
+    if (ui.tap_t) {                          /* REC: let go under 0.5 s a tap; 0.5-2 s an ARM; held 2 s the next mode */
+        const uint32_t held = plat_ms() - ui.tap_t;
+        if (!(btn >> B_REC & 1u)) {
+            if (held >= 500u) {
+                bpm_post(SC_BPM_CMD_ARM, 0);
+                ui.lit_t = plat_ms(); ui.bpm_wait = 1; ui.taps = 0;
+                app_say("BPM ARM", sc_bpm_st.state == SC_BPM_LOCKED ? "AT THE BAR" : "WAITS FOR A LOCK");
+            }
+            ui.tap_t = 0;
+        } else if (held >= 2000u) {
+            const uint8_t m = sc_eng.cauto.on ? 3u : sc_bpm_st.mode == SC_BPM_FOLLOW ? 2u : 0u;
+            const uint8_t z = m == 0u ? 2u : m == 2u ? 3u : 0u;   /* OFF -> FOLLOW -> AUTO -> OFF */
+            set.sync3 = z ^ 3u; set_dirty = 1;
+            bpm_sync_post(z);
+            ui.lit_t = plat_ms(); ui.taps = 0; ui.tap_t = 0;   /* (said by the readout: BPM SYNC ...) */
         }
-        ui.tap_t = 0;
     }
     if (FM1B_BLE && ui.rec_t) {             /* REC: held a second, Bluetooth on / off; a press, a device */
         if (btn >> B_REC & 1u) {
@@ -1992,6 +2011,7 @@ void app_ui_init(void)
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
     fx_load();                               /* the knobs as saved (or their defaults), posted to the engine */
+    bpm_sync_post(set.sync3 ^ 3u);           /* the BPM SYNC as saved (a fresh install: AUTO) */
     ui.redraw = 1;
 }
 
@@ -2101,11 +2121,12 @@ void app_frame(void)
     input();
     speak();
     {   /* the BPM sync's mode (CC 40 / REC), a tap tempo found, a TAP / ARM landing on its bar line: said */
-        static uint8_t mode_seen = 0xFFu; static uint32_t tap_seen, nudge_seen;
+        static uint8_t mode_seen = 0xFFu, settle; static uint32_t tap_seen, nudge_seen;
         static const char *const MODE[4] = {"OFF", "ARM", "FOLLOW", "AUTO"};
         const uint8_t m = sc_eng.cauto.on ? 3u : sc_bpm_st.mode, landed = sc_bpm_st.nudges != nudge_seen;
         char n[10];
-        if (m != mode_seen) { if (mode_seen != 0xFFu && !(m == 1u && ui.bpm_wait) && !(m == 0u && mode_seen == 1u && landed))   /* (ARM: said by REC / CLOCK SET) */ app_say("BPM SYNC", MODE[m & 3u]); mode_seen = m; }
+        if (settle < 60u) settle++;          /* (the boot's saved mode posted: not said) */
+        if (m != mode_seen) { if (settle >= 60u && !(m == 1u && ui.bpm_wait) && !(m == 0u && mode_seen == 1u && (landed || ui.bpm_wait)))   /* (ARM: said by REC / CLOCK SET) */ app_say("BPM SYNC", MODE[m & 3u]); mode_seen = m; }
         if (sc_bpm_st.tap_x100 != tap_seen) { tap_seen = sc_bpm_st.tap_x100; dec_text(n, (int32_t)(tap_seen / 10u)); app_say("TAP TEMPO", n); }
         if (sc_bpm_st.nudges != nudge_seen) {
             nudge_seen = sc_bpm_st.nudges;
@@ -2319,6 +2340,7 @@ void app_file_changed(uint32_t obj)      /* the computer replaced the settings: 
     wave_post();
     route_post();
     fx_load();
+    bpm_sync_post(set.sync3 ^ 3u);
     set_dirty = 0;
     ui.redraw = 1;
 }

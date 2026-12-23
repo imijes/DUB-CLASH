@@ -1,11 +1,13 @@
 # The BPM sync on the FM-1's own buttons (app.c rec_tap, bpm.h) and the MIXER SENDS wobble (echo.h CC 79 / 58 / 57).
 # REC, off the GLO pages: each press a TAP (three in a run set a tempo, at the next bar line), held 0.5 s an ARM.
-# On a GLO page REC keeps Bluetooth's (a press a device, a 1 s hold on / off). CC 40 sets the mode; CC 117 turns AUTO off.
+# Held 2 s: the BPM SYNC's next (OFF, FOLLOW, AUTO), saved; a fresh install starts in AUTO. On a GLO page REC keeps Bluetooth's (a press a device, a 1 s hold on / off). CC 40 sets the mode; CC 117 turns AUTO off.
 listen
 wait 300
 expect sc_clock_bpm 12000
 expect sc_bpm_mode 0
+expect sc_clk_auto 1
 expect sc_rec_led 0
+unsaid BPM SYNC
 press REC
 wait 40
 said TAP 1
@@ -31,12 +33,13 @@ said CLOCK SET 99
 expect sc_clock_bpm >9900
 expect sc_clock_bpm <10100
 unsaid BPM SYNC
-# held 0.5 s: ARM (no audio: it waits for a lock)
+# let go after 0.5 s: ARM (no audio: it waits for a lock)
 wait 2500
 press REC
 wait 600
-said BPM ARM WAITS FOR A LOCK
 release REC
+wait 40
+said BPM ARM WAITS FOR A LOCK
 expect sc_bpm_mode 1
 # CC 40 (one-shot channel 10): 0 off, 64 FOLLOW, 127 AUTO; CC 117 a hand-picked source: AUTO off
 midi B9 28 00
@@ -57,6 +60,33 @@ expect sc_bpm_mode 2
 said BPM SYNC FOLLOW
 midi B9 28 00
 wait 40
+# REC held 2 s: OFF -> FOLLOW -> AUTO -> OFF (no ARM on the way), saved: SAVE lit, AUTO kept over a restart
+wait 2500
+press REC
+wait 2100
+said BPM SYNC FOLLOW
+unsaid BPM ARM
+release REC
+wait 40
+expect sc_bpm_mode 2
+press REC
+wait 2100
+release REC
+wait 40
+said BPM SYNC AUTO
+expect sc_clk_auto 1
+tap SAVE
+wait 30
+reboot
+wait 1200
+expect sc_clk_auto 1
+press REC
+wait 2100
+release REC
+wait 40
+said BPM SYNC OFF
+expect sc_clk_auto 0
+expect sc_bpm_mode 0
 # a GLO page: REC is Bluetooth's, no TAP
 tap GLO
 wait 40
