@@ -3010,6 +3010,30 @@ static void test_reverb(void)
         printf("   EQ LEVELS: MIDS +6 dB %.2f dB, off %.1f dB, back to 0 dB %.2f dB\n", 20 * log10(eq[0]), 20 * log10(eq[1] + 1e-9), 20 * log10(eq[2]));
         CHECK("EQ LEVELS (CC 54-57): a band +6 dB, off (> 30 dB down), back at 0 dB the block untouched (bit for bit), FX-gated",
               fabs(20 * log10(eq[0]) - 6.0) < 0.6 && eq[1] < 0.03 && !memcmp(qb, qr, SC_BLOCK * 2) && !pq.iso_on && sc_cc_fx(SC_CC_ISO_LVL)); }
+      { static sc_phaser ph; static int32_t pa[2][4096]; int32_t pb[4096];   // phaser FEEDBACK: 0 bit for bit, more sharpens the notches
+        for (int k = 0; k < 2; k++) {
+            sc_phaser_init(&ph, 44100); sc_phaser_set_depth(&ph, 127); sc_phaser_set_fb(&ph, k ? 127 : 0);
+            for (int j = 0; j < 4096; j++) pa[k][j] = (int32_t)(8000.0 * sin(j * 0.37) + 5000.0 * sin(j * 0.011));
+            for (int j = 0; j < 4096; j += 32) sc_phaser_process(&ph, pa[k] + j, 32); }
+        sc_phaser_init(&ph, 44100); sc_phaser_set_depth(&ph, 127);
+        for (int j = 0; j < 4096; j++) pb[j] = (int32_t)(8000.0 * sin(j * 0.37) + 5000.0 * sin(j * 0.011));
+        for (int j = 0; j < 4096; j += 32) sc_phaser_process(&ph, pb + j, 32);
+        int same0 = !memcmp(pb, pa[0], sizeof pb), diff = memcmp(pa[0], pa[1], sizeof pb) != 0, big = 0;
+        for (int j = 0; j < 4096; j++) big |= pa[1][j] > 200000 || pa[1][j] < -200000;
+        CHECK("phaser FEEDBACK (CC 52): 0 as before (bit for bit), 127 changes the sound and stays bounded", same0 && diff && !big && sc_cc_fx(SC_CC_PHASER_FB)); }
+      { rv_fresh(SC_RV_ROOM, 64, 64, 64); memset(ec_in, 0, sizeof ec_in); ec_in[1000] = 16000; rv_run(ec_in, ec_out, 8000);
+        const int32_t now = ec_absmax(ec_out, 1000, 1000 + 1500);
+        rv_fresh(SC_RV_ROOM, 64, 64, 64); sc_reverb_cc(&rv, SC_CC_REVERB_K4, 127); rv_run(ec_in, ec_out, 8000);
+        const int32_t pre = ec_absmax(ec_out, 1000, 1000 + 1500);
+        CHECK("reverb K4 (CC 63): ROOM's PRE-DELAY at 127 holds the room back (~100 ms)", now > 20 && pre < now / 10); }
+      { static sc_echo es; double sr[2]; memset(ec_in, 0, sizeof ec_in); ec_sine(ec_in, 22050, 300, 30000, 0);
+        for (int k = 0; k < 2; k++) {
+            sc_echo_init(&es, dub_buf, SC_DUB_SEND_BYTES / 2, SC_DUB_SEND_BYTES); sc_echo_set_send(&es, SC_Q15_ONE);
+            sc_echo_cc(&es, SC_CC_ECHO_INPUT, 127); sc_echo_cc(&es, SC_CC_ECHO_SAT, k ? 0 : 64);
+            ec_run(&es, ec_in, ec_out, 22050); sr[k] = ec_rms(ec_out, 11025, 22050); }
+        printf("   echo SATURATION 64 / 0 on a hot input: wet rms %.0f / %.0f\n", sr[0], sr[1]);
+        CHECK("echo SATURATION (CC 49): a lower knee squashes a hot tape harder; MULTI-HEAD / SPRING CCs FX-gated",
+              sr[1] < sr[0] * 0.8 && sc_cc_fx(SC_CC_ECHO_MULTI) && sc_cc_fx(SC_CC_ECHO_SP_DECAY)); }
       CHECK("EXT LEVEL (CC 9): the external sources' level, 127 unity (bit for bit), FX-gated", xl);
       CC10(SC_CC_INT_LEVEL, 64); sc_engine_render(&en, out, SC_BLOCK); int il = en.intl.target == 64 * 258;
       CC10(SC_CC_INT_LEVEL, 127); sc_engine_render(&en, out, SC_BLOCK); il &= en.intl.target == SC_Q15_ONE && sc_cc_fx(SC_CC_INT_LEVEL);

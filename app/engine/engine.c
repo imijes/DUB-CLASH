@@ -427,7 +427,9 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             dispatch(e, &x);
         }
         clash_cues(e);
-        e->echo.bpm_x100 = e->clock.bpm_x100; e->fx_n = k;   // the job's settings: all set before the handoff
+        // the echo's TEMPO SYNC follows the engine's tempo: the internal clock's (set by SC_EV_TEMPO: the seam for a later
+        // BPM from the BT / USB audio, clocksrc.h), or, on an external MIDI clock, the tempo measured from it
+        e->echo.bpm_x100 = e->csrc.src != SC_CLK_INT && e->csrc.bpm_x100 ? e->csrc.bpm_x100 : e->clock.bpm_x100; e->fx_n = k;   // the job's settings: all set before the handoff
         int on2 = sc_cpu2_run(e->cpu2, SC_FAR(sc_engine_fx_job), e);   // the FX bus on CPU2, beside the dry block
         SC_FAR(sc_synth_render)(&e->synth, e->dry, k);
         sc_groove_tick(&e->groove, e->clock.tick);

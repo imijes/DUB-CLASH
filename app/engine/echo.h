@@ -59,6 +59,10 @@ enum { SC_CC_ECHO_VOL = 75, SC_CC_ECHO_INPUT, SC_CC_ECHO_BASS, SC_CC_ECHO_TREBLE
 #define SC_CC_ECHO_MODE 83
 #define SC_CC_ECHO_BPQ 59        // the send's band-pass (fmath.h sc_sbp): its Q (0 off), its centre
 #define SC_CC_ECHO_BPF 60
+#define SC_CC_ECHO_MULTI 48       // ECHO VOICE (BS2's): MULTI-HEAD, the loop x 0.5 .. 1.5 while two or more heads play
+#define SC_CC_ECHO_SAT 49         // ...SATURATION, the tape's knee x 0.25 .. 4 (64 as modelled)
+#define SC_CC_ECHO_SP_DRIP 50     // ...the spring's DRIP (dispersion) and DECAY (RT60), as the reverb's SPRING (tank.h)
+#define SC_CC_ECHO_SP_DECAY 51
 #define SC_CC_ECHO_FEEDBACK 8    // BS2 ECHO VOICE's FEEDBACK: the loop gain x 0.5 .. 1.5 (64 x 1: as modelled)
 #define SC_CC_ECHO_WOBBLE 58     // WOW / FLUTTER on one knob: 0 the slow wow x 2 and no flutter, 64 both as modelled,
                                  // 127 no wow and the flutter x 2 (BS2 ECHO VOICE's WOW DEPTH and FLUTTER); WOW the depth
@@ -68,7 +72,10 @@ typedef struct {
     int16_t *tape; uint32_t len, w;   // the tape (pool, 44.1 kHz), the record head
     float    rate, vol, bass, treble, wow, spring, ig;   // the knobs 0..1 (bs2_se.c's), INPUT's gain
     sc_sbp   bp;                      // the send's band-pass, before the tape
-    float    fbk, ww, wf;             // FEEDBACK's scale; WOW / FLUTTER's scales of the wow and the flutter
+    float    fbk, ww, wf;
+    float    multi, knee;             // ECHO VOICE: MULTI-HEAD's scale, the tape's knee (SATURATION)
+    uint32_t sp_idle;                 // ...its sleep, samples after its input stops (with its RT60)
+    uint8_t  sp_drip, sp_dec;         // ...the spring's DRIP, DECAY (CC scale)             // FEEDBACK's scale; WOW / FLUTTER's scales of the wow and the flutter
     uint8_t  heads, sync, push, held, clearing, asleep;
     uint8_t  mode, sp_on;             // MODE 0..11 (1..12 shown); the spring in it (modes 5..12)
     uint8_t  tone;                    // TREBLE's CC value (the SPACE macro's echo tone)
@@ -106,7 +113,7 @@ void sc_echo_panic(sc_echo *e);                      // send and intensity 0 now
 uint32_t sc_echo_clear_samples(const sc_echo *e);    // output samples a panic's clear takes (the master's hold)
 float sc_echo_target(const sc_echo *e);              // head 1's time the motor heads for, samples
 int  sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v);  // 1 when cc was the echo's
-SC_AI int sc_echo_spring_idle(const sc_echo *e) { return !e->sp.l || !e->sp_on || e->spring <= 0.0f || e->sidle >= SC_TANK_IDLE; }
+SC_AI int sc_echo_spring_idle(const sc_echo *e) { return !e->sp.l || !e->sp_on || e->spring <= 0.0f || e->sidle >= e->sp_idle; }
 SC_AI int sc_echo_tape_idle(const sc_echo *e) { return !e->heads || e->quiet >= e->len; }
 SC_AI int sc_echo_idle(const sc_echo *e) { return e->asleep; }
 // Silent: asleep, or awake with a send but the tape and the spring both asleep (the engine's quiet: no tail rings)

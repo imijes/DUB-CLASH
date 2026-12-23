@@ -22,7 +22,7 @@
 #define SC_TANK_LOW_HZ  400.0f    // and their low cut
 #define SC_TANK_TONE_HZ 1600.0f   // the output band's top, as modelled
 #define SC_TANK_GAIN    1.9f      // full level (REVERB VOLUME 127's)
-#define SC_TANK_IDLE    176400u   // asleep 4 s after its input stops (its tail out)
+#define SC_TANK_IDLE    176400u   // asleep 4 s after its input stops at RT60 2.9 s (as modelled; scaled with its RT60)
 
 typedef struct {
     float   *l;                   // its lines (SC_TANK_FLOATS; 0: none)
@@ -33,6 +33,11 @@ typedef struct {
     uint32_t w, odd;
 } sc_tank;
 
+// a DECAY / DRIP knob's voicing (CC scale, 64 as modelled): RT60 0.7 .. 5 s (2.9 s at 64) as the loop's gain at 1 kHz;
+// the dispersion 0.35 .. 0.85 (0.6 at 64)
+FM_AI float sc_tank_rt_of(uint8_t v) { return fm_clampf(2.9f * fm_exp2f(((float)(v & 127u) - 64.0f) / 32.0f), 0.7f, 5.0f); }
+FM_AI float sc_tank_g_of(float rt) { return SC_TANK_G / 0.912f * fm_exp2f(-3.0f * 3.321928f * 0.0385f / rt); }
+FM_AI float sc_tank_a_of(uint8_t v) { return fm_clampf(SC_TANK_A + ((float)(v & 127u) - 64.0f) * (0.25f / 64.0f), 0.35f, 0.85f); }
 void  sc_tank_init(sc_tank *t, float *lines);                   // as modelled; states and lines cleared
 void  sc_tank_voice(sc_tank *t, float a, float g, float tone_hz);   // the voicing (between FX jobs)
 void  sc_tank_clear(sc_tank *t);                                // states and lines to 0 (RAM code)

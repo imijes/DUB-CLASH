@@ -33,7 +33,8 @@ _Static_assert(SC_TANK_FLOATS <= SC_RV_BUF, "SPRING's tank runs on the reverb's 
 // 12 THROW (>= 64 held: the send to unity in 10 ms, back on release), 13 KILL TAIL (>= 64: the output faded out over
 // 10 ms, then the lines cleared). 86 SPACE is the engine's (it reaches the echo too).
 enum { SC_CC_SPACE = 86, SC_CC_REVERB_SEND = 87, SC_CC_REVERB_DECAY = 89, SC_CC_REVERB_TONE = 90 };
-enum { SC_CC_REVERB_BPQ = 61, SC_CC_REVERB_BPF = 62,   // the send's band-pass (fmath.h sc_sbp): Q (0 off), centre
+enum { SC_CC_REVERB_BPQ = 61, SC_CC_REVERB_BPF = 62, SC_CC_REVERB_K4 = 63,   // K4: ROOM / CHAMBER / GATED PRE-DELAY,
+       // PLATE / HALL MOD DEPTH (x1 .. x3), SPRING DWELL (the tank driven to +12 dB); 0 as modelled   // the send's band-pass (fmath.h sc_sbp): Q (0 off), centre
        SC_CC_REVERB_TYPE = 81, SC_CC_REVERB_K3 = 82, SC_CC_REVERB_LEVEL = 84, SC_CC_REVERB_THROW = 12, SC_CC_REVERB_KILL = 13 };
 
 typedef struct {                  // the reverb as its knobs set it (bs2_fx.c's fx_rv_t), at half the rate
@@ -46,6 +47,7 @@ typedef struct {
     float   *buf; int16_t *pre;   // the pool's (0: detached, adds nothing)
     sc_rv_ring ring[SC_RV_NRL + SC_RV_NAP];
     sc_tank  tank;                // SPRING (its lines: buf)
+    float    dwell;               // ...its input drive (K4)
     sc_sbp   bp;                  // the send's band-pass, before the room
     float    in, lp[SC_RV_NRL], g[SC_RV_NRL];   // the input's filter, the walls', each line's feedback
     sc_rv_cfg c;                  // as set
@@ -57,7 +59,7 @@ typedef struct {
     sc_ramp  send;                // Q15, per sample
     sc_ramp  out;                 // Q15: KILL TAIL's fade (back to unity once the lines are cleared)
     int16_t  send_set;
-    uint8_t  sel, par[3], level;  // TYPE; DECAY, TONE, the third; LEVEL (CC values)
+    uint8_t  sel, par[4], level;  // TYPE; DECAY, TONE, the third, K4; LEVEL (CC values)
     uint8_t  thrown, killing;     // THROW held; KILL TAIL fading
 } sc_reverb;
 

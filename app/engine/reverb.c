@@ -26,34 +26,37 @@ static void apply(sc_reverb *r)
     float x[3], u[3];
     for (uint32_t i = 0; i < 3u; i++)
         x[i] = fm_exp2f(((float)r->par[i] - 64.0f) / 32.0f), u[i] = (float)r->par[i] * (1.0f / 127.0f);   // x0.25 .. x4; 0 .. 1
-    const float pre_ms = 100.0f * u[2] * u[2], gate_ms = 60.0f + 540.0f * u[0];
+    const float u4 = (float)r->par[3] * (1.0f / 127.0f);   // K4 (0: as modelled): PRE-DELAY, MOD DEPTH or DWELL
+    const float pre_ms = 100.0f * u[2] * u[2], pre4_ms = 100.0f * u4 * u4, gate_ms = 60.0f + 540.0f * u[0];
     sc_rv_cfg c = {t, 1.0f, 0.3f, 0.25f, WET * (float)r->level / 64.0f * RV_GAIN[t], 0.6f, 1.0f, 0.0f, 0.0f, 0u, 0u};
     switch (t) {
     case SC_RV_ROOM:
         c.rt = x[0] * RT_ROOM, c.damp = fm_minf((1.0f - DAMP_ROOM) * x[1], 1.0f), c.in_k = IN_ROOM * x[2];
+        c.pre = (uint32_t)(pre4_ms * (FS / 1000.0f));
         break;
     case SC_RV_PLATE:                 // bright, dense, swept; DAMPING up: darker
-        c.rt = x[0] * 1.8f, c.damp = fm_minf(0.5f / x[1], 1.0f), c.in_k = 0.5f, c.ap = 0.72f, c.mdep = 6.0f;
+        c.rt = x[0] * 1.8f, c.damp = fm_minf(0.5f / x[1], 1.0f), c.in_k = 0.5f, c.ap = 0.72f, c.mdep = 6.0f * (1.0f + 2.0f * u4);
         c.pre = (uint32_t)(pre_ms * (FS / 1000.0f));
         break;
     case SC_RV_HALL:
-        c.rt = x[0] * 3.0f, c.size = 0.5f + 0.5f * u[1], c.damp = 0.3f, c.in_k = 0.25f, c.ap = 0.65f, c.mdep = 12.0f;
+        c.rt = x[0] * 3.0f, c.size = 0.5f + 0.5f * u[1], c.damp = 0.3f, c.in_k = 0.25f, c.ap = 0.65f, c.mdep = 12.0f * (1.0f + 2.0f * u4);
         c.pre = (uint32_t)(pre_ms * (FS / 1000.0f));
         break;
     case SC_RV_CHAMBER:
         c.rt = x[0] * 1.2f, c.damp = fm_minf(0.2f * x[1], 1.0f), c.in_k = 0.15f, c.ap = 0.55f, c.early = u[2];
+        c.pre = (uint32_t)(pre4_ms * (FS / 1000.0f));
         break;
     case SC_RV_SPRING: {              // the RE-201 tank, voiced: RT60 from DECAY (its loop's gain at 1 kHz), TONE, dispersion
-        const float rt = fm_clampf(2.9f * x[0], 0.7f, 5.0f);
-        c.rt = 2.0f;                  // (its sleep: 4 s, twice this)
-        sc_tank_voice(&r->tank, fm_clampf(SC_TANK_A + ((float)r->par[2] - 64.0f) * (0.25f / 64.0f), 0.35f, 0.85f),
-                      SC_TANK_G / 0.912f * fm_exp2f(-3.0f * 3.321928f * 0.0385f / rt),
-                      fm_clampf(SC_TANK_TONE_HZ * x[1], 800.0f, 4000.0f));
+        const float rt = sc_tank_rt_of(r->par[0]);
+        c.rt = rt;                    // (its sleep: twice this)
+        sc_tank_voice(&r->tank, sc_tank_a_of(r->par[2]), sc_tank_g_of(rt), fm_clampf(SC_TANK_TONE_HZ * x[1], 800.0f, 4000.0f));
+        r->dwell = 1.0f + 3.0f * u4;  // K4 DWELL: the tank driven up to +12 dB
         break;
     }
     default:                          // GATED: a long dense tail, cut
         c.rt = 2.5f, c.damp = fm_minf(0.3f * x[1], 1.0f), c.in_k = 0.4f, c.ap = 0.4f + 0.35f * u[2];
         c.glen = (uint32_t)(gate_ms * (FS / 1000.0f));
+        c.pre = (uint32_t)(pre4_ms * (FS / 1000.0f));
         break;
     }
     c.pre = c.pre > 2u * SC_RV_PRE_N ? 2u * SC_RV_PRE_N : c.pre;
@@ -74,7 +77,7 @@ static void apply(sc_reverb *r)
 void sc_reverb_init(sc_reverb *r)
 {
     *r = (sc_reverb){0};
-    r->type = SC_RV_NTYPE; r->sel = SC_RV_ROOM; r->par[0] = r->par[1] = r->par[2] = r->level = 64u;
+    r->type = SC_RV_NTYPE; r->sel = SC_RV_ROOM; r->par[0] = r->par[1] = r->par[2] = r->level = 64u; r->dwell = 1.0f;
     sc_ramp_set(&r->send, 0); sc_ramp_set(&r->out, SC_Q15_ONE);
     sc_tank_init(&r->tank, 0);
     sc_sbp_set(&r->bp, 64, 0);
@@ -116,7 +119,7 @@ void sc_reverb_kill(sc_reverb *r)
     if (r->idle >= r->idle_n) { clear(r); return; }   // asleep: nothing to fade
     r->killing = 1; sc_ramp_to(&r->out, 0, SC_RV_RAMP);
 }
-void sc_reverb_set(sc_reverb *r, uint32_t i, uint8_t v) { if (i < 3u) { r->par[i] = v & 127u; apply(r); } }
+void sc_reverb_set(sc_reverb *r, uint32_t i, uint8_t v) { if (i < 4u) { r->par[i] = v & 127u; apply(r); } }
 void sc_reverb_set_type(sc_reverb *r, uint8_t type) { r->sel = type < SC_RV_NTYPE ? type : SC_RV_ROOM; apply(r); }
 void sc_reverb_panic(sc_reverb *r)
 {
@@ -130,6 +133,7 @@ int sc_reverb_cc(sc_reverb *r, uint8_t cc, uint8_t v)
     else if (cc == SC_CC_REVERB_DECAY) sc_reverb_set(r, 0, v);
     else if (cc == SC_CC_REVERB_TONE) sc_reverb_set(r, 1, v);
     else if (cc == SC_CC_REVERB_K3) sc_reverb_set(r, 2, v);
+    else if (cc == SC_CC_REVERB_K4) sc_reverb_set(r, 3, v);
     else if (cc == SC_CC_REVERB_LEVEL) { r->level = v & 127u; apply(r); }
     else if (cc == SC_CC_REVERB_THROW) sc_reverb_throw(r, v >= 64u);
     else if (cc == SC_CC_REVERB_KILL) { if (v >= 64u) sc_reverb_kill(r); }
@@ -237,7 +241,7 @@ SC_HOT void sc_reverb_process(sc_reverb *r, const int16_t *dry, int16_t *io, uin
             const int16_t s = sc_mul_q15(dry[i], sc_ramp_next(&r->send));
             if (s) r->idle = 0; else if (r->idle < r->idle_n) r->idle++;
             if (r->idle >= r->idle_n) continue;
-            io[i] = sc_f16((float)io[i] + sc_tank_next(&r->tank, sc_sbp_tick(&r->bp, (float)s)) * k * (float)sc_ramp_next(&r->out));
+            io[i] = sc_f16((float)io[i] + sc_tank_next(&r->tank, sc_sbp_tick(&r->bp, (float)s) * r->dwell) * k * (float)sc_ramp_next(&r->out));
         }
         if (r->killing && (sc_ramp_done(&r->out) || r->idle >= r->idle_n)) { sc_tank_clear(&r->tank); r->killing = 0; sc_ramp_set(&r->out, SC_Q15_ONE); }
         return;

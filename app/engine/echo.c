@@ -67,7 +67,7 @@ SC_HOT static void rest(sc_echo *e)   // the filters' and the spring's states to
     lp_set(e, e->m);
     sc_tank_clear(&e->sp);
     sc_sbp_rest(&e->bp);
-    e->sidle = SC_TANK_IDLE;
+    e->sidle = e->sp_idle;
 }
 
 void sc_sbp_set(sc_sbp *b, uint8_t f, uint8_t r)
@@ -82,7 +82,7 @@ int sc_echo_init(sc_echo *e, int16_t *buf, uint32_t len, uint32_t cap_bytes)
     e->tape = buf; e->len = len;
     for (uint32_t i = 0; i < len; i++) buf[i] = 0;
     e->rate = 0.5f, e->vol = 0.5f, e->bass = 0.5f, e->treble = 0.5f, e->wow = 0.1f, e->spring = 0.5f, e->ig = 1.0f;
-    e->fbk = e->ww = e->wf = 1.0f;
+    e->fbk = e->ww = e->wf = e->multi = 1.0f; e->knee = SC_ECHO_SAT; e->sp_drip = e->sp_dec = 64u; e->sp_idle = SC_TANK_IDLE;
     sc_sbp_set(&e->bp, 64, 0);
     e->heads = 1u; e->tone = 64u; e->sync = SC_ECHO_FREE; e->bpm_x100 = 12000u;
     e->send_set = 0; e->fb_set = SC_ECHO_FB_MAX / 2;   // INTENSITY 0.5 (bs2_se.c's)
@@ -161,6 +161,16 @@ int sc_echo_cc(sc_echo *e, uint8_t cc, uint8_t v)
     else if (cc == SC_CC_ECHO_WOW) e->wow = u;
     else if (cc == SC_CC_ECHO_BPQ) sc_sbp_set(&e->bp, e->bp.f, v);
     else if (cc == SC_CC_ECHO_BPF) sc_sbp_set(&e->bp, v, e->bp.r);
+    else if (cc == SC_CC_ECHO_MULTI) e->multi = 0.5f + (float)(v & 127u) * (1.0f / 128.0f);
+    else if (cc == SC_CC_ECHO_SAT) e->knee = SC_ECHO_SAT * fm_exp2f(((float)(v & 127u) - 64.0f) / 32.0f);
+    else if (cc == SC_CC_ECHO_SP_DRIP || cc == SC_CC_ECHO_SP_DECAY) {
+        if (cc == SC_CC_ECHO_SP_DRIP) e->sp_drip = v & 127u; else e->sp_dec = v & 127u;
+        const float rt = sc_tank_rt_of(e->sp_dec);
+        sc_tank_voice(&e->sp, sc_tank_a_of(e->sp_drip), sc_tank_g_of(rt), SC_TANK_TONE_HZ);
+        const int asleep = e->sidle >= e->sp_idle;
+        e->sp_idle = (uint32_t)((float)SC_TANK_IDLE * rt * (1.0f / 2.9f));   // its sleep with its tail
+        if (asleep) e->sidle = e->sp_idle;
+    }
     else if (cc == SC_CC_ECHO_FEEDBACK) e->fbk = 0.5f + (float)(v & 127u) * (1.0f / 128.0f);
     else if (cc == SC_CC_ECHO_WOBBLE) {   // a crossfade, 64 both x 1, as TILT's bass / treble
         const float b = (float)(v & 127u);
@@ -215,7 +225,7 @@ SC_HOT static float tape_next(sc_echo *e, float x, float fb, int16_t hg)
     e->h2 = a * (e->h2 + e->h1 - e->hx2), e->hx2 = e->h1;
     sum = bq(&e->lp, e->h2);                                 // and its high cut
     x += SC_ECHO_ASYM * fm_fabsf(x);
-    float rec = SC_ECHO_SAT * fm_tanhf((x + sum * fb) * (1.0f / SC_ECHO_SAT));
+    float rec = e->knee * fm_tanhf((x + sum * fb) / e->knee);
     e->quiet = fm_fabsf(rec) < 0.5f ? e->quiet + 1u : 0u;
     int16_t r = sc_f16(rec);
     if (hg) {                                                // HOLD: the record head copies the longest tap
@@ -245,17 +255,18 @@ SC_HOT void sc_echo_process(sc_echo *e, const int16_t *dry, int16_t *wet, uint32
         if (still) { e->m = e->d = target(e), e->dv = 0.0f; for (uint32_t i = 0; i < n; i++) wet[i] = 0; return; }
         e->asleep = 0;
     }
+    const float mh = e->heads & (e->heads - 1u) ? e->multi : 1.0f;   // MULTI-HEAD: two or more heads
     for (uint32_t i = 0; i < n; i++) {
         const float x = sc_sbp_tick(&e->bp, (float)dry[i] * (float)sc_ramp_next(&e->send) * (1.0f / 32768.0f) * e->ig);
-        const float fb = (float)sc_ramp_next(&e->fb) * (e->fbk / (float)SC_ECHO_FB_ONE);
+        const float fb = (float)sc_ramp_next(&e->fb) * (e->fbk * mh / (float)SC_ECHO_FB_ONE);
         const int16_t hg = sc_ramp_next(&e->hold);
         const int on = fm_fabsf(x) >= 0.5f;
         float out = 0.0f;
         if (e->heads && (on || e->quiet < e->len || hg)) out = tape_next(e, x, fb, hg);
         else e->m = e->d = target(e), e->dv = 0.0f;         // the tape asleep (or stopped): the motor where it's set
         if (e->sp.l && e->sp_on && e->spring > 0.0f) {
-            e->sidle = on ? 0u : e->sidle + (e->sidle < SC_TANK_IDLE);
-            if (e->sidle < SC_TANK_IDLE) out += sc_tank_next(&e->sp, x) * (SC_TANK_GAIN * e->spring * e->spring);
+            e->sidle = on ? 0u : e->sidle + (e->sidle < e->sp_idle);
+            if (e->sidle < e->sp_idle) out += sc_tank_next(&e->sp, x) * (SC_TANK_GAIN * e->spring * e->spring);
         }
         wet[i] = sc_f16(out);
     }

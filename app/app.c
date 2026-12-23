@@ -7,7 +7,9 @@
  * gfx.c and announce.c are in scope. */
 #include "fastmath.h"
 
-#define SET_MAGIC 0x33534353u            /* "SCS3": the settings record, version 3 (+ the FX / mixer knobs); another magic loads defaults */
+#define SET_MAGIC 0x34534353u            /* "SCS4": the settings record, version 4 (+ the FX / mixer knobs, 64 B); another magic loads defaults */
+#define SET_MAGIC_SCS3 0x33534353u       /* "SCS3": version 3's 48 bytes (fewer knobs), migrated (the knobs defaulted) */
+#define SET_SCS3_BYTES 48
 #define SET_MAGIC_SCS2 0x32534353u       /* "SCS2": version 2's 16 bytes (four tracks), migrated (the knobs defaulted) */
 #define SET_SCS2_BYTES 16
 #define SET_MAGIC_SCS1 0x31534353u       /* "SCS1": version 1's 12 bytes (two tracks), migrated (bass / FX channels OFF) */
@@ -15,8 +17,9 @@
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
-#define FX_PAGES 3u                      /* FX's subpages: ECHO, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
-#define FX_CTLS 10u                      /* ...their controls, K1..K4 each at most */
+#define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
+enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
+#define FX_CTLS 16u                      /* ...their controls, K1..K4 each at most */
 #define DECK_TRICKS 4u                   /* SEL's deck tricks: REWIND, NEXT, BACK, PULL-UP */
 typedef struct {
     uint32_t magic;
@@ -27,13 +30,16 @@ typedef struct {
     uint8_t follow_chan, follow_track;   /* the follow channel (0..15 or SC_CHAN_OFF) and the track it plays */
     uint8_t rsv[3];
     struct {                             /* SCS3: every mapped FX / mixer knob, CC scale (0..127), as SAVE found them */
-        uint8_t fxv[10];                 /* ECHO K1-K4, REVERB K1-K3, PHASER K1-K3 (FX_CTL's order) */
+        uint8_t fxv[16];                 /* ECHO, ECHO VOICE, REVERB, PHASER: K1-K4 each (FX_CTL's order) */
         uint8_t se_mode, rv_type;        /* ECHO MODE (0..11), REVERB TYPE (0..SC_RV_NTYPE - 1) */
         uint8_t bp[2][2];                /* the send band-passes: [echo, reverb][Q, centre] */
         uint8_t se_send, rv_send;        /* MIXER SENDS */
         uint8_t mx_ext, mx_echo, rv_lvl, siren_lvl, mx_int;   /* MIXER LEVELS: SELECT, K1-K4 */
         uint8_t hpf[2], eq[4];           /* PREAMP: the send HPFs, the bands' EQ levels */
-        uint8_t rsv[3];
+        uint8_t sw_mode, sw_q, sw_f;     /* PHASER's encoders: the sweep filter */
+        uint8_t mute_mode, vc;           /* PREAMP: the mutes' mode, the vocal cancel */
+        uint8_t se_in, se_sp, se_wow, se_sync, space;   /* MIXER: the echo's drive, spring, WOW, TEMPO SYNC; SPACE */
+        uint8_t rsv[19];                 /* (room for more knobs: 0 until a version uses them) */
     } fx;
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
@@ -56,11 +62,12 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "engine/engine.h"
 #include "engine/btin_feed.h"
 #include "engine/patrec.h"
+#include "engine/vcancel.h"
 #include "midi/midi_route.h"
 #include "ui/status.h"
 #include "ui/meter.h"
 #include "ui/art.h"
-_Static_assert(sizeof(settings_t) == 48 && SC_TRACK_COUNT == 4, "settings record SCS3: SCS2's 16 bytes, then the knobs' 32");
+_Static_assert(sizeof(settings_t) == 80 && SC_TRACK_COUNT == 4, "settings record SCS4: SCS2's 16 bytes, then the knobs' 64");
 _Static_assert(sizeof(settings1_t) == SET_SCS1_BYTES, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (44.1 kHz, 743 ms) */
 #define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
@@ -309,7 +316,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
         set.octave = o.octave; set.wave = o.wave; set.ble_off = o.ble_off;
         set.chan[SC_TRACK_SYNTH] = o.chan[0]; set.chan[SC_TRACK_SHOT] = o.chan[1];
         set.follow_chan = o.follow_chan; set.follow_track = o.follow_track;
-    } else if (n == SET_SCS2_BYTES && set.magic == SET_MAGIC_SCS2) {   /* version 2: its fields kept, the knobs defaulted */
+    } else if ((n == SET_SCS2_BYTES && set.magic == SET_MAGIC_SCS2) || (n == SET_SCS3_BYTES && set.magic == SET_MAGIC_SCS3)) {   /* version 2: its fields kept, the knobs defaulted */
         fx_defaults();
         set.magic = SET_MAGIC;
     } else if (n == SET_TPL1_BYTES && set.magic == SET_MAGIC_TPL1) {   /* the old record: keep its fields, channels default */
@@ -357,6 +364,10 @@ static struct {
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint8_t se_mode, se_send, se_push;   /* the ECHO subpage's SELECT, its send (MIXER SENDS K1), OCT- held */
+    uint8_t sw_mode, sw_q, sw_f;         /* PHASER's SELECT / PRESET / ALGO: the sweep filter's mode (0 off, 1 BP, 2 notch), Q, centre */
+    uint8_t mute_mode, vc;               /* PREAMP: SELECT the mutes' mode (0 held, 1 latch, 2 solo); OCT- vocal cancel */
+    uint8_t se_in, se_sp;                /* MIXER LEVELS PRESET / ALGO: the echo's INPUT drive, its spring's level */
+    uint8_t se_wow, se_sync, space;      /* MIXER SENDS SELECT / K3 / K4: the echo's WOW depth, TEMPO SYNC (0..6), SPACE */
     uint8_t bp[2][2];                    /* the ECHO / REVERB band-pass: [0 echo, 1 reverb][0 Q (PRESET), 1 centre (ALGO)] */
     uint8_t mix, mx_ext, mx_echo, mx_int;                 /* EDIT: the MIXER page (K1..K4 and the encoders its levels); SELECT's level */
     uint8_t rv_type, rv_send, rv_lvl, rv_throw;   /* the REVERB subpage's SELECT (TYPE), PRESET (SEND); its LEVEL (MIXER K2); OCT- */
@@ -711,13 +722,15 @@ static void glo_turn(int32_t d)
 /* FX's subpages (the top row's FX, either page): the preamp and dub FX, K1..K3 posting their CCs on the FX track
  * (key_post's queue: the path an FX-channel CC takes, no audio-path code of its own); each shows the engine's own
  * state where it keeps one (MIDI may move it too), else the knob's value */
-static const char *const FX_NAME[FX_PAGES] = {"ECHO", "REVERB", "PHASER"};
+static const char *const FX_NAME[FX_PAGES] = {"ECHO", "ECHO VOICE", "REVERB", "PHASER"};
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
     {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"}, {SC_CC_ECHO_FEEDBACK, "FEEDBACK"}, {SC_CC_ECHO_WOBBLE, "WOW-FLUT"},
-    {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"}, {SC_CC_REVERB_K3, "INPUT TONE"},
-    {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"}};
-static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 4, 7, FX_CTLS};   /* each subpage's first control */
-static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 64, 64, 64, 64, 0, 64, 0};
+    {SC_CC_ECHO_MULTI, "MULTI-HEAD"}, {SC_CC_ECHO_SAT, "SATURATION"}, {SC_CC_ECHO_SP_DRIP, "SPRING DRIP"},
+    {SC_CC_ECHO_SP_DECAY, "SPRING DECAY"},
+    {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"}, {SC_CC_REVERB_K3, "INPUT TONE"}, {SC_CC_REVERB_K4, "K4"},
+    {SC_CC_PHASER_STAGES, "STAGES"}, {SC_CC_PHASER_RATE, "RATE"}, {SC_CC_PHASER_DEPTH, "DEPTH"}, {SC_CC_PHASER_FB, "FEEDBACK"}};
+static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 4, 8, 12, FX_CTLS};   /* each subpage's first control */
+static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 0, 0, 64, 0, 0};
 static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES; }
 static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
 {
@@ -731,14 +744,14 @@ static uint32_t fx_sig(void)             /* the engine's FX state: a change redr
            | (q15_pct(sc_eng.dsiren.level.target) ^ q15_pct(sc_eng.phaser.depth.target) << 7
               ^ q15_pct(sc_eng.echo.send.target) << 14 ^ q15_pct(sc_eng.reverb.send.target) << 21 ^ (uint32_t)sc_eng.pre.hpf.step << 25 ^ (uint32_t)sc_eng.spring_hpf.step << 20) << 3;
 }
-static void fx_title(char *t)            /* "FX 2/3 REVERB" */
+static void fx_title(char *t)            /* "FX 3/4 REVERB" */
 {
     char n[4];
     t[0] = 0;
     text_cat(t, "FX ");
     int_text((int32_t)ui.fx, n);
     text_cat(t, n);
-    text_cat(t, "/3 ");
+    text_cat(t, "/4 ");
     text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
 }
 static void fx_say(void) { app_say("FX", FX_NAME[(ui.fx - 1u) % FX_PAGES]); }
@@ -785,9 +798,10 @@ static void echo_enc(uint32_t k, int32_t d)
 }
 /* the REVERB subpage: SELECT its TYPE; K1..K3 the type's own three (Bass Something 2's names), K4 the send */
 static const char *const RV_TYPE[SC_RV_NTYPE] = {"ROOM", "PLATE", "HALL", "CHAMBER", "GATED", "SPRING"};
-static const char *const RV_PN[SC_RV_NTYPE][3] = {{"DECAY", "TONE", "INPUT TONE"}, {"DECAY", "DAMPING", "PRE-DELAY"},
-                                                {"DECAY", "SIZE", "PRE-DELAY"}, {"DECAY", "TONE", "EARLY"},
-                                                {"LENGTH", "TONE", "DENSITY"}, {"DECAY", "TONE", "DRIP"}};
+static const char *const RV_PN[SC_RV_NTYPE][4] = {{"DECAY", "TONE", "INPUT TONE", "PRE-DELAY"},
+                                                {"DECAY", "DAMPING", "PRE-DELAY", "MOD DEPTH"},
+                                                {"DECAY", "SIZE", "PRE-DELAY", "MOD DEPTH"}, {"DECAY", "TONE", "EARLY", "PRE-DELAY"},
+                                                {"LENGTH", "TONE", "DENSITY", "PRE-DELAY"}, {"DECAY", "TONE", "DRIP", "DWELL"}};
 static void rv_type_turn(int32_t d)
 {
     ui.rv_type = (uint8_t)sc_art_clamp((int32_t)ui.rv_type + (d > 0 ? 1 : -1), 0, SC_RV_NTYPE - 1);
@@ -795,6 +809,64 @@ static void rv_type_turn(int32_t d)
     app_say("TYPE", RV_TYPE[ui.rv_type]);
     ui.redraw = 1;
 }
+/* a knob's value said as a number (CC scale), its CC posted: the shared step for the simple controls */
+static void val_turn(uint8_t *v, uint8_t cc, const char *name, int32_t d)
+{
+    char t[8];
+    *v = (uint8_t)sc_art_clamp((int32_t)*v + d * 4, 0, 127);
+    fx_cc(cc, *v);
+    int_text(*v, t);
+    app_say(name, t);
+    ui.redraw = 1;
+}
+static void dec_text(char *t, int32_t x10)   /* x10 tenths as "1.5", "-0.4" */
+{
+    char n[8];
+    const int32_t a = x10 < 0 ? -x10 : x10;
+    t[0] = 0;
+    if (x10 < 0) text_cat(t, "-");
+    int_text(a / 10, n); text_cat(t, n); text_cat(t, "."); int_text(a % 10, n); text_cat(t, n);
+}
+/* PHASER's encoders: the sweep filter (sweep.h, a bus insert before the phaser): SELECT its mode, PRESET its Q
+ * (0.7 .. 4), ALGO its centre (200 Hz .. 5 kHz) */
+static void sweep_enc(uint32_t k, int32_t d)
+{
+    static const char *const MODE[3] = {"OFF", "BAND-PASS", "NOTCH"};
+    char t[12];
+    if (k == EN_SELECT) {
+        ui.sw_mode = (uint8_t)sc_art_clamp((int32_t)ui.sw_mode + (d > 0 ? 1 : -1), 0, 2);
+        fx_cc(SC_CC_SWEEP_MODE, (uint8_t)(ui.sw_mode * 64u - (ui.sw_mode == 2u)));
+        app_say("SWEEP", MODE[ui.sw_mode]);
+    } else {
+        uint8_t *v = k == EN_PRESET ? &ui.sw_q : &ui.sw_f;
+        *v = (uint8_t)sc_art_clamp((int32_t)*v + d * 4, 0, 127);
+        fx_cc(k == EN_PRESET ? SC_CC_SWEEP_Q : SC_CC_SWEEP_FREQ, *v);
+        if (k == EN_PRESET) {
+            dec_text(t, (int32_t)(7.0f * fm_exp2f((float)*v * (2.514573f / 127.0f)) + 0.5f));   /* 0.7 x (4 / 0.7)^(v / 127) */
+        } else {
+            const int32_t hz = (int32_t)(200.0f * fm_exp2f((float)*v * (4.643856f / 127.0f)) + 0.5f);   /* 200 x 25^(v / 127) */
+            char n[8];
+            t[0] = 0;
+            if (hz < 1000) { int_text(hz, n); text_cat(t, n); text_cat(t, "HZ"); }
+            else { dec_text(t, hz / 100); text_cat(t, "KHZ"); }
+        }
+        app_say(k == EN_PRESET ? "SWEEP Q" : "SWEEP FREQ", t);
+    }
+    ui.redraw = 1;
+}
+/* PREAMP's SELECT (both subpages): the mutes' mode (preamp.h: a mute held, latched, or a band soloed) */
+static void mute_mode_turn(int32_t d)
+{
+    static const char *const MODE[3] = {"HELD", "LATCH", "SOLO"};
+    ui.mute_mode = (uint8_t)sc_art_clamp((int32_t)ui.mute_mode + (d > 0 ? 1 : -1), 0, 2);
+    fx_cc(SC_CC_ISO_MODE, (uint8_t)(ui.mute_mode * 64u - (ui.mute_mode == 2u)));
+    app_say("MUTE MODE", MODE[ui.mute_mode]);
+    ui.redraw = 1;
+}
+/* the echo's TEMPO SYNC (MIXER SENDS K3): FREE (its RATE), else a note at the engine's tempo (the internal clock's, or
+ * an external MIDI clock's; a later BT / USB audio BPM sets the internal one: clocksrc.h SC_EV_TEMPO) */
+static const char *const SYNC_NAME[SC_ECHO_NSYNC] = {"FREE", "1/16", "1/8", "1/8D", "1/4", "1/4D", "1/2"};
+static uint8_t sync_cc(uint8_t s) { return s ? (uint8_t)(16u + ((s - 1u) * 112u + 5u) / 6u) : 0u; }
 /* EDIT's MIXER page (either page): each sound path's level. SELECT the external audio (Bluetooth + routed USB, CC 9),
  * K1 the Space Echo's return (its VOLUME, CC 75: as the ECHO page's K3), K2 the reverb's (its LEVEL, CC 84), K3 the
  * dub siren's (CC 19, as LFO held + K1); K4 the internal stream's (CC 53); PRESET, ALGO and OCT- / OCT+ free */
@@ -805,6 +877,15 @@ static void mix_turn(uint32_t k, int32_t d)
         const uint32_t s = k - EN_K1;
         uint8_t *sv = s ? &ui.rv_send : &ui.se_send;
         char st[8];
+        if (k == EN_K3) {
+            ui.se_sync = (uint8_t)sc_art_clamp((int32_t)ui.se_sync + (d > 0 ? 1 : -1), 0, SC_ECHO_NSYNC - 1);
+            fx_cc(SC_CC_ECHO_SYNC, sync_cc(ui.se_sync));
+            app_say("TEMPO SYNC", SYNC_NAME[ui.se_sync]);
+            ui.redraw = 1;
+            return;
+        }
+        if (k == EN_K4) { val_turn(&ui.space, SC_CC_SPACE, "SPACE", d); return; }
+        if (k == EN_SELECT) { val_turn(&ui.se_wow, SC_CC_ECHO_WOW, "WOW", d); return; }
         if (k != EN_K1 && k != EN_K2) return;
         *sv = (uint8_t)sc_art_clamp((int32_t)*sv + d * 4, 0, 127);
         fx_cc(s ? SC_CC_REVERB_SEND : SC_CC_ECHO_SEND, *sv);
@@ -838,7 +919,7 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
     ui.fxv[i] = (uint8_t)v;
     fx_cc(FX_CTL[i].cc, (uint8_t)v);
     int_text(FX_CTL[i].cc == SC_CC_ECHO_WOBBLE ? v - 64 : v, t);   /* (WOW-FLUT: -64 all wow .. +63 all flutter) */
-    app_say(ui.fx == 2u && knob < 3u ? RV_PN[ui.rv_type][knob] : FX_CTL[i].name, t);
+    app_say(ui.fx == FX_REVERB ? RV_PN[ui.rv_type][knob] : FX_CTL[i].name, t);
     ui.redraw = 1;
 }
 
@@ -1087,7 +1168,7 @@ static void input(void)
             ui.sel_t = plat_ms();
             continue;
         }
-        if (ui.fx == 2u && (k == B_OCTDN || k == B_OCTUP)) {   /* the REVERB subpage (either page): THROW, KILL TAIL */
+        if (ui.fx == FX_REVERB && (k == B_OCTDN || k == B_OCTUP)) {   /* the REVERB subpage (either page): THROW, KILL TAIL */
             if (k == B_OCTDN) {
                 ui.rv_throw = 1;
                 fx_cc(SC_CC_REVERB_THROW, 127);
@@ -1099,7 +1180,14 @@ static void input(void)
             ui.redraw = 1;
             continue;
         }
-        if (ui.fx == 1u && (k == B_OCTDN || k == B_OCTUP)) {   /* the ECHO subpage (either page): PUSH, HOLD */
+        if (ui.kill && k == B_OCTDN) {        /* PREAMP (either page): OCT- the vocal cancel, on or off */
+            ui.vc ^= 1u;
+            fx_cc(SC_CC_VCANCEL, ui.vc ? 127 : 0);
+            app_say("VOCAL CANCEL", ui.vc ? "ON" : "OFF");
+            ui.redraw = 1;
+            continue;
+        }
+        if (ui.fx == FX_ECHO && (k == B_OCTDN || k == B_OCTUP)) {   /* the ECHO subpage (either page): PUSH, HOLD */
             if (k == B_OCTDN) {
                 ui.se_push = 1;
                 fx_cc(SC_CC_ECHO_PUSH, 127);
@@ -1229,13 +1317,29 @@ static void input(void)
             hpf_turn(k == EN_ALGO, e);
         } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K4))) {   /* the MIXER page */
             mix_turn(k, e);
+        } else if (ui.mix == 1u && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* LEVELS: the echo's drive, its spring */
+            if (k == EN_ALGO) {
+                val_turn(&ui.se_sp, SC_CC_ECHO_SPRING, "ECHO SPRING", e);
+            } else {
+                char t2[12];
+                ui.se_in = (uint8_t)sc_art_clamp((int32_t)ui.se_in + e * 4, 0, 127);
+                fx_cc(SC_CC_ECHO_INPUT, ui.se_in);
+                dec_text(t2, (int32_t)ui.se_in * 240 / 127 - 120);   /* -12 .. +12 dB (echo.c: 2^(4u - 2)) */
+                text_cat(t2, "DB");
+                app_say("ECHO DRIVE", t2);
+                ui.redraw = 1;
+            }
+        } else if (ui.fx == FX_PHASER && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
+            sweep_enc(k, e);
+        } else if (ui.kill && !ui.glo && k == EN_SELECT) {   /* PREAMP: SELECT the mutes' mode */
+            mute_mode_turn(e);
         } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 4u) {   /* an FX subpage open (either page): its controls */
             fx_turn(k - EN_K1, e);
-        } else if (ui.fx == 1u && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
+        } else if (ui.fx == FX_ECHO && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
             echo_enc(k, e);
-        } else if (ui.fx == 2u && !ui.glo && k == EN_SELECT) {
+        } else if (ui.fx == FX_REVERB && !ui.glo && k == EN_SELECT) {
             rv_type_turn(e);
-        } else if (ui.fx == 2u && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* REVERB: its band-pass */
+        } else if (ui.fx == FX_REVERB && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* REVERB: its band-pass */
             bp_turn(1, k == EN_ALGO, e);
         } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
             if (k == EN_K1)
@@ -1761,13 +1865,16 @@ static void fx_defaults_to(fx_rec_t *f)
     f->bp[0][1] = f->bp[1][1] = f->mx_echo = f->rv_lvl = 64u;
     memset(f->eq, 64, sizeof f->eq);
     f->mx_ext = f->mx_int = f->siren_lvl = 127u;   /* (the siren at unity: siren.h's default) */
+    f->sw_q = f->sw_f = f->se_in = f->se_sp = 64u;  /* (the engine's own defaults: sweep.c, echo.c) */
+    f->se_wow = 13u;                     /* (echo.c's WOW 0.1) */
 }
 static void fx_defaults(void) { fx_defaults_to(&set.fx); }
 static int fx_ok(void)
 {
     const uint8_t *b = (const uint8_t *)&set.fx;
     for (uint32_t i = 0; i < sizeof set.fx; i++) if (b[i] > 127u) return 0;
-    return set.fx.se_mode < SC_ECHO_MODES && set.fx.rv_type < SC_RV_NTYPE;
+    return set.fx.se_mode < SC_ECHO_MODES && set.fx.rv_type < SC_RV_NTYPE && set.fx.sw_mode < 3u && set.fx.mute_mode < 3u
+        && set.fx.vc < 2u && set.fx.se_sync < SC_ECHO_NSYNC;
 }
 static void fx_snap(void)                /* the UI's knobs into the record (SAVE) */
 {
@@ -1778,6 +1885,9 @@ static void fx_snap(void)                /* the UI's knobs into the record (SAVE
     set.fx.mx_ext = ui.mx_ext; set.fx.mx_echo = ui.mx_echo; set.fx.rv_lvl = ui.rv_lvl;
     set.fx.siren_lvl = ui.siren_lvl; set.fx.mx_int = ui.mx_int;
     memcpy(set.fx.hpf, ui.hpf, sizeof set.fx.hpf); memcpy(set.fx.eq, ui.eq, sizeof set.fx.eq);
+    set.fx.sw_mode = ui.sw_mode; set.fx.sw_q = ui.sw_q; set.fx.sw_f = ui.sw_f;
+    set.fx.mute_mode = ui.mute_mode; set.fx.vc = ui.vc;
+    set.fx.se_in = ui.se_in; set.fx.se_sp = ui.se_sp; set.fx.se_wow = ui.se_wow; set.fx.se_sync = ui.se_sync; set.fx.space = ui.space;
 }
 static int fx_unsaved(void)              /* a knob moved since the record was saved or loaded: SAVE lit */
 {
@@ -1799,8 +1909,12 @@ static void fx_load(void)                /* the record's knobs into the UI, each
     ui.mx_ext = set.fx.mx_ext; ui.mx_echo = set.fx.mx_echo; ui.rv_lvl = set.fx.rv_lvl;
     ui.siren_lvl = set.fx.siren_lvl; ui.mx_int = set.fx.mx_int;
     memcpy(ui.hpf, set.fx.hpf, sizeof ui.hpf); memcpy(ui.eq, set.fx.eq, sizeof ui.eq);
+    ui.sw_mode = set.fx.sw_mode; ui.sw_q = set.fx.sw_q; ui.sw_f = set.fx.sw_f;
+    ui.mute_mode = set.fx.mute_mode; ui.vc = set.fx.vc;
+    ui.se_in = set.fx.se_in; ui.se_sp = set.fx.se_sp; ui.se_wow = set.fx.se_wow; ui.se_sync = set.fx.se_sync; ui.space = set.fx.space;
     fx_defaults_to(&d);                  /* (only those off their defaults: the engine starts at those) */
 #define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
+    FX_POST(SC_CC_SPACE, ui.space, d.space);   /* (first: the reverb send and DECAY, the echo's tone after it are its own) */
     for (i = 0; i < FX_CTLS; i++) FX_POST(FX_CTL[i].cc, ui.fxv[i], d.fxv[i]);
     FX_POST(SC_CC_ECHO_MODE, sc_echo_mode_cc(ui.se_mode), sc_echo_mode_cc(d.se_mode));
     FX_POST(SC_CC_REVERB_TYPE, (ui.rv_type * 128u + 64u) / SC_RV_NTYPE, (d.rv_type * 128u + 64u) / SC_RV_NTYPE);
@@ -1812,9 +1926,15 @@ static void fx_load(void)                /* the record's knobs into the UI, each
     FX_POST(SC_CC_INT_LEVEL, ui.mx_int, d.mx_int);
     FX_POST(SC_CC_HPF, ui.hpf[0], d.hpf[0]); FX_POST(SC_CC_SPRING_HPF, ui.hpf[1], d.hpf[1]);
     for (i = 0; i < SC_ISO_BANDS; i++) FX_POST(SC_CC_ISO_LVL + i, ui.eq[i], d.eq[i]);
+    FX_POST(SC_CC_SWEEP_Q, ui.sw_q, d.sw_q); FX_POST(SC_CC_SWEEP_FREQ, ui.sw_f, d.sw_f);
+    FX_POST(SC_CC_SWEEP_MODE, ui.sw_mode * 64u - (ui.sw_mode == 2u), d.sw_mode * 64u - (d.sw_mode == 2u));
+    FX_POST(SC_CC_ISO_MODE, ui.mute_mode * 64u - (ui.mute_mode == 2u), d.mute_mode * 64u - (d.mute_mode == 2u));
+    FX_POST(SC_CC_VCANCEL, ui.vc ? 127u : 0u, d.vc ? 127u : 0u);
+    FX_POST(SC_CC_ECHO_INPUT, ui.se_in, d.se_in); FX_POST(SC_CC_ECHO_SPRING, ui.se_sp, d.se_sp);
+    FX_POST(SC_CC_ECHO_WOW, ui.se_wow, d.se_wow); FX_POST(SC_CC_ECHO_SYNC, sync_cc(ui.se_sync), sync_cc(d.se_sync));
 #undef FX_POST
 }
-_Static_assert(FX_CTLS == 10u, "settings_t.fx.fxv: FX_CTL's ten (a new knob: a new record version)");
+_Static_assert(FX_CTLS == 16u, "settings_t.fx.fxv: FX_CTL's ten (a new knob: a new record version)");
 
 void app_ui_init(void)
 {

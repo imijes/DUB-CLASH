@@ -154,13 +154,17 @@ the screen.
 
 **FX and SEL (either page).** Tap FX to step through ECHO (K1 rate, K2 intensity, K3 FEEDBACK (the loop's gain x 0.5 to 1.5, noon as modelled), K4 WOW-FLUT (noon both as
 modelled, left more slow wow and less flutter, right the reverse; WOW, CC 79, sets the depth); SELECT the RE-201 MODE 1-12, PRESET the send band-pass's Q
-(0 OFF, then 0.5 to 8), ALGO its centre (100 Hz to 8 kHz); hold OCT- to PUSH, tap OCT+ for HOLD), REVERB (SELECT the TYPE: ROOM, PLATE, HALL, CHAMBER, GATED, SPRING (a second RE-201 spring, apart from the echo's:
-K1 DECAY, K2 TONE, K3 DRIP); K1-K3 the type's own three, e.g. DECAY, TONE,
-INPUT TONE on ROOM; PRESET and ALGO its own send band-pass (Q, centre); hold OCT- to THROW, tap OCT+ to KILL TAIL), and PHASER (stages, rate, depth), then round to ECHO again (ENV, EDIT, HOME or SEQ take the knobs away). Hold LFO to fire the
+(0 OFF, then 0.5 to 8), ALGO its centre (100 Hz to 8 kHz); hold OCT- to PUSH, tap OCT+ for HOLD), ECHO VOICE (Bass Something 2's, 64 as modelled: K1 MULTI-HEAD, the loop x 0.5 to 1.5
+while two or more heads play; K2 SATURATION, the tape's knee x 0.25 to 4; K3 SPRING DRIP and K4 SPRING DECAY, the echo's own spring), REVERB (SELECT the TYPE: ROOM, PLATE, HALL, CHAMBER, GATED, SPRING (a second RE-201 spring, apart from the echo's:
+K1 DECAY, K2 TONE, K3 DRIP); K1-K4 the type's own four, e.g. DECAY, TONE,
+INPUT TONE and PRE-DELAY on ROOM (K4: PRE-DELAY on ROOM, CHAMBER and GATED, MOD DEPTH on PLATE and HALL, DWELL on SPRING;
+0 as modelled); PRESET and ALGO its own send band-pass (Q, centre); hold OCT- to THROW, tap OCT+ to KILL TAIL), and PHASER (K1 stages, K2 rate, K3 depth, K4 FEEDBACK;
+SELECT the sweep filter's mode OFF, BAND-PASS or NOTCH, PRESET its Q, ALGO its centre), then round to ECHO again (ENV, EDIT, HOME or SEQ take the knobs away). Hold LFO to fire the
 dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
 ABORT, all-notes-off and panic. Tap ENV for the PREAMP page: MUTES first (the band kills on K1-K4), tap again for EQ LEVELS (K1-K4 the SUB, BASS, MIDS and
 TOPS levels, CC 54-57: 0 off, noon 0 dB, 127 +6 dB; a mute still cuts its band), and again back to MUTES (FX, EDIT,
-HOME or SEQ close it). On both, PRESET is the Space Echo send's HPF (CC 25) and ALGO the reverb send's (CC 91). K1 to K4 kill SUB, BASS, MIDS and
+HOME or SEQ close it). On both, PRESET is the Space Echo send's HPF (CC 25) and ALGO the reverb send's (CC 91), SELECT the MUTE MODE
+(HELD, LATCH or SOLO, CC 24), and OCT- turns the VOCAL CANCEL on or off (CC 17, on Bluetooth and USB audio). K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
 synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click, while the Space Echo and
 reverb tails ring on. The mixer's order: the band kills on every source (the dub siren joins after them, so they never cut it), then two parallel
@@ -173,11 +177,13 @@ apply: no trick mid-volley (PULL-UP only in one), NEXT held back under live MIDI
 clash page, FX, SEL, ENV and LFO no longer reload, stamp or judge: PULL-UP reloads, CC 104 stamps, and CC 105
 judges (0 gives side A the round, 1 side B).
 
-**MIXER (EDIT, either page).** Tap EDIT for LEVELS, again for SENDS (K1 the echo send, K2 the reverb send), again back to LEVELS (FX, ENV, HOME or
+**MIXER (EDIT, either page).** Tap EDIT for LEVELS, again for SENDS (K1 the echo send, K2 the reverb send, K3 the echo's TEMPO SYNC: FREE, 1/16, 1/8, 1/8D, 1/4, 1/4D or 1/2 at the
+engine's tempo, the internal clock's or an external MIDI clock's (a later BT / USB audio BPM will set the internal one);
+K4 SPACE, CC 86; SELECT the echo's WOW depth, CC 79), again back to LEVELS (FX, ENV, HOME or
 SEQ close it). LEVELS: SELECT the external
 audio (Bluetooth and routed USB, CC 9), K1 the Space Echo's return (its VOLUME, as the ECHO page's K3), K2 the reverb's
 LEVEL, K3 the dub siren's level, K4 the internal stream's (the synth and the MIDI riddim's instruments, groove and cues; CC 53,
-127 unity). PRESET, ALGO and OCT-/OCT+ are free for now. (On the clash page EDIT no longer
+127 unity), PRESET the echo's INPUT drive (-12 to +12 dB, CC 76), ALGO the echo's own spring level (CC 80). (On the clash page EDIT no longer
 gives the draw: CC 105 = 2 does.)
 
 **FX-channel CCs.** These are taken only on the FX channel (or the one-shots' channel, with FX CH OFF):
@@ -192,6 +198,7 @@ gives the draw: CC 105 = 2 does.)
 | 87, 89, 90 | Reverb (Bass Something 2's MIX REVERB): send, DECAY (GATED: LENGTH), TONE (PLATE: DAMPING, HALL: SIZE). 64 is as modelled. |
 | 81, 82 | Reverb TYPE (ROOM, PLATE, HALL, CHAMBER, GATED, SPRING; v * 6 / 128) and its third knob (ROOM: INPUT TONE, PLATE and HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DRIP). |
 | 59-62 | Send band-passes, before each effect: echo Q (0 off, then 0.5 to 8) and centre (100 Hz to 8 kHz), reverb Q and centre. |
+| 48-52, 63 | ECHO VOICE MULTI-HEAD, SATURATION, SPRING DRIP, SPRING DECAY (64 as modelled); phaser FEEDBACK (0 to 0.75); reverb K4 (0 as modelled). |
 | 8, 58 | Echo FEEDBACK (loop gain x 0.5 + v / 128) and WOW-FLUT (0 wow x 2 / flutter 0, 64 both x 1, 127 wow 0 / flutter x 2). |
 | 53 | Internal stream level (synth, riddim instruments, groove, cues): 127 unity (v * 258). |
 | 9 | External audio level (Bluetooth plus routed USB): 127 unity (v * 258). |
