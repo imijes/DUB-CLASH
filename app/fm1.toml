@@ -6,6 +6,7 @@ usb_product = "SOUNDCLASH FM-1"
 o2 = ["engine/*.c", "midi/*.c"]   # Soundclash backend units, compiled at -O2
 o2_cflags = ["-DSC_RAM_HOT=1"]   # engine/hot.h: SC_HOT render functions into .app_ram on the device (PLAT_HOST builds: no effect)
 os = ["engine/cpu2.c", "midi/*.c"]  # of those, the ones off the audio path: -Os on the device
+ram_code_allow = ["sc_bpm_work"]   # engine/bpm.c: the CPU2 worker's per-analysis conclude is FAR into XIP (twice a second, off the lag loop)
 words = "words.tsv"
 cpu2 = true                    # the second core: the FX bus (echo + spring, engine.c sc_engine_fx_job) one block late
 cpu2_fallback = true           # one core after a failure of it, not a restart (the render redoes a dropped job)

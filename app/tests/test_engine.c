@@ -1843,6 +1843,87 @@ static void test_asrc(void)
 // ---- Clash mode v1: the clock's source, chained volleys, the crate, the Bluetooth tune's fallback ----
 static uint32_t last_go(const sc_clash *c) { return c->log[(c->nlog - 1u) % SC_CLASH_LOG].tick; }   // last entry tick
 
+static int16_t bpm_click(uint32_t t, uint32_t period) { uint32_t p = t % period; return p < 441u ? (int16_t)((p / 22u) & 1u ? -12000 : 12000) : 0; }
+static void bpm_feed_s(sc_bpm *b, uint32_t *t, uint32_t period, uint32_t secs)   // clicks (0: silence), fed and worked
+{
+    int16_t x[SC_BLOCK];
+    for (uint32_t i = 0; i < secs * 44100u / SC_BLOCK; i++) {
+        for (uint32_t j = 0; j < SC_BLOCK; j++, (*t)++) x[j] = period ? bpm_click(*t, period) : 0;
+        sc_bpm_feed(b, sc_bpm_energy(x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(b);
+    }
+}
+#define bpm_usb_s(e, t, p, secs, nt) bpm_usb_n(e, t, p, (secs) * 44100u / SC_BLOCK, nt)
+static int bpm_near(uint32_t v, uint32_t want) { return v * 1000u >= want * 985u && v * 1000u <= want * 1015u; }   // 1.5 %
+static void bpm_usb_n(sc_engine *e, uint32_t *t, uint32_t period, uint32_t blocks, uint32_t *nudge_tick)   // USB clicks, rendered
+{
+    static int16_t out[SC_BLOCK], mono[SC_BLOCK];
+    for (uint32_t i = 0; i < blocks; i++) {
+        for (uint32_t j = 0; j < SC_BLOCK; j++, (*t)++) mono[j] = bpm_click(*t, period);
+        const uint32_t was = e->clock.bpm_x100;
+        sc_usbroute_block(&e->usbr, SC_BLOCK); sc_engine_usb_block(e, mono); sc_engine_render(e, out, SC_BLOCK);
+        if (nudge_tick && e->clock.bpm_x100 != was) *nudge_tick = e->clock.tick;
+    }
+}
+static void test_bpm(void)
+{
+    _Static_assert(sizeof(sc_bpm) <= SC_BPM_RAM_BYTES, "sc_bpm exceeds SC_BPM_RAM_BYTES");
+    static sc_bpm b; uint32_t t = 0;
+    sc_bpm_init(&b, 44100); sc_bpm_bar(&b, 0, SC_CLK_BAR_TICKS, 12000);
+    CHECK("bpm: 60..180 BPM lags held", b.nlag <= SC_BPM_NLAG && b.k_x100 / (b.lag_lo + 1u) >= SC_BPM_MAX_X100 && b.k_x100 / (b.lag_lo + b.nlag - 1u) <= SC_BPM_MIN_X100);
+    bpm_feed_s(&b, &t, 22050, 10);
+    CHECK("bpm: 120 BPM clicks lock within 1.5 %", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000) && b.conf >= SC_BPM_CONF_MIN);
+    CHECK("bpm: DISPLAY never moves the clock", !sc_bpm_bar(&b, SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, 11000) && !b.nudges);
+    uint32_t f0 = b.folds; bpm_feed_s(&b, &t, 44100, 10);
+    CHECK("bpm: half-time (60) against a 120 lock: folded, the lock holds", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000) && b.folds > f0);
+    uint32_t lc = b.lowconf; bpm_feed_s(&b, &t, 0, 6);
+    CHECK("bpm: silence is low confidence: not counted, the lock kept", b.lowconf > lc && b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000));
+    sc_bpm_reset(&b); sc_bpm_bar(&b, 0, SC_CLK_BAR_TICKS, 8000);
+    bpm_feed_s(&b, &t, 33075, 10);
+    CHECK("bpm: 80 BPM locks", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 8000));
+    f0 = b.folds; bpm_feed_s(&b, &t, 16538, 10);
+    CHECK("bpm: double-time (160) against an 80 lock: the lock holds", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 8000));
+    sc_bpm_cmd(&b, SC_BPM_CMD_MODE, SC_BPM_FOLLOW);
+    uint32_t v = sc_bpm_bar(&b, 2u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, 12000);
+    CHECK("bpm: FOLLOW: the lock at a bar line", v == b.lock_x100 && !sc_bpm_bar(&b, 2u * SC_CLK_BAR_TICKS + 5u, SC_CLK_BAR_TICKS, 12000));
+    CHECK("bpm: FOLLOW: within the hysteresis, no nudge", !sc_bpm_bar(&b, 3u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, b.lock_x100 + SC_BPM_HYST_X100 - 1u));
+    sc_bpm_cmd(&b, SC_BPM_CMD_MODE, SC_BPM_DISPLAY);
+    for (int i = 0; i < 4; i++) { sc_bpm_cmd(&b, SC_BPM_CMD_TAP, 0); sc_bpm_feed(&b, 0, 22050, SC_BPM_HOLD_NOSTREAM); }   // a tap each 0.5 s
+    CHECK("bpm: tap tempo (4 taps at 0.5 s): 120, due at the next bar", b.tap_x100 == 12000 && b.pending == 12000
+          && !sc_bpm_bar(&b, 3u * SC_CLK_BAR_TICKS + 7u, SC_CLK_BAR_TICKS, 9000) && sc_bpm_bar(&b, 4u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, 9000) == 12000);
+    // the engine: USB audio in, route off (no frames delivered), then routed; CPU2 (mock) runs the worker
+    static sc_evq q; static sc_engine u; sc_cpu2_ops ops = { m_start, m_alive, 0, m_run, m_wait }; sc_cpu2 c; static sc_bpm eb;
+    sc_cpu2_init(&c, &ops); up = 1; beat = 1; sc_cpu2_poll(&c); sc_cpu2_poll(&c);
+    sc_evq_init(&q); sc_engine_init(&u, 44100, 12000, &q, &c, dub_buf, 1024); sc_engine_attach_bpm(&u, &eb); sc_engine_usb_in(&u, 1);
+    t = 0; bpm_usb_s(&u, &t, 29400, 1, 0);
+    CHECK("bpm engine: USB route off (no samples): held, nothing fed", eb.hold == SC_BPM_HOLD_USB_OFF && eb.w == 0);
+    sc_event arm = { u.clock.tick, SC_EV_BPM, 0, SC_PORT_LOCAL, SC_BPM_CMD_ARM, 0, SC_TRACK_GLOBAL }; sc_evq_push(&q, &arm);
+    sc_usbroute_want(&u.usbr, 1); uint32_t nt = 0; bpm_usb_s(&u, &t, 29400, 14, &nt);
+    CHECK("bpm engine: routed, 90 BPM: locked, ARM set the clock once, on a bar line", eb.hold == SC_BPM_HOLD_NONE && eb.state == SC_BPM_LOCKED
+          && bpm_near(eb.lock_x100, 9000) && u.clock.bpm_x100 == eb.lock_x100 && eb.nudges == 1 && eb.mode == SC_BPM_DISPLAY && nt % SC_CLK_BAR_TICKS == 0);
+    const uint32_t lk = eb.lock_x100; uint32_t w = eb.w;
+    sc_usbroute_want(&u.usbr, 0); bpm_usb_s(&u, &t, 29400, 1, 0);
+    CHECK("bpm engine: route off again: held, the history and lock frozen", eb.hold == SC_BPM_HOLD_USB_OFF && eb.w - w < 4u && eb.state == SC_BPM_LOCKED && eb.lock_x100 == lk);
+    sc_usbroute_want(&u.usbr, 1); bpm_usb_s(&u, &t, 29400, 1, 0);
+    const uint8_t cs = u.clash.state; uint8_t why[3];
+    u.clash.state = SC_CLASH_JUDGE; w = eb.w; bpm_usb_s(&u, &t, 29400, 1, 0); why[0] = eb.hold; const uint32_t wj = eb.w - w;
+    u.clash.state = SC_CLASH_RELOAD; u.clash.t0 = u.clock.tick; w = eb.w;   // a pull-up just begun (its reload timer from here)
+    bpm_usb_n(&u, &t, 29400, 64, 0);
+    why[1] = eb.hold; const uint32_t wp = eb.w - w;
+    u.clash.state = cs; u.scrub.duck = 1; w = eb.w; bpm_usb_s(&u, &t, 29400, 1, 0); why[2] = eb.hold; u.scrub.duck = 0;
+    CHECK("bpm engine: judging / pull-up / rewind hold, nothing fed", why[0] == SC_BPM_HOLD_JUDGE && why[1] == SC_BPM_HOLD_PULLUP
+          && why[2] == SC_BPM_HOLD_REWIND && wj == 0 && wp == 0 && eb.w == w && eb.lock_x100 == lk);
+    sc_engine_live(&u, 1); bpm_usb_s(&u, &t, 29400, 1, 0);
+    CHECK("bpm engine: live MIDI under audible USB audio: the audio wins, still listening", eb.hold == SC_BPM_HOLD_NONE);
+    sc_engine_usb_in(&u, 0); w = eb.w; bpm_usb_s(&u, &t, 29400, 1, 0);
+    CHECK("bpm engine: live MIDI notes, no stream: held (live)", eb.hold == SC_BPM_HOLD_LIVE && eb.w == w && eb.state == SC_BPM_LOCKED);
+    sc_engine_live(&u, 0); bpm_usb_s(&u, &t, 29400, 1, 0);
+    CHECK("bpm engine: the crate / synth alone: held (no stream)", eb.hold == SC_BPM_HOLD_NOSTREAM);
+    // no CPU2: the worker never runs on CPU0
+    static sc_engine n0; static sc_bpm nb; sc_evq_init(&q);
+    sc_engine_init(&n0, 44100, 12000, &q, 0, dub_buf, 1024); sc_engine_attach_bpm(&n0, &nb); sc_engine_usb_in(&n0, 1); sc_usbroute_want(&n0.usbr, 1);
+    t = 0; bpm_usb_s(&n0, &t, 29400, 8, 0);
+    CHECK("bpm engine: no CPU2: held (no CPU1), no analysis on CPU0", nb.hold == SC_BPM_HOLD_NO_CPU1 && nb.analyses == 0 && n0.clock.bpm_x100 == 12000);
+}
 static void test_clocksrc(void)
 {
     sc_clock k; sc_clocksrc s;
@@ -3904,7 +3985,7 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
     test_reverb();

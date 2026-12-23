@@ -22,6 +22,9 @@ SC_HOT void sc_engine_fx_job(void *ctx)
     sc_echo_process(&e->echo, ein, e->fx_ret, e->fx_n);
     sc_reverb_process(&e->reverb, sin, e->fx_ret, e->fx_n);
 }
+// The FX job with the BPM worker's slice after it (CPU2 only: never on CPU0's render; bpm.h). The worker reads the
+// onset ring the feed writes after the wait only.
+SC_HOT static void fx_bpm_job(void *ctx) { sc_engine *e = ctx; sc_engine_fx_job(ctx); sc_bpm_work(e->bpm); }   // RAM to RAM: direct
 static void src_echo(void *ctx, int16_t *o, uint32_t n) { const int16_t *r = ((sc_engine *)ctx)->fx_ret; for (uint32_t i = 0; i < n; i++) o[i] = r[i]; }
 static void fx_clear(sc_engine *e) { for (uint32_t i = 0; i < SC_BLOCK; i++) e->fx_in[i] = e->fx_ret[i] = 0; }
 static int fx_in_silent(const sc_engine *e) { for (uint32_t i = 0; i < SC_BLOCK; i++) if (e->fx_in[i]) return 0; return 1; }
@@ -60,7 +63,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->ext, SC_Q15_ONE); sc_ramp_set(&e->intl, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
-    e->in = in; e->cpu2 = cpu2; e->bt = 0; e->hold = e->fallback_blocks = e->dry_clips = 0;
+    e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; e->hold = e->fallback_blocks = e->dry_clips = 0;
     fx_clear(e); e->fx_n = 0; e->fx_jobs = e->fx_drops = 0;
     e->crate_seed = 0x5C1A5Bu; e->starts = 0; sc_crate_fill(&e->crate, 0, e->crate_seed);
     e->tune = SC_TUNE_BANK; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
@@ -155,6 +158,20 @@ int  sc_engine_riddim(sc_engine *e, uint8_t idx)
 
 void sc_engine_usb_block(sc_engine *e, const int16_t *mono) { e->usb_src = mono; e->usb_off = 0; }
 void sc_engine_attach_btin(sc_engine *e, sc_btin *bt) { e->bt = bt; }
+void sc_engine_attach_bpm(sc_engine *e, sc_bpm *b) { if (b) sc_bpm_init(b, e->clock.rate); e->bpm = b; }
+// What the BPM tap may hear: the BT / USB stream only (priority: audio > live MIDI > crate), never across a rewind,
+// a pull-up (the reload) or the judging; USB only with its route on and frames delivered; the worker needs CPU2.
+uint8_t sc_engine_bpm_hold(const sc_engine *e)
+{
+    if (e->clash.state == SC_CLASH_JUDGE) return SC_BPM_HOLD_JUDGE;
+    if (e->clash.state == SC_CLASH_RELOAD) return SC_BPM_HOLD_PULLUP;
+    if (e->scrub.duck) return SC_BPM_HOLD_REWIND;
+    const uint8_t s = sc_engine_source(e);
+    if (s == SC_SRC_USB && (!e->usbr.route || !e->usb_src)) return SC_BPM_HOLD_USB_OFF;
+    if (!sc_engine_stream_audible(e)) return e->live ? SC_BPM_HOLD_LIVE : SC_BPM_HOLD_NOSTREAM;
+    if (!sc_cpu2_offloaded(e->cpu2 ? e->cpu2 : &(const sc_cpu2){ .state = SC_CPU2_BARRED })) return SC_BPM_HOLD_NO_CPU1;
+    return SC_BPM_HOLD_NONE;
+}
 void sc_engine_mute(sc_engine *e, int mute) { sc_ramp_to(&e->master, mute ? 0 : SC_Q15_ONE, SC_RAMP_LEN); }
 void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_echo_set_send(&e->echo, q15); }
 
@@ -301,6 +318,7 @@ static void dispatch(sc_engine *e, const sc_event *ev)
         if (ev->type == SC_EV_STOP && run && !e->csrc.running) sc_scrub_cancel(&e->scrub);   // MIDI Stop: a hold releases
         return;
     }
+    if (ev->type == SC_EV_BPM) { if (e->bpm) sc_bpm_cmd(e->bpm, ev->d1, ev->d2); return; }
     if (ev->type == SC_EV_TEMPO) { sc_clocksrc_tempo(&e->csrc, &e->clock, (uint32_t)ev->d1 << 8 | ev->d2); return; }
     if (ev->type == SC_EV_NOTE_ON && ev->port != SC_PORT_LOCAL && ev->track < SC_TRACK_FX && sc_engine_stream_audible(e))
         { e->live_muted++; return; }      // source priority: BT / USB audio over live MIDI notes (offs still pass)
@@ -430,7 +448,10 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         // the echo's TEMPO SYNC follows the engine's tempo: the internal clock's (set by SC_EV_TEMPO: the seam for a later
         // BPM from the BT / USB audio, clocksrc.h), or, on an external MIDI clock, the tempo measured from it
         e->echo.bpm_x100 = e->csrc.src != SC_CLK_INT && e->csrc.bpm_x100 ? e->csrc.bpm_x100 : e->clock.bpm_x100; e->fx_n = k;   // the job's settings: all set before the handoff
-        int on2 = sc_cpu2_run(e->cpu2, SC_FAR(sc_engine_fx_job), e);   // the FX bus on CPU2, beside the dry block
+        const uint8_t bpm_hold = e->bpm ? sc_engine_bpm_hold(e) : 0;   // read before the handoff (the usb_src the mix below spends)
+        int on2 = e->bpm && !bpm_hold && sc_bpm_wants_work(e->bpm) ? sc_cpu2_run(e->cpu2, SC_FAR(fx_bpm_job), e)
+                                                                    : sc_cpu2_run(e->cpu2, SC_FAR(sc_engine_fx_job), e);   // the FX bus on CPU2, beside the dry block
+        uint32_t bpm_e = 0;           // the BPM tap: the BT / USB sum, dry and pre-FX (before its level, the kills, the HPF sends)
         SC_FAR(sc_synth_render)(&e->synth, e->dry, k);
         sc_groove_tick(&e->groove, e->clock.tick);
         sc_section_tick(&e->section, e->clock.tick);
@@ -450,6 +471,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
                 tune_block(e, k);
             }
             SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src ? e->usb_src + e->usb_off : 0, xb, k, &e->dry_clips);   // B5: -6 dB
+            if (e->bpm && !bpm_hold) bpm_e = sc_bpm_energy(xb, k);
             if (sc_ramp_done(&e->ext) && e->ext.target == SC_Q15_ONE)   // at unity: as it was, bit for bit
                 for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], xb[i], &e->dry_clips);
             else
@@ -468,6 +490,11 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         if (on2) e->fx_jobs++;
         else { SC_FAR(sc_engine_fx_job)(e); e->fallback_blocks++; }
         fx_push(e, k);                // the job is back: fx_in is CPU0's again
+        if (e->bpm) {                 // the ring is CPU0's again too: feed it; a tempo due lands only on a bar line (INT)
+            sc_bpm_feed(e->bpm, bpm_e, k, bpm_hold);
+            const uint32_t t = sc_bpm_bar(e->bpm, e->clock.tick, SC_CLK_BAR_TICKS, e->clock.bpm_x100);
+            if (t && e->csrc.src == SC_CLK_INT) sc_clocksrc_tempo(&e->csrc, &e->clock, t);
+        }
         sc_bus_render(&e->bus, out, k);
         sc_ramp_apply(&e->master, out, k);
         for (uint32_t i = 0; i < k && !sc_ramp_done(&e->tail); i++) sc_add_sat(&out[i], sc_ramp_next(&e->tail), &e->bus.post_clips);

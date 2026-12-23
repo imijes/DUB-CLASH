@@ -20,6 +20,7 @@
 #include "crate.h"
 #include "handoff.h"
 #include "scrub.h"
+#include "bpm.h"
 #include "preamp.h"
 #include "echo.h"
 #include "reverb.h"
@@ -57,6 +58,7 @@ typedef struct {
     sc_riddim riddim;             // the clash's riddim loop (riddim.h): summed into dry, so the dub send hears it
     sc_groove groove;             // synthesized bass + dub drums (groove.h): into dry too; AUTO: rounds with no riddim
     sc_section section;           // round-section callouts / stabs from the bank (section.h): into dry; empty bank: silent
+    sc_bpm  *bpm;                 // NULL, or the audio BPM detector (bpm.h, sc_engine_attach_bpm): taps the BT / USB sum
     sc_btin *bt;                  // NULL, or the Bluetooth audio in (btin.h, sc_engine_attach_btin): into dry, after the section
     sc_bus   bus;
     sc_preamp pre;                // Stage A preamp (preamp.h): the isolator on the dry block, the echo send's HPF
@@ -123,6 +125,8 @@ int  sc_engine_scrub_sfx_slot(sc_engine *e, uint8_t idx, uint8_t vel);
 int  sc_engine_riddim(sc_engine *e, uint8_t idx);
 // Bluetooth audio in (A2DP sink): a ring set up by sc_btin_init, or NULL to detach. Before start or audio thread.
 void sc_engine_attach_btin(sc_engine *e, sc_btin *bt);
+void sc_engine_attach_bpm(sc_engine *e, sc_bpm *b);   // before the audio starts
+uint8_t sc_engine_bpm_hold(const sc_engine *e);       // render: SC_BPM_HOLD_* for this block
 void sc_engine_crate_seed(sc_engine *e, uint32_t seed);   // before the audio starts (boot): reshuffles
 // v2: the active source (handoff.h SC_SRC_*): USB audio in over the Bluetooth stream over the local synth / bank
 uint8_t sc_engine_source(const sc_engine *e);

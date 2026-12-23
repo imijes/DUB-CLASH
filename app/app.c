@@ -85,6 +85,7 @@ static int16_t sc_rv_pre[SC_RV_PRE_N] PLAT_POOL;         /* the reverb's pre-del
  * polled in app_frame on CPU0 after sc_cpu2_poll, or by CPU2 when it runs. No source is bound on the device yet
  * (the SBC lift: docs/BT_SBC_LIFT.md); the host simulator binds a paced tone (app_host_cmd "btin"). */
 static sc_btin sc_bt;
+static sc_bpm sc_bpm_st;   /* the audio BPM detector (bpm.h): .bss, SC_BPM_RAM_BYTES */
 static sc_btin_feed sc_bt_feed;
 #ifdef APP_BT_RECEIVER
 /* the A2DP sink's decoder output (plat.h, platform/0001): the Bluetooth foreground on CPU0 is then the ring's one
@@ -174,6 +175,7 @@ static void engine_init(void)
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
                       sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN) &&
                       sc_engine_attach_reverb(&sc_eng, sc_fx_buf, sc_rv_pre));
+    sc_engine_attach_bpm(&sc_eng, &sc_bpm_st);   /* DISPLAY: detects, never moves the clock until ARM / FOLLOW / tap */
     { sc_clip_counts cc = mtr_counts(); sc_clipmon_init(&sc_mon, &cc, sc_eng.bus.soft); }
     if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
         sc_engine_attach_btin(&sc_eng, &sc_bt);
@@ -2311,6 +2313,12 @@ int app_expect(const char *what, int *got)
         *got = sc_btin_quiet(&sc_bt);
     else if (!strcmp(what, "sc_fallback"))   /* blocks CPU0 rendered: grows while CPU2 is not running */
         *got = sc_eng.fallback_blocks > 0;
+    else if (!strcmp(what, "sc_bpm"))        /* the audio BPM's lock (x100; 0: none yet) */
+        *got = (int)sc_bpm_st.lock_x100;
+    else if (!strcmp(what, "sc_bpm_lock"))   /* bpm.h SC_BPM_SEARCH / SC_BPM_LOCKED */
+        *got = sc_bpm_st.state;
+    else if (!strcmp(what, "sc_bpm_hold"))   /* bpm.h SC_BPM_HOLD_* (0: listening) */
+        *got = sc_bpm_st.hold;
     else if (!strcmp(what, "sc_usb_route"))  /* B5: the platform's route switch (plat_usb_audio_route) */
         *got = sc_eng.usbr.route;
     else if (!strcmp(what, "sc_usb_state"))  /* B5: usbroute.h SC_USBR_* (0 off .. 3 on) */
