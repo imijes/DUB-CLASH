@@ -846,9 +846,7 @@ static void test_riddim(void)   // after test_bank: bank_raw holds the baked fix
 static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate stamp metadata, their HUD lines
 {
     static sc_clash c; sc_clash_cfg cfg; char s[SC_STATUS_LEN]; sc_clash_defaults(&cfg);
-    sc_clash_tag(&cfg, 0, "killa sound!"); sc_clash_tag(&cfg, 1, "");
-    CHECK("rules: tags trimmed to 6 printable", !strcmp(cfg.tag[0], "killas") && !cfg.tag[1][0]);
-    sc_clash_tag(&cfg, 1, "JAH"); cfg.riddim = 3; cfg.stamp_idx = 5;
+    cfg.riddim = 3; cfg.stamp_idx = 5;
     sc_clash_init(&c, &cfg);
     sc_hud_repeat(s, &c); CHECK("hud: repeat blank before any", !s[0]);
     sc_hud_dub(s, &c); CHECK("hud: dub blank before any stamp", !s[0]);
@@ -859,7 +857,7 @@ static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate
     CHECK("rules: stamp accepted", sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t) && c.ndub == 1);
     CHECK("rules: dub metadata", c.dub.tick == t && c.dub.round == 0 && c.dub.side == 0 && c.dub.riddim == 3
           && c.dub.slot == 5 && c.dub.excl);
-    sc_hud_dub(s, &c); CHECK("hud: dub line", !strcmp(s, "DUB R3 S5 killas EXCL"));
+    sc_hud_dub(s, &c); CHECK("hud: dub line", !strcmp(s, "DUB R3 S5 A EXCL"));
     sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, t + 1); sc_clash_step(&c, t + 1 + cfg.reload_ticks);
     CHECK("rules: a pull-up restart is no repeat", c.state == SC_CLASH_PLAYING && !c.repeats);
     sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 0, c.t0);
@@ -869,7 +867,7 @@ static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate
     sc_hud_repeat(s, &c); CHECK("hud: repeat line", !strcmp(s, "RPT 1 PEN 0-1"));
     sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1);
     CHECK("rules: B stamps A's plate: not exclusive", c.ndub == 2 && c.dub.side == 1 && c.dub.round == 1 && !c.dub.excl);
-    sc_hud_dub(s, &c); CHECK("hud: dub line, not exclusive", !strcmp(s, "DUB R3 S5 JAH"));
+    sc_hud_dub(s, &c); CHECK("hud: dub line, not exclusive", !strcmp(s, "DUB R3 S5 B"));
     c.cfg.stamp_idx = 6; sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1 + cfg.stamp_cooldown);
     CHECK("rules: a fresh plate is exclusive", c.dub.slot == 6 && c.dub.excl && c.ndub == 3);
     CHECK("hud: sig follows repeats and stamps", sc_hud_sig(&(sc_midi_router){0}, &c, c.t0) != sig0);
@@ -877,7 +875,7 @@ static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate
     sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 2, c.t0); sc_clash_step(&c, c.t0 + cfg.arm_ticks);
     CHECK("rules: no riddim, untracked", c.state == SC_CLASH_PLAYING && c.repeats == 1);
     sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1); sc_hud_dub(s, &c);
-    CHECK("hud: dub line without a riddim", !strcmp(s, "DUB R- S6 killas"));
+    CHECK("hud: dub line without a riddim", !strcmp(s, "DUB R- S6 A"));
     c.cfg.riddim = 3; c.cfg.repeat_pen = 200; c.pen[1] = 100;
     sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 0, c.t0); sc_clash_step(&c, c.t0 + cfg.arm_ticks);
     CHECK("rules: penalty saturates", c.side == 1 && c.pen[1] == 255 && c.repeats == 2);
@@ -885,7 +883,7 @@ static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate
     CHECK("rules: digest covers the dub", sc_clash_digest(&c) != d);
     sc_clash_cmd(&c, SC_CLASH_ABORT, 0, c.t0 + 1); sc_clash_cmd(&c, SC_CLASH_START, 0, c.t0 + 2);
     CHECK("rules: a new clash clears repeats, penalties, plates", !c.repeats && !c.pen[0] && !c.pen[1] && !c.ndub
-          && !c.played[0] && !c.plates[0][0] && !strcmp(c.cfg.tag[1], "JAH"));
+          && !c.played[0] && !c.plates[0][0]);
     sc_clash_reset(&c); CHECK("rules: reset clears them too", !c.ndub && !c.repeats);
     // the engine keeps the clash's riddim in step with its deck
     static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
@@ -908,29 +906,18 @@ static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate
     #undef CC10
 }
 
-static void test_clash_select(void)   // riddim / slot selection, callsign edits, their HUD and callout lines
+static void test_clash_select(void)   // riddim / slot selection, their HUD and callout lines
 {
     sc_clash_cfg cfg; char s[SC_STATUS_LEN], b[SC_STATUS_LEN]; sc_clash_defaults(&cfg);
-    CHECK("tag edit: A +1 is B", sc_clash_tag_edit(&cfg, 0, 0, 1) == 1 && !strcmp(cfg.tag[0], "B"));
-    CHECK("tag edit: append past the end", sc_clash_tag_edit(&cfg, 0, 4, 1) == 2 && !strcmp(cfg.tag[0], "BA"));
-    CHECK("tag edit: wraps back to end-of-tag, truncates", sc_clash_tag_edit(&cfg, 0, 1, -1) == 1 && !strcmp(cfg.tag[0], "B"));
-    CHECK("tag edit: never empty", sc_clash_tag_edit(&cfg, 0, 0, -2) == 1 && !strcmp(cfg.tag[0], "9"));
-    sc_clash_tag(&cfg, 1, "jahwar"); sc_clash_tag_edit(&cfg, 1, 9, 1);
-    CHECK("tag edit: full tag edits its last char, lowercase taken", !strcmp(cfg.tag[1], "jahwaS"));
-    sc_clash_tag(&cfg, 0, "A"); sc_clash_tag(&cfg, 1, "B");
     static sc_clash c; sc_clash_init(&c, &cfg);
-    sc_hud_title(s, &c); CHECK("hud: default tags, READY", !strcmp(s, "READY"));
-    uint32_t sig = sc_hud_sig(&(sc_midi_router){0}, &c, 0);
-    sc_clash_tag(&c.cfg, 0, "KILLAS");
-    sc_hud_title(s, &c); CHECK("hud: idle title names the sounds", !strcmp(s, "KILLAS VS B"));
-    CHECK("hud: sig follows callsigns", sc_hud_sig(&(sc_midi_router){0}, &c, 0) != sig);
+    sc_hud_title(s, &c); CHECK("hud: idle, READY", !strcmp(s, "READY"));
     sc_clash_cmd(&c, SC_CLASH_START, 0, 0);
-    sc_hud_title(s, &c); CHECK("hud: round title by callsign", !strcmp(s, "ROUND 1  KILLAS"));
+    sc_hud_title(s, &c); CHECK("hud: round title by side", !strcmp(s, "ROUND 1  SIDE A"));
     sc_say_dub(s, b, &c); CHECK("say: dub blank before a stamp", !s[0] && !b[0]);
     c.cfg.riddim = 2; c.cfg.stamp_idx = 1; sc_clash_step(&c, cfg.arm_ticks); sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1);
-    sc_say_dub(s, b, &c); CHECK("say: dub in full words", !strcmp(s, "DUB KILLAS EXCLUSIVE") && !strcmp(b, "RIDDIM 2 SLOT 1"));
+    sc_say_dub(s, b, &c); CHECK("say: dub in full words", !strcmp(s, "DUB SIDE A EXCLUSIVE") && !strcmp(b, "RIDDIM 2 SLOT 1"));
     c.cfg.riddim = SC_CLASH_NO_RIDDIM; c.dub.riddim = SC_CLASH_NO_RIDDIM; c.dub.excl = 0;
-    sc_say_dub(s, b, &c); CHECK("say: dub without a riddim", !strcmp(s, "DUB KILLAS") && !strcmp(b, "RIDDIM NONE SLOT 1"));
+    sc_say_dub(s, b, &c); CHECK("say: dub without a riddim", !strcmp(s, "DUB SIDE A") && !strcmp(b, "RIDDIM NONE SLOT 1"));
     CHECK("select: not mid-round", !sc_clash_can_select(&c));
     // the engine: SEL commands through the keys path (SC_EV_CLASH), against its bank
     static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK]; sc_bank ok;
@@ -957,10 +944,9 @@ static void test_clash_select(void)   // riddim / slot selection, callsign edits
     CHECK("engine select: riddim taken between rounds", e.riddim.idx == SC_RIDDIM_SKANK && e.clash.cfg.riddim == SC_RIDDIM_SKANK);
     SEL(SC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out);
     CHECK("engine select: a new riddim is no repeat", !e.clash.repeats);
-    sc_clash_tag(&e.clash.cfg, 1, "JAH");
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine select: panic keeps riddim, slot, callsigns", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected
-          && e.clash.cfg.riddim == SC_RIDDIM_SKANK && e.clash.cfg.stamp_idx == 0 && !strcmp(e.clash.cfg.tag[1], "JAH"));
+    CHECK("engine select: panic keeps riddim, slot", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected
+          && e.clash.cfg.riddim == SC_RIDDIM_SKANK && e.clash.cfg.stamp_idx == 0);
     #undef SEL
 }
 

@@ -6,33 +6,6 @@ void sc_clash_defaults(sc_clash_cfg *cfg)
     cfg->arm_ticks = 96u; cfg->round_ticks = 16u * 96u; cfg->reload_ticks = 24u; cfg->stamp_cooldown = 24u;
     cfg->crew = SC_CLASH_CREW; cfg->max_reloads = 3u; cfg->max_stamps = 4u; cfg->stamp_idx = 0u; cfg->stamp_vel = 127u;
     cfg->riddim = SC_CLASH_NO_RIDDIM; cfg->repeat_pen = 1u; cfg->chain = 0u;
-    sc_clash_tag(cfg, 0, "A"); sc_clash_tag(cfg, 1, "B");
-}
-
-void sc_clash_tag(sc_clash_cfg *cfg, uint8_t side, const char *s)
-{
-    char *o = cfg->tag[side & 1u]; uint32_t n = 0;
-    while (s && *s && n < SC_CLASH_TAG - 1u) { char ch = *s++; if (ch > ' ' && ch < 0x7F) o[n++] = ch; }
-    o[n] = 0;
-}
-
-uint32_t sc_clash_tag_edit(sc_clash_cfg *cfg, uint8_t side, uint8_t pos, int delta)
-{
-    static const char AB[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";   // index 0 is end-of-tag, then AB[i - 1]
-    const int n = (int)sizeof AB;            // 37: end + 36 chars
-    char *o = cfg->tag[side & 1u]; uint32_t len = 0; int cur = 0;
-    while (o[len]) len++;
-    if (pos > len) pos = (uint8_t)len;
-    if (pos >= SC_CLASH_TAG - 1u) pos = SC_CLASH_TAG - 2u;
-    if (o[pos]) { char ch = o[pos] >= 'a' && o[pos] <= 'z' ? (char)(o[pos] - 32) : o[pos];
-                  for (cur = 1; cur < n && AB[cur - 1] != ch; cur++) {}
-                  if (cur == n) cur = 1; }
-    cur = ((cur + delta % n) % n + n) % n;
-    if (!cur && !pos) cur = delta < 0 ? n - 1 : 1;   // never empty
-    if (!cur) { o[pos] = 0; return pos; }
-    o[pos] = AB[cur - 1];
-    if (pos == len) o[pos + 1u] = 0;
-    return len > pos + 1u ? len : pos + 1u;
 }
 
 int sc_clash_can_select(const sc_clash *c) { return c->state == SC_CLASH_IDLE || c->state == SC_CLASH_JUDGE || c->state == SC_CLASH_DONE; }

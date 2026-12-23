@@ -99,26 +99,17 @@ expect sc_clash_wins1 0
 # (the panic holds the master shut while the delay lines empty: quiet after that)
 wait 1000
 expect sc_quiet 1
-# the page's knobs: K1 riddim, K2 stamp slot (the bank is empty: NONE, nothing sent), K3/K4 side A's callsign
+# the page's knobs: K1 riddim, K2 stamp slot (the bank is empty: NONE, nothing sent)
 listen
 turn K1 1
 said RIDDIM NONE
 turn K2 -1
 said SLOT NONE
 expect sc_clash_rej 0
-turn K4 1
-said CALLSIGN A B
-turn K3 1
-said CALLSIGN A CHAR 2
-turn K4 1
-said CALLSIGN A BA
-expect sc_clash_taglen0 2
-expect sc_clash_taglen1 1
-# a panic keeps the callsigns (and the selection): only the clash's play is cleared
+# a panic keeps the selection: only the clash's play is cleared
 midi B9 78 00
 wait 30
 expect sc_clash 0
-expect sc_clash_taglen0 2
 expect sc_clash_slot 0
 # SEQ again: the main page, where FX opens its dub FX subpages (K1..K3 post FX CCs) and the clash is left alone
 tap SEQ

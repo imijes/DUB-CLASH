@@ -446,7 +446,6 @@ static struct {
     uint32_t clash_dub;                  /* ...and its stamps (dubplates) */
     uint8_t clash_rid, clash_slot;       /* ...its riddim and stamp slot, as last told */
     uint8_t sel_seen;                    /* ...taken once at the first frame (boot is not a change) */
-    uint8_t tag_cur;                     /* the callsign cursor (K3): A's chars 0..5, then B's */
     uint8_t redraw;
 } ui;
 
@@ -490,32 +489,6 @@ static void clash_select(uint8_t cmd, uint8_t cur, int32_t step)
     e.d1 = cmd;
     e.d2 = (uint8_t)i;
     clash_send(e);
-}
-/* K3 / K4 on the clash page: the callsign cursor, and the char under it (clash.h sc_clash_tag_edit). The engine
- * never reads the tags (the HUD and the reader do), so the main loop edits them in place. Not saved. */
-static void clash_tag(int32_t move, int32_t turn)
-{
-    char t[16];
-    uint8_t side, pos;
-    uint32_t len;
-    if (move)
-        ui.tag_cur = (uint8_t)(((int32_t)ui.tag_cur + move) % 12 + 12) % 12;
-    side = ui.tag_cur / 6u;
-    pos = ui.tag_cur % 6u;
-    for (len = 0; sc_eng.clash.cfg.tag[side][len]; len++)
-        ;
-    if (pos > len)                           /* past the end: the append position */
-        pos = (uint8_t)len;
-    if (turn)
-        sc_clash_tag_edit(&sc_eng.clash.cfg, side, pos, turn);
-    if (move) {
-        t[0] = 0;
-        text_cat(t, "CHAR ");
-        int_text(pos + 1, t + 5);
-        app_say(side ? "CALLSIGN B" : "CALLSIGN A", t);
-    } else {
-        app_say(side ? "CALLSIGN B" : "CALLSIGN A", sc_eng.clash.cfg.tag[side]);
-    }
 }
 static uint32_t hud_leds(void)           /* the page's lit buttons: SEQ, and the actions the clash would take now */
 {
@@ -1456,13 +1429,11 @@ static void input(void)
             rv_type_turn(e);
         } else if (ui.fx == FX_REVERB && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* REVERB: its band-pass */
             bp_turn(1, k == EN_ALGO, e);
-        } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot, K3/K4 callsigns */
+        } else if (ui.page && k >= EN_K1) {  /* the clash page: K1 riddim, K2 stamp slot (K3, K4: nothing) */
             if (k == EN_K1)
                 clash_select(SC_CLASH_SEL_RIDDIM, sc_eng.riddim.idx, e);
             else if (k == EN_K2)
                 clash_select(SC_CLASH_SEL_SLOT, sc_eng.clash.cfg.stamp_idx, e);
-            else
-                clash_tag(k == EN_K3 ? e : 0, k == EN_K4 ? e : 0);
         } else if (k == EN_SELECT && ui.glo) {
             glo_turn(e);
         } else if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
@@ -3180,8 +3151,6 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.clash.pen[atoi(what + 12) & 1];
     else if (!strcmp(what, "sc_clash_dubs"))
         *got = (int)sc_eng.clash.ndub;
-    else if (!strncmp(what, "sc_clash_taglen", 15))   /* a callsign's length (sc_clash_taglen0 / 1) */
-        *got = (int)strlen(sc_eng.clash.cfg.tag[atoi(what + 15) & 1]);
     else if (!strcmp(what, "sc_clash_slot"))
         *got = sc_eng.clash.cfg.stamp_idx;
     else if (!strcmp(what, "sc_clash_noslot"))

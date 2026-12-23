@@ -99,21 +99,14 @@ static inline uint32_t sc_hud_progress(const sc_clash *c, uint32_t tick, uint32_
     return !len ? 0u : in > len ? len : in;
 }
 // "ROUND 1  SIDE A"; "READY" idle; "FINAL 2-1 D1" done (wins A-B, draws)
-// a side by its callsign: "SIDE A" for a one-letter (or empty) tag, else the tag itself ("KILLAS")
-static inline char *sc_hud_side(char *o, const sc_clash_cfg *cfg, uint8_t side)
+static inline char *sc_hud_side(char *o, const sc_clash_cfg *cfg, uint8_t side)   // "SIDE A"
 {
-    const char *t = cfg->tag[side & 1u];
-    if (t[0] && t[1]) return sc_st_put(o, t);
-    o = sc_st_put(o, "SIDE "); return sc_st_put(o, t[0] ? t : side & 1u ? "B" : "A");
+    (void)cfg;
+    return sc_st_put(o, side & 1u ? "SIDE B" : "SIDE A");
 }
 static inline void sc_hud_title(char *o, const sc_clash *c)
 {
-    if (c->state == SC_CLASH_IDLE) {        // "READY"; with a callsign set, who clashes: "KILLAS VS JAH"
-        const char (*t)[SC_CLASH_TAG] = c->cfg.tag;
-        if ((!t[0][0] || !t[0][1]) && (!t[1][0] || !t[1][1])) { sc_st_put(o, "READY"); return; }
-        o = sc_st_put(o, t[0][0] ? t[0] : "A"); o = sc_st_put(o, " VS "); sc_st_put(o, t[1][0] ? t[1] : "B");
-        return;
-    }
+    if (c->state == SC_CLASH_IDLE) { sc_st_put(o, "READY"); return; }
     if (c->state == SC_CLASH_DONE) {
         o = sc_st_put(o, "FINAL "); o = sc_st_num(o, c->wins[0]); o = sc_st_put(o, "-"); o = sc_st_num(o, c->wins[1]);
         if (c->draws) { o = sc_st_put(o, " D"); sc_st_num(o, c->draws); }
@@ -181,7 +174,7 @@ static inline void sc_hud_repeat(char *o, const sc_clash *c)
     o = sc_st_put(o, "RPT "); o = sc_st_num(o, c->repeats); o = sc_st_put(o, " PEN ");
     o = sc_st_num(o, c->pen[0]); o = sc_st_put(o, "-"); sc_st_num(o, c->pen[1]);
 }
-// the last Exclusive Dubplate Stamp: "DUB R1 S0 A EXCL" (riddim, slot, callsign; EXCL: the other sound has not
+// the last Exclusive Dubplate Stamp: "DUB R1 S0 A EXCL" (riddim, slot, side; EXCL: the other sound has not
 // stamped that slot); "R-" with no riddim; blank before the clash's first stamp. o + 4 is the line without "DUB "
 static inline void sc_hud_dub(char *o, const sc_clash *c)
 {
@@ -190,16 +183,16 @@ static inline void sc_hud_dub(char *o, const sc_clash *c)
     o = sc_st_put(o, "DUB R");
     o = c->dub.riddim == SC_CLASH_NO_RIDDIM ? sc_st_put(o, "-") : sc_st_num(o, c->dub.riddim);
     o = sc_st_put(o, " S"); o = sc_st_num(o, c->dub.slot); o = sc_st_put(o, " ");
-    o = sc_st_put(o, c->cfg.tag[c->dub.side & 1u]);
+    o = sc_st_put(o, c->dub.side & 1u ? "B" : "A");
     if (c->dub.excl) sc_st_put(o, " EXCL");
 }
-// the screen reader's dub callout, in full words (no reader-side expansion needed): a "DUB KILLAS EXCLUSIVE",
+// the screen reader's dub callout, in full words (no reader-side expansion needed): a "DUB SIDE A EXCLUSIVE",
 // b "RIDDIM 3 SLOT 5" ("RIDDIM NONE" without one); both blank before the clash's first stamp
 static inline void sc_say_dub(char *a, char *b, const sc_clash *c)
 {
     *a = *b = 0;
     if (!c->ndub) return;
-    a = sc_st_put(a, "DUB "); a = sc_st_put(a, c->cfg.tag[c->dub.side & 1u]);
+    a = sc_st_put(a, "DUB "); a = sc_hud_side(a, &c->cfg, c->dub.side);
     if (c->dub.excl) sc_st_put(a, " EXCLUSIVE");
     b = sc_st_put(b, "RIDDIM ");
     b = c->dub.riddim == SC_CLASH_NO_RIDDIM ? sc_st_put(b, "NONE") : sc_st_num(b, c->dub.riddim);
@@ -211,18 +204,12 @@ static inline uint32_t sc_hud_riddim_sig(const sc_riddim *d)
          * 2654435761u;
 }
 // the page's redraw signature: the status signature, the bar (or beat while armed), the refusals
-static inline uint32_t sc_hud_tag_sig(const sc_clash_cfg *cfg)   // the callsigns, for the redraw signature
-{
-    uint32_t h = 2166136261u;
-    for (uint32_t i = 0; i < SC_CLASH_SIDES * SC_CLASH_TAG; i++) h = (h ^ (uint8_t)cfg->tag[i / SC_CLASH_TAG][i % SC_CLASH_TAG]) * 16777619u;
-    return h;
-}
 static inline uint32_t sc_hud_sig(const sc_midi_router *r, const sc_clash *c, uint32_t tick)
 {
     uint32_t den, at = sc_hud_progress(c, tick, &den);
     return sc_status_sig(r, c) ^ (at / (c->state == SC_CLASH_PLAYING ? SC_HUD_BAR : SC_PPQN)) * 40503u
          ^ (c->rejected << 16 | (c->no_slot & 0xFFFFu)) * 2246822519u ^ c->draws * 3266489917u
          ^ ((uint32_t)c->repeats | (uint32_t)c->pen[0] << 8 | (uint32_t)c->pen[1] << 16) * 668265263u ^ c->ndub * 374761393u
-         ^ ((uint32_t)c->cfg.riddim | (uint32_t)c->cfg.stamp_idx << 8) * 2654435761u ^ sc_hud_tag_sig(&c->cfg);
+         ^ ((uint32_t)c->cfg.riddim | (uint32_t)c->cfg.stamp_idx << 8) * 2654435761u;
 }
 #endif

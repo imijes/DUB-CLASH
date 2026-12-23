@@ -30,7 +30,6 @@ enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_STAMP, SC_CC_CLA
 #define SC_CLASH_SIDES 2u
 #define SC_CLASH_CREW  3u    // the rival crew (the stage's NPCs): side A wins the clash by knocking out all of them
 #define SC_CLASH_LOG   8u    // last transitions, a ring
-#define SC_CLASH_TAG   7u    // a sound's callsign: up to 6 chars + NUL ("A", "B" by default)
 #define SC_CLASH_NO_RIDDIM 0xFFu   // no riddim in the bank: round starts are not tracked for repeats
 #define SC_CLASH_MASK_WORDS 8u     // a bit per uint8_t index (riddims, stamp slots)
 typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 bar is 96)
@@ -41,7 +40,6 @@ typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 
     uint8_t  repeat_pen;     // hype penalty for a round start on a riddim already played this clash (saturates)
     uint8_t  chain;          // Clash mode: volleys (rounds) back to back on bar lines, side A's then side B's,
                              // judged after each pair (CC 118); 0: a verdict after each round (v0.2)
-    char     tag[SC_CLASH_SIDES][SC_CLASH_TAG];
 } sc_clash_cfg;
 typedef struct { uint32_t tick; uint8_t from, to; } sc_clash_step_log;
 // an Exclusive Dubplate Stamp: what the last accepted stamp played, for whom. excl: the other sound has not
@@ -66,11 +64,6 @@ typedef struct {
 } sc_clash;
 void     sc_clash_defaults(sc_clash_cfg *cfg);   // a crew of 3, rounds of 16 bars, 1-bar arm, 1-beat reload, ...
 void     sc_clash_init(sc_clash *c, const sc_clash_cfg *cfg);   // NULL: defaults
-void     sc_clash_tag(sc_clash_cfg *cfg, uint8_t side, const char *s);   // callsign: 6 chars max, printable ASCII
-// callsign edit (main loop only: the engine never reads tags): turn the char at pos (clamped to the tag's end, so
-// pos == length appends) through end-of-tag, A..Z, 0..9; end-of-tag truncates there, never to an empty tag.
-// Returns the new length
-uint32_t sc_clash_tag_edit(sc_clash_cfg *cfg, uint8_t side, uint8_t pos, int delta);
 int      sc_clash_can_select(const sc_clash *c);   // riddim selection allowed now: IDLE, JUDGE or DONE
 int      sc_clash_refuse(sc_clash *c);             // count a refusal (the engine's own checks); returns 0
 void     sc_clash_reset(sc_clash *c);            // back to IDLE, scores and cues cleared, cfg kept (panic)
