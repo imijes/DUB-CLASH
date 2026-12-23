@@ -44,12 +44,18 @@ int sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold)
     const uint16_t v = (uint16_t)(b->peak ? f * 1023u / b->peak : 0u);
     b->ring[b->w++ & (SC_BPM_RING - 1u)] = v;
     if (b->fill < SC_BPM_WIN) b->fill++;
-    if (++b->since >= SC_BPM_EVERY && b->fill >= SC_BPM_WIN && !b->busy) { b->since = 0; b->due = 1; b->end = b->w; b->lag_i = 0;
+    if (++b->since >= SC_BPM_EVERY && b->fill >= SC_BPM_WARM && !b->busy) { b->since = 0; b->due = 1; b->end = b->w; b->lag_i = 0; b->win = b->fill;
         b->ref = b->state == SC_BPM_LOCKED ? b->lock_x100 : b->clk; }
     return v >= 512u;   // half the recent peak: an onset (the phase telemetry's)
 }
 int sc_bpm_wants_work(const sc_bpm *b) { return b->due || b->busy; }
 
+SC_HOT static uint32_t felt(sc_bpm *b, uint32_t v)   // by octaves into [SC_BPM_FELT_LO, SC_BPM_FELT_HI]
+{
+    while (v > SC_BPM_FELT_HI) { v /= 2u; b->folds++; }
+    while (v && v < SC_BPM_FELT_LO) { v *= 2u; b->folds++; }
+    return v;
+}
 SC_HOT static uint32_t median(const uint32_t *h, uint32_t n)
 {
     uint32_t s[SC_BPM_HIST];
@@ -73,8 +79,7 @@ SC_HOT static void conclude(sc_bpm *b)
     const uint32_t lq8 = (uint32_t)((int32_t)((b->lag_lo + bi) << 8) + off);
     uint32_t cand = (b->k_x100 << 8) / lq8;   // k < 2^20 at <= 48 kHz: 32 bits
     b->raw_x100 = cand;
-    while (cand >= SC_BPM_FELT_HI) { cand /= 2u; b->folds++; }   // the felt window, by octaves
-    while (cand && cand < SC_BPM_FELT_LO) { cand *= 2u; b->folds++; }
+    cand = felt(b, cand);   // the felt window, by octaves
     // the guards against a lock (in the window too): x2 / x0.5 at its edges, 3:2 / 2:3 the skank's flip
     const uint32_t ref = b->ref;
     if (ref) {
@@ -86,7 +91,7 @@ SC_HOT static void conclude(sc_bpm *b)
             else if (near_pct(pick * 3u, ref * 2u, SC_BPM_OCT_PCT)) pick = pick * 3u / 2u;   // 2:3 (105 locked, 70 heard)
         }
         if (pick != cand) b->folds++;
-        cand = pick;
+        cand = felt(b, pick);   // again: a guard may land past the window's edge (130 off a ~65 lock)
     }
     if (cand < SC_BPM_MIN_X100 || cand > SC_BPM_MAX_X100) { b->lowconf++; return; }
     b->hist[b->h_w] = cand; b->h_w = (uint8_t)((b->h_w + 1u) % SC_BPM_HIST);
@@ -110,7 +115,7 @@ SC_HOT void sc_bpm_work(sc_bpm *b)
 {
     if (!b->due && !b->busy) return;
     b->due = 0; b->busy = 1;
-    const uint32_t lo = b->lag_lo, cnt = SC_BPM_WIN - (lo + b->nlag), base = b->end - SC_BPM_WIN;
+    const uint32_t lo = b->lag_lo, cnt = b->win - (lo + b->nlag), base = b->end - b->win;   // win: WARM..WIN frames
     for (uint32_t s = 0; s < SC_BPM_STEP_LAGS && b->lag_i < b->nlag; s++, b->lag_i++) {
         const uint32_t lag = lo + b->lag_i;
         uint32_t sum = 0;

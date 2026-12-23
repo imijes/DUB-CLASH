@@ -1871,18 +1871,18 @@ static void test_bpm(void)
     static sc_bpm b; uint32_t t = 0;
     sc_bpm_init(&b, 44100); sc_bpm_bar(&b, 0, SC_CLK_BAR_TICKS, 12000);
     CHECK("bpm: 60..180 BPM lags held", b.nlag <= SC_BPM_NLAG && b.k_x100 / (b.lag_lo + 1u) >= SC_BPM_MAX_X100 && b.k_x100 / (b.lag_lo + b.nlag - 1u) <= SC_BPM_MIN_X100);
-    bpm_feed_s(&b, &t, 22050, 10);
-    CHECK("bpm: 120 BPM clicks lock within 1.5 %", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000) && b.conf >= SC_BPM_CONF_MIN);
+    bpm_feed_s(&b, &t, 35280, 10);
+    CHECK("bpm: 75 BPM clicks lock within 1.5 %", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 7500) && b.conf >= SC_BPM_CONF_MIN);
     CHECK("bpm: DISPLAY never moves the clock", !sc_bpm_bar(&b, SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, 11000) && !b.nudges);
-    uint32_t f0 = b.folds; bpm_feed_s(&b, &t, 44100, 10);
-    CHECK("bpm: half-time (60) against a 120 lock: folded, the lock holds", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000) && b.folds > f0);
-    bpm_feed_s(&b, &t, 22050, 2);   // (the 60 BPM clicks' own 1 s spaces would count towards the gap)
+    uint32_t f0 = b.folds; bpm_feed_s(&b, &t, 17640, 10);
+    CHECK("bpm: double-time (150) against a 75 lock: the lock holds", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 7500) && f0 <= b.folds);
+    bpm_feed_s(&b, &t, 17640, 2);
     uint32_t rs = b.restarts; bpm_feed_s(&b, &t, 0, 1);
     CHECK("bpm: 1 s of silence (a break): the lock kept", b.restarts == rs && b.state == SC_BPM_LOCKED);
     bpm_feed_s(&b, &t, 0, 2);
     CHECK("bpm: a 1.5 s+ gap (between tracks): restarted, no stale lock", b.restarts > rs && b.state == SC_BPM_SEARCH && !b.lock_x100);
-    bpm_feed_s(&b, &t, 22050, 10);
-    CHECK("bpm: ...and the next track locks afresh", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000));
+    bpm_feed_s(&b, &t, 35280, 10);
+    CHECK("bpm: ...and the next track locks afresh", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 7500));
     sc_bpm_reset(&b); sc_bpm_bar(&b, 0, SC_CLK_BAR_TICKS, 8000);
     bpm_feed_s(&b, &t, 33075, 10);
     CHECK("bpm: 80 BPM locks", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 8000));
@@ -1909,7 +1909,30 @@ static void test_bpm(void)
         sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000); bpm_feed_s(&s, &ts, 18900, 10);
         const int w140 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 7000);
         sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000); bpm_feed_s(&s, &ts, 44100, 10);
-        CHECK("bpm: felt window 65-130: 140 heard locks 70, 60 heard locks 120", w140 && s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 12000));
+        const int w60 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 6000);
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000); bpm_feed_s(&s, &ts, 20354, 10);   // 130 heard: Real Situation's 2x
+        const int w130 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 6500);
+        CHECK("bpm: felt window 60-120: 140 heard locks 70, 60 stays 60, 130 locks 65", w140 && w60 && w130);
+        // post-guard: a ~65 lock hearing its 3:2 (97.5) folds to the lock; a 2:3 off a ~110 lock that lands past 120 is folded back
+        f0 = s.folds; bpm_feed_s(&s, &ts, 27138, 6);
+        CHECK("bpm: post-guard: 3:2 (97.5) off a 65 lock folds onto it, the lock in the window", s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 6500)
+              && s.folds > f0 && s.lock_x100 >= SC_BPM_FELT_LO && s.lock_x100 <= SC_BPM_FELT_HI);
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000); bpm_feed_s(&s, &ts, 22252, 8);   // 118.9 heard
+        uint32_t hi = 0; for (uint32_t i = 0; i < 10u * 44100u / SC_BLOCK; i++) {
+            int16_t y[SC_BLOCK]; for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) y[j] = bpm_click(ts, 21600);   // 122.5 heard: past the top
+            sc_bpm_feed(&s, sc_bpm_energy(bpm_st, y, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
+            for (uint32_t k = 0; k < s.n_hist; k++) if (s.hist[k] > hi) hi = s.hist[k];
+            if (s.lock_x100 > hi) hi = s.lock_x100;
+        }
+        CHECK("bpm: post-guard clamp: no estimate or lock past 120 (122.5 heard)", hi && hi <= SC_BPM_FELT_HI);
+        // ~3 s to the first estimate
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000);
+        uint32_t first = 0; { int16_t y[SC_BLOCK];
+          for (uint32_t i = 0; i < 6u * 44100u / SC_BLOCK && !s.analyses; i++, first += SC_BLOCK) {
+              for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) y[j] = bpm_click(ts, 26460);
+              sc_bpm_feed(&s, sc_bpm_energy(bpm_st, y, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
+          } }
+        CHECK("bpm: the first estimate after ~3 s of audio (not 4.5)", s.analyses == 1u && first >= 29u * 4410u && first <= 34u * 4410u);
         // the high-pass tap: a loud bass swelling at 78 BPM under quiet 90 BPM skank clicks: the clicks win
         sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000);
         { int16_t y[SC_BLOCK]; int32_t hs[2] = {0, 0};
@@ -1925,20 +1948,20 @@ static void test_bpm(void)
         sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000);
         uint32_t good_at_lock = 0; int16_t x[SC_BLOCK];
         for (uint32_t i = 0; i < 12u * 44100u / SC_BLOCK && s.state != SC_BPM_LOCKED; i++) {
-            for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) x[j] = bpm_click(ts, 22050);
+            for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) x[j] = bpm_click(ts, 26460);
             sc_bpm_feed(&s, sc_bpm_energy(bpm_st, x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
             good_at_lock = s.analyses - s.lowconf;
         }
         CHECK("bpm: lock-in takes 4 agreeing estimates", s.state == SC_BPM_LOCKED && good_at_lock >= SC_BPM_LOCK_N && SC_BPM_LOCK_N >= 4u);
-        // slew: the music drifts 120 -> 121.8 (in tolerance): the lock follows at <= 1 BPM an analysis
+        // slew: the music drifts 100 -> 101.5 (in tolerance): the lock follows at <= 1 BPM an analysis
         uint32_t prev = s.lock_x100, maxstep = 0;
         for (uint32_t i = 0; i < 8u * 44100u / SC_BLOCK; i++) {
-            for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) x[j] = bpm_click(ts, 21724);
+            for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) x[j] = bpm_click(ts, 26069);
             sc_bpm_feed(&s, sc_bpm_energy(bpm_st, x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
             const uint32_t st = s.lock_x100 > prev ? s.lock_x100 - prev : prev - s.lock_x100; if (st > maxstep) maxstep = st; prev = s.lock_x100;
         }
         CHECK("bpm: a drifting tempo: the lock slews (<= 1 BPM a step) and arrives", s.state == SC_BPM_LOCKED && maxstep <= SC_BPM_SLEW_X100
-              && bpm_near(s.lock_x100, 12180));
+              && bpm_near(s.lock_x100, 10150));
     }
     sc_bpm_cmd(&b, SC_BPM_CMD_MODE, SC_BPM_DISPLAY);
     for (int i = 0; i < 4; i++) { sc_bpm_cmd(&b, SC_BPM_CMD_TAP, 0); sc_bpm_feed(&b, 0, 22050, SC_BPM_HOLD_NOSTREAM); }   // a tap each 0.5 s

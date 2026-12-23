@@ -33,8 +33,9 @@
 #define SC_BPM_MISS_N     6u      // disagreeing estimates in a row to lose a lock (~3 s)
 #define SC_BPM_HIST       5u      // the median's estimates
 #define SC_BPM_TAPS       4u      // tap intervals averaged
-#define SC_BPM_FELT_LO    6500u   // estimates folded by octaves into the felt window [65, 130) BPM
-#define SC_BPM_FELT_HI    13000u  //   (reggae's one-drop read at its felt ~60-90, not the 2x 135-160)
+#define SC_BPM_FELT_LO    6000u   // estimates folded by octaves into the felt window [60, 120] BPM, before and after
+#define SC_BPM_FELT_HI    12000u  //   the lock guards (the one-drop at its felt ~60-90: Real Situation ~65, not 130)
+#define SC_BPM_WARM       296u    // frames before the first analysis (~3 s; it reads what it has, up to SC_BPM_WIN)
 #define SC_BPM_QUIET      8u      // a frame's mean |high-passed x| below this: quiet
 #define SC_BPM_GAP_FRAMES 148u    // ~1.5 s of quiet frames: a gap between tracks, the detector restarts
 
@@ -65,7 +66,7 @@ typedef struct {
     uint8_t  conf;                // the last analysis's confidence (%)
     uint8_t  lag_lo, nlag;        // the lag range (from the rate)
     uint32_t k_x100;              // bpm_x100 = k_x100 / lag (frames)
-    uint32_t end, lag_i, ref;     // the analysis in flight: its last frame, next lag, octave reference
+    uint32_t end, lag_i, ref, win;   // the analysis in flight: its last frame, next lag, lock reference, frames read
     uint32_t acf[SC_BPM_NLAG];
     uint32_t hist[SC_BPM_HIST];
     uint32_t raw_x100, est_x100;  // the last analysis's peak (unfolded) and the median
