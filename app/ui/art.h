@@ -317,10 +317,10 @@ static inline sc_art_view sc_art_cam_view(const sc_art_cam *c)
 enum { SC_ART_HOLD_NONE, SC_ART_HOLD_WIDE, SC_ART_HOLD_P1, SC_ART_HOLD_FACE };   // Player1's attacks: wide (a round win),
                                      // on it (a combo); FACE + i: the clash's winner, close up
 static inline uint32_t sc_art_cam_want(const sc_art_cam *c, uint32_t side, uint32_t hold)
-{
+{   // side: 0 A (wide), 1 B (the crew), 2 + i: B with NPC i dubbing (the camera on it)
     return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : hold >= SC_ART_HOLD_FACE ? SC_ART_SHOT_FACE + hold - SC_ART_HOLD_FACE
                    : hold == SC_ART_HOLD_P1 ? SC_ART_SHOT_P1
-                   : hold || !side ? SC_ART_SHOT_WIDE : SC_ART_SHOT_CREW;
+                   : hold || !side ? SC_ART_SHOT_WIDE : side >= 2u ? SC_ART_SHOT_KO + side - 2u : SC_ART_SHOT_CREW;
 }
 static inline void sc_art_cam_cut(sc_art_cam *c, uint32_t side)   // the stage put up: no move, a fade done
 {

@@ -3998,6 +3998,7 @@ static void test_art_cam(void)
         ok &= sc_art_combo_tier(2, 3) == 0 && sc_art_combo_tier(3, 3) == 1 && sc_art_combo_tier(4, 3) == 2
               && sc_art_combo_tier(5, 3) == 3;                                                       // a bank: 3 / 4 / 5
         ok &= sc_art_cam_want(&c, 0, SC_ART_HOLD_P1) == SC_ART_SHOT_P1 && sc_art_cam_want(&c, 1, SC_ART_HOLD_P1) == SC_ART_SHOT_P1;
+        ok &= sc_art_cam_want(&c, 2u + SC_ART_SELECTOR, 0) == SC_ART_SHOT_KO + SC_ART_SELECTOR;   // side B: on the NPC dubbing
         c.fade = 1;
         ok &= sc_art_cam_want(&c, 0, SC_ART_HOLD_P1) == SC_ART_SHOT_KO;                              // a knock-out first
         for (clip = SC_ART_PLAYER1_IDLE; clip <= SC_ART_PLAYER1_ATTACK3; clip++) {

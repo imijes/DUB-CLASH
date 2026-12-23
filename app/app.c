@@ -1640,7 +1640,7 @@ static void stage_draw(uint32_t now)
             /* the player steps first, then the NPCs in order: one character's rectangle a step */
             ui.stage_due[i] = now + c->frame_ms + (i + 1u) % SC_ART_CHARS * c->frame_ms / SC_ART_CHARS;
         }
-        sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side);   /* the shot the clash is in, cut to */
+        sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side ? 2u + ui.battler : 0u);   /* the shot the clash is in, cut to */
         ui.stage_p1 = ui.stage_combo = 0;    /* (an attack under way is dropped: the idles from their first frame) */
         ui.stage_walk_n = 0;                 /* no clash on: Player1 walks in from the right */
         ui.stage_sway = 0, ui.stage_rng ^= now;
@@ -1709,7 +1709,7 @@ static void stage_turn(uint32_t now)
         stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(b, dx), b), sc_art_cam_view(m)));
         return;
     }
-    k = sc_art_cam_tick(&ui.stage_cam, cl->side, cl->wins[0],
+    k = sc_art_cam_tick(&ui.stage_cam, cl->side ? 2u + ui.battler : 0u, cl->wins[0],   /* side B: on its NPC dubbing */
                         ui.stage_p1 ? SC_ART_HOLD_WIDE : ui.stage_combo ? SC_ART_HOLD_P1
                         : ui.final_up && ui.final_who != FINAL_DRAW && !m->fade && m->wins == cl->wins[0] ? SC_ART_HOLD_FACE + ui.final_who
                         : SC_ART_HOLD_NONE, now);
@@ -1733,7 +1733,7 @@ static void stage_turn(uint32_t now)
         stage_attack(SC_ART_PLAYER1, SC_ART_PLAYER1_ATTACK1, now);
         return;
     }
-    if (cl->state == SC_CLASH_PLAYING && cl->side && m->to == SC_ART_SHOT_CREW && !(m->ko >> ui.battler & 1u)
+    if (cl->state == SC_CLASH_PLAYING && cl->side && m->to == SC_ART_SHOT_KO + ui.battler && !(m->ko >> ui.battler & 1u)
         && m->fade != ui.battler + 1u && ui.stage_clip[ui.battler] == SC_ART_IDLE[ui.battler]) {   /* side B: the NPC dubbing's beat */
         const uint32_t bar = (sc_eng.clock.tick - cl->t0) / SC_CLASH_BAR;
         const uint16_t key = (uint16_t)(cl->round * 16u + bar / SC_ART_MC_BARS + 1u);
