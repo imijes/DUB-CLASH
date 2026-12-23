@@ -39,7 +39,8 @@ typedef struct {
         uint8_t sw_mode, sw_q, sw_f;     /* PHASER's encoders: the sweep filter */
         uint8_t mute_mode, vc;           /* PREAMP: the mutes' mode, the vocal cancel */
         uint8_t se_in, se_sp, se_wow, se_sync, space;   /* MIXER: the echo's drive, spring, WOW, TEMPO SYNC; SPACE */
-        uint8_t rsv[19];                 /* (room for more knobs: 0 until a version uses them) */
+        uint8_t bass64, treb64;          /* ECHO VOICE: the tape's BASS / TREBLE, XOR 64 (a record's spare 0s read as 64, flat) */
+        uint8_t rsv[17];                 /* (room for more knobs: 0 until used; store a non-zero default XORed, as above) */
     } fx;
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
@@ -365,7 +366,8 @@ static struct {
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint8_t se_mode, se_send, se_push;   /* the ECHO subpage's SELECT, its send (MIXER SENDS K1), OCT- held */
     uint8_t sw_mode, sw_q, sw_f;         /* PHASER's SELECT / PRESET / ALGO: the sweep filter's mode (0 off, 1 BP, 2 notch), Q, centre */
-    uint8_t mute_mode, vc;               /* PREAMP: SELECT the mutes' mode (0 held, 1 latch, 2 solo); OCT- vocal cancel */
+    uint8_t mute_mode, vc;               /* PREAMP: the mutes' mode (CC 24 only now: stays 0, held), OCT- vocal cancel */
+    uint8_t se_bass, se_treb;            /* ECHO VOICE PRESET / ALGO: the tape's BASS / TREBLE (64 flat) */
     uint8_t se_in, se_sp;                /* MIXER LEVELS PRESET / ALGO: the echo's INPUT drive, its spring's level */
     uint8_t se_wow, se_sync, space;      /* MIXER SENDS SELECT / K3 / K4: the echo's WOW depth, TEMPO SYNC (0..6), SPACE */
     uint8_t bp[2][2];                    /* the ECHO / REVERB band-pass: [0 echo, 1 reverb][0 Q (PRESET), 1 centre (ALGO)] */
@@ -854,15 +856,6 @@ static void sweep_enc(uint32_t k, int32_t d)
     }
     ui.redraw = 1;
 }
-/* PREAMP's SELECT (both subpages): the mutes' mode (preamp.h: a mute held, latched, or a band soloed) */
-static void mute_mode_turn(int32_t d)
-{
-    static const char *const MODE[3] = {"HELD", "LATCH", "SOLO"};
-    ui.mute_mode = (uint8_t)sc_art_clamp((int32_t)ui.mute_mode + (d > 0 ? 1 : -1), 0, 2);
-    fx_cc(SC_CC_ISO_MODE, (uint8_t)(ui.mute_mode * 64u - (ui.mute_mode == 2u)));
-    app_say("MUTE MODE", MODE[ui.mute_mode]);
-    ui.redraw = 1;
-}
 /* the echo's TEMPO SYNC (MIXER SENDS K3): FREE (its RATE), else a note at the engine's tempo (the internal clock's, or
  * an external MIDI clock's; a later BT / USB audio BPM sets the internal one: clocksrc.h SC_EV_TEMPO) */
 static const char *const SYNC_NAME[SC_ECHO_NSYNC] = {"FREE", "1/16", "1/8", "1/8D", "1/4", "1/4D", "1/2"};
@@ -1331,13 +1324,15 @@ static void input(void)
             }
         } else if (ui.fx == FX_PHASER && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
             sweep_enc(k, e);
-        } else if (ui.kill && !ui.glo && k == EN_SELECT) {   /* PREAMP: SELECT the mutes' mode */
-            mute_mode_turn(e);
+
         } else if (ui.fx && k >= EN_K1 && k < EN_K1 + 4u) {   /* an FX subpage open (either page): its controls */
             fx_turn(k - EN_K1, e);
         } else if ((ui.fx == FX_ECHO && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO))
                    || (ui.fx == FX_VOICE && !ui.glo && k == EN_SELECT)) {   /* (ECHO VOICE's SELECT: the MODE too) */
             echo_enc(k, e);
+        } else if (ui.fx == FX_VOICE && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* ECHO VOICE: the tape's BASS, TREBLE */
+            if (k == EN_PRESET) val_turn(&ui.se_bass, SC_CC_ECHO_BASS, "BASS", e);
+            else val_turn(&ui.se_treb, SC_CC_ECHO_TREBLE, "TREBLE", e);
         } else if (ui.fx == FX_REVERB && !ui.glo && k == EN_SELECT) {
             rv_type_turn(e);
         } else if (ui.fx == FX_REVERB && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* REVERB: its band-pass */
@@ -1888,6 +1883,7 @@ static void fx_snap(void)                /* the UI's knobs into the record (SAVE
     memcpy(set.fx.hpf, ui.hpf, sizeof set.fx.hpf); memcpy(set.fx.eq, ui.eq, sizeof set.fx.eq);
     set.fx.sw_mode = ui.sw_mode; set.fx.sw_q = ui.sw_q; set.fx.sw_f = ui.sw_f;
     set.fx.mute_mode = ui.mute_mode; set.fx.vc = ui.vc;
+    set.fx.bass64 = ui.se_bass ^ 64u; set.fx.treb64 = ui.se_treb ^ 64u;
     set.fx.se_in = ui.se_in; set.fx.se_sp = ui.se_sp; set.fx.se_wow = ui.se_wow; set.fx.se_sync = ui.se_sync; set.fx.space = ui.space;
 }
 static int fx_unsaved(void)              /* a knob moved since the record was saved or loaded: SAVE lit */
@@ -1912,6 +1908,7 @@ static void fx_load(void)                /* the record's knobs into the UI, each
     memcpy(ui.hpf, set.fx.hpf, sizeof ui.hpf); memcpy(ui.eq, set.fx.eq, sizeof ui.eq);
     ui.sw_mode = set.fx.sw_mode; ui.sw_q = set.fx.sw_q; ui.sw_f = set.fx.sw_f;
     ui.mute_mode = set.fx.mute_mode; ui.vc = set.fx.vc;
+    ui.se_bass = set.fx.bass64 ^ 64u; ui.se_treb = set.fx.treb64 ^ 64u;
     ui.se_in = set.fx.se_in; ui.se_sp = set.fx.se_sp; ui.se_wow = set.fx.se_wow; ui.se_sync = set.fx.se_sync; ui.space = set.fx.space;
     fx_defaults_to(&d);                  /* (only those off their defaults: the engine starts at those) */
 #define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
@@ -1931,6 +1928,7 @@ static void fx_load(void)                /* the record's knobs into the UI, each
     FX_POST(SC_CC_SWEEP_MODE, ui.sw_mode * 64u - (ui.sw_mode == 2u), d.sw_mode * 64u - (d.sw_mode == 2u));
     FX_POST(SC_CC_ISO_MODE, ui.mute_mode * 64u - (ui.mute_mode == 2u), d.mute_mode * 64u - (d.mute_mode == 2u));
     FX_POST(SC_CC_VCANCEL, ui.vc ? 127u : 0u, d.vc ? 127u : 0u);
+    FX_POST(SC_CC_ECHO_BASS, ui.se_bass, d.bass64 ^ 64u); FX_POST(SC_CC_ECHO_TREBLE, ui.se_treb, d.treb64 ^ 64u);
     FX_POST(SC_CC_ECHO_INPUT, ui.se_in, d.se_in); FX_POST(SC_CC_ECHO_SPRING, ui.se_sp, d.se_sp);
     FX_POST(SC_CC_ECHO_WOW, ui.se_wow, d.se_wow); FX_POST(SC_CC_ECHO_SYNC, sync_cc(ui.se_sync), sync_cc(d.se_sync));
 #undef FX_POST
