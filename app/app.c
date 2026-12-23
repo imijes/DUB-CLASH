@@ -2004,17 +2004,18 @@ static void vs_draw(const sc_art_rect *band)   /* the bar, whole on the screen (
     int32_t y;
     if (!pop_part(VS_R, band))
         return;
-    for (y = 11; y < 29; y++) {              /* two plates leaning in to the badge: Player1's red, the NPC's green */
+    for (y = 11; y < 29; y++) {              /* two plates leaning in to the badge, each on its character's side of the
+                                              * stage: the NPC's green on the left, Player1's (DUB-1) red on the right */
         const int32_t k = (y - 11) / 3;
         const int a = live && !cl->side, b = live && cl->side;
-        pop_rect(2 + k, y, 98, 1, y == 11 || y == 28 ? (a ? RASTA_GOLD : C_BLACK) : RGB(120, 14, 24));
-        pop_rect(140 - k, y, 98, 1, y == 11 || y == 28 ? (b ? RASTA_GOLD : C_BLACK) : RGB(0, 92, 36));
+        pop_rect(2 + k, y, 98, 1, y == 11 || y == 28 ? (b ? RASTA_GOLD : C_BLACK) : RGB(0, 92, 36));
+        pop_rect(140 - k, y, 98, 1, y == 11 || y == 28 ? (a ? RASTA_GOLD : C_BLACK) : RGB(120, 14, 24));
     }
-    pop_text(4, 0, &FONT_XS, NPC_NAME[SC_ART_PLAYER1], RASTA_GOLD, C_BLACK);   /* each name over its plate's outer end */
-    pop_text(236 - text_w(&FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS]) - 2, 0, &FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS], RASTA_GOLD, C_BLACK);
-    num_text(ui.match_score[0], t);
+    pop_text(4, 0, &FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS], RASTA_GOLD, C_BLACK);   /* each name over its plate's outer end */
+    pop_text(236 - text_w(&FONT_XS, NPC_NAME[SC_ART_PLAYER1]) - 2, 0, &FONT_XS, NPC_NAME[SC_ART_PLAYER1], RASTA_GOLD, C_BLACK);
+    num_text(ui.match_score[1], t);          /* the NPC's (side B's) score */
     pop_text(96 - text_w(&FONT_B, t), 11, &FONT_B, t, C_WHITE, C_BLACK);
-    num_text(ui.match_score[1], t);
+    num_text(ui.match_score[0], t);          /* Player1's (side A's) */
     pop_text(146, 11, &FONT_B, t, C_WHITE, C_BLACK);
     pop_text(120 - text_w(&FONT_B, "VS") / 2, 11, &FONT_B, "VS", RASTA_GOLD, RASTA_RED);
     if (!band) cv_blit((uint32_t)VS_R.x0, (uint32_t)VS_R.y0);
