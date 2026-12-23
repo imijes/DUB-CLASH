@@ -1924,6 +1924,78 @@ static void test_bpm(void)
     t = 0; bpm_usb_s(&n0, &t, 29400, 8, 0);
     CHECK("bpm engine: no CPU2: held (no CPU2), no analysis on CPU0", nb.hold == SC_BPM_HOLD_NO_CPU2 && nb.analyses == 0 && n0.clock.bpm_x100 == 12000);
 }
+// clkauto: USB clicks (0: none), MIDI clock at clk_bpm from SC_PORT_UART (0: none), notes each 0.5 s (from that port)
+static void ca_run(sc_engine *e, sc_evq *q, uint32_t *t, uint32_t usb_period, uint32_t clk_bpm, int notes, uint32_t secs)
+{
+    static int16_t out[SC_BLOCK], mono[SC_BLOCK];
+    for (uint32_t i = 0; i < secs * 44100u / SC_BLOCK; i++) {
+        const uint64_t a = *t, b = a + SC_BLOCK;
+        if (clk_bpm && b * clk_bpm * 24u / 2646000u > a * clk_bpm * 24u / 2646000u) {
+            sc_event c = { e->clock.tick, SC_EV_CLOCK, 0, SC_PORT_UART, 0, 0, SC_TRACK_GLOBAL }; sc_evq_push(q, &c);
+        }
+        if (notes && a % 22050u < SC_BLOCK) {
+            sc_event on = { e->clock.tick, SC_EV_NOTE_ON, 0, SC_PORT_UART, 60, 100, SC_TRACK_SYNTH }, off = on;
+            off.type = SC_EV_NOTE_OFF; off.d2 = 0; sc_evq_push(q, &on); sc_evq_push(q, &off);
+        }
+        if (usb_period) {
+            for (uint32_t j = 0; j < SC_BLOCK; j++) mono[j] = bpm_click((uint32_t)a + j, usb_period);
+            sc_usbroute_block(&e->usbr, SC_BLOCK); sc_engine_usb_block(e, mono);
+        } else sc_usbroute_block(&e->usbr, SC_BLOCK);
+        sc_engine_render(e, out, SC_BLOCK);
+        *t += SC_BLOCK;
+    }
+}
+static void test_clkauto(void)
+{
+    static sc_evq q; static sc_engine e; static sc_bpm b; sc_cpu2_ops ops = { m_start, m_alive, 0, m_run, m_wait }; sc_cpu2 c;
+    sc_cpu2_init(&c, &ops); up = 1; beat = 1; sc_cpu2_poll(&c); sc_cpu2_poll(&c);
+    sc_evq_init(&q); sc_engine_init(&e, 44100, 12000, &q, &c, dub_buf, 1024); sc_engine_attach_bpm(&e, &b);
+    uint32_t t = 0;
+    ca_run(&e, &q, &t, 0, 100, 0, 2);
+    CHECK("clkauto: off (default): MIDI clock ignored, INT", !e.cauto.on && e.csrc.src == SC_CLK_INT && e.cauto.tier == SC_CLKA_INT);
+    sc_event au = { e.clock.tick, SC_EV_BPM, 0, SC_PORT_LOCAL, SC_BPM_CMD_AUTO, 1, SC_TRACK_GLOBAL }; sc_evq_push(&q, &au);
+    ca_run(&e, &q, &t, 0, 100, 0, 3);
+    CHECK("clkauto: MIDI clock without notes: ignored, INT", e.cauto.on && e.cauto.tier == SC_CLKA_INT && e.csrc.src == SC_CLK_INT && e.clock.bpm_x100 == 12000);
+    ca_run(&e, &q, &t, 0, 100, 1, 3);
+    CHECK("clkauto: MIDI clock + notes: 2nd tier, the port followed", e.cauto.tier == SC_CLKA_MIDI && e.csrc.src == SC_PORT_UART + 1u
+          && e.csrc.bpm_x100 >= 9900 && e.csrc.bpm_x100 <= 10100 && e.echo.bpm_x100 == e.csrc.bpm_x100);
+    sc_echo_set_sync(&e.echo, 1);   // TEMPO SYNC on (a division)
+    sc_engine_usb_in(&e, 1); sc_usbroute_want(&e.usbr, 1);
+    ca_run(&e, &q, &t, 29400, 100, 1, 14);
+    CHECK("clkauto: BT / USB locked: 1st tier over MIDI, INT at the lock", e.cauto.tier == SC_CLKA_AUDIO && e.csrc.src == SC_CLK_INT
+          && b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 9000) && e.clock.bpm_x100 == b.lock_x100);
+    CHECK("clkauto: echo TEMPO SYNC on follows the audio-locked clock", e.echo.bpm_x100 == e.clock.bpm_x100 && e.echo.sync_ms > 0.0f);
+    CHECK("clkauto: telemetry: beat / tick in range, onsets measured near the beat", e.cauto.beat < 4u && e.cauto.tick_in_beat < SC_PPQN
+          && e.cauto.onsets > 10u && e.cauto.onset_off_x16 >= -12 * 16 && e.cauto.onset_off_x16 <= 12 * 16);
+    const uint32_t lk = e.clock.bpm_x100, sw = e.cauto.switches;
+    sc_usbroute_want(&e.usbr, 0); ca_run(&e, &q, &t, 29400, 100, 1, 1);
+    CHECK("clkauto: a 1 s USB dropout: the audio tier rides it out", e.cauto.tier == SC_CLKA_AUDIO && e.clock.bpm_x100 == lk && e.cauto.switches == sw);
+    sc_usbroute_want(&e.usbr, 1); ca_run(&e, &q, &t, 29400, 100, 1, 1);
+    e.scrub.duck = 1; ca_run(&e, &q, &t, 29400, 100, 1, 3); const uint8_t rh = b.hold; e.scrub.duck = 0;
+    CHECK("clkauto: a 3 s rewind: frozen, no switch, the tempo kept", e.cauto.tier == SC_CLKA_AUDIO && e.clock.bpm_x100 == lk && e.cauto.switches == sw && rh == SC_BPM_HOLD_REWIND);
+    sc_event tp = { e.clock.tick, SC_EV_TEMPO, 0, SC_PORT_LOCAL, 0, 0, SC_TRACK_GLOBAL };
+    sc_usbroute_want(&e.usbr, 0); ca_run(&e, &q, &t, 29400, 100, 1, 3);
+    CHECK("clkauto: USB lost past the dropout hold: the lock dropped, MIDI (2nd)", e.cauto.tier == SC_CLKA_MIDI && e.cauto.demotes == 1u
+          && b.state == SC_BPM_SEARCH && e.csrc.src == SC_PORT_UART + 1u);
+    ca_run(&e, &q, &t, 0, 0, 1, 1);
+    CHECK("clkauto: MIDI clock stops: INT (3rd), the measured tempo carried", e.cauto.tier == SC_CLKA_INT && e.csrc.src == SC_CLK_INT
+          && e.clock.bpm_x100 >= 9900 && e.clock.bpm_x100 <= 10100);
+    // echo: a tempo set mid-bar reaches a synced echo only at the bar line
+    { int16_t o[SC_BLOCK]; for (int i = 0; i < 200 && e.cauto.tick_in_beat != 5u; i++) sc_engine_render(&e, o, SC_BLOCK); }   // mid-bar
+    const uint32_t eb = e.echo.bpm_x100; tp.tick = e.clock.tick; tp.d1 = 14000u >> 8; tp.d2 = 14000u & 255u; sc_evq_push(&q, &tp);
+    { int16_t o[SC_BLOCK]; sc_engine_render(&e, o, SC_BLOCK); sc_engine_render(&e, o, SC_BLOCK); }
+    const uint32_t mid = e.echo.bpm_x100;
+    ca_run(&e, &q, &t, 0, 0, 0, 3);
+    CHECK("clkauto: echo sync on: a tempo change waits for the bar line", e.clock.bpm_x100 == 14000 && mid == eb && e.echo.bpm_x100 == 14000);
+    // TEMPO SYNC off: the RATE knob sets the delay, whatever the clock does
+    sc_echo_set_sync(&e.echo, SC_ECHO_FREE); sc_echo_set_rate(&e.echo, 100);
+    tp.tick = e.clock.tick; tp.d1 = 9000u >> 8; tp.d2 = 9000u & 255u; sc_evq_push(&q, &tp); ca_run(&e, &q, &t, 0, 0, 0, 3);
+    CHECK("clkauto: echo sync off: the RATE knob, no clock sync", e.echo.sync == SC_ECHO_FREE && e.echo.sync_ms == 0.0f
+          && e.echo.rate > 0.78f && e.echo.rate < 0.79f && e.clock.bpm_x100 == 9000);
+    sc_clkauto_set(&e.cauto, &e.csrc, &e.clock, 0);
+    ca_run(&e, &q, &t, 0, 100, 1, 2);
+    CHECK("clkauto: AUTO off again (opt-out): MIDI clock + notes ignored", !e.cauto.on && e.csrc.src == SC_CLK_INT && e.clock.bpm_x100 == 9000);
+}
 static void test_clocksrc(void)
 {
     sc_clock k; sc_clocksrc s;
@@ -3985,7 +4057,7 @@ int main(int argc, char **argv)
     test_clash_select();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_crate(); test_tune(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_scrub_sfx(); test_guards();
     test_preamp();
     test_echo();
     test_reverb();

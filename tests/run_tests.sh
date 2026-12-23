@@ -44,14 +44,14 @@ for f in asrc btin clocksrc crate; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protec
 ext=$(nm -u app/build/host/rp_asrc.o app/build/host/rp_btin.o app/build/host/rp_clocksrc.o app/build/host/rp_crate.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^sc_asrc_\|^sc_clock_\|^sc_bank_get$' | grep -v '^$' || true)
 if [ -n "$ext" ]; then echo "FAIL render path calls out: $ext"; exit 1; fi
 echo "ok   render path: no external calls"
-echo "== the audio BPM (bpm.c: CPU0 feed + CPU2 worker) calls nothing outside the engine (bar zeroing), 32-bit only"
-"${CC:-cc}" -std=c11 -O2 -fno-stack-protector -Wall -Wextra -Werror -c app/engine/bpm.c -o app/build/host/rp_bpm.o
-ext=$(nm -u app/build/host/rp_bpm.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(memset|bzero)?$' || true)
+echo "== the audio BPM (bpm.c: CPU0 feed + CPU2 worker) and the clock pick (clkauto.c) call nothing outside the engine (bar zeroing and clocksrc), 32-bit only"
+for f in bpm clkauto; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -Wall -Wextra -Werror -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+ext=$(nm -u app/build/host/rp_bpm.o app/build/host/rp_clkauto.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -vE '^(memset|bzero|sc_clocksrc_set|sc_clocksrc_tempo)?$' || true)
 if [ -n "$ext" ]; then echo "FAIL bpm calls out: $ext"; exit 1; fi
-if grep -nE 'int64_t|uint64_t|long long|double|float|malloc|printf|mutex|_lock' app/engine/bpm.c app/engine/bpm.h; then
+if grep -nE 'int64_t|uint64_t|long long|double|float|malloc|printf|mutex|_lock' app/engine/bpm.c app/engine/bpm.h app/engine/clkauto.c app/engine/clkauto.h; then
     echo "FAIL a 64-bit / float type, heap, lock or log in bpm"; exit 1
 fi
-echo "ok   bpm: no external calls, 32-bit integer only"
+echo "ok   bpm + clkauto: no external calls, 32-bit integer only"
 echo "== render path: preamp + voice_bus call nothing outside the engine; preamp, voice_bus and fx.h hold no 64-bit type"
 for f in preamp voice_bus; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
 ext=$(nm -u app/build/host/rp_preamp.o app/build/host/rp_voice_bus.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^$' || true)

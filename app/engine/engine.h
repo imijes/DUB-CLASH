@@ -21,6 +21,7 @@
 #include "handoff.h"
 #include "scrub.h"
 #include "bpm.h"
+#include "clkauto.h"
 #include "preamp.h"
 #include "echo.h"
 #include "reverb.h"
@@ -58,6 +59,7 @@ typedef struct {
     sc_riddim riddim;             // the clash's riddim loop (riddim.h): summed into dry, so the dub send hears it
     sc_groove groove;             // synthesized bass + dub drums (groove.h): into dry too; AUTO: rounds with no riddim
     sc_section section;           // round-section callouts / stabs from the bank (section.h): into dry; empty bank: silent
+    sc_clkauto cauto;             // the clock source picked by itself (clkauto.h; off by default) + beat telemetry
     sc_bpm  *bpm;                 // NULL, or the audio BPM detector (bpm.h, sc_engine_attach_bpm): taps the BT / USB sum
     sc_btin *bt;                  // NULL, or the Bluetooth audio in (btin.h, sc_engine_attach_btin): into dry, after the section
     sc_bus   bus;

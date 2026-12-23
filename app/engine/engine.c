@@ -63,7 +63,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->ext, SC_Q15_ONE); sc_ramp_set(&e->intl, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
-    e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; e->hold = e->fallback_blocks = e->dry_clips = 0;
+    e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; sc_clkauto_init(&e->cauto); e->hold = e->fallback_blocks = e->dry_clips = 0;
     fx_clear(e); e->fx_n = 0; e->fx_jobs = e->fx_drops = 0;
     e->crate_seed = 0x5C1A5Bu; e->starts = 0; sc_crate_fill(&e->crate, 0, e->crate_seed);
     e->tune = SC_TUNE_BANK; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
@@ -295,7 +295,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_GROOVE_GUITAR) { sc_guitar_set_level(&e->groove.guitar, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_SECTION_LEVEL) { sc_section_set_level(&e->section, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_MODE) { e->groove.mode = v >= 64u ? SC_GROOVE_ON : SC_GROOVE_AUTO; return; }
-    if (cc == SC_CC_CLOCK_SRC) { sc_clocksrc_set(&e->csrc, sc_clocksrc_cc(v)); return; }
+    if (cc == SC_CC_CLOCK_SRC) { sc_clkauto_set(&e->cauto, &e->csrc, &e->clock, 0); sc_clocksrc_set(&e->csrc, sc_clocksrc_cc(v)); return; }   // a hand pick: AUTO off
     if (cc == SC_CC_CLASH_MODE) {            // Clash mode on / off: between clashes only
         if (e->clash.state == SC_CLASH_IDLE || e->clash.state == SC_CLASH_DONE) e->clash.cfg.chain = v >= 64u;
         else sc_clash_refuse(&e->clash);
@@ -313,12 +313,18 @@ static void dispatch(sc_engine *e, const sc_event *ev)
     if (ev->type == SC_EV_TRIG) { sc_shot_trigger(&e->shot, ev->d1, ev->d2); return; }
     if (ev->type == SC_EV_CLASH) { clash_cmd(e, ev->d1, ev->d2); return; }
     if (ev->type >= SC_EV_CLOCK && ev->type <= SC_EV_STOP) {
+        if (ev->type == SC_EV_CLOCK && ev->port != SC_PORT_LOCAL) sc_clkauto_clock_seen(&e->cauto, ev->port);   // any port: the AUTO pick's
         const uint8_t run = e->csrc.running;
         sc_clocksrc_rt(&e->csrc, &e->clock, ev->type, ev->port);
         if (ev->type == SC_EV_STOP && run && !e->csrc.running) sc_scrub_cancel(&e->scrub);   // MIDI Stop: a hold releases
         return;
     }
-    if (ev->type == SC_EV_BPM) { if (e->bpm) sc_bpm_cmd(e->bpm, ev->d1, ev->d2); return; }
+    if (ev->type == SC_EV_BPM) {
+        if (ev->d1 == SC_BPM_CMD_AUTO) sc_clkauto_set(&e->cauto, &e->csrc, &e->clock, ev->d2);
+        else if (e->bpm) sc_bpm_cmd(e->bpm, ev->d1, ev->d2);
+        return;
+    }
+    if (ev->type == SC_EV_NOTE_ON && ev->port != SC_PORT_LOCAL && ev->d2) sc_clkauto_note_seen(&e->cauto);   // heard, muted or not
     if (ev->type == SC_EV_TEMPO) { sc_clocksrc_tempo(&e->csrc, &e->clock, (uint32_t)ev->d1 << 8 | ev->d2); return; }
     if (ev->type == SC_EV_NOTE_ON && ev->port != SC_PORT_LOCAL && ev->track < SC_TRACK_FX && sc_engine_stream_audible(e))
         { e->live_muted++; return; }      // source priority: BT / USB audio over live MIDI notes (offs still pass)
@@ -447,7 +453,11 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         clash_cues(e);
         // the echo's TEMPO SYNC follows the engine's tempo: the internal clock's (set by SC_EV_TEMPO: the seam for a later
         // BPM from the BT / USB audio, clocksrc.h), or, on an external MIDI clock, the tempo measured from it
-        e->echo.bpm_x100 = e->csrc.src != SC_CLK_INT && e->csrc.bpm_x100 ? e->csrc.bpm_x100 : e->clock.bpm_x100; e->fx_n = k;   // the job's settings: all set before the handoff
+        {   // TEMPO SYNC off: kept current, unused (the RATE knob sets the delay); on: moves only at a bar line, past the hysteresis
+            const uint32_t et = e->csrc.src != SC_CLK_INT && e->csrc.bpm_x100 ? e->csrc.bpm_x100 : e->clock.bpm_x100, eb = e->echo.bpm_x100;
+            if (e->echo.sync == SC_ECHO_FREE || !eb || (e->cauto.edge && (et > eb ? et - eb : eb - et) >= SC_BPM_HYST_X100)) e->echo.bpm_x100 = et;
+        }
+        e->fx_n = k;   // the job's settings: all set before the handoff
         const uint8_t bpm_hold = e->bpm ? sc_engine_bpm_hold(e) : 0;   // read before the handoff (the usb_src the mix below spends)
         int on2 = e->bpm && !bpm_hold && sc_bpm_wants_work(e->bpm) ? sc_cpu2_run(e->cpu2, SC_FAR(fx_bpm_job), e)
                                                                     : sc_cpu2_run(e->cpu2, SC_FAR(sc_engine_fx_job), e);   // the FX bus on CPU2, beside the dry block
@@ -491,8 +501,11 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         else { SC_FAR(sc_engine_fx_job)(e); e->fallback_blocks++; }
         fx_push(e, k);                // the job is back: fx_in is CPU0's again
         if (e->bpm) {                 // the ring is CPU0's again too: feed it; a tempo due lands only on a bar line (INT)
-            sc_bpm_feed(e->bpm, bpm_e, k, bpm_hold);
-            const uint32_t t = sc_bpm_bar(e->bpm, e->clock.tick, SC_CLK_BAR_TICKS, e->clock.bpm_x100);
+            if (sc_bpm_feed(e->bpm, bpm_e, k, bpm_hold)) sc_clkauto_onset(&e->cauto, e->clock.tick);
+        }
+        sc_clkauto_block(&e->cauto, &e->csrc, &e->clock, e->bpm, k);   // the AUTO pick (off: telemetry only)
+        if (e->bpm) {
+            const uint32_t t = sc_bpm_bar_ex(e->bpm, e->clock.tick, SC_CLK_BAR_TICKS, e->clock.bpm_x100, sc_clkauto_follow(&e->cauto));
             if (t && e->csrc.src == SC_CLK_INT) sc_clocksrc_tempo(&e->csrc, &e->clock, t);
         }
         sc_bus_render(&e->bus, out, k);

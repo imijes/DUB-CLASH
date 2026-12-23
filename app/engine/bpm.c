@@ -21,21 +21,23 @@ void sc_bpm_reset(sc_bpm *b)
 }
 void sc_bpm_init(sc_bpm *b, uint32_t rate) { b->mode = SC_BPM_DISPLAY; b->rate = rate ? rate : 44100u; sc_bpm_reset(b); }
 
-void sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold)
+int sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold)
 {
     b->now += n;
     b->hold = hold;
-    if (hold) { b->acc = 0; b->blocks = 0; return; }   // frozen: no frame, the history and lock kept
+    if (hold) { b->acc = 0; b->blocks = 0; return 0; }   // frozen: no frame, the history and lock kept
     b->acc += energy;
-    if (++b->blocks < SC_BPM_HOP_BLOCKS) return;
+    if (++b->blocks < SC_BPM_HOP_BLOCKS) return 0;
     const uint32_t m = b->acc / (SC_BPM_HOP_BLOCKS * 32u), f = m > b->prev ? m - b->prev : 0;
     b->prev = m; b->acc = 0; b->blocks = 0;
     b->peak -= b->peak >> 8;
     if (f > b->peak) b->peak = f;
-    b->ring[b->w++ & (SC_BPM_RING - 1u)] = (uint16_t)(b->peak ? f * 1023u / b->peak : 0u);
+    const uint16_t v = (uint16_t)(b->peak ? f * 1023u / b->peak : 0u);
+    b->ring[b->w++ & (SC_BPM_RING - 1u)] = v;
     if (b->fill < SC_BPM_WIN) b->fill++;
     if (++b->since >= SC_BPM_EVERY && b->fill >= SC_BPM_WIN && !b->busy) { b->since = 0; b->due = 1; b->end = b->w; b->lag_i = 0;
         b->ref = b->state == SC_BPM_LOCKED ? b->lock_x100 : b->clk; }
+    return v >= 512u;   // half the recent peak: an onset (the phase telemetry's)
 }
 int sc_bpm_wants_work(const sc_bpm *b) { return b->due || b->busy; }
 
@@ -133,7 +135,7 @@ void sc_bpm_cmd(sc_bpm *b, uint8_t cmd, uint8_t arg)
     }
 }
 
-uint32_t sc_bpm_bar(sc_bpm *b, uint32_t tick, uint32_t bar_ticks, uint32_t clock_x100)
+uint32_t sc_bpm_bar_ex(sc_bpm *b, uint32_t tick, uint32_t bar_ticks, uint32_t clock_x100, int follow)
 {
     const uint32_t bar = tick / bar_ticks;
     b->clk = clock_x100;
@@ -141,9 +143,9 @@ uint32_t sc_bpm_bar(sc_bpm *b, uint32_t tick, uint32_t bar_ticks, uint32_t clock
     b->bar = bar;
     uint32_t v = 0;
     if (b->pending) { v = b->pending; b->pending = 0; }
-    else if (b->mode != SC_BPM_DISPLAY && b->state == SC_BPM_LOCKED && !b->hold) {
+    else if ((follow || b->mode != SC_BPM_DISPLAY) && b->state == SC_BPM_LOCKED && !b->hold) {
         if (udiff(b->lock_x100, clock_x100) >= SC_BPM_HYST_X100) v = b->lock_x100;
-        if (b->mode == SC_BPM_ARM) b->mode = SC_BPM_DISPLAY;   // once: nudged, or already in step
+        if (b->mode == SC_BPM_ARM && !follow) b->mode = SC_BPM_DISPLAY;   // once: nudged, or already in step
     }
     if (v == clock_x100) v = 0;
     if (v) b->nudges++;

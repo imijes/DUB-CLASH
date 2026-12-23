@@ -36,7 +36,8 @@ enum { SC_BPM_DISPLAY = 0, SC_BPM_ARM, SC_BPM_FOLLOW, SC_BPM_MODES };           
 enum { SC_BPM_SEARCH = 0, SC_BPM_LOCKED };                                          // lock state
 enum { SC_BPM_HOLD_NONE = 0, SC_BPM_HOLD_NOSTREAM, SC_BPM_HOLD_USB_OFF, SC_BPM_HOLD_LIVE,   // hold reasons
        SC_BPM_HOLD_REWIND, SC_BPM_HOLD_PULLUP, SC_BPM_HOLD_JUDGE, SC_BPM_HOLD_NO_CPU2 };
-enum { SC_BPM_CMD_MODE = 1, SC_BPM_CMD_ARM, SC_BPM_CMD_TAP, SC_BPM_CMD_RESET };       // SC_EV_BPM d1 (d2: MODE's)
+enum { SC_BPM_CMD_MODE = 1, SC_BPM_CMD_ARM, SC_BPM_CMD_TAP, SC_BPM_CMD_RESET,         // SC_EV_BPM d1 (d2: MODE's)
+       SC_BPM_CMD_AUTO };   // d2 1 / 0: the clock source picked by itself (clkauto.h), the engine's
 
 typedef struct {
     // feed side (CPU0)
@@ -74,10 +75,12 @@ static inline uint32_t sc_bpm_energy(const int16_t *x, uint32_t n)
     for (uint32_t i = 0; i < n; i++) s += (uint32_t)(x[i] < 0 ? -(int32_t)x[i] : x[i]);
     return s;
 }
-void     sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold);   // CPU0, once a block
+int      sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold);   // CPU0, once a block: 1 a strong onset
 void     sc_bpm_work(sc_bpm *b);                                              // CPU2, once a block
 int      sc_bpm_wants_work(const sc_bpm *b);                                  // CPU0: hand the worker over
 void     sc_bpm_cmd(sc_bpm *b, uint8_t cmd, uint8_t arg);                      // SC_EV_BPM
 // at each block, the clock's tick and tempo: a bar line crossed and a tempo due, that tempo (0: leave it)
-uint32_t sc_bpm_bar(sc_bpm *b, uint32_t tick, uint32_t bar_ticks, uint32_t clock_x100);
+// (follow: FOLLOW for this call whatever the mode, the clock source's AUDIO tier: clkauto.h)
+uint32_t sc_bpm_bar_ex(sc_bpm *b, uint32_t tick, uint32_t bar_ticks, uint32_t clock_x100, int follow);
+static inline uint32_t sc_bpm_bar(sc_bpm *b, uint32_t tick, uint32_t bar_ticks, uint32_t clock_x100) { return sc_bpm_bar_ex(b, tick, bar_ticks, clock_x100, 0); }
 #endif
