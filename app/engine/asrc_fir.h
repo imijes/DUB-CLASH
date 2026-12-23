@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Generated offline (Soundclash's own, .staging/gen_btin_fir.py): 16-tap x 32-phase (+1 end row) windowed-sinc
+// Generated offline (DUB CLASH's own, .staging/gen_btin_fir.py): 16-tap x 32-phase (+1 end row) windowed-sinc
 // fractional-delay lowpass, fc 0.9 x Nyquist, Kaiser beta 6.0, Q15. Row p: delay 7 + p/32 taps. Every row sums
 // to exactly 32768 (DC exact on every phase); max row |sum| 58,696 < 65,536 (int32 dot product of int16 PCM).
 // Measured (all phases, 4 interpolated steps between rows): 40 Hz..15 kHz within 0.05 dB, 18 kHz -1.9 dB.

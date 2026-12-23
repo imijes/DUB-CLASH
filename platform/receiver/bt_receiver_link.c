@@ -77,7 +77,7 @@ static int br_rx_ready(const struct bti_rx *r)
 #ifdef APP_BT_MULTIPOINT
 #include "bt_receiver_multipoint.c"
 #else
-#include "bt_receiver_avrcp.c"                 /* Soundclash: single-link AVRCP (its channel, PLAY / STOP / PAUSE) */
+#include "bt_receiver_avrcp.c"                 /* DUB CLASH: single-link AVRCP (its channel, PLAY / STOP / PAUSE) */
 #endif
 /* Main-thread diagnostics only: no formatting/logging in the radio ISR. */
 static void br_diag(const char *label,uint32_t value)
@@ -285,7 +285,7 @@ static void br_poll_current(void)
 #ifdef APP_BT_MULTIPOINT
     br_avrcp_poll();
 #else
-    bra_poll();                                    /* Soundclash */
+    bra_poll();                                    /* DUB CLASH */
 #endif
     /* Give a Peripheral's reverse AU_RAND time to arrive before negotiating
      * the encryption ACO. Some bonded sources only answer our challenge. */

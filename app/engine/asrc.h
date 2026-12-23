@@ -2,7 +2,7 @@
 // Reader-side clock-drift correction (asynchronous rate trim) for a buffered mono stream: the A2DP source's clock
 // and the FM-1's audio clock never agree exactly (crystals: tens of ppm, up to ±1000 ppm tolerated here). The reader
 // plays the stream at 1 + trim input samples per output sample, through a 16-tap x 32-phase windowed-sinc
-// fractional-delay lowpass (asrc_fir.h: Soundclash's own table, 1,056 B in flash), linearly interpolated between
+// fractional-delay lowpass (asrc_fir.h: DUB CLASH's own table, 1,056 B in flash), linearly interpolated between
 // phases. A low-bandwidth occupancy servo sets trim from the ring's fill once per block: a P term (full trim at
 // `span` frames off target) behind a one-pole low-pass (~0.75 s at 32-sample blocks), so the loop settles in tens of
 // seconds and SBC packet bursts do not wobble the pitch. DC passes bit-exactly on every phase (rows sum to 32768),

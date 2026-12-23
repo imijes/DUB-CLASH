@@ -19,7 +19,7 @@ git -C base diff --quiet HEAD -- || { echo "rx: base/ has local edits (never edi
 rm -rf "$rx/base" && mkdir -p "$rx/base/bsp"
 git -C base archive "$PIN" | tar -x -C "$rx/base"
 git -C base/bsp archive "$(git -C base rev-parse "$PIN:bsp")" | tar -x -C "$rx/base/bsp"
-for p in platform/[0-9]*.patch; do         # (patch, not git apply: the export sits inside Soundclash's work tree)
+for p in platform/[0-9]*.patch; do         # (patch, not git apply: the export sits inside DUB CLASH's work tree)
     patch -s -p1 -N --no-backup-if-mismatch -d "$rx/base" <"$p" || { echo "rx: $p does not apply at $PIN"; exit 1; }
 done
 cp -R "$rx/base/tests/bt/ref/sbc_dec" "$rx/base/bt/br/sbc_dec"   # AOSP SBC decoder (Apache-2.0) + 0003's two hunks

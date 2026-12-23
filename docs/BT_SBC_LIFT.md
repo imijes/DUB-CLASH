@@ -24,7 +24,7 @@ is the drift filter's ringing (16-tap windowed sinc, Gibbs on an ideal square, m
 
 Donor pin:
 `maxravedj/fm1-audio-router` v0.7.2 (`db71f370aa3b327e298b818855ba952dd3b9948f`). The engine seam (`app/engine/btin.*`, `btin_feed.*`) is
-Soundclash's own MPL-2.0 code, written against the contract below. The baseline is `fea49a9` on
+DUB CLASH's own MPL-2.0 code, written against the contract below. The baseline is `fea49a9` on
 `spike/a2dp-sink-audit`, with base/ pinned at `0dfcbf5`. Tags v0.2 / v0.2.1 and `app/engine/riddims.*` stay as
 they are.
 
@@ -70,20 +70,20 @@ Receiver-owned RAM objects in that build:
 
 ## Budget gap: decision needed before any lift
 
-- Soundclash's `.data` + `.bss` is 77,908 B of 98,304 B (20,396 B free).
+- DUB CLASH's `.data` + `.bss` is 77,908 B of 98,304 B (20,396 B free).
 - The receiver's RAM objects alone are about 52 KB, before the BR/EDR link layer, SSP and uECC.
 
 **Progress (build DB5DA8CD, docs/BUDGETS.md):**
 - **Item 1 (own stack):** done in 3D329615.
-- **Items 2 and 3:** done on Soundclash's side.
+- **Items 2 and 3:** done on DUB CLASH's side.
   - The donor's 44.1 kHz path still needed `BTR_FIR_44`: it is a ±1000 ppm clock-drift servo, not only a rate
     converter.
-  - Soundclash now corrects drift itself on the reader side (`app/engine/asrc.*`): its own 16-tap × 32-phase table,
+  - DUB CLASH now corrects drift itself on the reader side (`app/engine/asrc.*`): its own 16-tap × 32-phase table,
     1,056 B in flash.
   - So all of `BTR_FIR_44`/`BTR_FIR_48`, `btr_output`, `btr_pcm` and the CPU2 resampler go. The decoder writes
     straight into `sc_btin_buf`.
   - The 8 KiB `btr_pcm` reservation is released, so the caps are back to 144 of 160 KiB.
-- **Pool, exact:** 188,504 B now (Soundclash 114,688 B of it).
+- **Pool, exact:** 188,504 B now (DUB CLASH 114,688 B of it).
   - After the lift: +16,064 B (base's `bti_ring` 11,648 + `bti_tab` 4,352, which are its BR stack's, not the
     receiver's) = **204,568 of 344,064 B (139,496 B free, 40.5%)**.
   - The receiver adds no pool of its own.
@@ -103,7 +103,7 @@ re-verification:
 
 1. **Own stack** (`ble_stack = "own"`). It removes JieLi's heap, `tasks` and `bd_base` (about 37,236 B,
    docs/BUDGETS.md). It also requires BLE MIDI and the central to be re-checked on hardware.
-2. **44.1 kHz only (done, Soundclash side).**
+2. **44.1 kHz only (done, DUB CLASH side).**
    - The sink advertises and accepts SBC at 44.1 kHz only: `BTR_CAPS[0]` goes from `0x3f` to `0x2f`, and
      `btr_conf_valid` requires `(c[0] & 0xf0) == 0x20`, so a 48 kHz SET_CONFIGURATION gets 0x29.
    - Both FIR tables (24,960 B) and the CPU2 resampler are gone.
@@ -115,13 +115,13 @@ re-verification:
      - Host tests at ±1000, +250 and 0 ppm with 128-frame bursts over 120 s: no underruns, overruns or clicks, and
        trim lands within 5 ppm.
    - Risk: a few sources insist on 48 kHz. They are refused, not resampled.
-3. **Pool, not `.bss` (done, Soundclash side).**
+3. **Pool, not `.bss` (done, DUB CLASH side).**
    - `btr_output` (16 KiB) and `btr_pcm` are both gone. (`btr_pcm` would have been 32 KiB on the donor's non-CPU2
      path, `BTR_RING 8192`.)
-   - The decoder writes into Soundclash's pool ring through `app_bt_pcm` → `sc_btin_write`: `sc_btin_buf`, 16 KiB,
+   - The decoder writes into DUB CLASH's pool ring through `app_bt_pcm` → `sc_btin_write`: `sc_btin_buf`, 16 KiB,
      `SC_BTIN_RING_BYTES`, already counted.
    - `platform/receiver/bt_receiver_pcm.c` replaces the donor's `bt_receiver_pcm.c`.
-4. **RAM code.** `.ram_text` cap is 32,768 B and Soundclash uses 7,604 B. The donor needs `ram_runtime = true`
+4. **RAM code.** `.ram_text` cap is 32,768 B and DUB CLASH uses 7,604 B. The donor needs `ram_runtime = true`
    (137 KB of RAM code). Lift only the SBC decode + AVDTP media path into `.ram_text`, and measure. This is the
    largest open risk.
 
@@ -131,18 +131,18 @@ re-verification:
   `bt_receiver_profile.c`, `bt_receiver_page.c`/`.h`, `bt_receiver_link.c`,
   `bt_receiver_radio.c`, `bt_receiver_reconnect.c`, and `bt_receiver_ui.h`.
   - `bt_receiver_multipoint.c` is kept verbatim but is compiled only with multipoint (its `br_avrcp_poll` too). The
-    single-link AVRCP is `bt_receiver_avrcp.c` (Soundclash's).
-- **Replaced:** `bt_receiver_pcm.c` by `platform/receiver/bt_receiver_pcm.c` (Soundclash's, 20 lines:
+    single-link AVRCP is `bt_receiver_avrcp.c` (DUB CLASH's).
+- **Replaced:** `bt_receiver_pcm.c` by `platform/receiver/bt_receiver_pcm.c` (DUB CLASH's, 20 lines:
   `btr_pcm_put` → `app_bt_pcm`, `btr_audio_reset` a no-op).
-- **Marked Soundclash edits to lifted files** (inline `Soundclash:` comments):
+- **Marked DUB CLASH edits to lifted files** (inline `DUB CLASH:` comments):
   - `bt_receiver.h`: `BTR_CAPS[0]` `0x3f` → `0x2f`. Drop `btr_pcm_mix`. The `BTR_CODEC_*` enum stays whole (the
     profile names them; `btr_seid` refuses every SEID but 4, so none is ever selected).
   - `bt_receiver_profile.c`: `btr_conf_valid` accepts 44.1 kHz only. The rate helper returns 44100.
   - `bt_receiver_device.c`: drop `plat_bt_receiver_mix`, `_graphs`, `_preference`, `_codecs` and the multipoint
     branches. Keep `own_bta_poll` → `bp_poll` (no `_cpu2` polls). **BLE stays on:** the donor's
-    `plat_bt_receiver_on` called `plat_ble_enable(0)` (no BLE MIDI while the sink is on); Soundclash keeps BLE as the
+    `plat_bt_receiver_on` called `plat_ble_enable(0)` (no BLE MIDI while the sink is on); DUB CLASH keeps BLE as the
     app set it, as base's source role does. Checklist §1 decides whether that holds on hardware.
-  - app.c (Soundclash's): under `APP_BT_RECEIVER` the main loop turns the sink on and keeps it discoverable while no
+  - app.c (DUB CLASH's): under `APP_BT_RECEIVER` the main loop turns the sink on and keeps it discoverable while no
     source is connected; `app_stats` reports link bits, `overruns`, `underruns` and trim (ppm) in the debug stats.
 - **Excluded:** `bt_receiver_aac.c`, `_aptx.c`, `_ldac.c`, `aac_dec/`, `aptx_dec/`, `ldac_dec/`, and
   `bt_receiver_debug.h` (unless `ble_diag`). `bt_receiver_fir.h` is excluded under plan item 2.
@@ -172,7 +172,7 @@ Applied by `tools/rx_build.sh` to the export (with `patch -p1`); base/ stays cle
   `<stddef.h>`; the unsigned shift in `synthesis-sbc.c`). `rx_build.sh` copies the result to `bt/br/sbc_dec`.
 - `platform/0004-bt-receiver-inq.patch`: `bt_inq.c` hosts the sink (4,352 B engine table, `bt_receiver_link.c` in
   place of `bt_page.c` / `bt_audio.c`, `br_rx_ready` gating the RX ring).
-- `platform/0005-bt-receiver-sdp.patch`: `bt_sdps.c` says AudioSink (0x110B), name SOUNDCLASH, no AVRCP target record.
+- `platform/0005-bt-receiver-sdp.patch`: `bt_sdps.c` says AudioSink (0x110B), name DUB CLASH, no AVRCP target record.
 - `platform/0006-uecc-wl82-mul.patch`: `uECC.c` muladd's 64-bit product in its own noinline function (WL82 erratum).
 - `platform/0007-bt-ssp-peripheral.patch`: `bt_ssp.c` gets SSP's responder side for an incoming ACL (donor verbatim).
 - `platform/0008-bsp-br-rx-window.patch`: felucca-bsp `fm1_bredr.h` gets `fm1_br_rx_window` / `_set` only.
@@ -186,7 +186,7 @@ Applied by `tools/rx_build.sh` to the export (with `patch -p1`); base/ stays cle
 
 **Upstream PR note (fm1-base):** "A2DP sink role for the own BR/EDR stack, SBC-only, behind `APP_BT_RECEIVER`
 (off by default; the source role is unchanged)." The patches go once fm1-base ships an equivalent sink and
-Soundclash's base/ pin includes it. Then delete `platform/000[1-3]*` and re-run tests and the device build.
+DUB CLASH's base/ pin includes it. Then delete `platform/000[1-3]*` and re-run tests and the device build.
 
 ## Engine contract (done, this branch)
 
@@ -223,7 +223,7 @@ That build also logs AVRCP events to the radio log (`fm1_remote.py log`, at most
 - `tx OP N`, `rsp CODE OPCODE` (09 = ACCEPTED), `in cmd CTYPE OPCODE`;
 - `drop stale/no channel`.
 Our own open now waits 3 s after the link is secure (it was 1 s), because iOS opens its own channel.
-- `platform/receiver/bt_receiver_avrcp.c` is Soundclash's own. It opens AVCTP 1 s after the link is secure if the
+- `platform/receiver/bt_receiver_avrcp.c` is DUB CLASH's own. It opens AVCTP 1 s after the link is secure if the
   source has not, and sends a 4-entry queue of PASS THROUGH press + release pairs.
 - `bt_receiver_l2cap.c`:
   - `BTR_CHANNELS` is now 4 single-link too. With 3, a phone's AVCTP connection (PSM 0x17) was refused.
@@ -254,7 +254,7 @@ What the donor has:
 - It is driven by `brc.pause`, a one-shot flag the multipoint switch sets. There is no PLAY or STOP, and no
   app-facing API.
 
-Scope (Soundclash's own code: extend the pattern, do not copy the multipoint logic):
+Scope (DUB CLASH's own code: extend the pattern, do not copy the multipoint logic):
 
 1. **Queue off the render.**
    - Add `plat_bt_receiver_transport(uint8_t op)`, with op `PLAY 0x44`, `STOP 0x45` or `PAUSE 0x46`.
@@ -288,4 +288,4 @@ Scope (Soundclash's own code: extend the pattern, do not copy the multipoint log
 
 - `CREDITS.md` and `app/fm1.toml credits`: FM-1 Audio Router (receiver), Henri David / Optimist (`bt/` stack,
   under MPL-2.0 from the dual offer), and AOSP / Open Interface (SBC decoder, Apache-2.0, NOTICE / README kept).
-- Every lifted file keeps its SPDX line and original header untouched. Soundclash changes are marked inline.
+- Every lifted file keeps its SPDX line and original header untouched. DUB CLASH changes are marked inline.

@@ -3,7 +3,7 @@
 static int btr_one(uint8_t x) { return x && !(x & (x-1u)); }
 static int btr_conf_valid(const uint8_t c[4])
 {
-    return (c[0]&0xf0)==0x20 && btr_one(c[0]&15) &&   /* Soundclash: 44.1 kHz only (a 48 kHz SET_CONFIGURATION gets 0x29) */
+    return (c[0]&0xf0)==0x20 && btr_one(c[0]&15) &&   /* DUB CLASH: 44.1 kHz only (a 48 kHz SET_CONFIGURATION gets 0x29) */
         btr_one(c[1]&0xf0) && btr_one(c[1]&12) && btr_one(c[1]&3) &&
         c[2]>=2 && c[2]<=c[3] && c[3]<=250;
 }
@@ -43,7 +43,7 @@ static int btr_aptx_conf_valid(const uint8_t *c,unsigned hd)
 static unsigned btr_config_rate(const struct btr_profile *s)
 {
     if(s->codec==BTR_CODEC_LDAC || s->codec==BTR_CODEC_APTX || s->codec==BTR_CODEC_APTX_HD)return s->conf[6]&0x10?48000:44100;
-    return s->codec==BTR_CODEC_AAC?(s->conf[2]&0x80?48000:44100):44100;   /* Soundclash: SBC is 44.1 kHz only */
+    return s->codec==BTR_CODEC_AAC?(s->conf[2]&0x80?48000:44100):44100;   /* DUB CLASH: SBC is 44.1 kHz only */
 }
 static int btr_ldac_conf_valid(const uint8_t *c)
 {

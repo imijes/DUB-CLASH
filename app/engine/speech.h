@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Speech callouts: a TMS5220-style LPC voice (energy, pitch, ten reflection coefficients) speaking baked clips.
-// Written for Soundclash (no Speak37 code or data); the chip's coding tables are MAME's (BSD-3-Clause, CREDITS.md).
+// Written for DUB CLASH (no Speak37 code or data); the chip's coding tables are MAME's (BSD-3-Clause, CREDITS.md).
 // A clip is a bit stream of frames, MSB first: E 4 (0 silence, 15 stop), R 1 (repeat: keep the K's), P 6 (0
 // unvoiced), then unless R: K1 5, K2 5, K3 4, K4 4, and when voiced K5..K7 4, K8..K10 3. A frame is SC_SPEECH_FRAME
 // samples at 8 kHz (10 ms: the encoder's, .staging/speech/, not the chip's 25 ms), its values glided over

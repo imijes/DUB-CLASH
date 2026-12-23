@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""SOUNDCLASH's site: fm1-base's (base/tools/make_site.py: the front page, installer, emulator, manual, words), then
-SOUNDCLASH's own pages beside them, which base's site has no place for yet (platform/site-app-pages.md):
+"""DUB CLASH's site: fm1-base's (base/tools/make_site.py: the front page, installer, emulator, manual, words), then
+DUB CLASH's own pages beside them, which base's site has no place for yet (platform/site-app-pages.md):
 
   dubplate/       the dub-plate press (app/web/dubplate/: index.html, dubplate.js)
   fm1ports.js     fm1-base's port finder (base/web/fm1ports.js) at the site's top, which the press imports; copied
@@ -28,7 +28,7 @@ def main(app, pkg, version, out):
         shutil.copytree(src, out / page, dirs_exist_ok=True)
     if not (out / "fm1ports.js").exists():
         shutil.copy(ROOT / "base" / "web" / "fm1ports.js", out / "fm1ports.js")
-    print(f"site: {out}: + {', '.join(p + '/' for p in PAGES)} (SOUNDCLASH's own), fm1ports.js")
+    print(f"site: {out}: + {', '.join(p + '/' for p in PAGES)} (DUB CLASH's own), fm1ports.js")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ SPDX-License-Identifier: MPL-2.0
 0001-bt-receiver-plat-api: the A2DP sink's platform API in base/include/plat.h (fm1-base 0dfcbf5).
 What: plat_bt_receiver_on/pair/pairing/connected/codec and the app hook app_bt_pcm (declared unconditionally: plat.h is read before app.h).
   SBC only (PLAT_BT_CODEC_NONE/SBC), 44.1 kHz only. Unlike the donor (FM-1 Audio Router v0.7.2) there is no
-  plat_bt_receiver_mix: decoded PCM goes straight to the app's ring (Soundclash engine/btin.h, drift corrected by
+  plat_bt_receiver_mix: decoded PCM goes straight to the app's ring (DUB CLASH engine/btin.h, drift corrected by
   engine/asrc.h), so no btr_pcm / btr_output / FIR tables exist on the platform side. The AVRCP transport hunk
   (plat_bt_receiver_transport) is a separate later patch (docs/BT_SBC_LIFT.md, AVRCP slice).
 Upstream PR (fm1-base): "A2DP sink role for the own BR/EDR stack, SBC-only, behind APP_BT_RECEIVER (off by default;

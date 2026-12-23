@@ -1,6 +1,6 @@
 # Meters and clip conventions (Stage B3)
 
-Every level and saturation point Soundclash keeps, what it counts, and what the screen shows. The render keeps
+Every level and saturation point DUB CLASH keeps, what it counts, and what the screen shows. The render keeps
 the counters and meters (`app/engine/voice_bus.*`, `preamp.*`, `engine.*`); `app/ui/meter.h` reads them in the
 main loop only, so the meter adds no work to the render path.
 

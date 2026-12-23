@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Bake riddim/MC samples into SOUNDCLASH's flash bank (v1: deterministic, capped).
+"""Bake riddim/MC samples into DUB CLASH's flash bank (v1: deterministic, capped).
 
 CLI:
   bake_riddims.py SRC [--out DIR] [--max-bytes N] [--check]

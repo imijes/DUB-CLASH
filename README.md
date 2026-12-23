@@ -1,4 +1,4 @@
-# Soundclash
+# DUB CLASH
 
 FM-1 firmware built on [fm1-base](https://github.com/charlesvestal/fm1-base) and
 [felucca-bsp](https://github.com/hugelton/felucca-bsp) (MPL-2.0).
@@ -7,7 +7,7 @@ FM-1 firmware built on [fm1-base](https://github.com/charlesvestal/fm1-base) and
 
 | Path | What |
 | --- | --- |
-| `app/` | The Soundclash firmware (started from `base/template/`) |
+| `app/` | The DUB CLASH firmware (started from `base/template/`) |
 | `base/` | Submodule: fm1-base, pinned. Upstream reference, not edited here |
 | `base/bsp/` | fm1-base's own submodule: felucca-bsp, at the commit fm1-base pins |
 | `build.sh` | `base/tools/build.py app` with its flags passed through |
@@ -16,7 +16,7 @@ FM-1 firmware built on [fm1-base](https://github.com/charlesvestal/fm1-base) and
 
 ## Getting started
 
-    git clone --recursive https://github.com/imijes/Soundclash
+    git clone --recursive https://github.com/imijes/DUB-CLASH
     ./build.sh --host && sh tests/run_tests.sh   # host simulator
     ./build.sh --web                            # browser emulator
     ./build.sh                                  # FM-1 package (JieLi toolchain + AC79 SDK; see base/README.md)

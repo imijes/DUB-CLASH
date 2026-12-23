@@ -1,4 +1,4 @@
-# SOUNDCLASH rules
+# DUB CLASH rules
 
 ## 1. Identity & Vertical Slice Order
 - Keep identity FM-1_24 and tools/check_identity.py intact; keep ./tests/run_tests.sh green.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// The dub-plate press: a MIDI file (or a bass-and-drums part and a chord chart) made into a Soundclash dub plate, the
+// The dub-plate press: a MIDI file (or a bass-and-drums part and a chord chart) made into a DUB CLASH dub plate, the
 // pattern record of app/engine/plate.h, sent to an FM-1 over SysEx or saved as a .dubplate.json package. All the work
 // is here in the browser: the FM-1 only checks the record and plays it with its own groove voices.
 // Pure functions (no DOM): tests/dubplate_test.mjs runs them under Node.
@@ -338,22 +338,22 @@ export function parseReply(d) {   // F0 7D 53 43 50 10 cmd status F7 -> { cmd, s
 
 // ------------------------------------------------------------------------------------------------- the package
 // { format, version, manifest: { title, source, license, author, notes, made, key, chords, bars, bpm }, record }
-// (record: base64). The terms are the user's statement about the source; Soundclash's own MPL-2.0 is not theirs.
+// (record: base64). The terms are the user's statement about the source; DUB CLASH's own MPL-2.0 is not theirs.
 export const LICENSES = ["my own work", "CC0 1.0", "CC BY 4.0", "CC BY-SA 4.0", "CC BY-NC 4.0", "CC BY-NC-SA 4.0",
                          "used with permission", "personal use only (terms unknown)"];
 const b64 = (u8) => typeof btoa === "function" ? btoa(String.fromCharCode(...u8)) : Buffer.from(u8).toString("base64");
 const unb64 = (s) => typeof atob === "function" ? Uint8Array.from(atob(s), (c) => c.charCodeAt(0)) : new Uint8Array(Buffer.from(s, "base64"));
 export function makePackage(pl, manifest) {
   if (!manifest || !LICENSES.includes(manifest.license)) throw new Error("say the source's terms first");
-  return { format: "soundclash-dubplate", version: VERSION,
+  return { format: "dubclash-dubplate", version: VERSION,
            manifest: { title: manifest.title || "untitled", source: manifest.source || "", license: manifest.license,
                        author: manifest.author || "", notes: manifest.notes || "", made: manifest.made || new Date().toISOString(),
                        key: pl.key ? pl.key.name : "", chords: pl.chords.map((pr) => pr.map((c) => c.name).join(" ")).join(" | "),
-                       bars: pl.bars, bpm: pl.bpm, tool: "Soundclash dub-plate press" },
+                       bars: pl.bars, bpm: pl.bpm, tool: "DUB CLASH dub-plate press" },
            record: b64(encodeRecord(pl)) };
 }
 export function readPackage(obj) {
-  if (!obj || obj.format !== "soundclash-dubplate" || obj.version !== VERSION) throw new Error("not a Soundclash dub plate");
+  if (!obj || (obj.format !== "dubclash-dubplate" && obj.format !== "soundclash-dubplate") || obj.version !== VERSION) throw new Error("not a DUB CLASH dub plate");
   const rec = unb64(obj.record);
   if (rec.length !== recordSize(rec[3]) || crc32(rec.subarray(0, rec.length - 4)) !==
       ((rec[rec.length - 4] | rec[rec.length - 3] << 8 | rec[rec.length - 2] << 16 | rec[rec.length - 1] << 24) >>> 0))

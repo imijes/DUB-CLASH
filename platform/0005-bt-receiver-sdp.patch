@@ -1,6 +1,6 @@
 SPDX-License-Identifier: MPL-2.0
 0005-bt-receiver-sdp: base/bt/br/bt_sdps.c under APP_BT_RECEIVER: AudioSink (0x110B), an AVRCP Controller record (handle 2), and the
-  service name SOUNDCLASH; no AVRCP target record (the Device ID record moves to handle 1).
+  service name DUB CLASH; no AVRCP target record (the Device ID record moves to handle 1).
 Upstream PR (fm1-base): "A2DP sink role for the own BR/EDR stack, SBC-only, behind APP_BT_RECEIVER (off by default;
   the source role is unchanged)." Hunks from FM-1 Audio Router v0.7.2 (db71f370, MPL-2.0), re-made against 0dfcbf5.
 Remove when: base/ is pinned at an fm1-base that ships an equivalent sink; then delete platform/000[1-6]* and

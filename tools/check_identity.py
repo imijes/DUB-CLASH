@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Soundclash's package identity: FM-1_24 + the version, two digits each for major, minor and patch, as
+"""DUB CLASH's package identity: FM-1_24 + the version, two digits each for major, minor and patch, as
 base/tools/build.py writes it (dev builds: FM-1_2400; 0.1: FM-1_24000100; 1.2.3: FM-1_24010203), 8 digits as Bass Something 2's.
 
   tools/check_identity.py                     fm1.toml keeps the prefix, and the scheme holds (tests/run_tests.sh)
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "base" / "tools"))
 import fm1_install  # noqa: E402  (product_of: the identity in a package's first 20 blocks)
 
-PREFIX = "FM-1_24"     # Soundclash's own (thefirmwarehub.com's catalog, Dec 2026): never change it after a release
+PREFIX = "FM-1_24"     # DUB CLASH's own (thefirmwarehub.com's catalog, Dec 2026): never change it after a release
 VERSION_RE = r"(\d{1,2})\.(\d{1,2})(?:\.(\d{1,2}))?(-[A-Za-z0-9]+)?"   # base/tools/build.py --release
 
 
@@ -32,7 +32,7 @@ def expected(version=None):
 def check_config():
     prefix = tomllib.loads((ROOT / "app" / "fm1.toml").read_text())["id_prefix"]
     if prefix != PREFIX:
-        sys.exit(f"check_identity: app/fm1.toml id_prefix {prefix!r}, not Soundclash's {PREFIX!r}")
+        sys.exit(f"check_identity: app/fm1.toml id_prefix {prefix!r}, not DUB CLASH's {PREFIX!r}")
     for v, want in ((None, "FM-1_2400"), ("0.1", "FM-1_24000100"), ("1.2.3", "FM-1_24010203"),
                     ("0.9.6-beta", "FM-1_24000906"), ("99.99.99", "FM-1_24999999")):
         got = expected(v)

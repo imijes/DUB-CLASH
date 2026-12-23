@@ -327,7 +327,7 @@ What each would need:
 
 ### Slice 3 hardware log (template, to fill in)
 
-**Image.** Receiver build `tools/rx_build.sh` at 6b30a84: `build/rx/app/build/soundclash.fwsc` (616,895 B, sha256
+**Image.** Receiver build `tools/rx_build.sh` at 6b30a84: `build/rx/app/build/dubclash.fwsc` (616,895 B, sha256
 c73aa93a7866b3df…), build id **2C7DA461**, identity FM-1_2400. Source: iOS phone `____`, iOS `____`. Date `____`.
 
 **Before each check:** `stats --clear`, then `log`. Note `maxus`, `late`, `gap`, and app bt / ovrms / und / lost / ppm.

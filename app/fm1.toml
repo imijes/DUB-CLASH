@@ -1,9 +1,9 @@
-# Soundclash's build settings (base/tools/build.py)
-name = "SOUNDCLASH"            # APP_NAME is in app.h; this names the build's files (soundclash.fwsc)
+# DUB CLASH's build settings (base/tools/build.py)
+name = "DUBCLASH"              # the id (lower case: the build's files, dubclash.fwsc); APP_NAME (app.h) is the name shown
 id_prefix = "FM-1_24"          # package identity, as Bass Something 2's: dev FM-1_2400, releases FM-1_24XXYYZZ (8 digits; 0.1 -> FM-1_24000100). Free in thefirmwarehub.com's catalog, Dec 2026: never change it after a release
-usb_manufacturer = "SOUNDCLASH" # the name the computer shows, and firmware.json's name
-usb_product = "SOUNDCLASH FM-1"
-o2 = ["engine/*.c", "midi/*.c"]   # Soundclash backend units, compiled at -O2
+usb_manufacturer = "DUB CLASH" # the name the computer shows, and firmware.json's name
+usb_product = "DUB CLASH FM-1"
+o2 = ["engine/*.c", "midi/*.c"]   # DUB CLASH backend units, compiled at -O2
 o2_cflags = ["-DSC_RAM_HOT=1"]   # engine/hot.h: SC_HOT render functions into .app_ram on the device (PLAT_HOST builds: no effect)
 os = ["engine/cpu2.c", "midi/*.c"]  # of those, the ones off the audio path: -Os on the device
 words = "words.tsv"
@@ -19,13 +19,13 @@ crash_history = true           # crash records in flash across power-offs (FM1B_
 debug_stats = true             # debug stats in flash (FM1B_DBGSTATS; fm1_remote.py stats): snapshots need plat_stats_enable(1)
 # the site (base/tools/make_site.py, base/tools/publish_site.sh)
 tagline = "FM-1 firmware in development"
-repo = "https://github.com/imijes/Soundclash"
+repo = "https://github.com/imijes/DUB-CLASH"
 licence = "MPL-2.0"            # as fm1-base and felucca-bsp
 credits = "Built on fm1-base by Charles Vestal and felucca-bsp by hugelton. Bluetooth stack: Optimist by Henri David (MPL-2.0 under its GPL-3.0-only OR MPL-2.0 offer)."
 # firmware.json, for firmware hubs (base/docs/FIRMWARE-JSON.md): the build writes it from these and the keys above
 authors = ["imijes"]           # who made it (firmware.json's author, the .rfm1's authors)
-description = "Soundclash, firmware for the M-VAVE FM-1 built on fm1-base and felucca-bsp. In early development: it plays fm1-base's template voice with velocity and pressure, saves your settings, sends and receives MIDI over USB and Bluetooth, and works with a screen reader."
+description = "DUB CLASH, firmware for the M-VAVE FM-1 built on fm1-base and felucca-bsp. In early development: it plays fm1-base's template voice with velocity and pressure, saves your settings, sends and receives MIDI over USB and Bluetooth, and works with a screen reader."
 tags = ["synth"]               # from the list in base/docs/FIRMWARE-JSON.md; the build refuses another
-install = "https://imijes.github.io/Soundclash/install/"   # the page that installs it (base/tools/publish_site.sh)
-site = "https://imijes.github.io/Soundclash/"
+install = "https://imijes.github.io/DUB-CLASH/install/"   # the page that installs it (base/tools/publish_site.sh)
+site = "https://imijes.github.io/DUB-CLASH/"
 screenshot = "app/docs/img/screen-playing.png"   # for the hubs' cards: a square PNG, at least 240 x 240, from the repository's root

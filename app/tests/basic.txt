@@ -52,7 +52,7 @@ expect dirty 0
 midi 90 3C 64
 wait 30
 expect note 60
-# Soundclash's engine (app.c): started, playing the note, CPU2 barred so CPU0 renders, nothing clipped or dropped
+# DUB CLASH's engine (app.c): started, playing the note, CPU2 barred so CPU0 renders, nothing clipped or dropped
 expect sc_ok 1
 # the channel settings reached the router at boot: saw voices omni (254), one-shots channel 10, no follow (255)
 expect sc_chan0 254
@@ -112,7 +112,7 @@ midi B9 6A 7F
 wait 30
 expect sc_clash 0
 expect sc_quiet 1
-said SOUNDCLASH. OCTAVE +1. WAVE TRIANGLE
+said DUB CLASH. OCTAVE +1. WAVE TRIANGLE
 tap ARP
 wait 30
 said BUTTON ARP

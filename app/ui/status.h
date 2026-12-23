@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// SOUNDCLASH status text for the screen (and the host checks): channels/follow, clash state, clash counters.
+// DUB CLASH status text for the screen (and the host checks): channels/follow, clash state, clash counters.
 // Text only, built from the engine's and router's state: no assets, no stdio, no heap. Main loop only (reads
 // a few bytes the audio interrupt writes: a stale value just redraws next frame).
 #ifndef SC_UI_STATUS_H

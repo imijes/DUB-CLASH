@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: MPL-2.0
-     The dub-plate press: a MIDI file, or a bass-and-drums part and a chord chart, made into a Soundclash dub plate
+     The dub-plate press: a MIDI file, or a bass-and-drums part and a chord chart, made into a DUB CLASH dub plate
      (app/engine/plate.h) here in the browser, then sent to an FM-1 over Web MIDI (SysEx) or saved as a
      .dubplate.json package. The work is dubplate.js's (tests/dubplate_test.mjs); this page is its controls. It finds
      the FM-1 with the site's fm1ports.js (fm1-base's, at the site's top). Added to the site by tools/make_site.py. -->
@@ -8,8 +8,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dub-plate press · SOUNDCLASH</title>
-<meta name="description" content="Make a dub plate for an FM-1 running SOUNDCLASH from a MIDI file or a chord chart. It works in Chrome or Edge.">
+<title>Dub-plate press · DUB CLASH</title>
+<meta name="description" content="Make a dub plate for an FM-1 running DUB CLASH from a MIDI file or a chord chart. It works in Chrome or Edge.">
 <link rel="stylesheet" href="../fonts/fonts.css">
 <style>
 :root { --ground: #faf4e8; --ink: #48392f; --muted: #725f4c; --rule: #e6dccb; --accent: #e0683a; --teal: #1f8a80; --card: #fffaf1;
@@ -42,7 +42,7 @@ button:disabled { opacity: .45; cursor: default; }
 <body>
 <main>
 <h1>Dub-plate press</h1>
-<p class="lede">Make a dub plate for SOUNDCLASH: up to 8 bars of drums, bass, organ, piano skank and an optional backing
+<p class="lede">Make a dub plate for DUB CLASH: up to 8 bars of drums, bass, organ, piano skank and an optional backing
 line, which the FM-1 plays with its own groove voices. Start from a MIDI file, or from a bass-and-drums part plus a
 chord chart, or from a chart alone. Everything happens in this browser: only the finished plate goes to the FM-1.</p>
 
@@ -236,7 +236,7 @@ $("send").onclick = async () => {
     for (let i = 0; i < frames.length; i++) {
       say(`Sending to ${port.name}: ${i + 1} of ${frames.length}`);
       const r = await exchange(port, frames[i]);
-      if (!r) throw new Error("the FM-1 didn't answer: is it running SOUNDCLASH?");
+      if (!r) throw new Error("the FM-1 didn't answer: is it running DUB CLASH?");
       if (r.status) throw new Error(`the FM-1 said: ${r.said}`);
     }
     say("The FM-1 has the plate. Start a clash (or its groove) to hear it.", "good");

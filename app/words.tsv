@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # The template's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
 # url: https://charlesvestal.github.io/fm1-base/words/
-SOUNDCLASH	sound clash
+DUB CLASH	dub clash
 K1 OCTAVE	knob 1, octave
 K2 WAVE	knob 2, wave
 SETTINGS RESET	settings reset

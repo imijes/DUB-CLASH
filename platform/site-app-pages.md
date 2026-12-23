@@ -1,6 +1,6 @@
 # Upstream note: a firmware's own web pages on fm1-base's site
 
-Not a patch: nothing in `base/` changes. SOUNDCLASH's site is made by `tools/make_site.py`, which runs fm1-base's
+Not a patch: nothing in `base/` changes. DUB CLASH's site is made by `tools/make_site.py`, which runs fm1-base's
 `base/tools/make_site.py` and then copies the firmware's own pages (`app/web/dubplate/`, the dub-plate press) and,
 when base's site left it out, `fm1ports.js` beside them.
 

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Receiver backend of bt_own_audio.c. Classic only: BLE advertising stays off. */
-/* Soundclash (lifted from FM-1 Audio Router v0.7.2, db71f370; docs/BT_SBC_LIFT.md): SBC only, 44.1 kHz only, decode on
+/* DUB CLASH (lifted from FM-1 Audio Router v0.7.2, db71f370; docs/BT_SBC_LIFT.md): SBC only, 44.1 kHz only, decode on
  * CPU0. Marked edits: BLE stays as the app set it (BLE MIDI beside the sink, as base's source role does), no CPU2 /
  * aptX / LDAC / AAC polls, no multipoint, no plat_bt_receiver_mix / _graphs / _preference / _codecs. */
 #undef BTI_RING
@@ -23,12 +23,12 @@ static void own_bta_keep(void)
     memcpy(own.bta_own,bta.own,6);own.bta_own_set=bta.own_set;memcpy(own.bta_mem,bta.mem,sizeof bta.mem);own.bta_nmem=bta.nmem;own_dirty=1;
 }
 static void own_bta_poll(void) {
-    bp_poll();                                     /* Soundclash: CPU0 decode only (no _cpu2 / codec polls) */
+    bp_poll();                                     /* DUB CLASH: CPU0 decode only (no _cpu2 / codec polls) */
 }
 int plat_bt_receiver_on(int on)
 {
     if(on) {
-        ble_start();                               /* Soundclash: was plat_ble_enable(0);ble_start(): BLE MIDI stays up */
+        ble_start();                               /* DUB CLASH: was plat_ble_enable(0);ble_start(): BLE MIDI stays up */
         if(!own_bta_attached) {uint32_t f=irq_save();fm1_guard_unlock_top();bti_attach();fm1_guard_lock_top();irq_restore(f);own_bta_attached=1;}
         if(!brl.on){br_reset();br_retry_at=fm1_ms+3000;br_retry_index=0;brl.reconnect_hold=0;brl.on=1;brl.pairing=0;br_listen();}
         return bti_busy()?0:-1;
@@ -54,14 +54,14 @@ int plat_bt_receiver_codec(void)
     const struct btr_profile *profile=&br_channels[selected].profile;
     if(!plat_bt_receiver_connected() || profile->state==BTR_IDLE)return PLAT_BT_CODEC_NONE;
     return profile->codec==BTR_CODEC_SBC?PLAT_BT_CODEC_SBC:
-        PLAT_BT_CODEC_NONE;                        /* Soundclash: SBC only */
+        PLAT_BT_CODEC_NONE;                        /* DUB CLASH: SBC only */
 }
-/* Soundclash: no plat_bt_receiver_graphs / plat_bt_receiver_mix (the app owns the ring and the mix) */
-int plat_bt_receiver_streaming(void)              /* Soundclash: AVDTP STREAMING, the only truth for the UI */
+/* DUB CLASH: no plat_bt_receiver_graphs / plat_bt_receiver_mix (the app owns the ring and the mix) */
+int plat_bt_receiver_streaming(void)              /* DUB CLASH: AVDTP STREAMING, the only truth for the UI */
 {
     return plat_bt_receiver_connected() && br_channels[0].profile.state==BTR_STREAMING;
 }
-uint32_t plat_bt_receiver_lost(void)              /* Soundclash: the app's debug stats (checklist §2) */
+uint32_t plat_bt_receiver_lost(void)              /* DUB CLASH: the app's debug stats (checklist §2) */
 {
     return btr_stats.gaps+btr_stats.malformed+btr_stats.decoder_errors+BTR_RX_DROPPED();
 }
@@ -72,4 +72,4 @@ void plat_bta_job(void) {}
 void plat_bta_job_keep(int on) {(void)on;}
 uint32_t plat_bta_job_inline(void) {return 0;}
 
-/* Soundclash: no plat_bt_receiver_preference / plat_bt_receiver_codecs (SBC only) */
+/* DUB CLASH: no plat_bt_receiver_preference / plat_bt_receiver_codecs (SBC only) */

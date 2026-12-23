@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Soundclash's AVRCP transport for the A2DP sink (docs/BT_SBC_LIFT.md, AVRCP slice): PLAY / STOP / PAUSE as AV/C
- * PASS THROUGH commands to the connected source, written for Soundclash beside the donor's br_avrcp_poll pattern
+/* DUB CLASH's AVRCP transport for the A2DP sink (docs/BT_SBC_LIFT.md, AVRCP slice): PLAY / STOP / PAUSE as AV/C
+ * PASS THROUGH commands to the connected source, written for DUB CLASH beside the donor's br_avrcp_poll pattern
  * (FM-1 Audio Router v0.7.2), which sent only PAUSE for its multipoint switch.
  *   plat_bt_receiver_transport(op)   the app's main loop: op PLAT_BT_PLAY 0x44, _STOP 0x45, _PAUSE 0x46, _NEXT 0x4B
  *                                    (FORWARD: Clash mode v2's turn handoff, engine/handoff.h), _BACK 0x4C -> 1 queued

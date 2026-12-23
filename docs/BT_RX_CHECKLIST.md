@@ -13,12 +13,12 @@ unless the check says so.
 |---|---|---|
 | 0.1 | `./tests/run_tests.sh` | exit 0. The run includes the `rx` host scripts and `test_rx_profile` |
 | 0.2 | `JIELI_TOOLCHAIN=~/.jieli/toolchain ./build.sh` | Baseline (receiver off): image 185,100 B, `.data+.bss` 41,816 B, pool 204,888 B. Build id: **9090FE1B** (78EEEF0F was the 16 KiB ring) |
-| 0.3 | Flash the baseline: `base/tools/fm1_install.py app/build/soundclash.fwsc` | Restarts as FM-1_2400 |
+| 0.3 | Flash the baseline: `base/tools/fm1_install.py app/build/dubclash.fwsc` | Restarts as FM-1_2400 |
 | 0.4 | Run **§1 (a) BEFORE** on this baseline image |  |
 | 0.5 | `JIELI_TOOLCHAIN=~/.jieli/toolchain tools/rx_build.sh` | All checks `ok`. Image 222,996 B, `.ram_text` 3,752 B, `.data+.bss` 49,356 B, pool 220,952 B of 344,064 B. Build id: **6A7FAA02** (32 KiB ring; 6AA50308 and 530C91F1 were 16 KiB) |
-| 0.6 | `base/tools/fm1_install.py build/rx/app/build/soundclash.fwsc` | Restarts as FM-1_2400 |
+| 0.6 | `base/tools/fm1_install.py build/rx/app/build/dubclash.fwsc` | Restarts as FM-1_2400 |
 | 0.7 | `base/tools/fm1_remote.py stats --clear`, then `crashes --clear` | Both start empty. The app turns the stats on at boot: one 7-byte snapshot every 5 min |
-| 0.8 | Keep `build/rx/app/build/soundclash.elf` for this build id | Needed for `crashes --elf` |
+| 0.8 | Keep `build/rx/app/build/dubclash.elf` for this build id | Needed for `crashes --elf` |
 
 Stats layout (`APP_STATS_LAYOUT "bt 1 ovrms 2 und 1 lost 1 ppm 2"`). The readout prints fields unsigned, and all
 fields saturate:
@@ -35,13 +35,13 @@ fields saturate:
 ## 1. (a) BLE MIDI central + peripheral coexistence, before and after the receiver
 
 This is the first hardware test of `ble_stack = "own"`. The donor turned BLE off when its sink started
-(`plat_ble_enable(0)`). The Soundclash lift keeps BLE running beside BR/EDR, as base's source role does (marked edit
+(`plat_ble_enable(0)`). The DUB CLASH lift keeps BLE running beside BR/EDR, as base's source role does (marked edit
 in `platform/receiver/bt_receiver_device.c`). So check this carefully.
 
 Setup. The own stack holds **one BLE link at a time** (base/docs/bt/BLE-STACK.md: "two links at once" is not
 built; it does not advertise while a link is up). So the roles are tested **in turn**, never together:
 
-- **Peripheral role:** the Mac (Audio MIDI Setup → MIDI Studio → Bluetooth → SOUNDCLASH → Connect). `BLE` lit.
+- **Peripheral role:** the Mac (Audio MIDI Setup → MIDI Studio → Bluetooth → DUB CLASH → Connect). `BLE` lit.
 - **Central role:** the FM-1 connects out. Disconnect the Mac's BLE first (USB can stay). The peer is an iPhone BLE
   MIDI app advertising (e.g. midiflow, kept in the foreground) or a BLE MIDI controller: REC tap → ALGORITHM to pick
   → REC tap. `DEV` lit. An iPhone wants an authenticated key: expect a passkey step (BLE-STACK.md §9).
@@ -78,7 +78,7 @@ Developer options → Bluetooth audio codec SBC, sample rate 44.1 kHz).
 
 | # | Check | iOS (model / OS: ____) | Android (model / OS: ____) |
 |---|---|---|---|
-| b1 | Discovers "SOUNDCLASH" while `bt` bit 4 is set; pairs with no PIN (SSP, NoInputNoOutput) | ____ | ____ |
+| b1 | Discovers "DUB CLASH" while `bt` bit 4 is set; pairs with no PIN (SSP, NoInputNoOutput) | ____ | ____ |
 | b2 | Stream starts; `bt` = 3 (connected + SBC) | ____ | ____ |
 | b3 | Stream start: `ovrms` after the first 5 s. A source that sends ahead past the ring's free half (4,096 frames ≈ 93 ms) is dropped and counted here | ____ | ____ |
 | b4 | 30 min: `ovrms` stays at the b3 value (0 growth after start) | ____ | ____ |

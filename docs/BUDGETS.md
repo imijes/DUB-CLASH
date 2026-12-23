@@ -1,7 +1,7 @@
-# SOUNDCLASH budgets
+# DUB CLASH budgets
 
 Caps live in `app/engine/budgets.h`: a `_Static_assert` per backing store fails the build when its caps sum past
-its ceiling. Ceilings come from base/README.md's measurements. Soundclash's caps were **measured** against an FM-1
+its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps were **measured** against an FM-1
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
@@ -568,7 +568,7 @@ Until then the 32 KiB ring covers it.
 
 ## Measured: reader-side drift correction, 44.1 kHz-only sink plan (build DB5DA8CD, vs 3D329615)
 
-`app/engine/asrc.*`: Soundclash's own 16-tap × 32-phase fractional-delay table (`sc_asrc_fir`, 1,056 B, flash) and
+`app/engine/asrc.*`: DUB CLASH's own 16-tap × 32-phase fractional-delay table (`sc_asrc_fir`, 1,056 B, flash) and
 an occupancy servo, used by `sc_btin_mix`. With it, the A2DP sink needs none of the donor's `BTR_FIR_44`/`BTR_FIR_48`
 (24,960 B `.data`), `btr_output` (16 KiB) or `btr_pcm` (8–32 KiB). The decoder writes straight into `sc_btin_buf`.
 The 8 KiB `SC_BTIN_PCM_BYTES` reservation is released, so the `SC_POOL_TOTAL` caps are back to 144 of 160 KiB, and
@@ -601,7 +601,7 @@ nothing of JieLi's is linked. `budgets.h` now reserves `SC_BTIN_PCM_BYTES` (8 Ki
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 3,752 B | 29,016 B (88.5%) | −3,852 B |
 
 Pool after the receiver lift (projected): 188,504 + `btr_pcm` 8,192 (plan item 3) + `bti_ring`/`bti_tab` 16,064
-(donor `.pool`) = **212,760 of 344,064 B (131,304 B free, 38.2%)**. Soundclash's share is 120 of its 152 KiB
+(donor `.pool`) = **212,760 of 344,064 B (131,304 B free, 38.2%)**. DUB CLASH's share is 120 of its 152 KiB
 caps. `btr_output` adds nothing: it is replaced by `sc_btin_buf`, which is already counted. Hardware checks owed
 before release: BLE MIDI peripheral, then central (one BLE link at a time on the own stack; docs/BT_RX_CHECKLIST.md).
 
@@ -665,7 +665,7 @@ same duck, the same CC 107/108/111/116/120/123 handling, `sc_overdub_buf` kept.
 | Store | Device total | 3cc7a6b (2433B30F) | Free | Trim (4F1B5E0F) | Free | Δ |
 |---|---|---|---|---|---|---|
 | Flash: app image | 594,944 B | 260,940 B | 334,004 B (56.1%) | 260,988 B | 333,956 B (56.1%) | +48 B (ring core takes a depth) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 83,108 B | 15,196 B (15.5%) | 81,380 B | 16,924 B (17.2%) | −1,728 B (`sc_router` 3,136 -> 1,408 B) |
 | Pool | 344,064 B | 196,696 B | 147,368 B (42.8%) | 196,696 B | 147,368 B (42.8%) | ±0 (`sc_overdub_buf` 64 KiB kept) |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B (76.8%) | 7,604 B | 25,164 B (76.8%) | ±0 |
@@ -673,9 +673,9 @@ same duck, the same CC 107/108/111/116/120/123 handling, `sc_overdub_buf` kept.
 3cc7a6b vs 3F5170DD: flash +144 B, RAM +16 B (`sc_eng` 2,048 -> 2,060 B: the duck ramp). The build's `sizes.json`
 gives the app slot as 581,564 B (320,576 B free after the trim, 55.1%); the rows above keep this page's 594,944 B.
 Largest RAM owners after the trim (of 81,380 B): fm1-base's heap 24,576 (30.2%), tasks 8,464 (10.4%), `uo_ring` 8,192
-(10.1%); Soundclash: `sc_eng` 2,060 (2.5%), `sc_router` 1,408 (1.7%), `sc_keys_q` 780 (1.0%), `sc_out` 512 (0.6%). Pool:
+(10.1%); DUB CLASH: `sc_eng` 2,060 (2.5%), `sc_router` 1,408 (1.7%), `sc_keys_q` 780 (1.0%), `sc_out` 512 (0.6%). Pool:
 `cv_px` 69,120 (35.1%), `sc_overdub_buf` 65,536 (33.3%), `sc_dub_buf` 32,768 (16.7%). Flash: fonts lead (L 19,776 B,
-7.6%); `sc_*` code is ~18.7 KB (7.2%), engine read-only data ~276 B. `.ram_text` holds no Soundclash code.
+7.6%); `sc_*` code is ~18.7 KB (7.2%), engine read-only data ~276 B. `.ram_text` holds no DUB CLASH code.
 
 ## Measured: v0.2 Slice 7, build 30BF34C1 (bank-backed section cues, guitar chop layer)
 
@@ -716,7 +716,7 @@ BT late 0/0.
 | Store | Device total | Whole firmware | Free | vs Slice 6d (686E10F1) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 260,732 B | 334,212 B | +2,720 B (guitar voice, pattern guitar data, section cues, CC 115/116, probes) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 83,076 B | 15,228 B | +272 B (engine: guitar tones and filters, section player, counters) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -756,7 +756,7 @@ grid; silent after a CC 120 panic. No crashes; BT late 0/0, heap 11,488 of 24,57
 | Store | Device total | Whole firmware | Free | vs Slice 6c (C8E2E3F7) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 258,012 B | 336,932 B | +880 B (siren voice, groove trigger, CC 114, probe) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 82,804 B | 15,500 B | +64 B (engine: the siren's phases, glide, two ramps) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -780,7 +780,7 @@ captures that set `master 4096` (or a USB tap with `uac_full`) read 12 dB hotter
 | Store | Device total | Whole firmware | Free | vs Slice 6b (FF899881) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 257,132 B | 337,812 B | +848 B (keys lane, pattern keys data, CC 113, probe) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 82,740 B | 15,564 B | +112 B (engine: three keys tones, a low-pass, a level ramp) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -796,7 +796,7 @@ Slice 6's full level). The drums grow table-driven shaker / woodblock / timbale 
 | Store | Device total | Whole firmware | Free | vs Slice 6 (1475E4EB) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 256,284 B | 338,660 B | +480 B (three percussion lanes in the drum tables, fills, choke) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 82,628 B | 15,676 B | +160 B (engine: three more drum lanes, their increments, fill tunings) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -811,7 +811,7 @@ organ's level inside the groove (0 off, 127 unity; `groove.h` `SC_CC_GROOVE_ORGA
 | Store | Device total | Whole firmware | Free | vs Slice 5 (365688CC) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 255,804 B | 339,140 B | +1,312 B (organ voice, pattern skank/chord/bubble data, CC 112) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 82,468 B | 15,836 B | +160 B (engine: four organ tones, two low-passes, level ramp) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -824,7 +824,7 @@ The engine stays XIP (its bus calls sources through pointers, which RAM code may
 | Store | Device total | Whole firmware | Free | vs Slice 4 (DAC0E210) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 254,492 B | 340,452 B | +2,720 B (bus DC blocker + soft clip, bass, drums, groove patterns) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 82,308 B | 15,996 B | +320 B (engine: groove state and its 32-bit block) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -838,7 +838,7 @@ Checks passed (no 64-bit multiply beside a load, no soft-double).
 | Store | Device total | Whole firmware | Free | vs DAC0E210 |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 339,836 B | 255,108 B | +88,064 B (embedded bank 88,048 B + 16 B alignment) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 81,988 B | 16,316 B | ±0 (the bank is read in place from flash) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -850,7 +850,7 @@ Same setup as Slice 3 (no baked riddim bank). Checks passed (no 64-bit multiply 
 | Store | Device total | Whole firmware | Free | vs Slice 3 (4298D105) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 251,772 B | 343,172 B | +2,064 B (SEL commands, callsign edit, clash-page knobs, callouts) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 81,988 B | 16,316 B | +16 B (UI: selection and callsign cursor state) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -862,7 +862,7 @@ Same setup as Slice 2 (no baked riddim bank). Checks passed (no 64-bit multiply 
 | Store | Device total | Whole firmware | Free | vs Slice 2 (4E320C7C) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 249,708 B | 345,236 B | +1,232 B (clash rules, dub/repeat HUD lines) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 81,972 B | 16,332 B | +128 B (`sc_clash`: riddim/plate masks, penalties, last dub, tags) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -875,7 +875,7 @@ not spent here. Checks passed (no 64-bit multiply beside a load, no soft-double)
 | Store | Device total | Whole firmware | Free | vs Slice 1 (1EC220C0) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 248,476 B | 346,468 B | +1,792 B (riddim deck, HUD lines) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 81,844 B | 16,460 B | +192 B (`sc_riddim` in the engine: deck, 3 ramps, block) |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -887,7 +887,7 @@ Same `./build.sh` setup as below, identity FM-1_2400. Free space is the device t
 | Store | Device total | Whole firmware | Free | vs v0.1 (f669f12 build) |
 |---|---|---|---|---|
 | Flash: app image | 581 KB slot (594,944 B) | 246,684 B | 348,260 B | +3,456 B (clash HUD, bindings) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — | ±0 |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — | ±0 |
 | RAM (`.data` + `.bss`) | 98,304 B | 81,652 B | 16,652 B | ±0 |
 | Pool | 344,064 B | 196,696 B | 147,368 B | ±0 |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | 25,164 B | ±0 |
@@ -895,12 +895,12 @@ Same `./build.sh` setup as below, identity FM-1_2400. Free space is the device t
 ## Measured: FM-1 device build after f669f12 (crash history + debug stats on)
 
 `./build.sh` (JieLi pi32v2 toolchain in the pinned container; fm1.toml ble + ble_central + companion + crash_history + debug_stats; app_init turns the stats' 5-minute snapshots on). Totals are
-the build's own report; Soundclash's share is the `sc_*` symbols in `app/build/soundclash.elf`.
+the build's own report; DUB CLASH's share is the `sc_*` symbols in `app/build/dubclash.elf`.
 
-| Store | Device total | Whole firmware | Soundclash's share |
+| Store | Device total | Whole firmware | DUB CLASH's share |
 |---|---|---|---|
 | Flash: app image | 581 KB slot | 243,228 B (+6,208 B for the crash history and stats, vs 237,020 B at 1317362) | `engine/` + `midi/` `.text` ≈ 6.3 KB (plus `app.c` and its UI) |
-| Package (`soundclash.fwsc`) | — | 616,895 B | — |
+| Package (`dubclash.fwsc`) | — | 616,895 B | — |
 | RAM (`.data` + `.bss`) | 98,304 B | 81,652 B (+16 B) | 5,094 B (router 3,136, keys queue 780, engine 620, output block 512) |
 | Pool | 344,064 B | 196,696 B | 98,304 B (overdub 65,536 + dub 32,768) |
 | RAM code (`.ram_text`) | 32,768 B | 7,604 B | — |
@@ -911,7 +911,7 @@ app slot; an install erases them.
 
 ## Caps
 
-| Store | Device total | Template uses (ble + ble_central) | Soundclash ceiling |
+| Store | Device total | Template uses (ble + ble_central) | DUB CLASH ceiling |
 |---|---|---|---|
 | Flash (app slot) | 581 KB | 209 KB | 192 KiB for data, rest for code |
 | RAM (`.data` / `.bss`) | 96 KB | 73 KB | 16 KiB |

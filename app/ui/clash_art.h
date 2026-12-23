@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// GENERATED (offline converter, not committed). The Clash stage's art: made with PixelLab for Soundclash (CREDITS.md).
+// GENERATED (offline converter, not committed). The Clash stage's art: made with PixelLab for DUB CLASH (CREDITS.md).
 // 4 bits a pixel, high nibble first, one palette for all (0: transparent); RGB565 byte-swapped as the panel takes it.
 #ifndef SC_CLASH_ART_H
 #define SC_CLASH_ART_H

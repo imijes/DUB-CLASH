@@ -60,7 +60,7 @@ static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO
 static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2", "K3", "K4"};
 
 /* ----------------------------------------------------------------- engine --- */
-/* Soundclash's engine (engine/, midi/: MPL-2.0, no heap, logging, flash or waits in the render). MIDI in goes
+/* DUB CLASH's engine (engine/, midi/: MPL-2.0, no heap, logging, flash or waits in the render). MIDI in goes
  * through the router (port and channel filters) in the audio interrupt, which also consumes it; the keys post to
  * their own queue from the main loop, moved over at the top of each render (one producer per queue). The big
  * delay lines live in the pool (docs/BUDGETS.md). voice_note is only what the screen and the checks show. */

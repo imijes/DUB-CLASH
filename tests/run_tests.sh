@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Soundclash's tests: build the host simulator, then run the app's scripted checks
+# DUB CLASH's tests: build the host simulator, then run the app's scripted checks
 # (as base/template/README.md shows). Called by .github/workflows/release.yml.
 set -eu
 cd "$(dirname "$0")/.."
@@ -49,7 +49,7 @@ if printf '{"samples": [{"file": "u8.wav", "bits": 12}]}' > "$bk/pcm8/manifest.j
 fi
 echo "ok   bake_riddims 8-bit: a byte a frame, flagged PCM8, exact; bits 12 refused"
 ./build.sh --host
-host=app/build/host/soundclash_host
+host=app/build/host/dubclash_host
 "${PYTHON:-python3}" - <<'PY'   # usbroute.txt's tone: 1 kHz at -12 dBFS, stereo 16-bit 44.1 kHz, 8 s
 import math, struct, wave
 w = wave.open("app/build/host/usbtone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
@@ -136,7 +136,7 @@ echo "== the A2DP sink build (tools/rx_build.sh: base export + platform/*.patch 
 tools/rx_build.sh --host >/dev/null
 for t in app/tests/basic.txt app/tests/btin.txt app/tests/btrx.txt; do
     echo "== rx $t"
-    build/rx/app/build/host/soundclash_host "$t" build/rx/app/build/host
+    build/rx/app/build/host/dubclash_host "$t" build/rx/app/build/host
 done
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Ibuild/rx/base/bt/br -o build/rx/test_rx_profile \
     app/tests/test_rx_profile.c

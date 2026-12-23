@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// GENERATED (offline converter, not committed). The Home scene's art: made with PixelLab for Soundclash (CREDITS.md).
+// GENERATED (offline converter, not committed). The Home scene's art: made with PixelLab for DUB CLASH (CREDITS.md).
 // In the stage's palette (clash_art.h SC_ART_PAL); run-length coded as its sprites (art.h sc_art_rle_v).
 #ifndef SC_HOME_ART_H
 #define SC_HOME_ART_H

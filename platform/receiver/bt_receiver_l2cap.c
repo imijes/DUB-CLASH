@@ -17,11 +17,11 @@
 #ifndef BTR_PROFILE_HOLD
 #define BTR_PROFILE_HOLD(hold) ((void)0)
 #endif
-#define BTR_CHANNELS 4u   /* Soundclash: AVRCP's channel 3 single-link too (was 3 without multipoint: a phone's AVCTP
+#define BTR_CHANNELS 4u   /* DUB CLASH: AVRCP's channel 3 single-link too (was 3 without multipoint: a phone's AVCTP
                            * connection, PSM 0x17, was refused) */
 struct btr_channel { uint16_t remote,mtu;uint8_t cfg_in,cfg_out,id; };
 #ifndef APP_BT_MULTIPOINT
-static void bra_note(const char *what,uint32_t a,uint32_t b);   /* Soundclash: bt_receiver_avrcp.c's log */
+static void bra_note(const char *what,uint32_t a,uint32_t b);   /* DUB CLASH: bt_receiver_avrcp.c's log */
 static void bra_rsp(uint32_t code);
 #endif
 static struct { struct btr_channel ch[BTR_CHANNELS];uint8_t rx[BTR_MTU+4];uint32_t have,need,signal_at;uint8_t pending,id,connect_id,connect_sent,profile_ready,avrcp_id,avrcp_sent,pause,label;uint16_t last_psm;uint8_t conn_result,conf_cid,conf_result,conf_option,signal,reply,error;struct btr_profile profile; } br_channels[
@@ -85,7 +85,7 @@ static __attribute__((noinline)) uint32_t br_sig(const uint8_t *p,uint32_t n)
         if(code==BL_CONN_REQ && len==4) {
             psm=br_le16(d);remote=br_le16(d+2);c=BTR_CHANNELS;
             if(psm==1)c=0;
-            else if(psm==0x17)c=3;   /* Soundclash: AVRCP single-link too (was APP_BT_MULTIPOINT only: iOS's AVCTP refused) */
+            else if(psm==0x17)c=3;   /* DUB CLASH: AVRCP single-link too (was APP_BT_MULTIPOINT only: iOS's AVCTP refused) */
             else if(psm==0x19)c=!brc.ch[1].remote?1:brc.profile.state==BTR_OPEN&&!brc.ch[2].remote?2:BTR_CHANNELS;
             result=c==BTR_CHANNELS?2:remote<64||brc.ch[c].remote?4:0;
             if(c==1 && brc.connect_id)result=4; /* one signalling channel during collision */
@@ -97,14 +97,14 @@ static __attribute__((noinline)) uint32_t br_sig(const uint8_t *p,uint32_t n)
             if(psm==0x17)bra_note(result?"BT AVRCP in refused":"BT AVRCP in accepted",result,remote);
 #endif
             if(!result){
-                if(c==3)brc.avrcp_id=0;   /* Soundclash: ungated (was APP_BT_MULTIPOINT) */
+                if(c==3)brc.avrcp_id=0;   /* DUB CLASH: ungated (was APP_BT_MULTIPOINT) */
                 if(c==1)brc.avrcp_sent=0;
                 /* An incoming encrypted signalling open is allowed even
                  * after the user closed this profile on the existing ACL. */
                 if(c==1)BTR_PROFILE_HOLD(0);
                 brc.ch[c].remote=(uint16_t)remote;brc.ch[c].mtu=672;br_configure(c);}
         } else if(code==BL_CONN_RSP && len==8 && (id==brc.connect_id
-            || id==brc.avrcp_id   /* Soundclash: ungated (was APP_BT_MULTIPOINT: our AVCTP open's answer ignored) */
+            || id==brc.avrcp_id   /* DUB CLASH: ungated (was APP_BT_MULTIPOINT: our AVCTP open's answer ignored) */
             )) {
             remote=br_le16(d);local=br_le16(d+2);result=br_le16(d+4);
             c=1;
@@ -164,7 +164,7 @@ static __attribute__((noinline)) uint32_t br_sig(const uint8_t *p,uint32_t n)
             BTR_SEND(out,bl_disc_rsp(out,id,local,remote));memset(&brc.ch[c],0,sizeof brc.ch[c]);
             /* Do not immediately reopen a peer-closed AVRCP connection: many
              * hosts bring A2DP back with it during a deliberate Disconnect. */
-            if(c==3){brc.avrcp_sent=1;brc.avrcp_id=0;}   /* Soundclash: ungated (was APP_BT_MULTIPOINT) */
+            if(c==3){brc.avrcp_sent=1;brc.avrcp_id=0;}   /* DUB CLASH: ungated (was APP_BT_MULTIPOINT) */
 #ifndef APP_BT_MULTIPOINT
             if(c==3)bra_note("BT AVRCP closed by peer",0,remote);
 #endif
@@ -260,7 +260,7 @@ static __attribute__((noinline)) int br_frame(const uint8_t *p,uint32_t n)
 #endif
             ba_live=brc.profile.state==BTR_STREAMING;
         }
-    } else if(c==3) {  /* Soundclash: single-link too (was APP_BT_MULTIPOINT only) */
+    } else if(c==3) {  /* DUB CLASH: single-link too (was APP_BT_MULTIPOINT only) */
 #ifndef APP_BT_MULTIPOINT
         /* the answer: its code (09 ACCEPTED), then opcode and op id (7C46 = PASS THROUGH PAUSE press, 7CC6 its release);
          * a command of the peer's: its ctype, then opcode and its first operand */

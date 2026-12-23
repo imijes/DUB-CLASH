@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // The HOME popup's building-block icons (engine/gesture.h SC_GB_*): 8 x 8, 1-bit, MSB the left column. Drawn 2x.
-// Original pixel art for Soundclash (CREDITS.md). Counted in SC_ART_BYTES (art.h).
+// Original pixel art for DUB CLASH (CREDITS.md). Counted in SC_ART_BYTES (art.h).
 #ifndef SC_GEST_ART_H
 #define SC_GEST_ART_H
 #include <stdint.h>

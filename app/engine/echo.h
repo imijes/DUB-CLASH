@@ -9,7 +9,7 @@
 // (fast), followed as a first-order lag (0.33 s), so turning it bends the pitch; WOW wobbles the speed (slow wow and
 // faster flutter, filtered noise). The RE-201's own spring tank sits beside the tape (REVERB VOLUME, 0 off): three
 // springs at half rate, fed the input only (the echoes never reach it, as on the unit). Levels in int16 units.
-// Soundclash's own around it: the send (Q15, ramped), PUSH (send to unity in 10 ms, the loop's gain to 1.05 over
+// DUB CLASH's own around it: the send (Q15, ramped), PUSH (send to unity in 10 ms, the loop's gain to 1.05 over
 // 150 ms), HOLD (the record head copies the longest head's tap, crossfaded in 10 ms: the tape repeats what it holds),
 // tempo sync (the division's time folded into the motor's range), release (JUDGE / ABORT: PUSH and HOLD let go, the
 // tails ring) and panic (send and intensity 0 at once, the tape cleared a block at a time while the master is shut).
