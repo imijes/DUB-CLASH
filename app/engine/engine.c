@@ -63,7 +63,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->ext, SC_Q15_ONE); sc_ramp_set(&e->intl, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->overdub.line.buf = 0;
-    e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; sc_clkauto_init(&e->cauto); e->hold = e->fallback_blocks = e->dry_clips = 0;
+    e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; e->bpm_hp[0] = e->bpm_hp[1] = 0; e->bpm_say = 0; sc_clkauto_init(&e->cauto); e->hold = e->fallback_blocks = e->dry_clips = 0;
     fx_clear(e); e->fx_n = 0; e->fx_jobs = e->fx_drops = 0;
     e->crate_seed = 0x5C1A5Bu; e->starts = 0; sc_crate_fill(&e->crate, 0, e->crate_seed);
     e->tune = SC_TUNE_BANK; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
@@ -209,7 +209,12 @@ static uint8_t gate(const sc_engine *e, int boundary)
     const int reload = st == SC_CLASH_RELOAD || (e->clash.cues & SC_CUE_RELOAD);
     return e->live && !reload ? SC_HO_LIVE : sc_handoff_gate(reload, fading, boundary || between, sc_engine_source(e));
 }
-static int handoff(sc_engine *e, int boundary) { return sc_handoff_try(&e->handoff, gate(e, boundary), !boundary); }
+static int handoff(sc_engine *e, int boundary)   // a skip taken (not one held back): the BPM starts the new track afresh
+{
+    if (!sc_handoff_try(&e->handoff, gate(e, boundary), !boundary)) return 0;
+    if (e->bpm) sc_bpm_restart(e->bpm);
+    return 1;
+}
 // v2 slice 3 (scrub.h): BACK / REWIND between volleys only (no boundary of their own), on their own counters
 // slice 4: an accepted REWIND plays the record-rewind SFX (a bank one-shot on the voice bus, not ducked)
 static int scrub(sc_engine *e, uint8_t kind, uint8_t beats)
@@ -295,6 +300,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_GROOVE_GUITAR) { sc_guitar_set_level(&e->groove.guitar, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_SECTION_LEVEL) { sc_section_set_level(&e->section, sc_riddim_cc_q15(v)); return; }
     if (cc == SC_CC_GROOVE_MODE) { e->groove.mode = v >= 64u ? SC_GROOVE_ON : SC_GROOVE_AUTO; return; }
+    if (cc == SC_CC_BPM_SAY) { e->bpm_say = v >= 64u; return; }
     if (cc == SC_CC_BPM_SYNC) {           // CC 40 (clkauto.h): the audio BPM's say over the clock
         const uint8_t z = (uint8_t)(v >> 5);
         sc_clkauto_set(&e->cauto, &e->csrc, &e->clock, z == 3u);
@@ -487,7 +493,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
                 tune_block(e, k);
             }
             SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src ? e->usb_src + e->usb_off : 0, xb, k, &e->dry_clips);   // B5: -6 dB
-            if (e->bpm && !bpm_hold) bpm_e = sc_bpm_energy(xb, k);
+            if (e->bpm && !bpm_hold) bpm_e = sc_bpm_energy(e->bpm_hp, xb, k);
             if (sc_ramp_done(&e->ext) && e->ext.target == SC_Q15_ONE)   // at unity: as it was, bit for bit
                 for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], xb[i], &e->dry_clips);
             else

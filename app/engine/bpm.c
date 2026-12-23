@@ -19,6 +19,13 @@ void sc_bpm_reset(sc_bpm *b)
     if (hi + 1u >= SC_BPM_WIN / 2u) hi = SC_BPM_WIN / 2u - 1u;
     b->lag_lo = (uint8_t)lo; b->nlag = (uint8_t)(hi - lo);
 }
+void sc_bpm_restart(sc_bpm *b)
+{
+    b->fill = b->since = 0; b->acc = b->peak = b->prev = 0; b->blocks = 0; b->quiet = 0;
+    b->due = b->busy = 0; b->lag_i = 0; b->state = SC_BPM_SEARCH; b->misses = b->n_hist = b->h_w = 0;
+    b->lock_x100 = b->est_x100 = b->raw_x100 = 0; b->conf = 0;
+    b->restarts++;
+}
 void sc_bpm_init(sc_bpm *b, uint32_t rate) { b->mode = SC_BPM_DISPLAY; b->rate = rate ? rate : 44100u; sc_bpm_reset(b); }
 
 int sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold)
@@ -30,6 +37,8 @@ int sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold)
     if (++b->blocks < SC_BPM_HOP_BLOCKS) return 0;
     const uint32_t m = b->acc / (SC_BPM_HOP_BLOCKS * 32u), f = m > b->prev ? m - b->prev : 0;
     b->prev = m; b->acc = 0; b->blocks = 0;
+    if (m < SC_BPM_QUIET) { if (++b->quiet >= SC_BPM_GAP_FRAMES) { sc_bpm_restart(b); return 0; } }   // a gap: a new track
+    else b->quiet = 0;
     b->peak -= b->peak >> 8;
     if (f > b->peak) b->peak = f;
     const uint16_t v = (uint16_t)(b->peak ? f * 1023u / b->peak : 0u);
@@ -47,14 +56,6 @@ SC_HOT static uint32_t median(const uint32_t *h, uint32_t n)
     for (uint32_t i = 0; i < n; i++) { uint32_t v = h[i], j = i; for (; j && s[j - 1] > v; j--) s[j] = s[j - 1]; s[j] = v; }
     return s[n / 2u];
 }
-SC_HOT static uint32_t acf_at(const sc_bpm *b, uint32_t lag)   // the stronger of lag and its neighbours (0 off the range)
-{
-    uint32_t best = 0;
-    for (uint32_t l = lag ? lag - 1u : 0u; l <= lag + 1u; l++)
-        if (l >= b->lag_lo && l < (uint32_t)b->lag_lo + b->nlag && b->acf[l - b->lag_lo] > best) best = b->acf[l - b->lag_lo];
-    return best;
-}
-SC_HOT static uint32_t ratio_x1000(uint32_t a, uint32_t r) { return a > r ? a * 1000u / (r ? r : 1u) : r * 1000u / (a ? a : 1u); }   // >= 1000
 
 SC_HOT static void conclude(sc_bpm *b)
 {
@@ -72,17 +73,17 @@ SC_HOT static void conclude(sc_bpm *b)
     const uint32_t lq8 = (uint32_t)((int32_t)((b->lag_lo + bi) << 8) + off);
     uint32_t cand = (b->k_x100 << 8) / lq8;   // k < 2^20 at <= 48 kHz: 32 bits
     b->raw_x100 = cand;
-    // octave: x2 / x0.5 as strong (3/4 of the peak) and nearer the lock / clock: taken
-    const uint32_t ref = b->ref, lag = b->lag_lo + bi;
+    while (cand >= SC_BPM_FELT_HI) { cand /= 2u; b->folds++; }   // the felt window, by octaves
+    while (cand && cand < SC_BPM_FELT_LO) { cand *= 2u; b->folds++; }
+    // the guards against a lock (in the window too): x2 / x0.5 at its edges, 3:2 / 2:3 the skank's flip
+    const uint32_t ref = b->ref;
     if (ref) {
         uint32_t pick = cand;
-        if (cand * 2u <= SC_BPM_MAX_X100 && acf_at(b, lag / 2u) * 4u >= pk * 3u && ratio_x1000(cand * 2u, ref) < ratio_x1000(pick, ref)) pick = cand * 2u;
-        if (cand / 2u >= SC_BPM_MIN_X100 && acf_at(b, lag * 2u) * 4u >= pk * 3u && ratio_x1000(cand / 2u, ref) < ratio_x1000(pick, ref)) pick = cand / 2u;
         if (b->state == SC_BPM_LOCKED) {   // the guard: x2 / x0.5 the lock folds onto it
             if (near_pct(pick, ref * 2u, SC_BPM_OCT_PCT)) pick /= 2u;
             else if (near_pct(pick * 2u, ref, SC_BPM_OCT_PCT)) pick *= 2u;
-            else if (near_pct(pick * 2u, ref * 3u, SC_BPM_OCT_PCT)) pick = pick * 2u / 3u;   // 3:2 (63 locked, 94 heard)
-            else if (near_pct(pick * 3u, ref * 2u, SC_BPM_OCT_PCT)) pick = pick * 3u / 2u;   // 2:3 (94 locked, 63 heard)
+            else if (near_pct(pick * 2u, ref * 3u, SC_BPM_OCT_PCT)) pick = pick * 2u / 3u;   // 3:2 (70 locked, 105 heard)
+            else if (near_pct(pick * 3u, ref * 2u, SC_BPM_OCT_PCT)) pick = pick * 3u / 2u;   // 2:3 (105 locked, 70 heard)
         }
         if (pick != cand) b->folds++;
         cand = pick;

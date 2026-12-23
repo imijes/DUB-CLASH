@@ -33,6 +33,10 @@
 #define SC_BPM_MISS_N     6u      // disagreeing estimates in a row to lose a lock (~3 s)
 #define SC_BPM_HIST       5u      // the median's estimates
 #define SC_BPM_TAPS       4u      // tap intervals averaged
+#define SC_BPM_FELT_LO    6500u   // estimates folded by octaves into the felt window [65, 130) BPM
+#define SC_BPM_FELT_HI    13000u  //   (reggae's one-drop read at its felt ~60-90, not the 2x 135-160)
+#define SC_BPM_QUIET      8u      // a frame's mean |high-passed x| below this: quiet
+#define SC_BPM_GAP_FRAMES 148u    // ~1.5 s of quiet frames: a gap between tracks, the detector restarts
 
 enum { SC_BPM_DISPLAY = 0, SC_BPM_ARM, SC_BPM_FOLLOW, SC_BPM_MODES };                // clock modes
 enum { SC_BPM_SEARCH = 0, SC_BPM_LOCKED };                                          // lock state
@@ -55,6 +59,7 @@ typedef struct {
     uint32_t tap_x100, pending;   // the tap tempo; one to set at the next bar (0: none)
     uint32_t bar, clk;            // the bar the clock was last seen in, its tempo (the octave reference unlocked)
     uint32_t nudges, folds, analyses, lowconf;
+    uint32_t quiet, restarts;     // quiet frames in a row; restarts (a skip taken, a gap)
     // shared, partitioned in time: the feed sets due, the worker clears it
     uint8_t  due, busy;
     uint8_t  conf;                // the last analysis's confidence (%)
@@ -70,11 +75,23 @@ typedef struct {
 
 void     sc_bpm_init(sc_bpm *b, uint32_t rate);
 void     sc_bpm_reset(sc_bpm *b);   // history and lock cleared (mode kept)
-// the tap's energy: sum of |x| of a block (n <= SC_BLOCK)
-static inline uint32_t sc_bpm_energy(const int16_t *x, uint32_t n)
+// a new track (a skip taken, a gap): warm-up, history and lock again; mode, taps, the bar and counters kept. CPU0,
+// after the FX job is back (the worker idle)
+void     sc_bpm_restart(sc_bpm *b);
+// the tap's energy: sum of |x| of a block (n <= SC_BLOCK), after a 2-pole high-pass (~880 Hz, 12 dB/oct at 44.1 kHz:
+// the skank and hi-hats over the sub and bass). st: 2 int32 states (Q8) the caller keeps; 32-bit only
+static inline uint32_t sc_bpm_energy(int32_t *st, const int16_t *x, uint32_t n)
 {
     uint32_t s = 0;
-    for (uint32_t i = 0; i < n; i++) s += (uint32_t)(x[i] < 0 ? -(int32_t)x[i] : x[i]);
+    int32_t a = st[0], b = st[1];
+    for (uint32_t i = 0; i < n; i++) {
+        const int32_t v = (int32_t)x[i] * 256, h1 = v - a;
+        a += h1 / 8;
+        const int32_t h2 = h1 - b;
+        b += h2 / 8;
+        s += (uint32_t)(h2 < 0 ? -h2 : h2) >> 8;
+    }
+    st[0] = a; st[1] = b;
     return s;
 }
 int      sc_bpm_feed(sc_bpm *b, uint32_t energy, uint32_t n, uint8_t hold);   // CPU0, once a block: 1 a strong onset

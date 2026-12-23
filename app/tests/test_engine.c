@@ -1843,13 +1843,14 @@ static void test_asrc(void)
 // ---- Clash mode v1: the clock's source, chained volleys, the crate, the Bluetooth tune's fallback ----
 static uint32_t last_go(const sc_clash *c) { return c->log[(c->nlog - 1u) % SC_CLASH_LOG].tick; }   // last entry tick
 
+static int32_t bpm_st[2];   // the high-pass states of the unit tests' tap
 static int16_t bpm_click(uint32_t t, uint32_t period) { uint32_t p = t % period; return p < 441u ? (int16_t)((p / 22u) & 1u ? -12000 : 12000) : 0; }
 static void bpm_feed_s(sc_bpm *b, uint32_t *t, uint32_t period, uint32_t secs)   // clicks (0: silence), fed and worked
 {
     int16_t x[SC_BLOCK];
     for (uint32_t i = 0; i < secs * 44100u / SC_BLOCK; i++) {
         for (uint32_t j = 0; j < SC_BLOCK; j++, (*t)++) x[j] = period ? bpm_click(*t, period) : 0;
-        sc_bpm_feed(b, sc_bpm_energy(x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(b);
+        sc_bpm_feed(b, sc_bpm_energy(bpm_st, x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(b);
     }
 }
 #define bpm_usb_s(e, t, p, secs, nt) bpm_usb_n(e, t, p, (secs) * 44100u / SC_BLOCK, nt)
@@ -1875,8 +1876,13 @@ static void test_bpm(void)
     CHECK("bpm: DISPLAY never moves the clock", !sc_bpm_bar(&b, SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, 11000) && !b.nudges);
     uint32_t f0 = b.folds; bpm_feed_s(&b, &t, 44100, 10);
     CHECK("bpm: half-time (60) against a 120 lock: folded, the lock holds", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000) && b.folds > f0);
-    uint32_t lc = b.lowconf; bpm_feed_s(&b, &t, 0, 6);
-    CHECK("bpm: silence is low confidence: not counted, the lock kept", b.lowconf > lc && b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000));
+    bpm_feed_s(&b, &t, 22050, 2);   // (the 60 BPM clicks' own 1 s spaces would count towards the gap)
+    uint32_t rs = b.restarts; bpm_feed_s(&b, &t, 0, 1);
+    CHECK("bpm: 1 s of silence (a break): the lock kept", b.restarts == rs && b.state == SC_BPM_LOCKED);
+    bpm_feed_s(&b, &t, 0, 2);
+    CHECK("bpm: a 1.5 s+ gap (between tracks): restarted, no stale lock", b.restarts > rs && b.state == SC_BPM_SEARCH && !b.lock_x100);
+    bpm_feed_s(&b, &t, 22050, 10);
+    CHECK("bpm: ...and the next track locks afresh", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 12000));
     sc_bpm_reset(&b); sc_bpm_bar(&b, 0, SC_CLK_BAR_TICKS, 8000);
     bpm_feed_s(&b, &t, 33075, 10);
     CHECK("bpm: 80 BPM locks", b.state == SC_BPM_LOCKED && bpm_near(b.lock_x100, 8000));
@@ -1890,21 +1896,37 @@ static void test_bpm(void)
           && sc_bpm_bar(&b, 5u * SC_CLK_BAR_TICKS, SC_CLK_BAR_TICKS, b.lock_x100 + 200u) == b.lock_x100);
     {   // the skank's triplet flip: 3:2 and 2:3 against a lock fold onto it
         static sc_bpm s; uint32_t ts = 0;
-        sc_bpm_init(&s, 44100); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 6300);
-        bpm_feed_s(&s, &ts, 42000, 10);
-        const int l63 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 6300); uint32_t f = s.folds;
-        bpm_feed_s(&s, &ts, 28000, 10);
-        CHECK("bpm: 3:2 (94.5 heard) against a 63 lock: folded, the lock holds", l63 && s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 6300) && s.folds > f);
-        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 9450);
-        bpm_feed_s(&s, &ts, 28000, 10); f = s.folds; const int l94 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 9450);
-        bpm_feed_s(&s, &ts, 42000, 10);
-        CHECK("bpm: 2:3 (63 heard) against a 94.5 lock: folded, the lock holds", l94 && s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 9450) && s.folds > f);
+        sc_bpm_init(&s, 44100); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 7000);
+        bpm_feed_s(&s, &ts, 37800, 10);
+        const int l70 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 7000); uint32_t f = s.folds;
+        bpm_feed_s(&s, &ts, 25200, 10);
+        CHECK("bpm: 3:2 (105 heard) against a 70 lock: folded, the lock holds", l70 && s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 7000) && s.folds > f);
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 10500);
+        bpm_feed_s(&s, &ts, 25200, 10); f = s.folds; const int l105 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 10500);
+        bpm_feed_s(&s, &ts, 37800, 10);
+        CHECK("bpm: 2:3 (70 heard) against a 105 lock: folded, the lock holds", l105 && s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 10500) && s.folds > f);
+        // the felt window: a one-drop heard at 2x (140) or 1/2x (60, from scratch) reads 70 / 120
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000); bpm_feed_s(&s, &ts, 18900, 10);
+        const int w140 = s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 7000);
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000); bpm_feed_s(&s, &ts, 44100, 10);
+        CHECK("bpm: felt window 65-130: 140 heard locks 70, 60 heard locks 120", w140 && s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 12000));
+        // the high-pass tap: a loud bass swelling at 78 BPM under quiet 90 BPM skank clicks: the clicks win
+        sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000);
+        { int16_t y[SC_BLOCK]; int32_t hs[2] = {0, 0};
+          for (uint32_t i = 0; i < 12u * 44100u / SC_BLOCK; i++) {
+              for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) {
+                  const float ph = (float)(ts % 33923u) / 33923.0f, env = ph < 0.25f ? ph * 4.0f : ph < 0.5f ? 2.0f - ph * 4.0f : 0.0f;
+                  y[j] = (int16_t)(14000.0f * env * sinf(6.2831853f * 55.0f * (float)ts / 44100.0f) + (float)bpm_click(ts, 29400) / 4.0f);
+              }
+              sc_bpm_feed(&s, sc_bpm_energy(hs, y, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
+          } }
+        CHECK("bpm: high-pass tap: 90 BPM skank over a 78 BPM bass swell locks 90", s.state == SC_BPM_LOCKED && bpm_near(s.lock_x100, 9000));
         // lock-in: SC_BPM_LOCK_N agreeing estimates, not fewer
         sc_bpm_reset(&s); sc_bpm_bar(&s, 0, SC_CLK_BAR_TICKS, 12000);
         uint32_t good_at_lock = 0; int16_t x[SC_BLOCK];
         for (uint32_t i = 0; i < 12u * 44100u / SC_BLOCK && s.state != SC_BPM_LOCKED; i++) {
             for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) x[j] = bpm_click(ts, 22050);
-            sc_bpm_feed(&s, sc_bpm_energy(x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
+            sc_bpm_feed(&s, sc_bpm_energy(bpm_st, x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
             good_at_lock = s.analyses - s.lowconf;
         }
         CHECK("bpm: lock-in takes 4 agreeing estimates", s.state == SC_BPM_LOCKED && good_at_lock >= SC_BPM_LOCK_N && SC_BPM_LOCK_N >= 4u);
@@ -1912,7 +1934,7 @@ static void test_bpm(void)
         uint32_t prev = s.lock_x100, maxstep = 0;
         for (uint32_t i = 0; i < 8u * 44100u / SC_BLOCK; i++) {
             for (uint32_t j = 0; j < SC_BLOCK; j++, ts++) x[j] = bpm_click(ts, 21724);
-            sc_bpm_feed(&s, sc_bpm_energy(x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
+            sc_bpm_feed(&s, sc_bpm_energy(bpm_st, x, SC_BLOCK), SC_BLOCK, 0); sc_bpm_work(&s);
             const uint32_t st = s.lock_x100 > prev ? s.lock_x100 - prev : prev - s.lock_x100; if (st > maxstep) maxstep = st; prev = s.lock_x100;
         }
         CHECK("bpm: a drifting tempo: the lock slews (<= 1 BPM a step) and arrives", s.state == SC_BPM_LOCKED && maxstep <= SC_BPM_SLEW_X100
@@ -2394,6 +2416,7 @@ static void test_handoff(void)
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
     sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    static sc_bpm hb; sc_engine_attach_bpm(&e, &hb);   // (no CPU2: held, so only a skip restarts it)
     CHECK("handoff: nothing asked at boot, no USB in", e.handoff.req == 0 && !e.usb_live && sc_engine_source(&e) == SC_SRC_SYNTH);
     bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);
     CHECK("handoff: the stream clean, idle: the source is BT", sc_engine_source(&e) == SC_SRC_BT);
@@ -2403,7 +2426,7 @@ static void test_handoff(void)
     CHECK("handoff: the first volley is no handoff (the stream already plays it)", e.tune == SC_TUNE_BT && e.handoff.req == 0);
     uint32_t rej = e.clash.rejected, tf = e.tune_falls, tb = e.tune_backs; const uint32_t t_at = e.tune_at;
     ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
-    CHECK("handoff: a re-pull mid-volley is refused (counted), no NEXT", e.handoff.req == 0 && e.handoff.held[SC_HO_MIDVOLLEY] == 1
+    CHECK("handoff: a re-pull mid-volley is refused (counted), no NEXT", hb.restarts == 0 && e.handoff.req == 0 && e.handoff.held[SC_HO_MIDVOLLEY] == 1
           && e.clash.rejected == rej + 1u);
     CHECK("handoff: ... and the v1 fallback timing untouched", e.tune == SC_TUNE_BT && e.tune_falls == tf && e.tune_backs == tb && e.tune_at == t_at);
     // reload suppression: a pull-up mid-volley, a re-pull inside it, and the restart: no NEXT
@@ -2447,9 +2470,9 @@ static void test_handoff(void)
     for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 600, 1);
     ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
-    CHECK("handoff: a re-pull between volleys asks NEXT", e.clash.state == SC_CLASH_JUDGE && e.handoff.req == 2 && e.handoff.repulls == 1);
+    CHECK("handoff: a re-pull between volleys asks NEXT", hb.restarts == 2u && e.clash.state == SC_CLASH_JUDGE && e.handoff.req == 2 && e.handoff.repulls == 1);
     sc_engine_usb_in(&e, 1); ho_cmd(&r, &e, SC_CLASH_REPULL); tune_run(&e, out, 1, 1);
-    CHECK("handoff: ... but not with USB the source", e.handoff.req == 2 && e.handoff.why == SC_HO_NOT_BT);
+    CHECK("handoff: ... but not with USB the source", hb.restarts == 2u && e.handoff.req == 2 && e.handoff.why == SC_HO_NOT_BT);
     // v2 slice 2: the bindings. CC 119 (a press) and the clash page's ARP are SC_CLASH_REPULL, through the same gate
     sc_engine_usb_in(&e, 0);
     CC10X(SC_CC_CLASH_REPULL, 0); tune_run(&e, out, 1, 1);
