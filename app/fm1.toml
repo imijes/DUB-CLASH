@@ -13,6 +13,7 @@ ble = true                     # Bluetooth MIDI (--no-ble builds without it)
 ble_central = true             # and the FM-1 connects to Bluetooth MIDI devices too
 ble_stack = "own"              # Optimist's own BT stack (bt/, MPL-2.0 under the dual offer), no JieLi heap/tasks/bd_base: docs/BT_SBC_LIFT.md plan 1; BLE MIDI peripheral + central re-check on hardware owed
 ble_pairing = true             # with the own stack: bonds kept in OBJ_BLE, as JieLi's stack paired
+font_trim = true               # each glyph stored as its lit box only: the same pixels drawn, the fonts ~55 % smaller in flash
 companion = true               # the companion services: the saved settings as a file for a page (app.h APP_FILE_OBJS)
 crash_history = true           # crash records in flash across power-offs (FM1B_CRASHLOG; fm1_remote.py crashes)
 debug_stats = true             # debug stats in flash (FM1B_DBGSTATS; fm1_remote.py stats): snapshots need plat_stats_enable(1)

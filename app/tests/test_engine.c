@@ -4159,6 +4159,31 @@ static void test_space_wash(void)   // SPACE 127 over every send at full: a long
     CHECK("SPACE 127: no bus clipping with every send at full", c1 == 0u);
 }
 
+static void test_home_art(void)   // the Home scene's run-length blobs (home_art.h): rows new in order, or an earlier row's runs
+{
+    uint32_t k, y, ok = 1, off = 0, shared = 0;
+    for (k = 0; k <= SC_HOME_FRAMES; k++) {
+        const sc_art_frame *a = k < SC_HOME_FRAMES ? &SC_HOME_FRAME[k] : &SC_HOME_BG_FRAME;
+        const uint8_t *b = k < SC_HOME_FRAMES ? SC_HOME_SPR + a->off : SC_HOME_BG;
+        uint32_t end = 2u * a->h;
+        if (k < SC_HOME_FRAMES) ok &= a->off == off;
+        for (y = 0; y < a->h; y++) {
+            uint32_t p = b[2u * y] | (uint32_t)b[2u * y + 1u] << 8, x = 0, j, earlier = 0;
+            for (j = 0; j < y; j++) earlier |= p == (b[2u * j] | (uint32_t)b[2u * j + 1u] << 8);
+            if (p != end) { ok &= earlier; shared++; continue; }   // a repeat: the earlier row's runs
+            while (x < a->w) x += (b[p++] >> 4) + 1u;
+            ok &= x == a->w;
+            end = p;
+        }
+        if (k < SC_HOME_FRAMES) off += end; else ok &= end == sizeof SC_HOME_BG;
+    }
+    printf("   home art: %u rows shared; the art in all %u B of SC_ART_BYTES %u B\n", shared,
+           (unsigned)(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ + sizeof SC_ART_IDLE
+                      + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM + sizeof SC_HOME_BG + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME
+                      + sizeof SC_HOME_SEQ + sizeof SC_GEST_ICON), (unsigned)SC_ART_BYTES);
+    CHECK("home art: rows in order or an earlier row's runs, each filling its row; frames end to end", ok && off == sizeof SC_HOME_SPR && shared > 0u);
+}
+
 static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_next)
 {
     uint32_t p = 0, i, ok = 1, path[SC_HOME_GROOVIN + 1u];
@@ -4270,6 +4295,7 @@ int main(int argc, char **argv)
     test_art();
     test_plate();
     test_gesture();
+    test_home_art();
     test_home_clips();
     test_space_wash();
     test_patrec_crate();
