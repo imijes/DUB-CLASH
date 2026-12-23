@@ -414,9 +414,18 @@ static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched)
 /* ...tied to the tempo: a loop (GROOVIN, DUB) once in two beats, its step locked to the clock's tick (24 a beat);
  * the walk-in's steps as long as GROOVIN's (2 beats / 9: 178 ms at 75 BPM), held to 80 .. 320 ms */
 #define SC_HOME_LOOP_TICKS (2u * 24u)
+// a loop of frames once in beats at the tempo: one frame's ms (bpm_x100 > 0, frames > 0). Shared by HOME's clips and
+// the stage's idles and grooves (SC_ART_LOOP_BEATS)
+static inline uint32_t sc_art_beat_step_ms(uint32_t bpm_x100, uint32_t frames, uint32_t beats)
+{
+    return beats * 60u * 100000u / (bpm_x100 * (frames ? frames : 1u));
+}
+#define SC_ART_LOOP_BEATS 2u      // the stage's idle / groove loops: once in two beats (HOME's too)
+#define SC_ART_LOOP_MS_MIN 80u
+#define SC_ART_LOOP_MS_MAX 400u   // (5 frames at 60 BPM)
 static inline uint32_t sc_home_step_ms(uint32_t bpm_x100)
 {
-    const uint32_t ms = bpm_x100 ? 2u * 60u * 100000u / (bpm_x100 * (SC_HOME_DUB - SC_HOME_GROOVIN)) : SC_HOME_FRAME_MS;
+    const uint32_t ms = bpm_x100 ? sc_art_beat_step_ms(bpm_x100, SC_HOME_DUB - SC_HOME_GROOVIN, SC_ART_LOOP_BEATS) : SC_HOME_FRAME_MS;
     return ms < 80u ? 80u : ms > 320u ? 320u : ms;
 }
 // the loop's step at this tick while it plays on (GROOVIN untouched, DUB touched, audio on); else SC_HOME_SEQ_LEN

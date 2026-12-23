@@ -1565,6 +1565,15 @@ static void header(uint32_t now)
  * Main loop only: the render never waits for it. */
 #define STAGE_HUD_Y ((int32_t)SC_ART_HUD_Y)  /* the HUD band: rows 198..239, the art dimmed under it */
 static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.stage_clip[i], ui.stage_pos[i]); }
+static uint32_t stage_step_ms(uint32_t i)   /* a character's frame time: its idle / groove loop on the beat (once in
+                                              * SC_ART_LOOP_BEATS); an attack (a one-shot) at its own baked pace */
+{
+    const sc_art_clip *c = sc_art_clip_of(i, ui.stage_clip[i]);
+    uint32_t ms;
+    if (ui.stage_clip[i] != SC_ART_IDLE[i] || !sc_eng.clock.bpm_x100) return c->frame_ms;
+    ms = sc_art_beat_step_ms(sc_eng.clock.bpm_x100, c->frame_count, SC_ART_LOOP_BEATS);
+    return ms < SC_ART_LOOP_MS_MIN ? SC_ART_LOOP_MS_MIN : ms > SC_ART_LOOP_MS_MAX ? SC_ART_LOOP_MS_MAX : ms;
+}
 #define STAGE_CV_PX (240u * 144u)        /* the canvas (gfx.c): a band at its start, a moving camera's world rect at its end */
 #define STAGE_TMP_PX (241u * 29u)        /* (a band is <= SC_ART_REDRAW_PX px, at most 240 x 27; its world rect 1 more each way) */
 _Static_assert(SC_ART_REDRAW_PX + STAGE_TMP_PX <= STAGE_CV_PX && SC_ART_REDRAW_PX / 240u + 2u <= 29u, "the stage's canvas");
@@ -1616,7 +1625,7 @@ static void stage_attack(uint32_t i, uint32_t clip, uint32_t now)   /* character
     const uint32_t from = stage_frame(i);
     ui.stage_clip[i] = (uint8_t)clip;
     ui.stage_pos[i] = 0;
-    ui.stage_due[i] = now + sc_art_clip_of(i, clip)->frame_ms;
+    ui.stage_due[i] = now + stage_step_ms(i);
     stage_pending(sc_art_on_screen(sc_art_dirty(from, stage_frame(i)), sc_art_cam_view(&ui.stage_cam)));
 }
 
@@ -1645,12 +1654,10 @@ static void stage_draw(uint32_t now)
     if (!ui.stage_up) {                      /* the idles from their first frame, each a quarter frame apart */
         ui.stage_up = 1;
         for (i = 0; i < SC_ART_CHARS; i++) {
-            const sc_art_clip *c;
             ui.stage_clip[i] = SC_ART_IDLE[i];
             ui.stage_pos[i] = 0;
-            c = sc_art_clip_of(i, ui.stage_clip[i]);
             /* the player steps first, then the NPCs in order: one character's rectangle a step */
-            ui.stage_due[i] = now + c->frame_ms + (i + 1u) % SC_ART_CHARS * c->frame_ms / SC_ART_CHARS;
+            ui.stage_due[i] = now + stage_step_ms(i) + (i + 1u) % SC_ART_CHARS * stage_step_ms(i) / SC_ART_CHARS;
         }
         sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side ? 2u + ui.battler : 0u);   /* the shot the clash is in, cut to */
         ui.stage_p1 = ui.stage_combo = 0;    /* (an attack under way is dropped: the idles from their first frame) */
@@ -1771,7 +1778,7 @@ static void stage_turn(uint32_t now)
         if (++ui.stage_walk_n * SC_ART_WALK_MS % c->frame_ms == 0u)
             ui.stage_pos[i] = (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
         ui.stage_walk = (uint8_t)(dx > (int32_t)SC_ART_WALK_STEP ? dx - (int32_t)SC_ART_WALK_STEP : 0);
-        ui.stage_due[i] = now + (ui.stage_walk ? SC_ART_WALK_MS : c->frame_ms);
+        ui.stage_due[i] = now + (ui.stage_walk ? SC_ART_WALK_MS : stage_step_ms(i));
         stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(sc_art_box(from), dx),
                                                    sc_art_shift(sc_art_box(stage_frame(i)), ui.stage_walk)), sc_art_cam_view(m)));
         return;
@@ -1795,18 +1802,18 @@ static void stage_turn(uint32_t now)
                 ui.stage_sway = 1;
                 ui.stage_sway_due = now + sc_art_sway_hold(&ui.stage_rng);
             }
-            ui.stage_due[i] += c->frame_ms;
+            ui.stage_due[i] += stage_step_ms(i);
             if ((int32_t)(now - ui.stage_due[i]) >= 0)
-                ui.stage_due[i] = now + c->frame_ms;
+                ui.stage_due[i] = now + stage_step_ms(i);
             stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(sc_art_box(from), dx),
                                                        sc_art_shift(sc_art_box(stage_frame(i)), stage_p1_dx())),
                                            sc_art_cam_view(m)));
             return;
         }
     }
-    ui.stage_due[i] += c->frame_ms;          /* keeps the quarter-frame stagger; after a stall, restart from now */
+    ui.stage_due[i] += stage_step_ms(i);     /* keeps the quarter-frame stagger; after a stall, restart from now */
     if ((int32_t)(now - ui.stage_due[i]) >= 0)
-        ui.stage_due[i] = now + c->frame_ms;
+        ui.stage_due[i] = now + stage_step_ms(i);
     stage_pending(sc_art_on_screen(sc_art_dirty(from, stage_frame(i)), sc_art_cam_view(m)));   /* (off the shot: nothing) */
 }
 

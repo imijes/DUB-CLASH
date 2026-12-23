@@ -4304,7 +4304,10 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
          && sc_home_next(SC_HOME_SPIN, 1, 1) == SC_HOME_SPIN + 1u;
     CHECK("home clips: a change midway turns round where it is; a touch in the walk-in waits for GROOVIN", ok);
     ok = sc_home_step_ms(7500) == 177u && sc_home_step_ms(12000) == 111u && sc_home_step_ms(3000) == 320u && sc_home_step_ms(30000) == 80u
-         && sc_home_step_ms(0) == SC_HOME_FRAME_MS;
+         && sc_home_step_ms(0) == SC_HOME_FRAME_MS
+         // the stage's idle / groove loops (5 frames) once in two beats: 200 ms at 120 BPM (the old fixed pace), 320 at 75
+         && sc_art_beat_step_ms(12000, 5, SC_ART_LOOP_BEATS) == 200u && sc_art_beat_step_ms(7500, 5, SC_ART_LOOP_BEATS) == 320u
+         && sc_art_beat_step_ms(6000, 5, SC_ART_LOOP_BEATS) == SC_ART_LOOP_MS_MAX;
     CHECK("home clips: a step 2 beats / 9 at the clock's tempo (80 .. 320 ms)", ok);
     ok = sc_home_loop_at(SC_HOME_GROOVIN + 4u, 0, 1, 0) == SC_HOME_GROOVIN && sc_home_loop_at(SC_HOME_GROOVIN, 47, 1, 0) == SC_HOME_DUB - 1u
          && sc_home_loop_at(SC_HOME_GROOVIN, 48 * 7 + 24, 1, 0) == SC_HOME_GROOVIN + 4u
