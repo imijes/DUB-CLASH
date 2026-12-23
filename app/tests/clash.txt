@@ -19,7 +19,7 @@ said TRICK NEXT
 tap SEL
 wait 30
 expect sc_trick 0
-said TRICK REWIND
+said TRICK PULL-UP
 # PLAY starts: armed, a bar later (2 s at 120 BPM) the round plays
 tap PLAY
 wait 30

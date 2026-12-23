@@ -951,7 +951,7 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
 /* SEL's deck tricks (the top row's SEL, either page): a tap shows the next, a 0.5 s hold fires the one shown, as the
  * clash command the engine already gates: NEXT held under live MIDI (SC_HO_LIVE), none mid-volley, none in a reload
  * (REWIND), PULL-UP only in a volley; refused ones counted and said as the page's commands are */
-static const char *const TRICK_NAME[DECK_TRICKS] = {"REWIND", "NEXT"};
+static const char *const TRICK_NAME[DECK_TRICKS] = {"PULL-UP", "NEXT"};
 static void trick_fire(void)
 {
     sc_event e = sc_hud_event(SC_HUD_REPULL);
