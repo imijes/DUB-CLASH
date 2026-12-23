@@ -1849,7 +1849,7 @@ static int home_on(void) { return !ui.page && !ui.glo; }   /* the top row's bank
 #define RASTA_GREEN RGB(0, 158, 60)
 enum { POP_BAN = 1, POP_HITS = 2, POP_SCORE = 4 };
 static const sc_art_rect POP_R[3] = {{0, 36, 240, 70}, {2, 92, 74, 160}, {166, 92, 240, 148}};
-#define POP_VS_DY 22                     /* CLASH: the parts this far down, under the VS bar */
+#define POP_VS_DY 31                     /* CLASH: the parts this far down, under the VS bar */
 static sc_art_rect pop_r(uint32_t i)
 {
     sc_art_rect r = POP_R[i];
@@ -1978,10 +1978,10 @@ static void pop_clear(uint32_t which)    /* parts gone: their rows the scene's a
 }
 /* CLASH's VS bar (under the header, through the clash and its final card): Player1's points and the NPC dubbing's,
  * over the whole clash, the side playing edged in gold; the final card: the winner's name over the stage's foot */
-static const sc_art_rect VS_R = {0, SC_ART_TOP, 240, SC_ART_TOP + 22};
+static const sc_art_rect VS_R = {0, SC_ART_TOP, 240, SC_ART_TOP + 31};   /* the names, then the plates under them */
 static const sc_art_rect FIN_R = {0, 136, 240, 196};
 #define FINAL_MS 10000u
-static const char *const NPC_NAME[SC_ART_CHARS] = {"SPEAKER", "SELECTOR", "MC", "PLAYER 1"};
+static const char *const NPC_NAME[SC_ART_CHARS] = {"TUBBY-BOT", "ARK-201", "PROF-VOX", "PLAYER 1"};   /* the Speaker, Selector, MC; the player */
 static int vs_on(void) { return ui.page && ui.stage_up && (sc_eng.clash.state != SC_CLASH_IDLE || ui.final_up); }
 static void vs_draw(const sc_art_rect *band)   /* the bar, whole on the screen (band 0) or its share of a band */
 {
@@ -1991,19 +1991,19 @@ static void vs_draw(const sc_art_rect *band)   /* the bar, whole on the screen (
     int32_t y;
     if (!pop_part(VS_R, band))
         return;
-    for (y = 2; y < 20; y++) {               /* two plates leaning in to the badge: Player1's red, the NPC's green */
-        const int32_t k = (y - 2) / 3;
+    for (y = 11; y < 29; y++) {              /* two plates leaning in to the badge: Player1's red, the NPC's green */
+        const int32_t k = (y - 11) / 3;
         const int a = live && !cl->side, b = live && cl->side;
-        pop_rect(2 + k, y, 98, 1, y == 2 || y == 19 ? (a ? RASTA_GOLD : C_BLACK) : RGB(120, 14, 24));
-        pop_rect(140 - k, y, 98, 1, y == 2 || y == 19 ? (b ? RASTA_GOLD : C_BLACK) : RGB(0, 92, 36));
+        pop_rect(2 + k, y, 98, 1, y == 11 || y == 28 ? (a ? RASTA_GOLD : C_BLACK) : RGB(120, 14, 24));
+        pop_rect(140 - k, y, 98, 1, y == 11 || y == 28 ? (b ? RASTA_GOLD : C_BLACK) : RGB(0, 92, 36));
     }
-    pop_text(6, 6, &FONT_XS, "P1", RASTA_GOLD, C_BLACK);
+    pop_text(4, 0, &FONT_XS, NPC_NAME[SC_ART_PLAYER1], RASTA_GOLD, C_BLACK);   /* each name over its plate's outer end */
+    pop_text(236 - text_w(&FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS]) - 2, 0, &FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS], RASTA_GOLD, C_BLACK);
     num_text(ui.match_score[0], t);
-    pop_text(96 - text_w(&FONT_B, t), 2, &FONT_B, t, C_WHITE, C_BLACK);
+    pop_text(96 - text_w(&FONT_B, t), 11, &FONT_B, t, C_WHITE, C_BLACK);
     num_text(ui.match_score[1], t);
-    pop_text(146, 2, &FONT_B, t, C_WHITE, C_BLACK);
-    pop_text(234 - text_w(&FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS]), 6, &FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS], RASTA_GOLD, C_BLACK);
-    pop_text(120 - text_w(&FONT_B, "VS") / 2, 2, &FONT_B, "VS", RASTA_GOLD, RASTA_RED);
+    pop_text(146, 11, &FONT_B, t, C_WHITE, C_BLACK);
+    pop_text(120 - text_w(&FONT_B, "VS") / 2, 11, &FONT_B, "VS", RASTA_GOLD, RASTA_RED);
     if (!band) cv_blit((uint32_t)VS_R.x0, (uint32_t)VS_R.y0);
 }
 static void final_draw(const sc_art_rect *band)   /* the winner's card */
