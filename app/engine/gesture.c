@@ -61,7 +61,7 @@ uint8_t sc_gest_timing(uint8_t tick)
     if (d > SC_PPQN / 4u) d = SC_PPQN / 2u - d;      // to the nearest beat or offbeat
     return d <= SC_GEST_PERFECT_TICKS ? SC_GT_PERFECT : d <= SC_GEST_GOOD_TICKS ? SC_GT_GOOD : SC_GT_LOOSE;
 }
-static uint16_t pts(uint8_t move, uint8_t timing) { return (uint16_t)(MOVE[move].base * (3u - timing) / 2u); }
+static uint16_t pts(uint8_t move, uint8_t timing, uint8_t mult) { return (uint16_t)(MOVE[move].base * (3u - timing) * mult / 8u); }
 
 static int step_ok(uint8_t step, uint8_t move) { return step & 0x80u ? MOVE[move].block == (step & 0x7Fu) : step == move; }
 static uint8_t combo_of(sc_gest *g, uint32_t ms)
@@ -85,18 +85,21 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint32_t ms)
     if (!ms) ms = 1u;                                // (0: never)
     if (g->last_t[move] && ms - g->last_t[move] < SC_GEST_COOL_MS) { g->spam++; return 0; }
     g->last_t[move] = ms;
+    g->chain = g->chain && ms - g->chain_t <= SC_GEST_CHAIN_MS && g->chain < 255u ? g->chain + 1u : 1u;
+    g->chain_t = ms;
+    const uint8_t m = (uint8_t)(4u + g->chain - 1u < SC_GEST_MULT_MAX ? 4u + g->chain - 1u : SC_GEST_MULT_MAX);
     for (c = SC_GEST_HIST - 1u; c; c--) { g->hist[c] = g->hist[c - 1u]; g->hist_t[c] = g->hist_t[c - 1u]; }
     g->hist[0] = move; g->hist_t[0] = ms;
     g->hits++;
     c = combo_of(g, ms);
     if (c) {                                        // the combo preempts the single that completes it
-        h = (sc_gest_hit){c, MOVE[c].block, t, 1, pts(c, t)};
+        h = (sc_gest_hit){c, MOVE[c].block, t, 1, g->chain, m, pts(c, t, m)};
         g->last_t[c] = ms; g->combos++;
         for (c = 0; c < SC_GEST_HIST; c++) g->hist[c] = 0;
         c = h.move;
     } else {
-        h = (sc_gest_hit){move, MOVE[move].block, t, 0, pts(move, t)};
-        if (g->out.move && g->out.combo) { g->score += h.points; return 0; }   // an untaken combo stays
+        h = (sc_gest_hit){move, MOVE[move].block, t, 0, g->chain, m, pts(move, t, m)};
+        if (g->out.move && g->out.combo) { g->score += h.points; g->out.chain = h.chain; return 0; }   // an untaken combo stays (its HITS up to date)
     }
     g->score += h.points;
     g->out = h;

@@ -15,16 +15,18 @@ enum { SC_GM_NONE,                                                // the moves: 
        SC_GM_SINGLES,
        SC_GM_TUBBY = SC_GM_SINGLES, SC_GM_BLACK_ARK, SC_GM_WHEEL,
        SC_GM_N };
-enum { SC_GT_PERFECT, SC_GT_GOOD, SC_GT_LOOSE };                  // timing tiers: x1.5, x1.0, x0.5
+enum { SC_GT_PERFECT, SC_GT_GOOD, SC_GT_LOOSE };                  // timing tiers: x1.5, x1.0, x0.5, times the chain's
 
 #define SC_GEST_PERFECT_TICKS 2u    // within this many ticks (24 a beat) of a beat or an offbeat: PERFECT
 #define SC_GEST_GOOD_TICKS    4u    // ...this many: GOOD (the grace window); further: loose / off-grid
 #define SC_GEST_COOL_MS       1500u // the same move again inside this: not scored (anti-spam)
 #define SC_GEST_COMBO_COOL_MS 4000u // a combo again inside this: not a combo (its steps scored as singles)
 #define SC_GEST_HIST          3u    // the moves a combo looks back over
+#define SC_GEST_CHAIN_MS      2500u // a move inside this of the last one scored: the chain goes on (HITS + 1)
+#define SC_GEST_MULT_MAX      12u   // the chain's multiplier in quarters: x1.0 (4) + x0.25 a hit after the first, up to x3.0
 #define SC_GEST_SLOTS         19u   // the controls watched
 
-typedef struct { uint8_t move, block, timing, combo; uint16_t points; } sc_gest_hit;
+typedef struct { uint8_t move, block, timing, combo, chain, mult; uint16_t points; } sc_gest_hit;   // mult: quarters
 typedef struct {
     uint8_t  v, ref, armed, ref_tick, seen;   // the last value; the window's start, a spike / gate held, its tick; a value seen
     uint32_t ref_t;                     // the window's start (ms)
@@ -36,6 +38,8 @@ typedef struct {
     uint32_t last_t[SC_GM_N];            // each move's last scored landing (0: never)
     sc_gest_hit out;                     // the hit for the screen (out.move 0: none)
     uint32_t score, hits, spam, combos;
+    uint32_t chain_t;                    // the last scored landing (the chain's)
+    uint8_t  chain;                      // its HITS so far
 } sc_gest;
 
 void    sc_gest_init(sc_gest *g);

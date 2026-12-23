@@ -429,8 +429,9 @@ static struct {
     uint32_t stage_sway_due, stage_rng;  /* ...when the next may start (a random dwell), or leave an end (a random
                                             hold); its random state */
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
-    sc_gest_hit pop;                     /* HOME's action popup up (pop.move 0: none), until pop_until */
-    uint32_t pop_until;
+    sc_gest_hit pop;                     /* HOME's action popup: the hit shown, its parts up (POP_*), shown at pop_t */
+    uint8_t pop_up;
+    uint32_t pop_t, pop_until, chain_until, pop_anim, score_from, score_to;   /* the banner's end, the chain's; the count */
     uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
     uint8_t clash_rpt;                   /* ...its repeated riddims */
@@ -668,7 +669,7 @@ static void speak(void)
             text_cat(t, " ");
             text_cat(t, h);
         }
-        if (ui.pop.move) {                   /* HOME's popup up: its move and points */
+        if (ui.pop_up & 1u) {                /* HOME's popup up: its move and points */
             char n[8];
             text_cat(t, ". POPUP ");
             text_cat(t, sc_gest_name(ui.pop.move));
@@ -1836,56 +1837,143 @@ static void status_lines(int32_t y, uint32_t pct)
  * steps through its clips (art.h sc_home_next): SQUAT 5 in silence, the walk-in up to GROOVIN while audio plays
  * (sc_engine_audible: a BT / USB stream past its silence gate, or the engine's own), DUB while touched, back down after. GLO (settings) and FX put their pages over it. Main loop only. */
 static int home_on(void) { return !ui.page && !ui.glo; }   /* the top row's banks never leave it */
-/* HOME's action popup (engine/gesture.h): a 3-line retro badge over the scene's top: the move or combo, its timing and
- * points, its lineage / block; a 1-bit border and drop shadow, the block's icon (ui/gest_art.h). Never the header: a
- * TRICK NEXT / NEXT GO / BPM ARM / CLOCK SET message there stays; a combo is not covered by a single */
-#define POP_X 20
-#define POP_Y 38
-#define POP_W 200
-#define POP_H 42
+/* HOME's action popup, fighting-game style (Street Fighter's combo counter and announcer, the look only; engine/gesture.h):
+ * drawn over the scene with outlined text, never on Player1 (x 75..166, from row 70) or the header (a TRICK NEXT /
+ * NEXT GO / BPM ARM / CLOCK SET message there stays). Across the top, a slanted banner slides in: the block's icon, the
+ * move or combo (a combo: gold edges, a red shadow), its grade (PERFECT! / GOOD / LOOSE); in reggae's red, gold and green. While a chain runs (gesture.h SC_GEST_CHAIN_MS), its
+ * HITS (flashing white as each lands) and multiplier on the left; the points won and the total counting up, right */
 #define POP_MS 1500u
 #define POP_COMBO_MS 2200u
-static void pop_draw(void)
+#define POP_SLIDE_MS 160u
+#define POP_COUNT_MS 400u
+#define POP_FLASH_MS 120u
+#define POP_ANIM_MS 40u
+#define RASTA_RED RGB(214, 24, 40)          /* reggae's red, gold and green */
+#define RASTA_GOLD RGB(252, 206, 22)
+#define RASTA_GREEN RGB(0, 158, 60)
+enum { POP_BAN = 1, POP_HITS = 2, POP_SCORE = 4 };
+static const sc_art_rect POP_R[3] = {{0, 36, 240, 70}, {2, 92, 74, 160}, {166, 92, 240, 148}};
+static void pop_bg(sc_art_rect r)        /* the scene under it: the canvas starts as what the screen shows */
 {
-    static const char *const TM[3] = {"PERFECT x1.5", "GOOD x1.0", "LOOSE x0.5"};
-    const uint16_t c = ui.pop.combo ? C_HI : C_WHITE;
-    const uint8_t *ic = SC_GEST_ICON[ui.pop.block & 3u];
-    char t[24], n[8];
-    uint32_t x, y;
-    cv_begin(POP_W, POP_H, C_BLACK);         /* black: the shadow, 3 px right and below */
-    cv_rect(0, 0, POP_W - 3, POP_H - 3, c);  /* the border */
-    cv_rect(1, 1, POP_W - 5, POP_H - 5, C_BLACK);
-    for (y = 0; y < 8u; y++)
-        for (x = 0; x < 8u; x++)
-            if (ic[y] >> (7u - x) & 1u)
-                cv_rect((int32_t)(6u + 2u * x), (int32_t)(5u + 2u * y), 2, 2, c);
-    cv_text(26, 1, &FONT_B, sc_gest_name(ui.pop.move), c);
-    t[0] = 0;
-    text_cat(t, TM[ui.pop.timing % 3u]);
-    text_cat(t, "  +");
-    int_text((int32_t)ui.pop.points, n);
-    text_cat(t, n);
-    cv_text(26, 17, &FONT_XS, t, ui.pop.timing ? C_WHITE : C_HI);
-    cv_text(26, 28, &FONT_XS, sc_gest_tag(ui.pop.move), C_GRAY);
-    cv_blit(POP_X, POP_Y);
+    cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
+    sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
+}
+static int32_t pop_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c, uint16_t shadow)
+{
+    static const int8_t D[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+    uint32_t i;
+    cv_text(x + 2, y + 2, f, s, shadow);     /* a drop shadow, then a black outline, then the face */
+    for (i = 0; i < 8u; i++)
+        cv_text(x + D[i][0], y + D[i][1], f, s, C_BLACK);
+    return cv_text(x, y, f, s, c);
+}
+static void num_text(uint32_t v, char *b)  /* 12,450 */
+{
+    char t[12];
+    uint32_t n = 0, i = 0;
+    do { if (n && n % 3u == 0u) t[i++] = ','; t[i++] = (char)('0' + v % 10u); v /= 10u; n++; } while (v && i < 10u);
+    while (i) *b++ = t[--i];
+    *b = 0;
+}
+static void pop_paint(uint32_t which, uint32_t now)   /* each part up in which, as at now */
+{
+    static const char *const GRADE[3] = {"PERFECT!", "GOOD", "LOOSE"};
+    const uint32_t el = now - ui.pop_t;
+    char t[24];
+    int32_t x, y;
+    if (which & POP_BAN & ui.pop_up) {       /* the banner: slides in from the left, speed lines behind it */
+        const sc_art_rect r = POP_R[0];
+        const int32_t w = r.x1 - r.x0, dx = el < POP_SLIDE_MS ? -(int32_t)((POP_SLIDE_MS - el) * (uint32_t)w / POP_SLIDE_MS) : 0;
+        static const uint16_t BAND[3] = {RASTA_RED, RASTA_GOLD, RASTA_GREEN};
+        const uint8_t *ic = SC_GEST_ICON[ui.pop.block & 3u];
+        pop_bg(r);
+        for (y = 1; y < 23; y++) {           /* a parallelogram, leaning right: red, gold, green; a black edge (a combo's: gold) */
+            const int32_t xl = dx + 4 + (23 - y) / 2, xr = dx + w - 20 + (23 - y) / 2;
+            cv_rect(xl - 1, y, xr - xl + 2, 1, ui.pop.combo && (y == 1 || y == 22) ? RASTA_GOLD : C_BLACK);
+            if (y > 1 && y < 22)
+                cv_rect(xl, y, xr - xl, 1, BAND[(uint32_t)(y - 2) * 3u / 20u]);
+        }
+        if (dx < 0)
+            for (y = 4; y < 22; y += 6)      /* speed lines */
+                cv_rect(0, y, dx + w / 3 > 0 ? dx + w / 3 : 0, 1, C_WHITE);
+        for (y = 0; y < 8; y++)              /* the block's icon, 2x */
+            for (x = 0; x < 8; x++)
+                if (ic[y] >> (7 - x) & 1u)
+                    cv_rect(dx + 14 + 2 * x, 4 + 2 * y, 2, 2, C_WHITE);
+        pop_text(dx + 34, 3, &FONT_B, sc_gest_name(ui.pop.move), C_WHITE, ui.pop.combo ? RASTA_RED : C_BLACK);
+        x = text_w(&FONT_B, GRADE[ui.pop.timing % 3u]);
+        pop_text(dx + w - 12 - x, 19, &FONT_B, GRADE[ui.pop.timing % 3u],
+                 ui.pop.timing == SC_GT_PERFECT ? RASTA_GOLD : ui.pop.timing == SC_GT_GOOD ? RASTA_GREEN : RGB(170, 170, 180), RASTA_RED);
+        cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+    }
+    if (which & POP_HITS & ui.pop_up) {      /* N HITS: the count big, white for a moment as a hit lands */
+        const sc_art_rect r = POP_R[1];
+        pop_bg(r);
+        int_text((int32_t)ui.pop.chain, t);
+        x = (r.x1 - r.x0 - text_w(&FONT_L, t)) / 2;
+        pop_text(x, 0, &FONT_L, t, el < POP_FLASH_MS ? C_WHITE : RASTA_GOLD, RASTA_RED);
+        pop_text((r.x1 - r.x0 - text_w(&FONT_B, "HITS")) / 2, 31, &FONT_B, "HITS", RASTA_GREEN, C_BLACK);
+        t[0] = 'x';
+        int_text((int32_t)(ui.pop.mult / 4u), t + 1);
+        if (ui.pop.mult % 4u) { text_cat(t, ui.pop.mult % 4u == 2u ? ".5" : ui.pop.mult % 4u == 1u ? ".25" : ".75"); }
+        pop_text((r.x1 - r.x0 - text_w(&FONT_B, t)) / 2, 49, &FONT_B, t, C_WHITE, RASTA_RED);
+        cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+    }
+    if (which & POP_SCORE & ui.pop_up) {     /* +points, then the total counting up to it */
+        const sc_art_rect r = POP_R[2];
+        const uint32_t c = el < POP_COUNT_MS ? el : POP_COUNT_MS;
+        const int32_t w = r.x1 - r.x0 - 4;
+        pop_bg(r);
+        t[0] = '+';
+        num_text(ui.pop.points, t + 1);
+        pop_text(w - text_w(&FONT_B, t), 0, &FONT_B, t, RASTA_GOLD, RASTA_RED);
+        pop_text(w - text_w(&FONT_XS, "SCORE"), 19, &FONT_XS, "SCORE", RASTA_GREEN, C_BLACK);
+        num_text(ui.score_from + (ui.score_to - ui.score_from) * c / POP_COUNT_MS, t);
+        pop_text(w - text_w(&FONT_B, t), 34, &FONT_B, t, C_WHITE, C_BLACK);
+        cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+    }
+}
+static void pop_clear(uint32_t which)    /* parts gone: their rows the scene's again */
+{
+    uint32_t i;
+    for (i = 0; i < 3u; i++)
+        if (which & ui.pop_up & 1u << i) {
+            pop_bg(POP_R[i]);
+            cv_blit((uint32_t)POP_R[i].x0, (uint32_t)POP_R[i].y0);
+        }
+    ui.pop_up &= (uint8_t)~which;
 }
 static void pop_show(const sc_gest_hit *h, uint32_t now)
 {
-    if (ui.pop.move && ui.pop.combo && !h->combo)
-        return;                              /* a combo up: not covered by a single */
-    ui.pop = *h;
-    ui.pop_until = now + (h->combo ? POP_COMBO_MS : POP_MS);
+    const uint32_t shown = ui.score_from + (ui.score_to - ui.score_from) * ((now - ui.pop_t) < POP_COUNT_MS ? now - ui.pop_t : POP_COUNT_MS) / POP_COUNT_MS;
+    if (!((ui.pop_up & POP_BAN) && ui.pop.combo && !h->combo)) {   /* a combo up: its banner not covered by a single */
+        ui.pop = *h;
+        ui.pop_until = now + (h->combo ? POP_COMBO_MS : POP_MS);
+        ui.pop_up |= POP_BAN;
+    } else {
+        ui.pop.chain = h->chain, ui.pop.mult = h->mult, ui.pop.points = h->points;
+    }
+    ui.pop_t = now;
+    ui.score_from = shown;
+    ui.score_to = sc_gest_st.score;
+    ui.chain_until = now + SC_GEST_CHAIN_MS;
+    ui.pop_up |= POP_SCORE | (h->chain >= 2u ? POP_HITS : 0u);
+    ui.pop_anim = now + POP_ANIM_MS;
     if (ui.home_up)
-        pop_draw();
-    if (ann_on() && (int32_t)(now - ui.msg_until) >= 0)   /* (a header message still being read: not cut off) */
-        ann_say(sc_gest_name(h->move), 0, ANN_NOW);
+        pop_paint(POP_BAN | POP_HITS | POP_SCORE, now);
+    if (ann_on() && (int32_t)(now - ui.msg_until) >= 0) {   /* (a header message still being read: not cut off) */
+        char t[40] = "";
+        text_cat(t, sc_gest_name(h->move));
+        if (h->chain >= 2u) { char n[6]; text_cat(t, " "); int_text((int32_t)h->chain, n); text_cat(t, n); text_cat(t, " HITS"); }
+        ann_say(t, 0, ANN_NOW);
+    }
 }
 static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC: HOME only (its tick: the clock's now) */
 {
     if (home_on() && sc_ok)
         sc_gest_cc(&sc_gest_st, cc, v, plat_ms(), sc_eng.cauto.tick_in_beat);
 }
-static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit shown, the popup's end repainted */
+static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit shown, the popup animated and ended */
 {
     static uint8_t was;
     sc_gest_hit h;
@@ -1897,19 +1985,24 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
             sc_gest_cc(&sc_gest_st, (uint8_t)e, (uint8_t)(e >> 8), now, (uint8_t)(e >> 16));
     }
     if (!home_on()) {                        /* out of HOME: forgotten (a knob's value is new when it comes back) */
-        if (was) sc_gest_init(&sc_gest_st);
+        if (was) { sc_gest_init(&sc_gest_st); ui.score_from = ui.score_to = 0; }
         was = 0;
-        ui.pop.move = 0;
+        ui.pop_up = 0;
         return;
     }
     was = 1;
     if (sc_gest_take(&sc_gest_st, &h))
         pop_show(&h, now);
-    if (ui.pop.move && (int32_t)(now - ui.pop_until) >= 0) {   /* its rows: the scene's again */
-        const sc_art_rect r = {POP_X, POP_Y, POP_X + POP_W, POP_Y + POP_H};
-        ui.pop.move = 0;
-        if (ui.home_up)
-            ui.home_pend = ui.home_pend.y0 < ui.home_pend.y1 ? sc_art_join(ui.home_pend, r) : r;
+    if (!ui.pop_up || !ui.home_up)
+        return;
+    if ((ui.pop_up & POP_BAN) && (int32_t)(now - ui.pop_until) >= 0)
+        pop_clear(POP_BAN);
+    if ((ui.pop_up & (POP_HITS | POP_SCORE)) && (int32_t)(now - ui.chain_until) >= 0 && (int32_t)(now - ui.pop_until) >= 0)
+        pop_clear(POP_HITS | POP_SCORE);
+    if ((int32_t)(now - ui.pop_anim) >= 0 && now - ui.pop_t <= POP_COUNT_MS + POP_ANIM_MS) {   /* the slide, the flash, the count */
+        const uint32_t el = now - ui.pop_t;
+        pop_paint((el <= POP_SLIDE_MS + POP_ANIM_MS ? POP_BAN : 0u) | (el <= POP_FLASH_MS + POP_ANIM_MS ? POP_HITS : 0u) | POP_SCORE, now);
+        ui.pop_anim = now + POP_ANIM_MS;
     }
 }
 static void home_band(void)              /* the next band of what is pending */
@@ -1919,8 +2012,14 @@ static void home_band(void)              /* the next band of what is pending */
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
-    if (ui.pop.move && r.y0 < POP_Y + POP_H && r.y1 > POP_Y && r.x0 < POP_X + POP_W && r.x1 > POP_X)
-        pop_draw();                          /* the popup stays on top of the scene's bands */
+    {   /* the popup's parts stay on top of the scene's bands */
+        uint32_t i, hit = 0;
+        for (i = 0; i < 3u; i++)
+            if ((ui.pop_up >> i & 1u) && r.y0 < POP_R[i].y1 && r.y1 > POP_R[i].y0 && r.x0 < POP_R[i].x1 && r.x1 > POP_R[i].x0)
+                hit |= 1u << i;
+        if (hit)
+            pop_paint(hit, plat_ms());
+    }
 }
 static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its dirty box, the first band now */
 {
@@ -2682,7 +2781,9 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sc_hpf"))        /* the preamp's stepped HPF position (0 FLAT) */
         *got = sc_eng.pre.hpf.step;
     else if (!strcmp(what, "sc_pop"))        /* HOME's popup: its move (gesture.h SC_GM_*, 0 none) */
-        *got = ui.pop.move;
+        *got = ui.pop_up & 1u ? ui.pop.move : 0;
+    else if (!strcmp(what, "sc_pop_chain"))  /* ...its HITS shown (0: none: a chain of one) */
+        *got = ui.pop_up & 2u ? ui.pop.chain : 0;
     else if (!strcmp(what, "sc_pop_pts"))
         *got = ui.pop.points;
     else if (!strcmp(what, "sc_pop_timing")) /* SC_GT_*: 0 PERFECT, 1 GOOD, 2 LOOSE */
