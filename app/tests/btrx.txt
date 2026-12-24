@@ -324,3 +324,5 @@ midi B9 75 00
 wait 30
 expect sc_clk_src 0
 btin off
+# the tutorial's pages (the phone's, in this build) fit the footer
+expect sc_tips_fit 1

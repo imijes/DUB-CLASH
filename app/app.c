@@ -308,9 +308,8 @@ static void pb_draw(void);
 static void pb_frame(void);
 static int tips_button(uint32_t k);
 static void tips_close(void);
-#define TIPS_Y ((int32_t)SC_ART_HUD_Y)   /* the footer: screen rows 198..239, as the clash page's HUD */
+#define TIPS_H (240 - (int32_t)SC_ART_HUD_Y)   /* the footer: 42 rows, slid up to 198..239 (the clash page's HUD band) */
 static void tips_frame(uint32_t now);
-static uint32_t tips_boot;               /* the boot popup's grace: from the boot (app_init) */
 static void save_hold(int locked);
 static void save_tap(int locked);
 static void pb_npc_beaten(uint32_t n);
@@ -372,7 +371,6 @@ void app_init(void)
 {
     engine_init();
     settings_load();
-    tips_boot = plat_ms();
     pb_load();                               /* the preset bank (the one saved preset its slot 0, the first time) */
     wave_post();
     route_post();
@@ -455,9 +453,11 @@ static struct {
     uint8_t pb;                          /* the preset bank's screen (SAVE tapped): 0 closed, PB_BROWSE, PB_NAME, ... */
     uint8_t pb_cur, pb_to, pb_op, pb_pos;   /* ...the slot under the cursor; COPY's target; CONFIRM's op; NAME's letter */
     char pb_name[PB_NAME_N];             /* ...NAME's edit */
-    uint8_t tips, tips_done;             /* the boot hints' footer: 0 closed, 1..TIPS_N its hint; shown (or passed) this boot */
+    uint8_t tips, tips_done;             /* the tutorial's footer: up (1) or closed; shown (or passed) this boot */
+    uint8_t tips_stage, tips_pg;         /* ...its stage (TIPS_CONNECT, TIPS_MUSIC, TIPS_DUB: only forward); its page in it */
     uint8_t tips_chars, tips_dirty;      /* ...its line's letters typed so far (as drawn); the scene painted under it: owed */
-    uint32_t tips_at;                    /* ...when its hint came up (the type-on and the cycle run from it) */
+    uint8_t tips_vis;                    /* ...its rows on the screen (0..TIPS_H: sliding up, or down after a close) */
+    uint32_t tips_at, tips_slide_at;     /* ...when its page came up (the type-on runs from it); its slide's start */
     uint8_t redraw;
 } ui = { .kill = 1u };                    /* (the knobs' bank at boot: ENV's first, PREAMP MUTES) */
 
@@ -2280,10 +2280,10 @@ static void home_band(void)              /* the next band of what is pending */
     sc_art_rect r = sc_art_band(ui.home_pend, ui.home_pend.y0);
     ui.home_pend.y0 = r.y1;
     if (r.y1 >= ui.home_pend.y1) ui.home_whole = 1;
-    if (ui.tips && r.y1 > TIPS_Y) {          /* the hints' footer rows: theirs (the scene dimmed under the hint), owed */
+    if (ui.tips_vis && r.y1 > 240 - ui.tips_vis) {   /* the footer's rows: its own (the scene dimmed under it), owed */
         ui.tips_dirty = 1;
-        if (r.y0 >= TIPS_Y) return;
-        r.y1 = TIPS_Y;
+        if (r.y0 >= 240 - ui.tips_vis) return;
+        r.y1 = 240 - ui.tips_vis;
     }
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
@@ -3024,101 +3024,148 @@ static void pb_draw(void)                /* the bank: 8 slots round the cursor, 
     cv_blit(0, 180);
 }
 
-/* The boot hints (BOOT TIPS, GLO's last subpage, default ON): after the boot, HOME in silence past TIPS_GRACE_MS,
- * untouched (no button, knob or MIDI FX CC since the boot) and no round on, a footer over the scene's bottom rows (the
- * clash page's HUD band, the scene dimmed under it as there): one hint at a time, its section's title over it, its
- * line typed on (TIPS_TYPE_MS a letter), the next every TIPS_CYCLE_MS (wrapping). OCT+ the next now, OCT- closes; the
- * rest of the panel plays on under it (buttons, knobs and audio leave it up). Leaving HOME (SEQ, a round, the preset
- * bank) closes it. Once a boot. Main loop only; flash for the lines, a few bytes of RAM. */
-#define TIPS_GRACE_MS 4000u
-#define TIPS_CYCLE_MS 6000u
+/* The tutorial (BOOT TIPS, GLO's last subpage, default ON): once a boot, on HOME after Player1's one STANDING loop
+ * (held on its first frame; or sat, the music already on), no round on: a footer slides up over the scene's bottom
+ * rows (the clash page's HUD band, the scene dimmed under it as there). It reads the context, never the player: its
+ * stage only goes forward, CONNECT (pair a phone as a speaker) until the BT link is up, MUSIC (a playlist, then play)
+ * until the stream is heard, then DUB (a trick for each top-row button, a few combos, the arena). One page at a time,
+ * typed on; OCT+ the stage's next page (round), OCT- closes it (slid down). The rest of the panel plays on under it.
+ * Leaving HOME (SEQ, a round, the preset bank) closes it at once. Main loop only; flash for the lines. */
 #define TIPS_TYPE_MS 30u
-typedef struct { uint8_t sec; const char *txt; } tips_line;
-static const char *const TIPS_TITLE[2] = {"GET SOUND IN", "DUB CLASH"};
-static const tips_line TIPS[] = {
+#define TIPS_SLIDE_MS 250u
+enum { TIPS_CONNECT, TIPS_MUSIC, TIPS_DUB, TIPS_STAGES };
+typedef struct { const char *title, *txt; } tips_page;
+static const tips_page TIPS_P0[] = {
 #ifdef APP_BT_RECEIVER
-    {0, "PHONE: BLUETOOTH ON"}, {0, "PAIR IT WITH THE FM-1"}, {0, "START A MUSIC PLAYLIST"}, {0, "MASTER UP: DUB IT LIVE"},
+    {"1  CONNECT YOUR PHONE", "PHONE: TURN BLUETOOTH ON"}, {"1  CONNECT YOUR PHONE", "PAIR IT WITH DUB CLASH"},
+    {"1  CONNECT YOUR PHONE", "WAITING FOR YOUR PHONE..."},
 #else
-    {0, "AUDIO IN OVER USB"}, {0, "START A MUSIC PLAYLIST"}, {0, "OR PLAY THE KEYS"}, {0, "MASTER UP: DUB IT LIVE"},
+    {"1  CONNECT AUDIO", "USB AUDIO IN FROM A COMPUTER"}, {"1  CONNECT AUDIO", "WAITING FOR AUDIO..."},
 #endif
-    {1, "SEQ   ENTER THE DUB ARENA"}, {1, "HOME  PRACTICE YOUR DUBS"}, {1, "FX ENV LFO  DUB TRICKS"},
-    {1, "SEL   PULL-UP, NEXT TUNE"}, {1, "TAP SAVE  YOUR PRESETS"},
 };
-#define TIPS_N ((uint32_t)(sizeof TIPS / sizeof TIPS[0]))
-_Static_assert(TIPS_N <= 9u, "the footer's count is one digit");
+static const tips_page TIPS_P1[] = {
+    {"2  CUE UP THE MUSIC", "CONNECTED! OPEN A MUSIC APP"}, {"2  CUE UP THE MUSIC", "MAKE A PLAYLIST TO DUB OUT"},
+    {"2  CUE UP THE MUSIC", "READY? HIT PLAY ON IT"},
+};
+static const tips_page TIPS_P2[] = {
+    {"ENV  DROP-OUT", "K1 KILLS THE SUB, THEN BACK IN"}, {"EDIT 2X  ECHO THROW", "K1 SEND UP FAST, THEN DOWN"},
+    {"FX 4X  PHASER SWEEP", "TURN K3 DEPTH UP"},        {"LFO  SIREN STAB", "TAP LFO ON THE BEAT"},
+    {"SEL  PULL-UP", "HOLD SEL: REWIND THE TUNE"},       {"COMBO  TUBBY SPECIAL", "DROP-OUT, THROW, BACK IN"},
+    {"COMBO  SOUND SYS WHEEL", "SIREN STAB, THEN PULL-UP"}, {"COMBO  BLACK ARK", "ECHO THROW, THEN PHASER"},
+    {"SEQ  THE DUB ARENA", "READY? CLASH THE CREW"},
+};
+static const struct { const tips_page *p; uint8_t n; } TIPS_ST[TIPS_STAGES] = {
+    {TIPS_P0, sizeof TIPS_P0 / sizeof TIPS_P0[0]}, {TIPS_P1, sizeof TIPS_P1 / sizeof TIPS_P1[0]},
+    {TIPS_P2, sizeof TIPS_P2 / sizeof TIPS_P2[0]},
+};
+_Static_assert(sizeof TIPS_P2 / sizeof TIPS_P2[0] <= 9u, "the footer's count is one digit");
+static const tips_page *tips_cur(void) { return &TIPS_ST[ui.tips_stage].p[ui.tips_pg]; }
 static void hint_off(void) { if (!set.tips_off) app_say("BOOT TIPS", "OFF IN GLO"); }
-static void tips_show(uint32_t i, uint32_t now)   /* hint i (1-based) up: typed on from now; to a screen reader, whole */
+static void tips_show(uint32_t pg, uint32_t now)   /* the stage's page pg up: typed on from now; to a screen reader, whole */
 {
-    ui.tips = (uint8_t)i;
+    ui.tips_pg = (uint8_t)pg;
     ui.tips_at = now;
     ui.tips_chars = 0;
     ui.tips_dirty = 1;
-    if (ann_on()) ann_say(TIPS[i - 1u].txt, 0, 0);
+    if (ann_on()) ann_say(tips_cur()->txt, 0, 0);
 }
-static void tips_close(void)             /* the footer's rows back to the scene */
+static uint32_t tips_sense(void)         /* the stage the context is at: the music heard, else a link, else none */
+{
+    if (sc_ok && sc_engine_stream_audible(&sc_eng)) return TIPS_DUB;
+#ifdef APP_BT_RECEIVER
+    if (plat_bt_receiver_connected()) return TIPS_MUSIC;
+#endif
+    return sc_eng.usb_live ? TIPS_MUSIC : TIPS_CONNECT;
+}
+static uint32_t tips_slid(uint32_t now)   /* the slide's rows by now: up while open, down after a close */
+{
+    const uint32_t d = now - ui.tips_slide_at, k = d >= TIPS_SLIDE_MS ? (uint32_t)TIPS_H : d * (uint32_t)TIPS_H / TIPS_SLIDE_MS;
+    return ui.tips ? k : (uint32_t)TIPS_H - k;
+}
+static void tips_slide(uint32_t now)     /* a slide from where the footer is now (half way: as far back) */
+{
+    const uint32_t k = ui.tips ? ui.tips_vis : (uint32_t)TIPS_H - ui.tips_vis;
+    ui.tips_slide_at = now - k * TIPS_SLIDE_MS / (uint32_t)TIPS_H;
+}
+static void tips_close(void)             /* slid down (HOME on the screen), else gone at once */
 {
     if (!ui.tips) return;
     ui.tips = 0;
-    if (ui.home_up) {
-        const sc_art_rect f = {0, TIPS_Y, 240, 240};
-        ui.home_pend = ui.home_pend.y0 < ui.home_pend.y1 ? sc_art_join(ui.home_pend, f) : f;
-    }
+    if (ui.home_up && home_on() && !ui.pb) tips_slide(plat_ms());
+    else ui.tips_vis = 0;
 }
-static int tips_button(uint32_t k)       /* the hints up, a button: 1 its own (OCT- / OCT+); 0 the button's own */
+static int tips_button(uint32_t k)       /* the tutorial up, a button: 1 its own (OCT- / OCT+); 0 the button's own */
 {
     if (k == B_OCTDN) { tips_close(); hint_off(); return 1; }
-    if (k == B_OCTUP) { tips_show(ui.tips % TIPS_N + 1u, plat_ms()); return 1; }
+    if (k == B_OCTUP) { tips_show((ui.tips_pg + 1u) % TIPS_ST[ui.tips_stage].n, plat_ms()); return 1; }
     return 0;
 }
 static int tips_round(void) { return sc_eng.clash.state != SC_CLASH_IDLE && sc_eng.clash.state != SC_CLASH_DONE; }
-static void tips_paint(uint32_t now)     /* the footer: the scene dimmed, the title and the count, the line so far, the keys */
+static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene dimmed, the title and the count, the line, the keys */
 {
     char n[4], s[32];
-    const tips_line *h = &TIPS[(ui.tips - 1u) % TIPS_N];
-    const sc_art_rect r = {0, TIPS_Y, 240, 240};
-    uint32_t k = (now - ui.tips_at) / TIPS_TYPE_MS, i;
+    const tips_page *h = tips_cur();
+    const int32_t y0 = 240 - ui.tips_vis;
+    const int32_t dt = (int32_t)(now - ui.tips_at);
+    uint32_t k = dt > 0 ? (uint32_t)dt / TIPS_TYPE_MS : 0u, i;
     for (i = 0; h->txt[i] && i < sizeof s - 1u && i < k; i++) s[i] = h->txt[i];
     s[i] = 0;
     ui.tips_chars = (uint8_t)i;
     ui.tips_dirty = 0;
-    cv_begin(240, (uint32_t)(240 - TIPS_Y), C_BLACK);
-    sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL_DIM);
-    cv_text(8, 2, &FONT_XS, TIPS_TITLE[h->sec], C_HI);
-    n[0] = (char)('0' + ui.tips); n[1] = '/'; n[2] = (char)('0' + TIPS_N); n[3] = 0;
+    if (!ui.tips_vis) return;
+    cv_begin(240, ui.tips_vis, C_BLACK);
+    sc_home_draw(cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, SC_ART_PAL_DIM);
+    cv_text(8, 2, &FONT_XS, h->title, C_HI);
+    n[0] = (char)('1' + ui.tips_pg); n[1] = '/'; n[2] = (char)('0' + TIPS_ST[ui.tips_stage].n); n[3] = 0;
     cv_text(232 - text_w(&FONT_XS, n), 2, &FONT_XS, n, C_GRAY);
     cv_text(8, 15, &FONT_XS, s, C_WHITE);
     cv_text(8, 28, &FONT_XS, "OCT+ NEXT   OCT- CLOSE", C_DIM);
-    cv_blit(0, (uint32_t)TIPS_Y);
+    cv_blit(0, (uint32_t)y0);
 }
-static void tips_frame(uint32_t now)     /* each frame: opened once a boot after its grace in silence; typed, cycled */
+static void tips_frame(uint32_t now)     /* each frame: opened once a boot when Player1 has settled; sensed, slid, typed */
 {
-    if (ui.tips) {
-        if (!home_on() || ui.pb || tips_round()) { tips_close(); return; }
-        if (now - ui.tips_at >= TIPS_CYCLE_MS) tips_show(ui.tips % TIPS_N + 1u, now);
-        if (ui.home_up && (ui.tips_dirty || (ui.tips_chars < 31u && TIPS[ui.tips - 1u].txt[ui.tips_chars]
+    if (ui.tips || ui.tips_vis) {
+        uint32_t v;
+        if (!home_on() || ui.pb || tips_round()) { ui.tips = 0; ui.tips_vis = 0; return; }   /* (the scene gone: no slide) */
+        if (ui.tips) {
+            const uint32_t st = tips_sense();
+            if (st > ui.tips_stage) { ui.tips_stage = (uint8_t)st; tips_show(0, now); }
+        }
+        if ((v = tips_slid(now)) != ui.tips_vis) {
+            if (v < ui.tips_vis && ui.home_up) {   /* (sliding down: the rows it left back to the scene) */
+                const sc_art_rect f = {0, 240 - ui.tips_vis, 240, 240 - (int32_t)v};
+                ui.home_pend = ui.home_pend.y0 < ui.home_pend.y1 ? sc_art_join(ui.home_pend, f) : f;
+            }
+            ui.tips_vis = (uint8_t)v;
+            ui.tips_dirty = 1;
+        }
+        if (ui.home_up && (ui.tips_dirty || (ui.tips && ui.tips_chars < 31u && tips_cur()->txt[ui.tips_chars]
+                                              && (int32_t)(now - ui.tips_at) > 0
                                               && (now - ui.tips_at) / TIPS_TYPE_MS > ui.tips_chars)))
             tips_paint(now);
         return;
     }
     if (ui.tips_done) return;
-    if ((sc_ok && sc_engine_audible(&sc_eng)) || set.tips_off || !home_on() || tips_round() || ui.pop_up
-        || (ui.touch_t && (int32_t)(ui.touch_t - tips_boot) >= 0)) {   /* (sounding, busy, or played with: not this boot) */
-        ui.tips_done = 1;
-        return;
-    }
-    if (now - tips_boot < TIPS_GRACE_MS || ui.pb || ui.glo) return;   /* (the bank or GLO's settings up: waits) */
+    if (set.tips_off || tips_round()) { ui.tips_done = 1; return; }   /* (off, or a round on: not this boot) */
+    if (!home_on() || !ui.home_up || ui.pb || ui.glo || ui.pop_up) return;   /* (waits for HOME, the scene, no popup) */
+    if (!ui.home_held && ui.home_pos < SC_HOME_SITDOWN) return;   /* (Player1's one STANDING loop not done yet) */
     ui.tips_done = 1;
+    ui.tips = 1;
+    ui.tips_vis = 0;
+    ui.tips_stage = (uint8_t)tips_sense();
+    tips_slide(now);
     app_say("BOOT TIPS", "OCT+ NEXT");
-    tips_show(1u, now);
+    tips_show(0, now + TIPS_SLIDE_MS);   /* (typed on once it is up) */
 }
-static int32_t tips_widest(void)         /* (the host's check: every line fits the footer, left of nothing) */
+static int32_t tips_widest(void)         /* (the host's check: every line fits the footer; a title beside its count) */
 {
     int32_t w = 0, x;
-    uint32_t i;
-    for (i = 0; i < TIPS_N; i++)
-        if ((x = 8 + text_w(&FONT_XS, TIPS[i].txt)) > w) w = x;
-    for (i = 0; i < 2u; i++)
-        if ((x = 8 + text_w(&FONT_XS, TIPS_TITLE[i]) + 8 + text_w(&FONT_XS, "9/9")) > w) w = x;
+    uint32_t s, i;
+    for (s = 0; s < TIPS_STAGES; s++)
+        for (i = 0; i < TIPS_ST[s].n; i++) {
+            if ((x = 8 + text_w(&FONT_XS, TIPS_ST[s].p[i].txt)) > w) w = x;
+            if ((x = 8 + text_w(&FONT_XS, TIPS_ST[s].p[i].title) + 8 + text_w(&FONT_XS, "9/9")) > w) w = x;
+        }
     return w;
 }
 
@@ -3784,8 +3831,12 @@ int app_expect(const char *what, int *got)
         *got = sc_midi_live(&sc_router);
     else if (!strcmp(what, "sc_live_refused"))
         *got = (int)sc_router.live_refused;
-    else if (!strcmp(what, "sc_tips"))       /* the boot hints: 0 closed, 1..TIPS_N the hint up */
-        *got = ui.tips;
+    else if (!strcmp(what, "sc_tips"))       /* the tutorial: 0 closed, else its page in its stage (1-based) */
+        *got = ui.tips ? ui.tips_pg + 1 : 0;
+    else if (!strcmp(what, "sc_tips_stage")) /* ...its stage: 0 CONNECT, 1 MUSIC, 2 DUB */
+        *got = ui.tips_stage;
+    else if (!strcmp(what, "sc_tips_vis"))   /* ...the footer's rows on the screen (0..42: sliding) */
+        *got = ui.tips_vis;
     else if (!strcmp(what, "set_tips_off"))  /* BOOT TIPS as kept (1 off) */
         *got = set.tips_off;
     else if (!strcmp(what, "sc_tips_fit"))   /* the hints' lines all inside the footer (4 px spare): 1 */
@@ -4033,7 +4084,7 @@ void app_host_reboot(void)                /* the bank's RAM forgotten (the store
     pb_unlock = 0; pb_owe = 0; pb_load_to = 0;
     pb_ro_refused = pb_lock_refused = pb_loads = 0;
     ui.pb = 0; ui.save_t = 0;
-    ui.tips = ui.tips_done = 0;              /* (the boot popup: owed again) */
+    ui.tips = ui.tips_done = ui.tips_vis = ui.tips_stage = 0;   /* (the tutorial: owed again) */
 }
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {

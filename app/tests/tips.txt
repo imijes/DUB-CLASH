@@ -1,73 +1,84 @@
-# The boot hints (BOOT TIPS, GLO's last subpage, default ON): HOME in silence past its 4 s grace opens a footer over
-# the scene (the clash HUD's band, the scene dimmed): one hint at a time, typed on, the next every 6 s (wrapping);
-# OCT+ the next now, OCT- closes; other buttons, knobs and audio leave it up; leaving HOME closes it. Once a boot;
-# a reboot owes it again; BOOT TIPS OFF (saved) keeps it shut.
+# The tutorial (BOOT TIPS, GLO's last subpage, default ON): once a boot, on HOME after Player1's one STANDING loop
+# (held on its first frame), a footer slides up over the scene's bottom rows (the clash HUD's band, the scene dimmed).
+# Its stage reads the context, only forward: CONNECT until a link (BT, or USB audio here), MUSIC until the stream is
+# heard, DUB (the tricks, the combos, the arena) after. OCT+ the stage's next page (round), OCT- closes it (slid
+# down); other buttons, knobs and audio leave it up; leaving HOME closes it. BOOT TIPS OFF (saved) keeps it shut.
 listen
 wait 600
 expect sc_home 1
 expect sc_tips 0
-wait 3600
+expect sc_home_held 0
+wait 3300
+expect sc_home_held 1
 expect sc_tips 1
-expect sc_home 1
+expect sc_tips_stage 0
 said BOOT TIPS OCT+ NEXT
 wait 900
+expect sc_tips_vis 42
 shot tips-1.png
+# OCT+: the stage's pages, round (the octave untouched)
 tap OCT+
 wait 30
 expect sc_tips 2
 expect octave 0
-# the cycle: the next on its own
-wait 6100
-expect sc_tips 3
-shot tips-3.png
-# OCT+ wraps: 3 + 7 -> 1
-tap OCT+
-tap OCT+
-tap OCT+
-tap OCT+
-tap OCT+
-tap OCT+
 tap OCT+
 wait 30
 expect sc_tips 1
-expect octave 0
-# a knob and a note: played under it, it stays
+# no timer: it stays on its page
+wait 8000
+expect sc_tips 1
+# a knob and a note: played under it, it stays (the synth's own sound is not the music)
 turn K1 1
 wait 30
+turn K1 -1
 midi 90 3C 64
 wait 60
 expect sc_tips 1
+expect sc_tips_stage 0
 midi 80 3C 00
 wait 60
-# OCT- closes it (the octave kept), its hint says where it goes off; the scene back in the footer's rows
+# the music heard (the BT stream): the DUB stage, its first page
+btin tone 16000
+wait 3000
+expect sc_tips_stage 2
+expect sc_tips 1
+wait 1200
+shot tips-dub.png
+tap OCT+
+wait 30
+expect sc_tips 2
+# the music gone: the stage stays (only forward)
+btin off
+wait 3000
+expect sc_tips_stage 2
+# OCT- closes it, slid down (the octave kept); its hint says where it goes off; the scene back in its rows
 tap OCT-
 wait 30
 expect sc_tips 0
 expect octave 0
 said BOOT TIPS OFF IN GLO
+wait 90
+expect sc_tips_vis >0
+expect sc_tips_vis <42
+shot tips-slide.png
 wait 600
+expect sc_tips_vis 0
 expect sc_home 1
+shot tips-closed.png
 # once a boot
 wait 5000
 expect sc_tips 0
-# a reboot: owed again; leaving HOME (SEQ: the clash page) closes it
+# a reboot: owed again; leaving HOME (SEQ: the clash page) closes it at once
 reboot
-wait 4200
-expect sc_tips 1
+wait 6000
+expect sc_tips >0
 tap SEQ
 wait 60
 expect sc_tips 0
+expect sc_tips_vis 0
 expect sc_page 1
 tap SEQ
 wait 60
-# audio within the grace: none this boot
-reboot
-wait 500
-midi 90 3C 64
-wait 300
-midi 80 3C 00
-wait 5000
-expect sc_tips 0
 # BOOT TIPS OFF, saved (SAVE held): none after a reboot either
 tap GLO
 tap GLO
@@ -90,4 +101,5 @@ wait 6000
 expect set_tips_off 1
 expect sc_tips 0
 expect sc_home 1
+expect sc_tips_fit 1
 expect sc_drops 0
