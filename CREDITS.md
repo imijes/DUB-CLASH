@@ -20,7 +20,7 @@ DUB CLASH is MPL-2.0. These are the parts it is built on, and their authors.
 - **Clash stage background and its cast** (the Speaker, the Selector, the MC and Player1; `app/ui/clash_art.h`):
   generated with PixelLab (<https://pixellab.ai>) for DUB CLASH by imijes, then cropped, scaled (the NPCs at half
   size) and mapped to one 15-colour palette by local scripts. The scripts and the source images are not committed.
-- **Home scene** (the bedroom sound system backdrop and Player1's SQUAT, SPIN, BOB (the GROOVIN loop) and DUB clips at the desk; `app/ui/home_art.h`): generated
+- **Home scene** (the redwood clearing backdrop and Player1 V2's WALKING NW, TURNAROUND, STANDING, SITDOWN, SITTING and SIT_PUSHBUTTON clips; `app/ui/home_art.h`): generated
   with PixelLab for DUB CLASH by imijes, then cropped and mapped to the stage's palette by a local script (not
   committed, nor are the source images).
 

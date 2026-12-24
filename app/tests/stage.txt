@@ -1,9 +1,9 @@
 # The clash page's stage view (ui/art.h; SEQ goes straight to it): the art, the cast's four idles (200 ms, staggered), the
 # HUD band. Only what is drawn changes: the clash runs under it, the render never waits. The main page boots into the
-# Home scene (ui/art.h, home_art.h): Player1 at the desk holds frame 0 in silence, steps while audio plays.
+# Home scene (ui/art.h, home_art.h): Player1 walks into the clearing, then stands in silence, sits while audio plays.
 wait 600
 expect sc_home 1
-expect sc_home_pos 0
+expect sc_home_clip 0
 shot home.png
 # GLO: the settings' bank on the knobs, no screen of its own (the Home scene stays); round to closed
 tap GLO

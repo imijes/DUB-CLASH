@@ -388,32 +388,48 @@ static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // 
     }
 }
 
-/* The Home scene (home_art.h): the bedroom backdrop (opaque, rows SC_ART_TOP .. 239: its 200 x 200 scale 1.2x) and Player1 at the
- * desk, its idle stepping only while audio plays (app.c home_turn). 1:1, no camera; the same frame coding. */
+/* The Home scene (home_art.h): the redwood clearing (opaque, rows SC_ART_TOP .. 239, 1:1) and Player1 V2 in it, stepping
+ * through its clips (app.c home_turn). 1:1, no camera; the same frame coding. */
 static const sc_art_frame SC_HOME_BG_FRAME = { 0, SC_ART_TOP, SC_ART_W, SC_HOME_BG_H, 0 };
 _Static_assert(SC_ART_TOP + SC_HOME_BG_H == 240u, "the Home backdrop fills the screen under the header");
-static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen
+static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen (the walk-in's right edge clipped)
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
     sc_art_rect b = { a->x, a->y, a->x + a->w, a->y + a->h };
+    if (b.x1 > (int32_t)SC_ART_W) b.x1 = SC_ART_W;
     return b;
 }
-/* Player1's clips (home_art.h SC_HOME_SEQ: SQUAT 5, 3, 2, 1, SPIN 1..5, GROOVIN 1..9, DUB 1..6), a step each frame:
- * steps 0 .. SC_HOME_GROOVIN are the walk-in, up while audio plays, back down in silence (SQUAT 5, step 0, the idle);
- * GROOVIN loops while audio plays; a knob or button touched within the last second (touched) loops DUB instead, which
- * goes back to GROOVIN 1 once untouched; silence from either loop goes back through GROOVIN 1 */
+/* Player1's clips (home_art.h SC_HOME_SEQ, in order): WALKING_NW (in from the screen's right to its centre), TURNAROUND,
+ * STANDING (looped: waiting for the music), SITDOWN, SITTING (looped while the music plays), SIT_PUSHBUTTON. A step each
+ * frame. The walk-in and the turn play once, music or not; STANDING loops in silence and, with music, goes on to SITDOWN
+ * from its last step (SITDOWN's first frame is STANDING's first pose, left out); SITDOWN goes on into SITTING, or back up
+ * in silence (reversed, to STANDING). SITTING: a knob or button touched within the last second (touched) plays
+ * SIT_PUSHBUTTON once, then SITTING again (once more if still touched); silence finishes SITTING's loop, then stands up
+ * (SITDOWN reversed). Each clip's last frame leads into the next's first (the converter's frame choice) */
 static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched)
 {
     if (pos >= SC_HOME_SEQ_LEN) return 0;
-    if (!audible) return pos > SC_HOME_GROOVIN ? SC_HOME_GROOVIN : pos ? pos - 1u : 0u;
-    if (pos < SC_HOME_GROOVIN) return pos + 1u;
-    if (pos >= SC_HOME_DUB) return !touched ? SC_HOME_GROOVIN : pos + 1u < SC_HOME_SEQ_LEN ? pos + 1u : SC_HOME_DUB;
-    if (touched) return SC_HOME_DUB;
-    return pos + 1u < SC_HOME_DUB ? pos + 1u : SC_HOME_GROOVIN;
+    if (pos < SC_HOME_STANDING) return pos + 1u;
+    if (pos < SC_HOME_SITDOWN) return pos + 1u < SC_HOME_SITDOWN ? pos + 1u : audible ? SC_HOME_SITDOWN : SC_HOME_STANDING;
+    if (pos < SC_HOME_SITTING) return audible ? pos + 1u : pos > SC_HOME_SITDOWN ? pos - 1u : SC_HOME_STANDING;
+    if (pos < SC_HOME_SIT_PUSHBUTTON) {
+        if (!audible) return pos + 1u < SC_HOME_SIT_PUSHBUTTON ? pos + 1u : SC_HOME_SITTING - 1u;
+        if (touched) return SC_HOME_SIT_PUSHBUTTON;
+        return pos + 1u < SC_HOME_SIT_PUSHBUTTON ? pos + 1u : SC_HOME_SITTING;
+    }
+    return pos + 1u < SC_HOME_SEQ_LEN ? pos + 1u : audible && touched ? SC_HOME_SIT_PUSHBUTTON : SC_HOME_SITTING;
 }
-/* ...tied to the tempo: a loop (GROOVIN, DUB) once in two beats, its step locked to the clock's tick (24 a beat);
- * the walk-in's steps as long as GROOVIN's (2 beats / 9: 178 ms at 75 BPM), held to 80 .. 320 ms */
+// the clip step pos is in: 0 WALKING_NW, 1 TURNAROUND, 2 STANDING, 3 SITDOWN, 4 SITTING, 5 SIT_PUSHBUTTON
+static inline uint32_t sc_home_clip(uint32_t pos)
+{
+    return pos < SC_HOME_TURNAROUND ? 0u : pos < SC_HOME_STANDING ? 1u : pos < SC_HOME_SITDOWN ? 2u : pos < SC_HOME_SITTING ? 3u
+         : pos < SC_HOME_SIT_PUSHBUTTON ? 4u : 5u;
+}
+/* ...tied to the tempo: SITTING once in two beats, its step locked to the clock's tick (24 a beat), while the music plays
+ * untouched; the other clips' steps as long as SITTING's (2 beats / 4: 250 ms at 120 BPM), held to 80 .. 320 ms; the walk-in
+ * and the turn at their own pace (SC_HOME_WALK_MS: the stride 8 or 9 px) */
 #define SC_HOME_LOOP_TICKS (2u * 24u)
+#define SC_HOME_WALK_MS 120u
 // a loop of frames once in beats at the tempo: one frame's ms (bpm_x100 > 0, frames > 0). Shared by HOME's clips and
 // the stage's idles and grooves (SC_ART_LOOP_BEATS)
 static inline uint32_t sc_art_beat_step_ms(uint32_t bpm_x100, uint32_t frames, uint32_t beats)
@@ -425,20 +441,23 @@ static inline uint32_t sc_art_beat_step_ms(uint32_t bpm_x100, uint32_t frames, u
 #define SC_ART_LOOP_MS_MAX 400u   // (5 frames at 60 BPM)
 static inline uint32_t sc_home_step_ms(uint32_t bpm_x100)
 {
-    const uint32_t ms = bpm_x100 ? sc_art_beat_step_ms(bpm_x100, SC_HOME_DUB - SC_HOME_GROOVIN, SC_ART_LOOP_BEATS) : SC_HOME_FRAME_MS;
+    const uint32_t ms = bpm_x100 ? sc_art_beat_step_ms(bpm_x100, SC_HOME_SIT_PUSHBUTTON - SC_HOME_SITTING, SC_ART_LOOP_BEATS) : SC_HOME_FRAME_MS;
     return ms < 80u ? 80u : ms > 320u ? 320u : ms;
 }
-// the loop's step at this tick while it plays on (GROOVIN untouched, DUB touched, audio on); else SC_HOME_SEQ_LEN
+static inline uint32_t sc_home_due_ms(uint32_t pos, uint32_t bpm_x100)   // how long step pos shows (timer-driven)
+{
+    return pos < SC_HOME_STANDING ? SC_HOME_WALK_MS : sc_home_step_ms(bpm_x100);
+}
+// SITTING's step at this tick while it plays on (untouched, audio on); else SC_HOME_SEQ_LEN
 static inline uint32_t sc_home_loop_at(uint32_t pos, uint32_t tick, int audible, int touched)
 {
     const uint32_t ph = tick % SC_HOME_LOOP_TICKS;
-    if (!audible) return SC_HOME_SEQ_LEN;
-    if (pos >= SC_HOME_GROOVIN && pos < SC_HOME_DUB && !touched) return SC_HOME_GROOVIN + ph * (SC_HOME_DUB - SC_HOME_GROOVIN) / SC_HOME_LOOP_TICKS;
-    if (pos >= SC_HOME_DUB && pos < SC_HOME_SEQ_LEN && touched) return SC_HOME_DUB + ph * (SC_HOME_SEQ_LEN - SC_HOME_DUB) / SC_HOME_LOOP_TICKS;
-    return SC_HOME_SEQ_LEN;
+    if (!audible || touched || pos < SC_HOME_SITTING || pos >= SC_HOME_SIT_PUSHBUTTON) return SC_HOME_SEQ_LEN;
+    return SC_HOME_SITTING + ph * (SC_HOME_SIT_PUSHBUTTON - SC_HOME_SITTING) / SC_HOME_LOOP_TICKS;
 }
-_Static_assert(SC_HOME_SQUAT == 0u && SC_HOME_SPIN < SC_HOME_GROOVIN && SC_HOME_GROOVIN < SC_HOME_DUB && SC_HOME_DUB < SC_HOME_SEQ_LEN,
-               "Player1's clips: the walk-in, GROOVIN, then DUB last");
+_Static_assert(SC_HOME_WALKING_NW == 0u && SC_HOME_WALKING_NW < SC_HOME_TURNAROUND && SC_HOME_TURNAROUND < SC_HOME_STANDING
+               && SC_HOME_STANDING < SC_HOME_SITDOWN && SC_HOME_SITDOWN < SC_HOME_SITTING && SC_HOME_SITTING < SC_HOME_SIT_PUSHBUTTON
+               && SC_HOME_SIT_PUSHBUTTON < SC_HOME_SEQ_LEN, "Player1's clips: the walk-in, the turn, STANDING, SITDOWN, SITTING, SIT_PUSHBUTTON last");
 static inline void sc_home_draw(uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)   // r: stage rows
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
