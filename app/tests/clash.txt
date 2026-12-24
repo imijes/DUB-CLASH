@@ -92,12 +92,12 @@ expect sc_clash_wins1 0
 # (the panic holds the master shut while the delay lines empty: quiet after that)
 wait 1000
 expect sc_quiet 1
-# the page's knobs map nothing of their own: K1 and K2 only name themselves
+# the page's knobs: the boot's bank, ENV's PREAMP MUTES (K1 SUB, K2 BASS), as on HOME
 listen
 turn K1 1
-said K1 1
+said SUB <90HZ KILL
 turn K2 -1
-said K2 -1
+said BASS 90-300HZ OPEN
 expect sc_clash_rej 0
 # a panic keeps the selection: only the clash's play is cleared
 midi B9 78 00

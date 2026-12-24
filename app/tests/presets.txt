@@ -267,7 +267,7 @@ tap SAVE
 wait 500
 expect pb_mode 0
 expect store_writes <99
-# (GLO round to closed: no bank on the knobs, as before)
+# (GLO round to closed: the bank under it back on the knobs, FX's)
 tap GLO
 tap GLO
 tap GLO
@@ -275,9 +275,11 @@ tap GLO
 tap GLO
 tap GLO
 wait 30
-expect sc_fx 0
+expect sc_fx 1
 expect sc_glo 0
 # --- every panel setting in the preset: the kills and echo HOLD (latched), OCTAVE, WAVE, GLO's channels, BPM SYNC
+# (EDIT's MIXER LEVELS on the knobs: OCT+ and PRESET their own, OCTAVE and WAVE)
+tap EDIT
 tap OCT+
 turn PRESET 1
 tap GLO

@@ -14,6 +14,9 @@ tap OCT+
 wait 30
 expect octave 1
 expect dirty 1
+# the boot's bank: ENV's PREAMP MUTES (K1..K4 the kills); EDIT's MIXER LEVELS leaves PRESET its own, WAVE
+expect sc_kill 1
+tap EDIT
 turn PRESET 1
 wait 30
 expect wave 1

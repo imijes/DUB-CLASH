@@ -459,7 +459,7 @@ static struct {
     uint8_t tips_chars, tips_dirty;      /* ...its line's letters typed so far (as drawn); the scene painted under it: owed */
     uint32_t tips_at;                    /* ...when its hint came up (the type-on and the cycle run from it) */
     uint8_t redraw;
-} ui;
+} ui = { .kill = 1u };                    /* (the knobs' bank at boot: ENV's first, PREAMP MUTES) */
 
 /* The clash page's buttons (status.h SC_HUD_*): the top row and PLAY, none of them used by the main page but to
  * name themselves. Nothing here is destructive: ABORT (HOME) needs a second's hold, a verdict only lands in JUDGE,
@@ -1297,8 +1297,11 @@ static void input(void)
             }
         }
         if (k == B_GLO) {                    /* either page, no screen of its own: the settings' bank on the knobs, round */
+            static uint8_t was[3] = {0, 1u, 0};   /* the bank under GLO (FX, ENV, EDIT's): back on the knobs when it closes */
+            if (!ui.glo) { was[0] = ui.fx; was[1] = ui.kill; was[2] = ui.mix; }
             ui.glo = (uint8_t)((ui.glo + 1u) % (GLO_PAGES + 1u));
-            ui.fx = ui.kill = ui.mix = 0;
+            if (ui.glo) ui.fx = ui.kill = ui.mix = 0;
+            else { ui.fx = was[0]; ui.kill = was[1]; ui.mix = was[2]; }
             ui.redraw = 1;
             if (ui.glo)
                 glo_say();
@@ -3103,7 +3106,7 @@ static void tips_frame(uint32_t now)     /* each frame: opened once a boot after
         ui.tips_done = 1;
         return;
     }
-    if (now - tips_boot < TIPS_GRACE_MS || ui.pb || ui.glo || ui.fx || ui.kill || ui.mix) return;   /* (a page of the knobs up: waits) */
+    if (now - tips_boot < TIPS_GRACE_MS || ui.pb || ui.glo) return;   /* (the bank or GLO's settings up: waits) */
     ui.tips_done = 1;
     app_say("BOOT TIPS", "OCT+ NEXT");
     tips_show(1u, now);
