@@ -239,6 +239,42 @@ reboot
 wait 600
 expect pb_migrated 1
 expect pb_unlock 1
+# --- a SAVE tap opens / shuts the bank on any page, never saves, pressed at an even or an odd millisecond (the
+# press time, now | 1, is 1 ms ahead on an even one: an unsigned "held 1 s" check passed at once and saved)
+expect pb_mode 0
+tap ENV
+wait 501
+tap SAVE
+wait 500
+expect pb_mode 1
+tap SAVE
+wait 501
+expect pb_mode 0
+tap SAVE
+wait 500
+expect pb_mode 1
+tap SAVE
+wait 501
+expect pb_mode 0
+tap FX
+wait 500
+tap SAVE
+wait 501
+expect pb_mode 1
+tap SAVE
+wait 500
+expect pb_mode 0
+expect store_writes <99
+# (GLO round to closed: no bank on the knobs, as before)
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 30
+expect sc_fx 0
+expect sc_glo 0
 # --- every panel setting in the preset: the kills and echo HOLD (latched), OCTAVE, WAVE, GLO's channels, BPM SYNC
 tap OCT+
 turn PRESET 1

@@ -93,8 +93,6 @@ release HOME
 wait 30
 expect sc_clash 0
 expect bt_ops 6
-tap SEQ
-wait 30
 expect sc_page 0
 # (the phone's own resume, btrx 1 1, resynced the turn: PAUSE next; the clash never touched it)
 press PLAY
@@ -191,8 +189,6 @@ wait 1100
 release HOME
 wait 30
 expect sc_clash 0
-tap SEQ
-wait 30
 expect sc_page 0
 btin off
 # v2 slice 3 (engine/scrub.h, app.c bt_scrub_sync): BACK (0x4C) and the REWIND (0x48) hold, between volleys only.
@@ -310,8 +306,6 @@ wait 1100
 release HOME
 wait 30
 expect sc_clash 0
-tap SEQ
-wait 30
 expect sc_page 0
 # an external clock with no ticks (CC 117: TRS) freezes the count: the wall-clock cap (2 x 1 s + 250 ms) releases
 midi B9 75 40

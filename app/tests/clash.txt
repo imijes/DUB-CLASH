@@ -86,6 +86,11 @@ release HOME
 wait 30
 expect sc_clash 0
 said STOPPED
+# (ABORT left the clash: the main page; SEQ back to it)
+expect sc_page 0
+tap SEQ
+wait 30
+expect sc_page 1
 # CC 120 (all sound off) mid-clash: the panic resets the clash to idle, its counters cleared, nothing sounding
 tap PLAY
 wait 30

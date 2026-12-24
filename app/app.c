@@ -1350,7 +1350,7 @@ static void input(void)
     }
     if (ui.save_t) {                         /* SAVE: held a second, the knobs into the active slot (no tap at release) */
         if (btn >> B_SAVE & 1u) {
-            if (plat_ms() - ui.save_t >= 1000u) {
+            if ((int32_t)(plat_ms() - ui.save_t) >= 1000) {   /* (signed: save_t, now | 1, may be 1 ms ahead) */
                 ui.save_t = 0;
                 save_hold(locked);
             }
@@ -1424,6 +1424,8 @@ static void input(void)
             if (round && plat_ms() - ui.home_t >= 1000u) {
                 ui.home_t = 0;
                 clash_post(SC_HUD_ABORT);
+                ui.page = ui.stage = 0;      /* the clash left: back to the main page */
+                ui.redraw = 1;
             }
         } else {
             ui.home_t = 0;
