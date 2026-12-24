@@ -1,22 +1,33 @@
-# TEMPLATE
+# DUB CLASH
 
-TEMPLATE is the smallest complete firmware for the M-VAVE FM-1, and it's made to be copied. Every control shows
-its name on the screen as you use it. The keys play a simple voice with velocity and pressure, your settings save,
-MIDI goes in and out over USB and Bluetooth and comes in over TRS, and it works with a screen reader. Copy it
-to start your own firmware on fm1-base.
+DUB CLASH turns the M-VAVE FM-1 into a dub sound system that clashes. Riddims play on the FM-1's own groove voices
+through a Dub Preamp (band kills and EQ levels), an RE-201-style Space Echo, a spring and five more reverbs, a phaser
+and a sweep filter, with a dub siren on LFO. Start a clash with SEQ, trade volleys with side B, pull up, rewind, and
+beat the three NPC sound systems (TUBBY-BOT, ARK-201, PROF-VOX) to unlock their presets.
 
-![TEMPLATE while a key is held: C4 in the header with V 90 P 64, FX lit among the buttons, K3 at 3, the key filled](manual/img/screen-playing.png "TEMPLATE on the FM-1's screen")
+![DUB CLASH while a key is held](manual/img/screen-playing.png "DUB CLASH on the FM-1's screen")
 
-This is version {{VERSION}}. You install it at your own risk, and the installer can put M-VAVE's own firmware back.
+This is version {{VERSION}}, package identity **FM-1_24** (dev builds FM-1_2400; releases FM-1_24 and six digits).
+You install it at your own risk, and the installer can put M-VAVE's own firmware back.
 
-- [Try it in the browser](emu/). Play it right here, with sound. It runs the same code as the FM-1, so you don't
-  need one.
-- [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.
-- The [Manual](manual/) explains the screen, the controls, saving and MIDI.
-- The [Dub-plate press](dubplate/) makes a riddim for the clash from a MIDI file or a chord chart, and sends it
-  to the FM-1 from Chrome or Edge.
-- [Download {{PKG}}](firmware/{{PKG}}) to use the command-line installer: `python3 tools/fm1_install.py {{PKG}}`.
-- The [Source](https://github.com/charlesvestal/fm1-base) is under MPL-2.0. It's built on fm1-base and
-  felucca-bsp, which come from Felucca by Leo Kuroshita, Hügelton Instruments.
+- [Try it in the browser](emu/). It runs the same code as the FM-1, with sound.
+- [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB. This is the plain release image.
+- [Riddims](dubplate/): make a riddim (a dub plate) from a MIDI file or a chord chart, see its parts, BPM and how
+  each track maps to the groove, and send it to the FM-1 over Web MIDI, a frame at a time, each one answered.
+- [Backup](companion/): save DUB CLASH's settings to a file and put them back. NPC unlocks are never lost.
+- The [Manual](manual/) explains the pages, SAVE and the 32-slot preset bank, the clash, callouts and MIDI.
+- [Download {{PKG}}](firmware/{{PKG}}) for the command-line installer: `python3 tools/fm1_install.py {{PKG}}`.
 
-M-VAVE and FM-1 are trademarks of their owners. TEMPLATE is not affiliated with M-VAVE.
+## Release notes
+
+- **Speech callouts:** release images carry no baked words, so every spoken callout is silent and the CC 43
+  audition is off. The SFX (air horn, ricochet, backspin) still play, through the FX. Callouts are a receiver-image
+  opt-in for now (built locally, not offered here).
+- **Budgets:** every cap holds. The plain image is about 412 KB of flash, RAM .data+.bss 57,980 of 98,304 B, pool
+  267,884 of 344,064 B, RAM code 24,664 of 32,768 B. DUB CLASH's own pool and flash-data caps (SC_POOL_CAP,
+  SC_FLASH_DATA_CAP) are not raised in this release.
+
+The [Source](https://github.com/imijes/DUB-CLASH) is under MPL-2.0, built on fm1-base by Charles Vestal and
+felucca-bsp, which come from Felucca by Leo Kuroshita, Hügelton Instruments.
+
+M-VAVE and FM-1 are trademarks of their owners. DUB CLASH is not affiliated with M-VAVE.

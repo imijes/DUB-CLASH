@@ -1,13 +1,10 @@
-# TEMPLATE
+# DUB CLASH
 
-TEMPLATE is the smallest complete firmware for the M-VAVE FM-1, and it's made to be copied. As you use a control,
-its name shows on the screen. The keys play a simple voice with velocity and pressure, and a few controls do
-something: they set the octave, the wave and the volume, and save your settings. MIDI goes out over USB and
-Bluetooth. Like a finished firmware, it installs, updates, runs in the browser and speaks to a screen reader.
+DUB CLASH is firmware for the M-VAVE FM-1: a dub sound system that clashes. Riddims play on the FM-1's groove
+voices through the Dub Preamp, the Space Echo, the reverbs, the phaser and the sweep, with a dub siren on LFO. You
+clash against side B and the three NPC sound systems, and keep your sound in a 32-slot preset bank.
 
-This manual is an example too. Copy it with the template and write your own firmware's manual from it.
-
-![The TEMPLATE screen at rest: the name at the top, the 14 buttons in four rows, the seven knobs with their counts, the keys, then OCT +0, PRESET SINE, VOL 50%](img/screen-ready.png "TEMPLATE at rest")
+![The DUB CLASH screen at rest](img/screen-ready.png "DUB CLASH at rest")
 
 ---
 
@@ -21,6 +18,8 @@ This manual is an example too. Copy it with the template and write your own firm
 6. The screen reader
 7. Troubleshooting
 8. MIDI channels, dub FX and the combo
+9. Getting around, SAVE and the preset bank
+10. Callouts and SFX
 
 ---
 
@@ -41,7 +40,7 @@ can recover an FM-1 that doesn't start, too. For details, see felucca-bsp's `too
 
 ## 2. The screen
 
-![TEMPLATE while a key is held: C4 in the header with V 90 P 64, FX lit among the buttons, K3 at 3, the key filled on the keyboard](img/screen-playing.png "A key held, FX pressed, K3 turned")
+![DUB CLASH while a key is held: C4 in the header with V 90 P 64, FX lit among the buttons, K3 at 3, the key filled on the keyboard](img/screen-playing.png "A key held, FX pressed, K3 turned")
 
 | Part | What it shows |
 | --- | --- |
@@ -69,12 +68,11 @@ can recover an FM-1 that doesn't start, too. For details, see felucca-bsp's `too
 
 ## 4. Saving
 
-Press SAVE to keep the octave, the wave, whether Bluetooth is on, the GLO channels and every FX, PREAMP and MIXER knob
-(not the mutes, PUSH, HOLD or THROW). It writes at once, even while audio plays (the sound may drop out for a moment).
-They come back the next time the FM-1 starts. SAVE stays lit while
-there are changes to save.
+**Hold SAVE for a second** to save every panel setting to the active preset slot at once, even while audio plays
+(the sound may drop out for a moment). **A tap never saves:** it opens the preset bank (section 9). The active slot
+is what the FM-1 starts with next time. SAVE stays lit while there are changes to save.
 
-![After OCT+ and PRESET: OCT +1 and PRESET TRIANGLE, SAVE waiting](img/screen-settings.png "OCT+ and PRESET changed, not saved yet")
+![SAVE waiting after a change](img/screen-settings.png "Changed, not saved yet")
 
 ---
 
@@ -83,7 +81,7 @@ there are changes to save.
 MIDI comes in over USB, Bluetooth and the TRS jack. A note on any channel plays the voice, and a note off releases
 it. The keys send notes with their velocity, and poly aftertouch, out over USB and Bluetooth.
 
-Over Bluetooth, TEMPLATE shows up as "FM-1". On a Mac, open Audio MIDI Setup, choose Window > Show MIDI Studio,
+Over Bluetooth, DUB CLASH shows up as "FM-1". On a Mac, open Audio MIDI Setup, choose Window > Show MIDI Studio,
 click the Bluetooth button, then click Connect next to FM-1. On an iPad or iPhone, connect from a music app's
 Bluetooth MIDI settings.
 
@@ -91,7 +89,7 @@ To switch Bluetooth off, hold REC for a second. The screen says BLUETOOTH OFF, a
 drops any connection. Hold REC again to switch it back on. To keep your choice for the next time the FM-1 starts,
 press SAVE.
 
-To connect TEMPLATE to a Bluetooth MIDI device, such as a keyboard or a controller, first put the device in its
+To connect DUB CLASH to a Bluetooth MIDI device, such as a keyboard or a controller, first put the device in its
 pairing or advertising mode. Then press REC, and the screen says BLE SCANNING. Turn ALGORITHM to pick the device
 by its name, and press REC again to connect. DEV in the header lights while it's connected, and the bottom line
 shows the last message it sent. To disconnect, press REC once more.
@@ -100,14 +98,14 @@ The keys sense how hard you play them, with no change to the FM-1. The 20 lowest
 (F3 to C5) give velocity and pressure. The top seven give velocity only.
 
 Over the USB cable, the FM-1 is also a sound card. Your computer can record what it plays from an input named
-"TEMPLATE FM-1". It can also play through the FM-1: choose "TEMPLATE FM-1" as the output, and you'll hear it from
+"DUB CLASH FM-1". It can also play through the FM-1: choose "DUB CLASH FM-1" as the output, and you'll hear it from
 the FM-1's speaker and headphones, mixed with the FM-1's own sound, at MASTER's volume.
 
 ---
 
 ## 6. The screen reader
 
-TEMPLATE tells a screen reader what's on its screen, through the
+DUB CLASH tells a screen reader what's on its screen, through the
 [FM-1 Screen Reader](https://charlesvestal.github.io/fm1-reader/). When the reader starts listening, it hears the
 name and the settings, and then each change as it happens. The emulator does the same, with your own screen
 reader or with its built-in voice.
@@ -223,3 +221,40 @@ still play).
 **USB audio and live notes.** Live notes duck under USB audio only while the USB route is on. With the route off, a
 USB stream doesn't touch live notes. With it on, a USB stream silent for 2 s stops cutting them, as a paused
 Bluetooth stream does.
+
+---
+
+## 9. Getting around, SAVE and the preset bank
+
+**Pages.** The FM-1 starts on the Home scene. SEQ opens the clash page (the stage view) and goes back. HOME goes
+back to the Home scene from any screen when no round is on. In a round a HOME tap does nothing and a 1 s hold aborts
+the clash (back to the main page). SEQ in the middle of a round keeps the clash page: the screen says CLASH ON,
+HOLD HOME: ABORT, and READY does not play again.
+
+**SAVE: hold or tap.** A 1 s hold saves to the active slot. A tap opens the bank's browser and never saves.
+
+**The bank.** 32 slots, shown 1 to 32. Slots 1 to 29 are yours. Slots 30, 31 and 32 are the NPCs' (TUBBY-BOT,
+ARK-201, PROF-VOX): read-only, and LOCKED until you beat that NPC in a clash; then the screen says PRESET UNLOCKED
+and the slot loads. An unlock is never lost: not by a reset, nor by putting a backup back. A preset keeps every panel
+setting: the FX, PREAMP and MIXER knobs, the band kills, the echo's HOLD, OCTAVE, WAVE, the GLO channels and group,
+and BPM SYNC. It does not keep MASTER or whether Bluetooth is on.
+
+**Side B.** While side B plays, its knobs are the NPC's set: the header says SIDE B KNOBS LOCKED, and a SAVE hold
+says SAVE LOCKED, NPC'S SET and writes nothing.
+
+**Backup.** The site's Backup page saves the settings (the active slot's knobs, the channels and the unlocks) to a
+file and puts them back. The whole bank is not in a backup yet.
+
+---
+
+## 10. Callouts and SFX
+
+A cue (READY on SEQ into the clash page, a volley, a pull-up, a KO) picks at random from spoken phrases and SFX,
+sometimes a phrase then an SFX. READY is "READY PLAYER ONE", then the air horn.
+
+- **Spoken callouts** play dry, over the whole mix, and the mix ducks while they talk. They wait while a NEXT is
+  pending, so a duck is never taken for the end of a song.
+- **SFX** (air horn, ricochet, backspin) go through the FX like the music, and only the dry music ducks under them.
+- **Release images** (the Install page) carry no spoken words: every callout is silent and the CC 43 audition is off.
+  The SFX play. Spoken callouts are in locally built receiver images only (`RX_SPEECH_HDR=... tools/rx_build.sh`;
+  the CC 43 audition only with `RX_SPEECH_AUDITION=1`, for testing).
