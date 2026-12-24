@@ -142,7 +142,8 @@ void sc_speech_say(sc_speech *s, const sc_speech_clip *c)
     if (!c || !c->bits || !c->nbits || !s->step) return;
     if (!s->c) { for (uint32_t i = 0; i < SC_SPEECH_K; i++) s->b[i] = s->k[i] = 0; s->e = s->et = 0; s->dcx = s->dcy = 0; }   // idle: from rest
     s->c = c; s->pos = 0; s->sub = SC_SPEECH_SUB; s->left = 0; s->stopping = 0; s->hits++;
-    sc_ramp_to(&s->env, SC_SPEECH_GAIN, SC_RAMP_LEN);   // from the level now: a re-say does not click
+    const int32_t g = ((int32_t)SC_SPEECH_GAIN * (c->gain ? c->gain : 4096)) >> 12;   // the phrase's own gain (still capped)
+    sc_ramp_to(&s->env, (int16_t)(g > SC_Q15_ONE ? SC_Q15_ONE : g), SC_RAMP_LEN);   // from the level now: a re-say does not click
 }
 static uint32_t sp_phrases(uint8_t id)   // a callout's baked phrases (the first ones)
 {

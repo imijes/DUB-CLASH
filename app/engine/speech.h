@@ -18,7 +18,7 @@
 #define SC_SPEECH_FRAME 80u       // samples at 8 kHz: 10 ms
 #define SC_SPEECH_SUB   8u        // glide steps a frame
 #define SC_SPEECH_K     10u
-typedef struct { const uint8_t *bits; uint16_t nbits; } sc_speech_clip;
+typedef struct { const uint8_t *bits; uint16_t nbits, gain; } sc_speech_clip;   // gain: Q12 (0 or 4096 unity; the bake's level match)
 typedef sc_speech_clip sc_speech_call[SC_CALL_VARIANTS];   // a callout's phrases, the baked ones first
 typedef struct {
     const sc_speech_clip *c;

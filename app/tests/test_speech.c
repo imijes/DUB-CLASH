@@ -45,16 +45,16 @@ int main(void)
     put(&a, 0, 4); put(&a, 0, 4);                          // two silent frames
     for (int i = 0; i < 10; i++) fv(&a, 13, 30, KV);
     put(&a, 15, 4);                                        // stop
-    const sc_speech_clip ca = { a.b, a.n };
+    const sc_speech_clip ca = { a.b, a.n, 0 };
     for (int i = 0; i < 10; i++) fv(&x, 14, 1, KMAX);       // the loudest, shortest period, the most resonant
     for (int i = 0; i < 10; i++) fv(&x, 14, 63, KMIN);
     put(&x, 15, 4);
-    const sc_speech_clip cx = { x.b, x.n };
+    const sc_speech_clip cx = { x.b, x.n, 0 };
     fv(&y, 12, 40, KV); fv(&y, 12, 40, KV);
-    const sc_speech_clip ct = { y.b, (uint16_t)(y.n - 5) }; // cut mid-K, no stop frame
+    const sc_speech_clip ct = { y.b, (uint16_t)(y.n - 5), 0 }; // cut mid-K, no stop frame
 
     sc_speech_init(&s, RATE);
-    const sc_speech_clip c0 = { a.b, 0 };
+    const sc_speech_clip c0 = { a.b, 0, 0 };
     sc_speech_say(&s, 0); sc_speech_say(&s, &c0);
     CHECK("speech: idle quiet, null / empty clip ignored", sc_speech_quiet(&s) && !s.hits);
     { int32_t acc[BLK]; for (uint32_t i = 0; i < BLK; i++) acc[i] = 100; sc_speech_render(&s, acc, BLK);
@@ -102,6 +102,13 @@ int main(void)
     sc_speech_init(&s, RATE); sc_speech_set_level(&s, 0); sc_speech_say(&s, &ca); run(&s, 4000u);
     CHECK("speech: level 0 mutes (after its ramp)", peak(BLK, 4000u) == 0);
 
+    {   /* a phrase's gain (the bake's level match): 1.5x is 1.5x the level, under the cap */
+        sc_speech_init(&s, RATE); sc_speech_say(&s, &ca); uint32_t n1 = run(&s, MAXN); int32_t p1 = peak(0, n1);
+        const sc_speech_clip cg = { a.b, a.n, 6144 };
+        sc_speech_init(&s, RATE); sc_speech_say(&s, &cg); uint32_t n2 = run(&s, MAXN); int32_t p2 = peak(0, n2);
+        printf("     gain 1.5: peak %d -> %d\n", p1, p2);
+        CHECK("speech: a phrase's gain scales it (0 is unity), still capped", n1 == n2 && p2 * 100 >= p1 * 145 && p2 * 100 <= p1 * 155 && p2 <= SC_SPEECH_PEAK);
+    }
     sc_speech_init(&s, 0); sc_speech_say(&s, &ca);
     CHECK("speech: no rate, nothing said", sc_speech_quiet(&s));
     printf(fails ? "speech: %d FAILED\n" : "speech: all ok\n", fails);
