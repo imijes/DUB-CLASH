@@ -57,7 +57,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_bus_add(&e->bus, sc_shot_render, &e->shot, SC_SHOT_BUS_Q15);
     sc_preamp_init(&e->pre); sc_hpf_init(&e->spring_hpf);
     sc_bus_set_insert(&e->bus, bus_insert, e);   // the preamp, then the sweep (B4)
-    sc_phaser_init(&e->phaser, rate); sc_siren_init(&e->dsiren, e->synth.inc_tab, rate); sc_sfx_init(&e->sfx, rate); sc_speech_init(&e->speech, rate);
+    sc_phaser_init(&e->phaser, rate); sc_siren_init(&e->dsiren, e->synth.inc_tab, rate); sc_sfx_init(&e->sfx, rate); sc_speech_init(&e->speech, rate); sc_ramp_set(&e->co_duck, SC_Q15_ONE);
     e->slam_lo = 0; e->combo_armed = e->combo_pending = 0; e->slam_lo_at = e->combo_rw_at = e->combos = 0;
     e->co_id = e->co_forced = e->co_last = e->co_pull = e->co_pull_duck = e->co_pull_sfx = e->co_aud = 0; e->co_at = e->co_last_at = e->co_pull_at = e->co_said = e->co_dropped = e->co_repeats = 0;
     e->next_owed = 0; e->next_owed_by = e->next_late = e->next_lost = 0;
@@ -107,7 +107,7 @@ void sc_engine_panic(sc_engine *e)
     sc_riddim_silence(&e->riddim);
     sc_groove_silence(&e->groove);
     sc_section_silence(&e->section);
-    sc_siren_silence(&e->dsiren); sc_sfx_silence(&e->sfx); sc_speech_silence(&e->speech); e->co_id = e->co_pull = 0; sc_phaser_panic(&e->phaser); e->combo_armed = e->combo_pending = 0;
+    sc_siren_silence(&e->dsiren); sc_sfx_silence(&e->sfx); sc_speech_silence(&e->speech); sc_ramp_set(&e->co_duck, SC_Q15_ONE); e->co_id = e->co_pull = 0; sc_phaser_panic(&e->phaser); e->combo_armed = e->combo_pending = 0;
     sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
     sc_preamp_reset(&e->pre, 1); sc_hpf_set(&e->spring_hpf, 0);  // bands open, the HPFs Flat (ramped; snapped at rest when the master reopens)
     e->tune = SC_TUNE_BANK; e->tune_pending = 0;
@@ -609,7 +609,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             for (uint32_t i = 0; i < k; i++) xb[i] = 0;
             if (e->bt) {             // the Bluetooth input: -6 dB nominal, under the same groove duck as the riddim
                 sc_btin_duck(e->bt, e->tune == SC_TUNE_SYNTH ? SC_BTIN_HOLD                // fallen back: held silent
-                                  : e->scrub.duck && !e->usb_live ? SC_BTIN_SCRUB : (e->groove.playing || !sc_speech_quiet(&e->speech)));   // scrubbed: -18 dB; a callout ducks as the groove
+                                  : e->scrub.duck && !e->usb_live ? SC_BTIN_SCRUB : e->groove.playing);   // scrubbed: -18 dB (a callout ducks the whole mix: co_duck)
                 sc_btin_mix(e->bt, xb, k, &e->dry_clips);
                 tune_block(e, k);
             }
@@ -622,13 +622,12 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         }
         e->usb_off += k;
         SC_FAR(sc_preamp_iso_dry)(&e->pre, e->dry, k, &e->dry_clips);   // the band kills: every source, before the FX chain
-        if (!sc_siren_quiet(&e->dsiren) || !sc_sfx_quiet(&e->sfx) || !sc_speech_quiet(&e->speech)) {   // the dub siren (Stage C) and the one-shot sfx:
+        if (!sc_siren_quiet(&e->dsiren) || !sc_sfx_quiet(&e->sfx)) {   // the dub siren (Stage C) and the one-shot sfx:
                                              // after the band kills (they never cut them), in the dry block, so the sends carry them
             int32_t sa[SC_BLOCK];
             for (uint32_t i = 0; i < k; i++) sa[i] = 0;
             SC_FAR(sc_siren_render)(&e->dsiren, sa, k);
             SC_FAR(sc_sfx_render)(&e->sfx, sa, k);
-            SC_FAR(sc_speech_render)(&e->speech, sa, k);
             for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], sa[i], &e->dry_clips);
         }
         if (on2 && sc_cpu2_wait(e->cpu2) != 0) { on2 = 0; e->fx_drops++; }   // dropped (given up): redo it here
@@ -644,6 +643,17 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             if (t && e->csrc.src == SC_CLK_INT) sc_clocksrc_tempo(&e->csrc, &e->clock, t);
         }
         sc_bus_render(&e->bus, out, k);
+        {   // a callout: the whole mix (the FX returns too: a dub's tails) ducked under it, then it on top, dry (no sends)
+            const int16_t g = sc_speech_quiet(&e->speech) ? SC_Q15_ONE : SC_CALL_DUCK_Q15;
+            if (e->co_duck.target != g) sc_ramp_to(&e->co_duck, g, g == SC_Q15_ONE ? SC_CALL_DUCK_OUT : SC_CALL_DUCK_IN);
+            if (!sc_speech_quiet(&e->speech) || !sc_ramp_done(&e->co_duck)) {
+                sc_ramp_apply(&e->co_duck, out, k);
+                int32_t sa[SC_BLOCK];
+                for (uint32_t i = 0; i < k; i++) sa[i] = 0;
+                SC_FAR(sc_speech_render)(&e->speech, sa, k);
+                for (uint32_t i = 0; i < k; i++) sc_add_sat(&out[i], sa[i], &e->bus.post_clips);
+            }
+        }
         sc_ramp_apply(&e->master, out, k);
         for (uint32_t i = 0; i < k && !sc_ramp_done(&e->tail); i++) sc_add_sat(&out[i], sc_ramp_next(&e->tail), &e->bus.post_clips);
         sc_bus_meter_out(&e->bus, out, k);

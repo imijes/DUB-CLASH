@@ -49,7 +49,8 @@ typedef struct {
     sc_reverb reverb;             // beside it (reverb.h, Stage B2): its own send, parallel to the echo; optional (attach_reverb)
     sc_hpf   spring_hpf;          // the reverb send's stepped HPF (CC 91; the echo's is pre.hpf, CC 25)
     sc_sweep sweep;               // Stage B4: band-pass / notch after the preamp (sweep.h); off by default
-    sc_speech speech;             // LPC callouts (speech.h): beside the sfx, in the dry block
+    sc_speech speech;             // LPC callouts (speech.h): added after the FX, over the whole mix ducked (co_duck)
+    sc_ramp   co_duck;            // the mix under a callout: SC_CALL_DUCK_Q15 while it talks, unity at rest
     // the callout queue (engine.c callout_*): one pending, said on the next beat past the cooldown, held through a
     // pull-up; stale after SC_CALL_STALE_TICKS. forced (combos, knock-outs): no anti-repeat, cuts a callout talking
     uint8_t  co_id, co_forced, co_last, co_pull, co_pull_duck, co_pull_sfx, co_aud;
@@ -159,6 +160,9 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_NEXT_OWED_TICKS 192u   // a boundary NEXT owed through a fade: at most 2 bars late
 #define SC_CC_DSIREN 18u      // >= 64 fires the dub siren, < 64 releases it
 #define SC_CC_DSIREN_LEVEL 19u
+#define SC_CALL_DUCK_Q15  8192          // -12 dB: the whole mix (dry, the FX returns: the dub tails too) under a callout
+#define SC_CALL_DUCK_IN   512u          // ~12 ms down
+#define SC_CALL_DUCK_OUT  6615u         // ~150 ms back up
 #define SC_CALL_STALE_TICKS (2u * SC_PPQN)   // a queued callout not said within two beats of its beat: dropped
 #define SC_CALL_PULL_TICKS (8u * SC_PPQN)    // a pull-up with no duck window (not BT): its callout after two bars
 #define SC_CC_SFX 42u         // 1..SC_SFX_COUNT-1 fires that one-shot sfx (sfx.h), 0 stops it (FX-gated)

@@ -4503,11 +4503,12 @@ static void test_callouts(void)
     CHECK("callout: a round's start says FORWARD on a beat", e.co_last == SC_CALL_FORWARD && e.co_last_at % SC_PPQN == 0u && !sc_speech_quiet(&e.speech));
     ho_cmd(&r, &e, SC_CLASH_ABORT); tune_run(&e, out, 4, 1); UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 40, 1);
     const int16_t d0 = bt.duck.target;   /* (the groove stopped: BT undocked) */
-    CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 2, 1);
-    const int16_t dk = bt.duck.target;
-    UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 40, 1);
-    CHECK("callout: BT ducked as the groove while it talks, released after",
-          !e.groove.playing && d0 == SC_Q15_ONE && dk == SC_RIDDIM_DUCK_Q15 && bt.duck.target == SC_Q15_ONE);
+    CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 20, 1);   /* (the duck down: 16 blocks) */
+    const int16_t dk = bt.duck.target, dmix = sc_ramp_gain(&e.co_duck);
+    UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 400, 1);
+    CHECK("callout: the whole mix ducked -12 dB while it talks (BT not twice), back to unity after",
+          !e.groove.playing && d0 == SC_Q15_ONE && dk == SC_Q15_ONE && bt.duck.target == SC_Q15_ONE
+          && dmix == SC_CALL_DUCK_Q15 && e.co_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_duck));
     // queued mid-beat: said on the next one, not before
     UNTIL(e.clock.tick % SC_PPQN == 3u, 4000u);
     CO(SC_CALL_TIME, 0);
