@@ -16,7 +16,7 @@
 _Static_assert(sizeof SC_ART_BG == (240u - (SC_ART_MTR1 - SC_ART_MTR0)) * SC_ART_W / 2u, "the background's rows");
 _Static_assert(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ
                + sizeof SC_ART_IDLE + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM
-               + sizeof SC_HOME_BG + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_GEST_ICON <= SC_ART_BYTES,
+               + sizeof SC_HOME_BG + sizeof SC_HOME_SKY + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_GEST_ICON <= SC_ART_BYTES,
                "the art (the stage's and the Home scene's) over SC_ART_BYTES");
 _Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u && SC_ART_REDRAW_PX >= 240u, "the art's tables");
 typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
@@ -389,6 +389,7 @@ static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // 
 /* The Home scene (home_art.h): the redwood clearing (opaque, rows SC_ART_TOP .. 239, 1:1) and Player1 V2 in it, stepping
  * through its clips (app.c home_turn). 1:1, no camera; the same frame coding. */
 static const sc_art_frame SC_HOME_BG_FRAME = { 0, SC_ART_TOP, SC_ART_W, SC_HOME_BG_H, 0 };
+static const sc_art_frame SC_HOME_SKY_FRAME = { 0, 0, SC_ART_W, SC_HOME_SKY_H, 0 };   // the rows above it: under the header
 _Static_assert(SC_ART_TOP + SC_HOME_BG_H == 240u, "the Home backdrop fills the screen under the header");
 static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen (the walk-in's right edge clipped)
 {
@@ -398,18 +399,31 @@ static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step
     return b;
 }
 /* Player1's clips (home_art.h SC_HOME_SEQ, in order): WALKING_NW (in from the screen's right to its centre), TURNAROUND,
- * STANDING (looped: waiting for the music), SITDOWN, SITTING (looped while the music plays), SIT_PUSHBUTTON. A step each
- * frame. The walk-in and the turn play once, music or not; STANDING loops in silence and, with music, goes on to SITDOWN
- * from its last step (SITDOWN's first frame is STANDING's first pose, left out); SITDOWN goes on into SITTING, or back up
- * in silence (reversed, to STANDING). SITTING: a knob or button touched within the last second (touched) plays
- * SIT_PUSHBUTTON once, then SITTING again (once more if still touched); silence finishes SITTING's loop, then stands up
- * (SITDOWN reversed). Each clip's last frame leads into the next's first (the converter's frame choice) */
-static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched)
+ * STANDING (once: waiting for the music), SITDOWN, SITTING (looped while the music plays), SIT_PUSHBUTTON. A step each
+ * frame. The walk-in and the turn play once, music or not; STANDING plays one loop, then holds its first frame (*held: 1)
+ * until the music, which takes it on to SITDOWN (SITDOWN's first frame is STANDING's first pose, left out); music in the
+ * loop: the loop finished first. SITDOWN goes on into SITTING, or back up in silence (reversed), ending held on
+ * STANDING's first frame. SITTING: a knob or button touched within the last second (touched) plays SIT_PUSHBUTTON once,
+ * then SITTING again (once more if still touched); silence finishes SITTING's loop, then stands up (SITDOWN reversed).
+ * Each clip's last frame leads into the next's first (the converter's frame choice). *held is the caller's: 0 at the
+ * walk-in, kept between steps */
+static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched, uint8_t *held)
 {
-    if (pos >= SC_HOME_SEQ_LEN) return 0;
-    if (pos < SC_HOME_STANDING) return pos + 1u;
-    if (pos < SC_HOME_SITDOWN) return pos + 1u < SC_HOME_SITDOWN ? pos + 1u : audible ? SC_HOME_SITDOWN : SC_HOME_STANDING;
-    if (pos < SC_HOME_SITTING) return audible ? pos + 1u : pos > SC_HOME_SITDOWN ? pos - 1u : SC_HOME_STANDING;
+    if (pos >= SC_HOME_SEQ_LEN) { *held = 0; return 0; }
+    if (pos < SC_HOME_STANDING) { *held = 0; return pos + 1u; }
+    if (pos < SC_HOME_SITDOWN) {
+        if (pos == SC_HOME_STANDING && *held) { if (!audible) return pos; *held = 0; return SC_HOME_SITDOWN; }
+        if (pos + 1u < SC_HOME_SITDOWN) return pos + 1u;
+        *held = 1;                                   // the loop's end: back on its first frame, held
+        return SC_HOME_STANDING;
+    }
+    *held = 0;
+    if (pos < SC_HOME_SITTING) {
+        if (audible) return pos + 1u;
+        if (pos > SC_HOME_SITDOWN) return pos - 1u;
+        *held = 1;                                   // stood up: STANDING's first frame, held
+        return SC_HOME_STANDING;
+    }
     if (pos < SC_HOME_SIT_PUSHBUTTON) {
         if (!audible) return pos + 1u < SC_HOME_SIT_PUSHBUTTON ? pos + 1u : SC_HOME_SITTING - 1u;
         if (touched) return SC_HOME_SIT_PUSHBUTTON;
@@ -461,5 +475,9 @@ static inline void sc_home_draw(uint16_t *dst, sc_art_rect r, uint32_t pos, cons
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
     sc_art_rle_v(dst, r, &SC_HOME_BG_FRAME, SC_HOME_BG, 0, SC_ART_TOP, 0, pal, 16u);
     sc_art_rle_v(dst, r, a, SC_HOME_SPR + a->off, 0, SC_ART_TOP, 0, pal, 16u);
+}
+static inline void sc_home_sky(uint16_t *dst, sc_art_rect r, const uint16_t *pal)   // r: screen rows 0..SC_HOME_SKY_H - 1
+{
+    sc_art_rle_v(dst, r, &SC_HOME_SKY_FRAME, SC_HOME_SKY, 0, SC_ART_TOP, 0, pal, 16u);
 }
 #endif

@@ -1,5 +1,5 @@
 # The main page's Home scene (ui/art.h, home_art.h): it comes up after the boot, painted whole in bands. Player1 walks in
-# from the clearing's right (WALKING_NW, a step each 120 ms), turns round (TURNAROUND) and waits in silence (STANDING, looped);
+# from the clearing's right (WALKING_NW, a step each 120 ms), turns round (TURNAROUND) and waits in silence (STANDING once, then held on its first frame);
 # with audio (sc_engine_audible: the BT / USB stream past its silence gate, or the engine's own sound) it sits (SITDOWN from
 # STANDING's last step, then SITTING looped on the clock: a step 2 beats / 4, 250 ms at 120 BPM); a knob touched plays
 # SIT_PUSHBUTTON once, then SITTING; silence stands it back up. GLO's settings subpages cover it; the top row (FX, SEL, ENV, LFO) only
@@ -14,6 +14,10 @@ wait 2000
 expect sc_home_clip 2
 expect sc_audible 0
 shot home-stand.png
+# STANDING once, then held on its first frame till the music
+wait 2500
+expect sc_home_held 1
+expect sc_home_pos 20
 midi 90 3C 64
 wait 30
 expect sc_audible 1
@@ -31,6 +35,7 @@ midi 80 3C 00
 wait 3500
 expect sc_audible 0
 expect sc_home_clip 2
+expect sc_home_held 1
 tap FX
 wait 30
 expect sc_fx 1

@@ -1,51 +1,56 @@
-# The boot popup (BOOT TIPS, GLO's last subpage, default ON): HOME in silence past its 4 s grace opens two screens,
-# GET SOUND IN then DUB CLASH; OCT+ the next (the last: DONE), OCT- closes, another button closes it and does its own,
-# audio closes it. Once a boot; a reboot owes it again; BOOT TIPS OFF (saved) keeps it shut.
+# The boot hints (BOOT TIPS, GLO's last subpage, default ON): HOME in silence past its 4 s grace opens a footer over
+# the scene (the clash HUD's band, the scene dimmed): one hint at a time, typed on, the next every 6 s (wrapping);
+# OCT+ the next now, OCT- closes; other buttons, knobs and audio leave it up; leaving HOME closes it. Once a boot;
+# a reboot owes it again; BOOT TIPS OFF (saved) keeps it shut.
 listen
 wait 600
 expect sc_home 1
 expect sc_tips 0
 wait 3600
 expect sc_tips 1
-expect sc_home 0
-said GET SOUND IN OCT+ NEXT
+expect sc_home 1
+said BOOT TIPS OCT+ NEXT
+wait 900
 shot tips-1.png
 tap OCT+
 wait 30
 expect sc_tips 2
 expect octave 0
-said DUB CLASH OCT+ DONE
-shot tips-2.png
+# the cycle: the next on its own
+wait 6100
+expect sc_tips 3
+shot tips-3.png
+# OCT+ wraps: 3 + 7 -> 1
+tap OCT+
+tap OCT+
+tap OCT+
+tap OCT+
+tap OCT+
+tap OCT+
 tap OCT+
 wait 30
-expect sc_tips 0
-expect octave 0
-said SEQ DUB ARENA
-wait 1500
-expect sc_home 1
-# once a boot
-wait 5000
-expect sc_tips 0
-# a reboot: owed again; OCT- closes it (the octave kept), its hint says where it goes off
-reboot
-wait 4200
 expect sc_tips 1
+expect octave 0
+# a knob and a note: played under it, it stays
+turn K1 1
+wait 30
+midi 90 3C 64
+wait 60
+expect sc_tips 1
+midi 80 3C 00
+wait 60
+# OCT- closes it (the octave kept), its hint says where it goes off; the scene back in the footer's rows
 tap OCT-
 wait 30
 expect sc_tips 0
 expect octave 0
 said BOOT TIPS OFF IN GLO
-# audio closes it (a note played)
-reboot
-wait 4200
-expect sc_tips 1
-midi 90 3C 64
-wait 60
+wait 600
+expect sc_home 1
+# once a boot
+wait 5000
 expect sc_tips 0
-said AUDIO IN SEQ: ARENA
-midi 80 3C 00
-wait 1500
-# another button closes it and does its own (SEQ: the clash page)
+# a reboot: owed again; leaving HOME (SEQ: the clash page) closes it
 reboot
 wait 4200
 expect sc_tips 1

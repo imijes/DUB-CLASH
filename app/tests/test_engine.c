@@ -3201,7 +3201,7 @@ static void test_home_art(void)   // the Home scene's run-length blobs (home_art
     printf("   home art: %u rows shared, %u boxes reusing a blob; the art in all %u B of SC_ART_BYTES %u B\n", shared, reused,
            (unsigned)(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ + sizeof SC_ART_IDLE
                       + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM + sizeof SC_HOME_BG + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME
-                      + sizeof SC_HOME_SEQ + sizeof SC_GEST_ICON), (unsigned)SC_ART_BYTES);
+                      + sizeof SC_HOME_SEQ + sizeof SC_GEST_ICON + sizeof SC_HOME_SKY), (unsigned)SC_ART_BYTES);
     CHECK("home art: rows in order or an earlier row's runs, each filling its row; blobs end to end (the walk's shared); boxes on the screen",
           ok && off == sizeof SC_HOME_SPR && shared > 0u && reused > 0u);
 }
@@ -3209,27 +3209,33 @@ static void test_home_art(void)   // the Home scene's run-length blobs (home_art
 static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_next)
 {
     uint32_t p = 0, i, ok = 1;
-    for (i = 0; i < SC_HOME_STANDING; i++) { ok &= sc_home_next(i, 0, 0) == i + 1u && sc_home_next(i, 1, 1) == i + 1u; }
+    uint8_t h = 1;
+    for (i = 0; i < SC_HOME_STANDING; i++) { ok &= sc_home_next(i, 0, 0, &h) == i + 1u && !h && sc_home_next(i, 1, 1, &h) == i + 1u; }
     CHECK("home clips: WALKING_NW, then TURNAROUND, into STANDING, music or not, touched or not", ok && sc_home_clip(0) == 0u
           && sc_home_clip(SC_HOME_TURNAROUND) == 1u && sc_home_clip(SC_HOME_STANDING) == 2u && sc_home_clip(SC_HOME_SITDOWN) == 3u
           && sc_home_clip(SC_HOME_SITTING) == 4u && sc_home_clip(SC_HOME_SIT_PUSHBUTTON) == 5u && sc_home_clip(SC_HOME_SEQ_LEN - 1u) == 5u);
-    for (p = SC_HOME_STANDING, i = 0; i < 3u * (SC_HOME_SITDOWN - SC_HOME_STANDING); i++) { p = sc_home_next(p, 0, i & 1u); ok &= sc_home_clip(p) == 2u; }
-    CHECK("home clips: STANDING loops in silence (a touch changes nothing)", ok && sc_home_next(SC_HOME_SITDOWN - 1u, 0, 0) == SC_HOME_STANDING);
-    ok = sc_home_next(SC_HOME_STANDING, 1, 0) == SC_HOME_STANDING + 1u && sc_home_next(SC_HOME_SITDOWN - 1u, 1, 0) == SC_HOME_SITDOWN;
-    for (p = SC_HOME_SITDOWN; p < SC_HOME_SITTING; p++) ok &= sc_home_next(p, 1, 1) == p + 1u;
-    CHECK("home clips: music: STANDING to its last step, then SITDOWN into SITTING (a touch waits for SITTING)", ok);
+    for (h = 0, p = SC_HOME_STANDING, i = 0; p + 1u < SC_HOME_SITDOWN; i++) { uint32_t q = sc_home_next(p, 0, i & 1u, &h); ok &= q == p + 1u && !h; p = q; }
+    ok &= sc_home_next(p, 0, 0, &h) == SC_HOME_STANDING && h;
+    for (i = 0; i < 20u; i++) ok &= sc_home_next(SC_HOME_STANDING, 0, i & 1u, &h) == SC_HOME_STANDING && h;
+    CHECK("home clips: STANDING once through in silence, then held on its first frame (a touch changes nothing)", ok);
+    h = 0;
+    ok = sc_home_next(SC_HOME_STANDING, 1, 0, &h) == SC_HOME_STANDING + 1u && sc_home_next(SC_HOME_SITDOWN - 1u, 1, 0, &h) == SC_HOME_STANDING && h
+         && sc_home_next(SC_HOME_STANDING, 1, 0, &h) == SC_HOME_SITDOWN && !h;
+    for (p = SC_HOME_SITDOWN; p < SC_HOME_SITTING; p++) ok &= sc_home_next(p, 1, 1, &h) == p + 1u;
+    CHECK("home clips: music: STANDING's loop finished (or held), then SITDOWN into SITTING (a touch waits for SITTING)", ok);
     ok = 1;
-    for (p = SC_HOME_SITTING, i = 0; i < 3u * (SC_HOME_SIT_PUSHBUTTON - SC_HOME_SITTING); i++) { p = sc_home_next(p, 1, 0); ok &= sc_home_clip(p) == 4u; }
-    CHECK("home clips: SITTING loops while the music plays", ok && sc_home_next(SC_HOME_SIT_PUSHBUTTON - 1u, 1, 0) == SC_HOME_SITTING);
-    ok = sc_home_next(SC_HOME_SITTING + 2u, 1, 1) == SC_HOME_SIT_PUSHBUTTON;
-    for (p = SC_HOME_SIT_PUSHBUTTON; p + 1u < SC_HOME_SEQ_LEN; p++) ok &= sc_home_next(p, 1, 0) == p + 1u && sc_home_next(p, 0, 0) == p + 1u;
-    ok &= sc_home_next(SC_HOME_SEQ_LEN - 1u, 1, 0) == SC_HOME_SITTING && sc_home_next(SC_HOME_SEQ_LEN - 1u, 1, 1) == SC_HOME_SIT_PUSHBUTTON
-          && sc_home_next(SC_HOME_SEQ_LEN - 1u, 0, 1) == SC_HOME_SITTING;
+    for (p = SC_HOME_SITTING, i = 0; i < 3u * (SC_HOME_SIT_PUSHBUTTON - SC_HOME_SITTING); i++) { p = sc_home_next(p, 1, 0, &h); ok &= sc_home_clip(p) == 4u; }
+    CHECK("home clips: SITTING loops while the music plays", ok && sc_home_next(SC_HOME_SIT_PUSHBUTTON - 1u, 1, 0, &h) == SC_HOME_SITTING);
+    ok = sc_home_next(SC_HOME_SITTING + 2u, 1, 1, &h) == SC_HOME_SIT_PUSHBUTTON;
+    for (p = SC_HOME_SIT_PUSHBUTTON; p + 1u < SC_HOME_SEQ_LEN; p++) ok &= sc_home_next(p, 1, 0, &h) == p + 1u && sc_home_next(p, 0, 0, &h) == p + 1u;
+    ok &= sc_home_next(SC_HOME_SEQ_LEN - 1u, 1, 0, &h) == SC_HOME_SITTING && sc_home_next(SC_HOME_SEQ_LEN - 1u, 1, 1, &h) == SC_HOME_SIT_PUSHBUTTON
+          && sc_home_next(SC_HOME_SEQ_LEN - 1u, 0, 1, &h) == SC_HOME_SITTING;
     CHECK("home clips: a touch: SIT_PUSHBUTTON once through, then SITTING (again while still touched)", ok);
-    ok = sc_home_next(SC_HOME_SITTING + 1u, 0, 0) == SC_HOME_SITTING + 2u && sc_home_next(SC_HOME_SIT_PUSHBUTTON - 1u, 0, 0) == SC_HOME_SITTING - 1u;
-    for (p = SC_HOME_SITTING - 1u, i = 0; p > SC_HOME_SITDOWN && i < 40u; i++) { uint32_t q = sc_home_next(p, 0, 0); ok &= q == p - 1u; p = q; }
-    CHECK("home clips: silence: SITTING's loop finished, SITDOWN backwards, STANDING", ok && sc_home_next(SC_HOME_SITDOWN, 0, 0) == SC_HOME_STANDING
-          && sc_home_next(SC_HOME_SITDOWN + 1u, 0, 1) == SC_HOME_SITDOWN && sc_home_next(SC_HOME_SITDOWN + 1u, 1, 0) == SC_HOME_SITDOWN + 2u);
+    ok = sc_home_next(SC_HOME_SITTING + 1u, 0, 0, &h) == SC_HOME_SITTING + 2u && sc_home_next(SC_HOME_SIT_PUSHBUTTON - 1u, 0, 0, &h) == SC_HOME_SITTING - 1u;
+    for (p = SC_HOME_SITTING - 1u, i = 0; p > SC_HOME_SITDOWN && i < 40u; i++) { uint32_t q = sc_home_next(p, 0, 0, &h); ok &= q == p - 1u; p = q; }
+    ok &= sc_home_next(SC_HOME_SITDOWN, 0, 0, &h) == SC_HOME_STANDING && h && sc_home_next(SC_HOME_STANDING, 0, 0, &h) == SC_HOME_STANDING;
+    CHECK("home clips: silence: SITTING's loop finished, SITDOWN backwards, held on STANDING's first frame", ok
+          && sc_home_next(SC_HOME_SITDOWN + 1u, 0, 1, &h) == SC_HOME_SITDOWN && sc_home_next(SC_HOME_SITDOWN + 1u, 1, 0, &h) == SC_HOME_SITDOWN + 2u);
     ok = sc_home_step_ms(12000) == 250u && sc_home_step_ms(15000) == 200u && sc_home_step_ms(7500) == 320u && sc_home_step_ms(30000) == 100u
          && sc_home_step_ms(60000) == 80u && sc_home_step_ms(0) == SC_HOME_FRAME_MS
          && sc_home_due_ms(0, 12000) == SC_HOME_WALK_MS && sc_home_due_ms(SC_HOME_STANDING - 1u, 7500) == SC_HOME_WALK_MS
