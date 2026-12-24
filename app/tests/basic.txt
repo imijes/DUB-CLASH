@@ -38,10 +38,13 @@ wait 60
 expect dirty 1
 tap HOME
 wait 30
-tap SAVE
+press SAVE
+wait 1050
+release SAVE
 wait 30
 expect dirty 0
-expect store_writes 1
+# (two objects: the preset bank's active slot, then the settings that mirror it)
+expect store_writes 2
 reboot
 wait 600
 expect octave 1
@@ -153,7 +156,9 @@ release REC
 wait 50
 said BLUETOOTH OFF
 expect ble 0
-tap SAVE
+press SAVE
+wait 1050
+release SAVE
 wait 30
 reboot
 wait 1200

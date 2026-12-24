@@ -1,0 +1,239 @@
+# The Dub Preamp preset bank (app.c pbank_t, OBJ_PRESETS): 29 player slots + the 3 NPCs' (read-only, locked until
+# beaten). SAVE held a second saves to the active slot; a tap opens the bank (PLAY LOAD, REC STORE, ARP COPY,
+# EDIT NAME, OCT- ERASE). Run by tests/run_tests.sh
+listen
+wait 600
+# a fresh unit: no bank yet, the one saved preset (defaults) its slot 0, nothing written at boot
+expect pb_migrated 1
+expect pb_used 1
+expect pb_active 0
+expect store_writes 0
+# the knobs moved: ECHO INTENS (FX ECHO K2), SUB's EQ level (PREAMP EQ LEVELS K1)
+tap FX
+turn K2 2
+tap ENV
+tap ENV
+turn K1 -2
+wait 60
+expect sc_fxv1 72
+# a tap: the bank (nothing saved); tapped again it shuts
+tap SAVE
+wait 30
+expect pb_mode 1
+expect pb_cur 0
+expect store_writes 0
+tap SAVE
+wait 30
+expect pb_mode 0
+# held a second: saved to the active slot (the bank, the settings), and the release opens nothing
+press SAVE
+wait 1050
+said SAVED
+release SAVE
+wait 30
+expect pb_mode 0
+expect store_writes 2
+expect pb_fxv1_0 72
+expect dirty 0
+# --- migration: an older firmware's state (the settings' one preset, no bank) comes back as slot 0
+pbank wipe
+reboot
+wait 600
+expect pb_migrated 1
+expect pb_from_ver 0
+expect pb_used 1
+expect pb_active 0
+expect pb_fxv1_0 72
+expect pb_eq0_0 56
+expect sc_fxv1 72
+# --- a shorter (older) preset record: its fields kept, the new tail default-filled (pb_fill)
+press SAVE
+wait 1050
+release SAVE
+wait 30
+pbank old 20
+reboot
+wait 600
+expect pb_migrated 0
+expect pb_reset 0
+expect pb_from_ver 1
+expect pb_filled 29
+expect pb_used 1
+# (name + the first ten ECHO / VOICE / REVERB knobs kept; SUB's EQ, past byte 20, the default 64)
+expect pb_name0_0 80
+expect pb_fxv1_0 72
+expect pb_eq0_0 64
+# the knobs boot from the settings (their mirror of the active slot), unchanged
+expect sc_fxv1 72
+# --- the browser: slot 3 stored (empty: at once), the active one now
+tap SAVE
+turn PRESET 2
+wait 30
+expect pb_cur 2
+tap REC
+wait 30
+said SAVED
+expect pb_active 2
+expect pb_used 5
+expect pb_mode 1
+# a used slot not the active one: asked first (another button: no)
+turn PRESET -2
+tap REC
+wait 30
+expect pb_mode 4
+tap ARP
+wait 30
+said CANCELLED
+expect pb_mode 1
+expect pb_active 2
+# the NPCs' slots: shown, locked (no LOAD, no COPY), read-only (no STORE, NAME, ERASE)
+turn PRESET 29
+wait 30
+expect pb_cur 29
+said LOCKED
+shot presets.png
+tap PLAY
+tap ARP
+wait 30
+expect pb_lock_refused 2
+expect pb_loads 0
+tap REC
+tap EDIT
+tap OCT-
+wait 30
+expect pb_ro_refused 3
+expect pb_mode 1
+# COPY: slot 3 to the first empty slot from it (4), PLAY
+turn PRESET -27
+wait 30
+expect pb_cur 2
+tap ARP
+wait 30
+expect pb_mode 3
+said COPY TO
+tap PLAY
+wait 30
+said COPIED
+expect pb_used 13
+expect pb_fxv1_3 72
+# NAME: slot 4 renamed (K2 its first letter, A), EDIT keeps it
+turn PRESET 1
+tap EDIT
+wait 30
+expect pb_mode 2
+turn K2 1
+tap EDIT
+wait 30
+said NAMED
+expect pb_name0_3 65
+# ERASE, asked first: PLAY yes
+tap OCT-
+wait 30
+expect pb_mode 4
+tap PLAY
+wait 30
+said ERASED
+expect pb_used 5
+# another button shuts the bank and does its own
+tap GLO
+wait 30
+expect pb_mode 0
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+# --- CLASH: side A beats TUBBY-BOT (per-round verdicts), its preset unlocked; side B's SAVE locked
+midi B9 76 00
+wait 30
+tap SEQ
+wait 600
+tap PLAY
+wait 2300
+expect sc_clash 2
+midi B9 14 7F
+wait 30
+midi B9 14 00
+wait 32000
+expect sc_clash_wins0 1
+said PRESET UNLOCKED
+expect pb_unlock 1
+expect pb_owe 3
+wait 3900
+expect sc_clash_side 1
+expect sc_npc_fx 3
+# side B: SAVE held or tapped, refused; the bank stays shut; the active slot as it was
+press SAVE
+wait 1050
+said SAVE LOCKED
+release SAVE
+wait 30
+tap SAVE
+wait 30
+expect sc_save_refused 2
+expect pb_mode 0
+expect pb_active 2
+expect store_writes 11
+# the clash aborted: the player's knobs back, the active slot kept, the unlock written once quiet
+midi B9 6A 7F
+wait 30
+expect sc_clash 0
+expect sc_npc_fx 0
+expect sc_fxv1 72
+expect pb_active 2
+expect sc_riddim 0
+wait 3000
+expect pb_owe 3
+# (the echo and reverb tails die away: then quiet, and written)
+wait 30000
+expect sc_quiet 1
+expect pb_owe 0
+reboot
+wait 600
+expect pb_unlock 1
+expect pb_unlock_set 1
+expect pb_active 2
+# --- TUBBY-BOT's slot (30) loads now (diffed onto the knobs); ARK-201's (31) still locked
+tap SAVE
+turn PRESET 27
+wait 30
+expect pb_cur 29
+tap PLAY
+wait 60
+said LOADED
+expect pb_loads 1
+expect pb_active 29
+expect sc_fxv1 74
+expect pb_fxv1_29 74
+turn PRESET 1
+tap PLAY
+wait 30
+expect pb_lock_refused 1
+expect pb_active 29
+# read-only: SAVE held on the NPC's slot refused (its studio reference never clobbered)
+press SAVE
+wait 1050
+said READ ONLY
+release SAVE
+wait 30
+expect pb_ro_refused 1
+expect pb_fxv1_29 74
+# cloned into a player's slot (the first empty: 2), named as the NPC
+turn PRESET -1
+tap ARP
+wait 30
+tap PLAY
+wait 30
+said COPIED
+expect pb_used 7
+expect pb_name0_1 84
+expect pb_fxv1_1 74
+tap SAVE
+wait 30
+expect pb_mode 0
+# --- a bank reset (no bank again) never locks a beaten NPC again: the settings' copy
+pbank wipe
+reboot
+wait 600
+expect pb_migrated 1
+expect pb_unlock 1

@@ -6,6 +6,7 @@
  * played with velocity and pressure (lib/touch.h), shown on them. One of each thing the platform offers, kept short. Part of the unity build (device/unity.c, host/plat_host.c), after the platform:
  * gfx.c and announce.c are in scope. */
 #include "fastmath.h"
+#include <stddef.h>
 
 #define SET_MAGIC 0x34534353u            /* "SCS4": the settings record, version 4 (+ the FX / mixer knobs, 64 B); another magic loads defaults */
 #define SET_MAGIC_SCS3 0x33534353u       /* "SCS3": version 3's 48 bytes (fewer knobs), migrated (the knobs defaulted) */
@@ -20,6 +21,10 @@
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 #define FX_CTLS 16u                      /* ...their controls, K1..K4 each at most */
+#define PB_SLOTS 32u                     /* the Dub Preamp preset bank (OBJ_PRESETS): its slots, the player's and the NPCs' */
+#define PB_NPCS 3u                       /* ...the last three the NPCs' (read-only: TUBBY-BOT, ARK-201, PROF-VOX) */
+#define PB_USER (PB_SLOTS - PB_NPCS)     /* ...slots 0..28 the player's */
+#define PB_NAME_N 10u                    /* a slot's name: ASCII, fixed width (its unused end 0s) */
 #define DECK_TRICKS 2u                   /* SEL's deck tricks: REWIND (the pull-up: BT rewind + the scratch), NEXT */
 typedef struct {
     uint32_t magic;
@@ -30,7 +35,9 @@ typedef struct {
     uint8_t follow_chan, follow_track;   /* the follow channel (0..15 or SC_CHAN_OFF) and the track it plays */
     uint8_t sync3;                       /* the BPM SYNC (REC held 2 s; CC 40's v >> 5: 0 OFF, 2 FOLLOW, 3 AUTO), XOR 3:
                                           * a spare 0 (a fresh install, an older record) reads as AUTO */
-    uint8_t rsv[2];
+    uint8_t npc_unlock;                  /* the NPCs' presets unlocked (beaten in a clash), a bit each: a copy of the
+                                          * bank's (pbank_t.unlock), only ever added to (a spare 0 in an older record) */
+    uint8_t rsv[1];
     struct {                             /* SCS3: every mapped FX / mixer knob, CC scale (0..127), as SAVE found them */
         uint8_t fxv[16];                 /* ECHO, ECHO VOICE, REVERB, PHASER: K1-K4 each (FX_CTL's order) */
         uint8_t se_mode, rv_type;        /* ECHO MODE (0..11), REVERB TYPE (0..SC_RV_NTYPE - 1) */
@@ -319,6 +326,16 @@ void app_panic(void)
 /* --------------------------------------------------------------- settings --- */
 static void fx_defaults(void);
 static int fx_ok(void);
+static uint8_t pb_unlock;                /* the NPCs' presets unlocked, a bit each: both copies OR'd, only ever added to */
+static void pb_load(void);
+static int pb_button(uint32_t k);
+static int pb_turn(uint32_t k, int32_t e);
+static void pb_close(void);
+static void pb_draw(void);
+static void pb_frame(void);
+static void save_hold(int locked);
+static void save_tap(int locked);
+static void pb_npc_beaten(uint32_t n);
 static void fx_snap(void);
 static int fx_unsaved(void);
 static void settings_defaults(void)
@@ -332,7 +349,7 @@ static void settings_defaults(void)
     set.chan[SC_TRACK_BASS] = set.chan[SC_TRACK_FX] = SC_CHAN_OFF;   /* FX CCs follow the one-shots, as SCS1 did */
     set.follow_chan = SC_CHAN_OFF;
     set.follow_track = SC_TRACK_SYNTH;
-    set.sync3 = 0; set.rsv[0] = set.rsv[1] = 0;   /* (sync3 0: AUTO) */
+    set.sync3 = 0; set.npc_unlock = set.rsv[0] = 0;   /* (sync3 0: AUTO; the unlocks kept in RAM: pb_unlock) */
     fx_defaults();
 }
 
@@ -367,12 +384,15 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     }
     set_reset = (uint8_t)reset;
     set_reset_say |= (uint8_t)reset;
+    pb_unlock |= set.npc_unlock;             /* (an unlock never lost: a reset or a computer's record keeps them) */
+    set.npc_unlock = pb_unlock;
 }
 
 void app_init(void)
 {
     engine_init();
     settings_load();
+    pb_load();                               /* the preset bank (the one saved preset its slot 0, the first time) */
     wave_post();
     route_post();
     plat_stats_enable(1);    /* debug stats: a flash snapshot every 5 min (fm1.toml debug_stats; a no-op without it) */
@@ -452,6 +472,10 @@ static struct {
     uint32_t clash_dub;                  /* ...and its stamps (dubplates) */
     uint8_t clash_rid, clash_slot;       /* ...its riddim and stamp slot, as last told */
     uint8_t sel_seen;                    /* ...taken once at the first frame (boot is not a change) */
+    uint32_t save_t;                     /* SAVE went down (0: not held, or its hold already saved): a tap at release */
+    uint8_t pb;                          /* the preset bank's screen (SAVE tapped): 0 closed, PB_BROWSE, PB_NAME, ... */
+    uint8_t pb_cur, pb_to, pb_op, pb_pos;   /* ...the slot under the cursor; COPY's target; CONFIRM's op; NAME's letter */
+    char pb_name[PB_NAME_N];             /* ...NAME's edit */
     uint8_t redraw;
 } ui;
 
@@ -1172,6 +1196,8 @@ static void input(void)
     uint32_t keys, btn = plat_buttons(), k;
     int32_t e;
     const int locked = sc_ok && (ui.npc_fx || npc_on());   /* side B's volley: the NPC's knobs; the player's wait */
+    if (locked && ui.pb)                     /* side B's NPC set up: the bank shut (its knobs are the NPC's) */
+        pb_close();
     if (locked)                              /* the top row's tricks (GLO kept) read as up; the bottom row and keys play */
         btn &= ~(uint32_t)(1u << B_FX | 1u << B_SEL | 1u << B_ENV | 1u << B_LFO | 1u << B_EDIT);
     touch_poll();                            /* the sensed keys' presses, velocities and pressure */
@@ -1201,6 +1227,12 @@ static void input(void)
         if (!(btn & bit) || (ui.btn & bit))
             continue;
         ui.touch_t = plat_ms() | 1u;         /* HOME: Player1 dubs */
+        if (k == B_SAVE) {                   /* any screen: a second's hold saves; a tap (at release) the preset bank */
+            ui.save_t = plat_ms() | 1u;
+            continue;
+        }
+        if (ui.pb && pb_button(k))           /* the bank up: its own buttons; another closes it, then does its own */
+            continue;
         if (k == B_SEQ) {                    /* the clash page, straight to its stage view */
             ui.page ^= 1u;
             ui.stage = ui.page;
@@ -1304,20 +1336,19 @@ static void input(void)
         else if (k == B_PLAY && plat_bt_receiver_connected())
             bt_transport_tap();                  /* the main page: the source's PLAY / PAUSE (AVRCP) */
 #endif
-        else if (k == B_SAVE && ui.npc_fx) { /* the NPC's knobs up: never saved as the player's (SAVE locked) */
-            save_refused++;
-            app_say("SAVE LOCKED", "NPC'S SET");
+        else {
+            app_say("BUTTON", BTN_NAME[k]);
         }
-        else if (k == B_SAVE) {
-            fx_snap();                           /* every mapped knob too, at once (audio or not) */
-            if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
-                set_dirty = 0;
-                app_say("SAVED", "");
-            } else {
-                app_say("SAVE", "FAILED");
+    }
+    if (ui.save_t) {                         /* SAVE: held a second, the knobs into the active slot (no tap at release) */
+        if (btn >> B_SAVE & 1u) {
+            if (plat_ms() - ui.save_t >= 1000u) {
+                ui.save_t = 0;
+                save_hold(locked);
             }
         } else {
-            app_say("BUTTON", BTN_NAME[k]);
+            ui.save_t = 0;
+            save_tap(locked);
         }
     }
     if (ui.tap_t) {                          /* REC: let go under 0.5 s a tap; 0.5-2 s an ARM; held 2 s the next mode */
@@ -1408,6 +1439,8 @@ static void input(void)
         ui.turns[k] += e;
         ui.turned_at[k] = plat_ms();
         ui.redraw = 1;
+        if (ui.pb && pb_turn(k, e))          /* the bank up: SELECT / PRESET / ALGO its cursor (NAME: K1, K2 too) */
+            continue;
         if (ui.siren && k == EN_K1) {        /* LFO held: K1 the siren's level (CC 19) */
             char t2[8];
             ui.siren_lvl = (uint8_t)sc_art_clamp((int32_t)ui.siren_lvl + e * 4, 0, 127);
@@ -2168,7 +2201,10 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
     {                                        /* side A won the round: the NPC who lost it is out (not the next in order) */
         static uint8_t wins_seen;
         if (cl->wins[0] < wins_seen || cl->state == SC_CLASH_IDLE) ui.npc_ko = 0;   /* a new clash: the crew back */
-        else if (cl->wins[0] > wins_seen) ui.npc_ko |= (uint8_t)(1u << (ui.battler % SC_CLASH_CREW));   /* (still its NPC) */
+        else if (cl->wins[0] > wins_seen) {
+            ui.npc_ko |= (uint8_t)(1u << (ui.battler % SC_CLASH_CREW));   /* (still its NPC) */
+            pb_npc_beaten(ui.battler % SC_CLASH_CREW);   /* ...its preset unlocked in the bank (kept at a quiet moment) */
+        }
         wins_seen = cl->wins[0];
         ui.stage_cam.want_ko = ui.npc_ko;
     }
@@ -2294,6 +2330,12 @@ static void draw(void)
     uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
     header(now);
+    if (ui.pb) {                             /* the preset bank over either page (the scene painted whole after it) */
+        if (ui.stage_up || ui.home_up) lcd_fill(0, SC_ART_MTR1, 240, 36 - SC_ART_MTR1, C_BLACK);
+        ui.stage_up = ui.home_up = 0;
+        pb_draw();
+        return;
+    }
     if (ui.page && ui.stage) {
         ui.home_up = 0;
         stage_draw(now);
@@ -2385,13 +2427,14 @@ static void fx_defaults_to(fx_rec_t *f)
     f->se_wow = 13u;                     /* (echo.c's WOBBLE DEPTH 0.1; WOW / FLUTTER 64, XOR 64: 0) */
 }
 static void fx_defaults(void) { fx_defaults_to(&set.fx); }
-static int fx_ok(void)
+static int fx_rec_ok(const fx_rec_t *f)   /* every knob in its range (a damaged record never reaches the engine) */
 {
-    const uint8_t *b = (const uint8_t *)&set.fx;
-    for (uint32_t i = 0; i < sizeof set.fx; i++) if (b[i] > 127u) return 0;
-    return set.fx.se_mode < SC_ECHO_MODES && set.fx.rv_type < SC_RV_NTYPE && set.fx.sw_mode < 3u && set.fx.mute_mode < 3u
-        && set.fx.vc < 2u && set.fx.se_sync < SC_ECHO_NSYNC;
+    const uint8_t *b = (const uint8_t *)f;
+    for (uint32_t i = 0; i < sizeof *f; i++) if (b[i] > 127u) return 0;
+    return f->se_mode < SC_ECHO_MODES && f->rv_type < SC_RV_NTYPE && f->sw_mode < 3u && f->mute_mode < 3u
+        && f->vc < 2u && f->se_sync < SC_ECHO_NSYNC;
 }
+static int fx_ok(void) { return fx_rec_ok(&set.fx); }
 static void fx_snap_to(fx_rec_t *f)     /* the UI's knobs into a record */
 {
     memcpy(f->fxv, ui.fxv, sizeof f->fxv);
@@ -2523,6 +2566,416 @@ static void fx_switch_to(const fx_rec_t *to)   /* the knobs as they are -> to */
     fx_apply(to, &cur);
     ui.redraw = 1;
 }
+/* ------------------------------------------------------------ the preset bank --- */
+/* The Dub Preamp preset bank (OBJ_PRESETS): PB_SLOTS slots of every knob SAVE keeps (fx_rec_t) and a name. Slots
+ * 0..PB_USER-1 the player's (stored); the last PB_NPCS the NPCs' (NPC_REC, in flash: read-only), each locked until its
+ * NPC is beaten in a clash (a round lost: npc_ko), then loadable and copyable into a player's slot. The record: a
+ * header (magic, version, its own and each preset's size as written, the player's slots written) and the presets; one
+ * whose presets are shorter (an older version) keeps their fields and fills the rest from pb_defaults (pb_fill, the
+ * one defaults helper), a longer one (a newer firmware's) keeps what this one knows. With no bank (the first boot on
+ * it) the one saved preset (settings_t.fx) is slot 0, the bank in RAM until its first write (nothing written at boot).
+ * The unlocks are kept twice (the header and settings_t.npc_unlock) and only ever added to: a reset, a computer's
+ * write or a migration never locks one again. settings_t.fx stays the active slot's knobs (what boots, as before).
+ * A recall is fx_switch_to's diffed CCs (as side B's handover); store writes from the main loop only: SAVE's hold
+ * and the bank's STORE / NAME / COPY / ERASE at once (as SAVE always did), a LOAD's or an unlock's at a quiet moment
+ * (pb_frame: no clash round, nothing sounding) or with the next save. Main loop only. */
+#define PB_MAGIC 0x42504344u             /* "DCPB" */
+#define PB_VERSION 1u                    /* one more when pb_preset grows (fields appended only: pb_fill fills them) */
+#define PB_HDR 16u
+typedef struct { char name[PB_NAME_N]; fx_rec_t fx; } pb_preset;
+typedef struct {
+    uint32_t magic;
+    uint16_t version, rec_size;          /* the layout's version; each preset's bytes, as written */
+    uint8_t hdr_len, nslots;             /* the header's bytes (PB_HDR); the player's slots written (PB_USER) */
+    uint8_t active, unlock;              /* the active slot (0..PB_SLOTS-1); the NPCs unlocked, a bit each */
+    uint32_t used;                       /* the player's slots holding a preset, a bit each */
+    pb_preset p[PB_USER];
+} pbank_t;
+_Static_assert(offsetof(pbank_t, p) == PB_HDR && sizeof(pb_preset) == PB_NAME_N + sizeof(fx_rec_t), "the bank's header, a preset: no padding");
+#define PB_BYTES (PB_HDR + PB_USER * (uint32_t)sizeof(pb_preset))   /* the record as written (not pbank_t's padding) */
+_Static_assert(PB_BYTES <= sizeof(pbank_t) && sizeof(pbank_t) <= PLAT_STORE_MAX && PB_USER <= 32u && PB_NPCS == NPC_PRESETS, "the bank fits a store object; used's bits; the NPCs' slots");
+enum { PB_BROWSE = 1, PB_NAME, PB_COPY, PB_CONFIRM };
+enum { PB_OP_STORE = 1, PB_OP_ERASE };
+enum { PB_OWE_BANK = 1, PB_OWE_SET = 2 };
+static pbank_t pb;
+static uint8_t pb_owe;                   /* the store owed these (PB_OWE_*), written at a quiet moment or the next save */
+static uint8_t pb_load_to;               /* a LOAD waiting for the keys queue's room (1 + its slot) */
+static uint8_t pb_from_ver, pb_migrated, pb_reset;   /* the last load: its version (0 none), made from the settings, refused */
+static uint32_t pb_filled, pb_ro_refused, pb_lock_refused, pb_loads;   /* ...its slots filled; refusals; LOADs done */
+static const char *const PB_NPC_NAME[PB_NPCS] = {"TUBBY-BOT", "ARK-201", "PROF-VOX"};   /* (NPC_SPEAKER, _SELECTOR, _MC) */
+static const char PB_CH[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.!#/";   /* NAME's letters, in K2's order */
+#define PB_NCH (sizeof PB_CH - 1u)
+
+static int pb_npc(uint32_t s) { return s >= PB_USER; }
+static int pb_open(uint32_t s) { return !pb_npc(s) || (pb_unlock >> (s - PB_USER) & 1u); }   /* loadable */
+static int pb_used(uint32_t s) { return pb_npc(s) || (pb.used >> s & 1u); }
+static uint32_t pb_ch(char c)            /* c's place in PB_CH (0, the space, for any other) */
+{
+    uint32_t i;
+    for (i = 0; i < PB_NCH && PB_CH[i] != c; i++)
+        ;
+    return i < PB_NCH ? i : 0u;
+}
+static void pb_name_put(char *d, const char *t)   /* a name from t: its first PB_NAME_N letters (PB_CH's), the rest 0s */
+{
+    uint32_t i;
+    for (i = 0; i < PB_NAME_N; i++, t += *t != 0)
+        d[i] = *t ? PB_CH[pb_ch(*t >= 'a' && *t <= 'z' ? (char)(*t - 32) : *t)] : 0;
+    for (i = PB_NAME_N; i-- > 0 && (d[i] == ' ' || !d[i]);)   /* (its spaces at the end left off) */
+        d[i] = 0;
+}
+static void pb_num(uint32_t s, char *t) { t[0] = (char)('0' + (s + 1u) / 10u); t[1] = (char)('0' + (s + 1u) % 10u); t[2] = 0; }
+static void pb_name_of(uint32_t s, char *t)   /* slot s's name as shown (PB_NAME_N + 1): the NPC's, its own, or none */
+{
+    if (pb_npc(s)) { t[0] = 0; text_cat(t, PB_NPC_NAME[s - PB_USER]); return; }
+    memcpy(t, pb.p[s].name, PB_NAME_N);
+    t[PB_NAME_N] = 0;
+    if (!t[0]) { t[0] = 0; text_cat(t, pb_used(s) ? "SLOT " : "EMPTY"); if (pb_used(s)) pb_num(s, t + 5); }
+}
+static void pb_defaults(pb_preset *p)    /* an empty slot: no name, the knobs' defaults */
+{
+    memset(p->name, 0, sizeof p->name);
+    fx_defaults_to(&p->fx);
+}
+static void pb_fill(pb_preset *p, uint32_t have)   /* a preset's first `have` bytes kept, the rest pb_defaults' */
+{
+    pb_preset d;
+    if (have >= sizeof *p) return;
+    pb_defaults(&d);
+    memcpy((uint8_t *)p + have, (const uint8_t *)&d + have, sizeof *p - have);
+}
+static void pb_get(uint32_t s, pb_preset *o)   /* slot s's preset (an NPC's from flash) */
+{
+    if (!pb_npc(s)) { *o = pb.p[s]; return; }
+    pb_name_put(o->name, PB_NPC_NAME[s - PB_USER]);
+    npc_preset(s - PB_USER, &o->fx);
+}
+static void pb_head(void)                /* the header as this firmware writes it */
+{
+    pb.magic = PB_MAGIC; pb.version = PB_VERSION; pb.rec_size = (uint16_t)sizeof(pb_preset);
+    pb.hdr_len = PB_HDR; pb.nslots = PB_USER;
+}
+static void pb_fresh(void)               /* the bank made anew: slot 0 the one saved preset (settings_t.fx), the rest empty */
+{
+    uint32_t i;
+    memset(&pb, 0, sizeof pb);
+    pb_head();
+    for (i = 0; i < PB_USER; i++) pb_defaults(&pb.p[i]);
+    pb.p[0].fx = set.fx;
+    pb_name_put(pb.p[0].name, "PLAYER 1");
+    pb.used = 1u;
+}
+static void pb_move(void *d, const void *f, uint32_t n)   /* n bytes, d and f overlapping either way (no libc memmove here) */
+{
+    uint8_t *o = (uint8_t *)d;
+    const uint8_t *i = (const uint8_t *)f;
+    if (o < i) while (n--) *o++ = *i++;
+    else while (n--) o[n] = i[n];
+}
+static void pb_load(void)                /* the bank from the store; with none (or one it cannot read) made anew */
+{
+    const int sz = plat_store_size(OBJ_PRESETS);
+    uint32_t i, rs, hl, ns, keep;
+    int n = sz > 0 && (uint32_t)sz <= sizeof pb ? plat_store_load(OBJ_PRESETS, &pb, sizeof pb) : -1;
+    pb_from_ver = 0; pb_migrated = 0; pb_reset = 0; pb_filled = 0;
+    rs = pb.rec_size; hl = pb.hdr_len; ns = pb.nslots;
+    if (n < (int)PB_HDR || pb.magic != PB_MAGIC || hl < PB_HDR || !rs || !ns || (uint32_t)n != hl + ns * rs
+        || (hl > PB_HDR && rs < sizeof(pb_preset))) {   /* (a newer header with shorter presets: not a layout of ours) */
+        pb_reset = sz > 0;                   /* none saved yet is the migration, not a warning (as the settings') */
+        pb_migrated = !pb_reset;
+        pb_fresh();
+        pb_unlock |= set.npc_unlock;
+        return;
+    }
+    pb_from_ver = (uint8_t)(pb.version ? pb.version : 1u);
+    keep = rs < sizeof(pb_preset) ? rs : (uint32_t)sizeof(pb_preset);
+    if (ns > PB_USER) ns = PB_USER;          /* (a newer bank's extra slots left) */
+    if (rs < sizeof(pb_preset)) {            /* each moved up, the last first (none overwritten unread) */
+        for (i = ns; i-- > 0;) {
+            pb_move(&pb.p[i], (const uint8_t *)&pb + hl + i * rs, keep);
+            pb_fill(&pb.p[i], keep);
+        }
+        pb_filled = ns;
+    } else if (rs > sizeof(pb_preset) || hl > PB_HDR)   /* each moved down, the first first */
+        for (i = 0; i < ns; i++)
+            pb_move(&pb.p[i], (const uint8_t *)&pb + hl + i * rs, keep);
+    pb.used &= ns >= 32u ? 0xFFFFFFFFu : (1u << ns) - 1u;
+    for (i = 0; i < PB_USER; i++) {          /* the rest empty; a damaged preset emptied (never on the engine) */
+        if (i >= ns || !fx_rec_ok(&pb.p[i].fx)) { pb_defaults(&pb.p[i]); pb.used &= ~(1u << i); }
+        {                                    /* a name of other letters: those spaces */
+            char t[PB_NAME_N + 1u];
+            memcpy(t, pb.p[i].name, PB_NAME_N);
+            t[PB_NAME_N] = 0;
+            pb_name_put(pb.p[i].name, t);
+        }
+    }
+    pb_unlock |= pb.unlock | set.npc_unlock;
+    if (pb.active >= PB_SLOTS || !pb_open(pb.active)) pb.active = 0;
+    pb_head();
+}
+static int pb_commit(uint32_t what)      /* the bank and / or the settings written now, with whatever else is owed: 0 ok */
+{
+    int bad = 0;
+    what |= pb_owe;
+    pb.unlock = pb_unlock;
+    set.npc_unlock = pb_unlock;
+    if (what & PB_OWE_BANK) bad |= plat_store_save(OBJ_PRESETS, &pb, PB_BYTES) != 0;
+    if (what & PB_OWE_SET) {
+        if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) set_dirty = 0;
+        else bad = 1;
+    }
+    pb_owe = bad ? (uint8_t)what : 0u;       /* (a failed write still owed: tried again later) */
+    return bad ? -1 : 0;
+}
+static void pb_say_slot(const char *a, uint32_t s)   /* "05 NAME" after a */
+{
+    char t[24], n[PB_NAME_N + 6u];
+    pb_num(s, t);
+    text_cat(t, " ");
+    pb_name_of(s, n);
+    text_cat(t, n);
+    if (pb_npc(s) && !pb_open(s)) text_cat(t, " LOCKED");
+    app_say(a, t);
+}
+static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked (kept at the next quiet moment) */
+{
+    const uint8_t b = (uint8_t)(1u << (n % PB_NPCS));
+    if (pb_unlock & b) return;
+    pb_unlock |= b;
+    pb_owe |= PB_OWE_BANK | PB_OWE_SET;
+    pb_say_slot("PRESET UNLOCKED", PB_USER + n % PB_NPCS);
+}
+static void pb_recall(uint32_t s)        /* slot s's knobs on the engine (diffed), the active slot from now on */
+{
+    pb_preset p;
+    if (sc_evq_room(&sc_keys_q) < FX_SWITCH_EVENTS) { pb_load_to = (uint8_t)(s + 1u); return; }   /* (whole, or later) */
+    pb_load_to = 0;
+    pb_get(s, &p);
+    fx_switch_to(&p.fx);
+    pb.active = (uint8_t)s;
+    set.fx = p.fx;                           /* (SAVE unlit: the knobs are the slot's) */
+    pb_owe |= PB_OWE_BANK | PB_OWE_SET;
+    pb_loads++;
+    pb_say_slot("LOADED", s);
+}
+static int pb_store(uint32_t s)          /* the knobs into the player's slot s, the active one from now on: written now */
+{
+    pb_preset *p = &pb.p[s];
+    fx_snap_to(&p->fx);
+    pb.used |= 1u << s;
+    pb.active = (uint8_t)s;
+    set.fx = p->fx;
+    if (pb_commit(PB_OWE_BANK | PB_OWE_SET)) { app_say("SAVE", "FAILED"); return -1; }
+    pb_say_slot("SAVED", s);
+    return 0;
+}
+static void pb_copy(uint32_t from, uint32_t to)   /* a slot (a player's, an unlocked NPC's) into a player's slot */
+{
+    pb_get(from, &pb.p[to]);
+    pb.used |= 1u << to;
+    if (pb_commit(PB_OWE_BANK)) { app_say("COPY", "FAILED"); return; }
+    pb_say_slot("COPIED", to);
+}
+static void pb_erase(uint32_t s)
+{
+    pb_defaults(&pb.p[s]);
+    pb.used &= ~(1u << s);
+    if (pb_commit(PB_OWE_BANK)) { app_say("ERASE", "FAILED"); return; }
+    pb_say_slot("ERASED", s);
+}
+static void pb_close(void)
+{
+    ui.pb = 0;
+    ui.redraw = 1;
+}
+static void pb_cursor_say(void) { pb_say_slot(ui.pb_cur == pb.active ? "SLOT ACTIVE" : "SLOT", ui.pb_cur); }
+static int pb_ro(uint32_t s)             /* an NPC's slot: never written (said); 1 refused */
+{
+    if (!pb_npc(s)) return 0;
+    pb_ro_refused++;
+    app_say("READ ONLY", PB_NPC_NAME[s - PB_USER]);
+    return 1;
+}
+static void save_hold(int locked)        /* SAVE held a second: the knobs into the active slot, at once */
+{
+    if (locked) { save_refused++; app_say("SAVE LOCKED", "NPC'S SET"); return; }   /* (side B: the NPC's knobs) */
+    if (pb_ro(pb.active)) return;
+    (void)pb_store(pb.active);
+    if (ui.pb) ui.pb_cur = pb.active;
+    ui.redraw = 1;
+}
+static void save_tap(int locked)         /* SAVE tapped: the bank opened (NAME: its name kept), or shut */
+{
+    if (locked) { save_refused++; app_say("SAVE LOCKED", "NPC'S SET"); return; }
+    if (ui.pb == PB_NAME) { (void)pb_button(B_EDIT); return; }
+    if (ui.pb) { pb_close(); app_say("PRESETS", "CLOSED"); return; }
+    ui.pb = PB_BROWSE;
+    ui.pb_cur = pb.active;
+    ui.redraw = 1;
+    pb_cursor_say();
+}
+static int pb_button(uint32_t k)         /* the bank up, a button: 1 its own (done); 0 the bank shut, the button its own */
+{
+    const uint32_t s = ui.pb_cur;
+    ui.redraw = 1;
+    if (ui.pb == PB_CONFIRM) {               /* PLAY: yes; any other button: no */
+        ui.pb = PB_BROWSE;
+        if (k != B_PLAY) { app_say("CANCELLED", ""); return 1; }
+        if (ui.pb_op == PB_OP_STORE) (void)pb_store(s); else pb_erase(s);
+        return 1;
+    }
+    if (ui.pb == PB_COPY) {                  /* PLAY: copied to the slot picked; HOME or another: back */
+        ui.pb = PB_BROWSE;
+        if (k == B_PLAY) pb_copy(s, ui.pb_to); else app_say("COPY", "CANCELLED");
+        return 1;
+    }
+    if (ui.pb == PB_NAME) {                  /* EDIT / PLAY: kept; OCT-: cleared from the cursor on; HOME: back */
+        if (k == B_EDIT || k == B_PLAY) {
+            char t[PB_NAME_N + 1u];
+            memcpy(t, ui.pb_name, PB_NAME_N); t[PB_NAME_N] = 0;
+            pb_name_put(pb.p[s].name, t);
+            ui.pb = PB_BROWSE;
+            if (pb_commit(PB_OWE_BANK)) app_say("NAME", "FAILED"); else pb_say_slot("NAMED", s);
+        } else if (k == B_OCTDN) {
+            memset(ui.pb_name + ui.pb_pos, ' ', PB_NAME_N - ui.pb_pos);
+            app_say("NAME", "CLEARED");
+        } else if (k == B_HOME) {
+            ui.pb = PB_BROWSE;
+            app_say("NAME", "CANCELLED");
+        } else
+            return 1;                        /* (the rest wait: the name is being made) */
+        return 1;
+    }
+    if (k == B_PLAY) {                       /* LOAD */
+        if (!pb_open(s)) { pb_lock_refused++; pb_say_slot("LOCKED", s); }
+        else if (!pb_used(s)) app_say("EMPTY", "NOTHING TO LOAD");
+        else pb_recall(s);
+    } else if (k == B_REC) {                 /* STORE: the knobs here (a used slot not the active one: asked first) */
+        if (pb_ro(s)) return 1;
+        if (pb_used(s) && s != pb.active) { ui.pb = PB_CONFIRM; ui.pb_op = PB_OP_STORE; pb_say_slot("OVERWRITE? PLAY", s); }
+        else (void)pb_store(s);
+    } else if (k == B_ARP) {                 /* COPY: to a player's slot (PRESET picks it) */
+        if (!pb_open(s)) { pb_lock_refused++; pb_say_slot("LOCKED", s); return 1; }
+        if (!pb_used(s)) { app_say("EMPTY", "NOTHING TO COPY"); return 1; }
+        ui.pb = PB_COPY;
+        ui.pb_to = (uint8_t)(pb_npc(s) ? 0u : s);
+        while (ui.pb_to < PB_USER - 1u && (pb.used >> ui.pb_to & 1u)) ui.pb_to++;   /* (the first empty from there) */
+        pb_say_slot("COPY TO", ui.pb_to);
+    } else if (k == B_EDIT) {                /* NAME */
+        if (pb_ro(s)) return 1;
+        ui.pb = PB_NAME;
+        ui.pb_pos = 0;
+        memset(ui.pb_name, ' ', PB_NAME_N);
+        for (uint32_t i = 0; i < PB_NAME_N && pb.p[s].name[i]; i++) ui.pb_name[i] = pb.p[s].name[i];
+        app_say("NAME", "K1 MOVES K2 LETTER");
+    } else if (k == B_OCTDN) {               /* ERASE (asked first) */
+        if (pb_ro(s)) return 1;
+        if (!pb_used(s)) { app_say("EMPTY", ""); return 1; }
+        ui.pb = PB_CONFIRM; ui.pb_op = PB_OP_ERASE;
+        pb_say_slot("ERASE? PLAY", s);
+    } else if (k == B_HOME) {
+        pb_close();
+        app_say("PRESETS", "CLOSED");
+    } else if (k == B_OCTUP) {
+        ;                                    /* (spare) */
+    } else {
+        pb_close();
+        return 0;
+    }
+    return 1;
+}
+static int pb_turn(uint32_t k, int32_t e)   /* the bank up, an encoder: 1 its own */
+{
+    const int nav = k == EN_SELECT || k == EN_PRESET || k == EN_ALGO;
+    if (ui.pb == PB_NAME && (k == EN_K1 || k == EN_ALGO)) {   /* the letter the cursor is on */
+        char t[4] = {0};
+        ui.pb_pos = (uint8_t)sc_art_clamp((int32_t)ui.pb_pos + e, 0, PB_NAME_N - 1);
+        int_text(ui.pb_pos + 1, t);
+        app_say("LETTER", t);
+        return 1;
+    }
+    if (ui.pb == PB_NAME && (k == EN_K2 || k == EN_PRESET)) {   /* ...its letter (PB_CH's, round) */
+        char t[2];
+        const int32_t c = ((int32_t)pb_ch(ui.pb_name[ui.pb_pos]) + e % (int32_t)PB_NCH + (int32_t)PB_NCH) % (int32_t)PB_NCH;
+        ui.pb_name[ui.pb_pos] = PB_CH[c];
+        t[0] = PB_CH[c] == ' ' ? '_' : PB_CH[c]; t[1] = 0;
+        app_say("LETTER", t);
+        return 1;
+    }
+    if (ui.pb == PB_NAME) return k != EN_K3 && k != EN_K4 ? 1 : 0;
+    if (!nav) return 0;                      /* (K1..K4: the knobs' bank, as before) */
+    if (ui.pb == PB_COPY) {
+        ui.pb_to = (uint8_t)sc_art_clamp((int32_t)ui.pb_to + e, 0, PB_USER - 1);
+        pb_say_slot("COPY TO", ui.pb_to);
+    } else if (ui.pb == PB_BROWSE) {
+        ui.pb_cur = (uint8_t)sc_art_clamp((int32_t)ui.pb_cur + e, 0, PB_SLOTS - 1);
+        pb_cursor_say();
+    }
+    return 1;
+}
+static void pb_frame(void)               /* each frame: a LOAD waiting for room; the store's due at a quiet moment */
+{
+    static uint32_t next;
+    const sc_clash *cl = &sc_eng.clash;
+    const uint32_t now = plat_ms();
+    if (pb_load_to) {
+        if (sc_ok && (ui.npc_fx || npc_on())) pb_load_to = 0;   /* (side B began: the NPC's knobs) */
+        else pb_recall(pb_load_to - 1u);
+    }
+    if (pb_owe && (int32_t)(now - next) >= 0 && (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
+        && !app_file_busy()) {
+        next = now + 5000u;                  /* (a failed write: tried again in 5 s) */
+        (void)pb_commit(0);
+    }
+}
+static void pb_draw(void)                /* the bank: 8 slots round the cursor, the active one marked; its buttons */
+{
+    char t[32], n[PB_NAME_N + 6u];
+    uint32_t i, top = ui.pb_cur > 3u ? ui.pb_cur - 3u : 0u;
+    static const char *const MODE[5] = {"", "PRESETS", "NAME", "COPY TO", "SURE?"};
+    if (top > PB_SLOTS - 8u) top = PB_SLOTS - 8u;
+    cv_begin(240, 144, C_BLACK);
+    cv_text(10, 0, &FONT_B, MODE[ui.pb < 5u ? ui.pb : 0u], C_WHITE);
+    pb_num(pb.active, t);
+    { char a[16] = "ACTIVE "; text_cat(a, t); cv_text(230 - text_w(&FONT_XS, a), 4, &FONT_XS, a, C_GRAY); }
+    for (i = 0; i < 8u; i++) {
+        const uint32_t s = top + i, y = 20u + i * 15u;
+        const int cur = s == (ui.pb == PB_COPY ? ui.pb_to : ui.pb_cur), lock = !pb_open(s);
+        const uint16_t fg = cur ? C_BLACK : lock || !pb_used(s) ? C_DIM : C_WHITE;
+        if (cur) cv_rect(4, (int32_t)y, 232, 15, C_HI);
+        pb_num(s, t);
+        cv_text(8, (int32_t)y, &FONT_XS, t, fg);
+        if (ui.pb == PB_NAME && s == ui.pb_cur) {   /* the name being made, its letter underlined */
+            memcpy(n, ui.pb_name, PB_NAME_N); n[PB_NAME_N] = 0;
+            cv_text(30, (int32_t)y, &FONT_XS, n, fg);
+            { char c[2] = {n[ui.pb_pos], 0}; n[ui.pb_pos] = 0;
+              cv_rect(30 + text_w(&FONT_XS, n), (int32_t)y + 13, c[0] == ' ' ? 4 : text_w(&FONT_XS, c), 2, C_BLACK); }
+        } else {
+            pb_name_of(s, n);
+            cv_text(30, (int32_t)y, &FONT_XS, n, fg);
+        }
+        cv_text(232 - text_w(&FONT_XS, lock ? "LOCKED" : pb_npc(s) ? "NPC" : s == pb.active ? "ACTIVE" : ""), (int32_t)y, &FONT_XS,
+                lock ? "LOCKED" : pb_npc(s) ? "NPC" : s == pb.active ? "ACTIVE" : "", fg);
+    }
+    cv_blit(0, 36);
+    cv_begin(240, 60, C_BLACK);
+    if (ui.pb == PB_NAME) {
+        cv_text(8, 4, &FONT_XS, "K1 MOVE  K2 LETTER  OCT- CLEAR", C_GRAY);
+        cv_text(8, 22, &FONT_XS, "EDIT / SAVE KEEP  HOME CANCEL", C_GRAY);
+    } else if (ui.pb == PB_COPY) {
+        cv_text(8, 4, &FONT_XS, "PRESET PICKS THE SLOT", C_GRAY);
+        cv_text(8, 22, &FONT_XS, "PLAY COPY  ANY OTHER CANCEL", C_GRAY);
+    } else if (ui.pb == PB_CONFIRM) {
+        cv_text(8, 4, &FONT_XS, ui.pb_op == PB_OP_STORE ? "OVERWRITE THIS SLOT?" : "ERASE THIS SLOT?", C_HI);
+        cv_text(8, 22, &FONT_XS, "PLAY YES  ANY OTHER NO", C_GRAY);
+    } else {
+        cv_text(8, 4, &FONT_XS, "PLAY LOAD  REC STORE  ARP COPY", C_GRAY);
+        cv_text(8, 22, &FONT_XS, "EDIT NAME  OCT- ERASE  SAVE EXIT", C_GRAY);
+        cv_text(8, 40, &FONT_XS, "HOLD SAVE: SAVE TO ACTIVE", C_DIM);
+    }
+    cv_blit(0, 180);
+}
+
 /* side B's NPC this volley: the crew standing (side A's wins knock them out in order) in turn, a pair of volleys each */
 static uint32_t npc_battler(const sc_clash *cl)   /* the round's NPC: the standing ones in turn, a round each */
 {
@@ -2968,6 +3421,7 @@ void app_frame(void)
         ui.clash_rej = rej;                  /* (a panic clears them: taken as they are) */
         ui.clash_ns = ns;
     }
+    pb_frame();                              /* the bank: a LOAD waiting for room; what it owes the store, when quiet */
     if (set_reset_say) {                     /* a saved record was refused: said once */
         set_reset_say = 0;
         app_say("SETTINGS", "RESET");
@@ -3434,6 +3888,42 @@ int app_expect(const char *what, int *got)
         *got = (int)knob_locked;
     else if (!strcmp(what, "sc_save_refused")) /* SAVE pressed during side B (the NPC's preset up): refused */
         *got = (int)save_refused;
+    else if (!strcmp(what, "pb_mode"))       /* the preset bank's screen: 0 shut, 1 BROWSE, 2 NAME, 3 COPY, 4 CONFIRM */
+        *got = ui.pb;
+    else if (!strcmp(what, "pb_cur"))        /* ...its cursor's slot (0..31) */
+        *got = ui.pb_cur;
+    else if (!strcmp(what, "pb_active"))     /* the active slot */
+        *got = pb.active;
+    else if (!strcmp(what, "pb_used"))       /* the player's slots holding a preset, a bit each */
+        *got = (int)pb.used;
+    else if (!strcmp(what, "pb_unlock"))     /* the NPCs' presets unlocked, a bit each (RAM: both copies OR'd) */
+        *got = pb_unlock;
+    else if (!strcmp(what, "pb_unlock_set")) /* ...the settings' copy */
+        *got = set.npc_unlock;
+    else if (!strcmp(what, "pb_owe"))        /* what the store is owed (1 the bank, 2 the settings) */
+        *got = pb_owe;
+    else if (!strcmp(what, "pb_from_ver"))   /* the last load's bank version (0: none, made anew) */
+        *got = pb_from_ver;
+    else if (!strcmp(what, "pb_migrated"))   /* ...made from the one saved preset (no bank yet) */
+        *got = pb_migrated;
+    else if (!strcmp(what, "pb_reset"))      /* ...a bank it could not read (made anew) */
+        *got = pb_reset;
+    else if (!strcmp(what, "pb_filled"))     /* ...its slots default-filled (a shorter, older preset) */
+        *got = (int)pb_filled;
+    else if (!strcmp(what, "pb_ro_refused")) /* writes refused on an NPC's slot (read-only) */
+        *got = (int)pb_ro_refused;
+    else if (!strcmp(what, "pb_lock_refused")) /* loads / copies refused on a locked NPC slot */
+        *got = (int)pb_lock_refused;
+    else if (!strcmp(what, "pb_loads"))      /* recalls done */
+        *got = (int)pb_loads;
+    else if (!strncmp(what, "pb_fxv1_", 8) || !strncmp(what, "pb_eq0_", 7) || !strncmp(what, "pb_sync_", 8)
+             || !strncmp(what, "pb_name0_", 9)) {   /* slot N's ECHO INTENS, SUB EQ, TEMPO SYNC, its name's first letter */
+        const char *u = strrchr(what, '_') + 1;
+        const uint32_t sl = (uint32_t)atoi(u) % PB_SLOTS;
+        pb_preset q;
+        pb_get(sl, &q);
+        *got = what[3] == 'f' ? q.fx.fxv[1] : what[3] == 'e' ? q.fx.eq[0] : what[3] == 's' ? q.fx.se_sync : q.name[0];
+    }
     else if (!strcmp(what, "sc_npc_rides"))  /* side B: the NPC pulled its echo back (the meter red 3 s) */
         *got = (int32_t)npc_rides;
     else if (!strcmp(what, "sc_npc_fx"))     /* CLASH: the NPC preset on the knobs (1 + SPEAKER / SELECTOR / MC), 0 the player's */
@@ -3492,6 +3982,12 @@ int app_expect(const char *what, int *got)
 }
 /* btin tone AMP: the paced tone feeds the Bluetooth input (AMP 1..32767, from now); btin off: the source stops
  * (the ring drains and the input fades out, an underrun). */
+void app_host_reboot(void)                /* the bank's RAM forgotten (the store kept): its unlocks only from the store */
+{
+    pb_unlock = 0; pb_owe = 0; pb_load_to = 0;
+    pb_ro_refused = pb_lock_refused = pb_loads = 0;
+    ui.pb = 0; ui.save_t = 0;
+}
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {
     (void)c; (void)d;
@@ -3508,6 +4004,23 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         e.d1 = (uint8_t)atoi(a); e.d2 = (uint8_t)(b ? atoi(b) : 0);
         clash_send(e);
         return 1;
+    }
+    if (!strcmp(cmd, "pbank")) {             /* pbank wipe: no bank (as before it, the one saved preset only);
+                                              * pbank old RS: the bank rewritten as an older firmware's, RS bytes a preset */
+        static uint8_t o[sizeof pb];
+        if (!strcmp(a, "wipe")) { plat_store_save(OBJ_PRESETS, o, 0); return 1; }
+        if (!strcmp(a, "old")) {
+            const uint32_t rs = (uint32_t)atoi(b);
+            uint32_t i;
+            pbank_t h = pb;
+            if (rs < 1u || rs > sizeof(pb_preset)) return 0;
+            h.version = 0; h.rec_size = (uint16_t)rs;
+            memcpy(o, &h, PB_HDR);
+            for (i = 0; i < PB_USER; i++) memcpy(o + PB_HDR + i * rs, &pb.p[i], rs);
+            plat_store_save(OBJ_PRESETS, o, PB_HDR + PB_USER * rs);
+            return 1;
+        }
+        return 0;
     }
     if (strcmp(cmd, "btin")) return 0;
     if (!strcmp(a, "tone")) {

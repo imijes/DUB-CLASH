@@ -26,9 +26,10 @@
 int template_ble_off(void);
 
 /* the store: the app's objects, the panel calibration (the platform's) and Bluetooth's address and pairing among
- * them, and their flash offsets */
-enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_NOBJ };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
+ * them, and their flash offsets; OBJ_PRESETS, the Dub Preamp preset bank (pbank_t, app.c), in the data area under
+ * the panel's (numbered after OBJ_BLE: an object keeps its number from one release to the next) */
+enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_PRESETS, OBJ_NOBJ };
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0xDA000u}
 #define APP_STORE_BOUNCE 1   /* the store's driver buffer one 256 B page, not a whole payload (base storage.c: -3,584 B
                               * RAM, same flash and results; not with backup = true). Remove to revert */
 
@@ -53,3 +54,6 @@ int app_expect(const char *what, int *got);
 /* the host simulator's own commands (host/plat_host.c): btin tone AMP | btin off (app.c) */
 #define APP_HOST_CMD
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d);
+/* what a host "reboot" forgets of the app's RAM (host/plat_host.c): the preset bank's RAM state (app.c) */
+#define APP_HOST_REBOOT
+void app_host_reboot(void);

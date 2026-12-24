@@ -75,7 +75,9 @@ release REC
 wait 40
 said BPM SYNC AUTO
 expect sc_clk_auto 1
-tap SAVE
+press SAVE
+wait 1050
+release SAVE
 wait 30
 reboot
 wait 1200
