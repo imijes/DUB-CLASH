@@ -80,6 +80,17 @@ tap HOME
 wait 30
 expect sc_page 1
 expect sc_clash 1
+# SEQ mid-round: the clash page stays (no main page, no READY again), a hint said
+expect sc_page 1
+expect sc_cue_sfx 1
+expect sc_clash 1
+tap SEQ
+wait 30
+said CLASH ON
+expect sc_page 1
+expect sc_clash 1
+wait 3000
+expect sc_cue_sfx 1
 press HOME
 wait 1100
 release HOME

@@ -1241,6 +1241,11 @@ static void input(void)
         if (ui.pb && pb_button(k))           /* the bank up: its own buttons; another closes it, then does its own */
             continue;
         if (k == B_SEQ) {                    /* the clash page, straight to its stage view */
+            if (sc_eng.clash.state != SC_CLASH_IDLE && sc_eng.clash.state != SC_CLASH_DONE) {   /* in a round: the page */
+                if (!ui.page) { ui.page = ui.stage = 1u; ui.redraw = 1; }   /* stays (no READY: the match is on) */
+                app_say("CLASH ON", "HOLD HOME: ABORT");
+                continue;
+            }
             ui.page ^= 1u;
             ui.stage = ui.page;
             ui.home_t = 0;                   /* (the knobs keep their bank) */

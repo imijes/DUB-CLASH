@@ -90,13 +90,10 @@ release SEL
 wait 300
 expect sc_stage_groove 1
 shot stage-play.png
-# off the page the art stops; back on it, it is painted whole again
+# SEQ mid-round: the clash page stays, the stage up (the match is on: HOLD HOME aborts)
 tap SEQ
 wait 30
-expect sc_page 0
-wait 600
-shot stage-main.png
-tap SEQ
+expect sc_page 1
 wait 2500
 expect sc_stage 1
 shot stage-back.png
