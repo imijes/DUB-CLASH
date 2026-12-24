@@ -69,9 +69,8 @@ tap GLO
 tap GLO
 tap GLO
 tap GLO
-tap GLO
 wait 30
-expect sc_glo 6
+expect sc_glo 5
 turn SELECT 1
 wait 30
 expect set_tips_off 1

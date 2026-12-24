@@ -31,7 +31,7 @@ void sc_clkauto_set(sc_clkauto *a, sc_clocksrc *s, sc_clock *c, int on);
 void sc_clkauto_onset(sc_clkauto *a, uint32_t tick);   // a strong onset fed this block
 // once a block, after the events and the BPM feed (b may be NULL): the tier, a source switch, the bar edge
 void sc_clkauto_block(sc_clkauto *a, sc_clocksrc *s, sc_clock *c, sc_bpm *b, uint32_t n);
-// CC 40 BPM SYNC (one-shot track's channel): 0..31 off (DISPLAY, AUTO off), 32..63 ARM, 64..95 FOLLOW, 96..127 AUTO
+// CC 40 BPM SYNC (clash track's channel): 0..31 off (DISPLAY, AUTO off), 32..63 ARM, 64..95 FOLLOW, 96..127 AUTO
 #define SC_CC_BPM_SYNC 40
 #define SC_CC_BPM_SAY  41   // a debug aid, off by default: >= 64, the screen says the BPM / clock when they move (app.c)
 static inline int sc_clkauto_follow(const sc_clkauto *a) { return a->on && a->tier == SC_CLKA_AUDIO; }

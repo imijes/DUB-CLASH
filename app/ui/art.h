@@ -189,11 +189,9 @@ static inline sc_art_rect sc_art_clip_box(uint32_t clip)   // a baked clip's fra
 }
 static inline sc_art_rect sc_art_idle_box(uint32_t chr) { return sc_art_clip_box(SC_ART_IDLE[chr % SC_ART_CHARS]); }
 /* Player1's combo attacks, a zoom (2x) on it each: Attack1..3 by side A's hype tier in an active round (base + 0,
- * 1, 2 and up: SC_ART_COMBO_BANK with a riddim bank; without one stamps are refused and three pull-ups are all a round
- * has, so SC_ART_COMBO_NO_BANK), each tier once a round, one combo at a time, from the wide shot at rest (a jump in
- * hype plays the tier it reached); the window on all three's frames */
-#define SC_ART_COMBO_BANK 3u
-#define SC_ART_COMBO_NO_BANK 1u
+ * 1, 2 and up: SC_ART_COMBO_BASE, as three pull-ups are all a round has), each tier once a round, one combo at a
+ * time, from the wide shot at rest (a jump in hype plays the tier it reached); the window on all three's frames */
+#define SC_ART_COMBO_BASE 1u
 static inline uint32_t sc_art_combo_tier(uint32_t hype, uint32_t base)   // 0: none, 1..3: Attack1..3
 {
     return hype < base ? 0u : hype - base >= 2u ? 3u : hype - base + 1u;
@@ -367,15 +365,15 @@ static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wi
     return SC_ART_CAM_IDLE;
 }
 /* The crew's groove: on their own turn (side B) those standing play their idle cycle; on side A's they hold its frame
- * 0 (a stare-down) until side A's hype this round (stamps + pull-ups, less its repeat penalty) reaches
+ * 0 (a stare-down) until side A's hype this round (its pull-ups) reaches
  * SC_ART_HYPE_UNLOCK. No clash on (idle, done): they groove. Player1 always plays. */
 #define SC_ART_HYPE_UNLOCK 2u
 /* The attacks: Player1's Attack1 on each side A round win (the camera wide first, at rest; the knock-out after it),
  * side B's NPC dubbing's on each of its tricks (app.c npc_turn; the camera at rest on it). Each plays once, then the
  * idle again: never started on a pass a move or cut draws. */
-static inline uint32_t sc_art_crew_groove(uint32_t live, uint32_t side, uint32_t stamps, uint32_t reloads, uint32_t pen)
+static inline uint32_t sc_art_crew_groove(uint32_t live, uint32_t side, uint32_t pulls)
 {
-    return !live || side || stamps + reloads >= pen + SC_ART_HYPE_UNLOCK;
+    return !live || side || pulls >= SC_ART_HYPE_UNLOCK;
 }
 static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // keep and dim, by the knock-outs
 {

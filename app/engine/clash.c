@@ -3,30 +3,16 @@
 
 void sc_clash_defaults(sc_clash_cfg *cfg)
 {
-    cfg->arm_ticks = 96u; cfg->round_ticks = 16u * 96u; cfg->reload_ticks = 24u; cfg->stamp_cooldown = 24u;
-    cfg->crew = SC_CLASH_CREW; cfg->max_reloads = 3u; cfg->max_stamps = 4u; cfg->stamp_idx = 0u; cfg->stamp_vel = 127u;
-    cfg->riddim = SC_CLASH_NO_RIDDIM; cfg->repeat_pen = 1u; cfg->chain = 0u;
-}
-
-int sc_clash_can_select(const sc_clash *c) { return c->state == SC_CLASH_IDLE || c->state == SC_CLASH_JUDGE || c->state == SC_CLASH_DONE; }
-
-static void mask_clear(uint32_t *m) { for (uint32_t i = 0; i < SC_CLASH_MASK_WORDS; i++) m[i] = 0; }
-static int  mask_take(uint32_t *m, uint8_t i) { uint32_t b = 1u << (i & 31u), had = m[i >> 5] & b; m[i >> 5] |= b; return had != 0; }
-static int  mask_has(const uint32_t *m, uint8_t i) { return (m[i >> 5] >> (i & 31u)) & 1u; }
-
-static void fresh(sc_clash *c)    // a new clash: no riddim played, no plates stamped, no penalties
-{
-    mask_clear(c->played); mask_clear(c->plates[0]); mask_clear(c->plates[1]);
-    c->repeats = c->pen[0] = c->pen[1] = 0; c->a_riddim = SC_CLASH_NO_RIDDIM; c->ndub = 0; c->dub = (sc_clash_dub){0, 0, 0, 0, 0, 0};
+    cfg->arm_ticks = 96u; cfg->round_ticks = 16u * 96u; cfg->reload_ticks = 24u; cfg->call_cooldown = 24u;
+    cfg->crew = SC_CLASH_CREW; cfg->max_reloads = 3u; cfg->chain = 0u;
 }
 
 void sc_clash_reset(sc_clash *c)
 {
-    c->state = SC_CLASH_IDLE; c->side = c->round = c->reloads = c->stamps = c->cues = 0;
-    c->t0 = c->last_stamp = c->lead = 0; c->wins[0] = c->wins[1] = c->draws = 0; c->rejected = c->no_slot = 0;
+    c->state = SC_CLASH_IDLE; c->side = c->round = c->reloads = c->cues = 0;
+    c->t0 = c->lead = 0; c->wins[0] = c->wins[1] = c->draws = 0; c->rejected = 0;
     for (uint32_t i = 0; i < SC_CLASH_LOG; i++) c->log[i] = (sc_clash_step_log){0, 0, 0};
     c->nlog = 0;
-    fresh(c);
 }
 
 void sc_clash_init(sc_clash *c, const sc_clash_cfg *cfg)
@@ -49,35 +35,16 @@ static uint32_t to_bar(const sc_clash *c, uint32_t end)   // chain: ticks from e
 
 static void arm(sc_clash *c, uint32_t tick)
 {
-    c->reloads = c->stamps = 0; go(c, SC_CLASH_ARMED, tick); c->lead = to_bar(c, tick + c->cfg.arm_ticks);
+    c->reloads = 0; go(c, SC_CLASH_ARMED, tick); c->lead = to_bar(c, tick + c->cfg.arm_ticks);
 }
 
-static void round_start(sc_clash *c, uint32_t tick)   // a fresh volley: repeat tracking, the cue, PLAYING
+static void round_start(sc_clash *c, uint32_t tick)   // a fresh volley: the cue, PLAYING
 {
-    const int answer = c->cfg.chain && c->side == 1u && c->cfg.riddim == c->a_riddim;   // round lock: B on A's riddim
-    if (c->side == 0u) c->a_riddim = c->cfg.riddim;
-    if (!answer && c->cfg.riddim != SC_CLASH_NO_RIDDIM && mask_take(c->played, c->cfg.riddim)) {
-        if (c->repeats < 255u) c->repeats++;
-        c->pen[c->side] = (uint8_t)(c->pen[c->side] + c->cfg.repeat_pen < 255u ? c->pen[c->side] + c->cfg.repeat_pen : 255u);
-    }
     c->cues |= SC_CUE_ROUND_START; go(c, SC_CLASH_PLAYING, tick);
 }
 
 static int refuse(sc_clash *c) { c->rejected++; return 0; }
 int sc_clash_refuse(sc_clash *c) { return refuse(c); }
-
-int sc_clash_stamp(sc_clash *c, int slot_ok, uint32_t tick)
-{
-    sc_clash_step(c, tick);
-    if (c->state != SC_CLASH_PLAYING || c->stamps >= c->cfg.max_stamps
-        || (c->stamps && tick - c->last_stamp < c->cfg.stamp_cooldown)) return refuse(c);
-    if (!slot_ok) { c->no_slot++; return refuse(c); }
-    c->stamps++; c->last_stamp = tick; c->cues |= SC_CUE_STAMP;
-    uint8_t slot = c->cfg.stamp_idx;
-    c->dub = (sc_clash_dub){ tick, c->round, c->side, c->cfg.riddim, slot, (uint8_t)!mask_has(c->plates[c->side ^ 1u], slot) };
-    mask_take(c->plates[c->side], slot); c->ndub++;
-    return 1;
-}
 
 int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
 {
@@ -85,13 +52,12 @@ int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
     switch (cmd) {
     case SC_CLASH_START:
         if (c->state != SC_CLASH_IDLE && c->state != SC_CLASH_DONE) return refuse(c);
-        c->side = c->round = 0; c->wins[0] = c->wins[1] = c->draws = 0; fresh(c);
+        c->side = c->round = 0; c->wins[0] = c->wins[1] = c->draws = 0;
         arm(c, tick); return 1;
     case SC_CLASH_CMD_RELOAD:
         if (c->state != SC_CLASH_PLAYING || c->reloads >= c->cfg.max_reloads) return refuse(c);
         c->reloads++; c->cues |= SC_CUE_RELOAD; go(c, SC_CLASH_RELOAD, tick);
         c->lead = to_bar(c, tick + c->cfg.reload_ticks); return 1;   // chain: the restart lands on a bar line
-    case SC_CLASH_STAMP: return sc_clash_stamp(c, 1, tick);
     case SC_CLASH_VERDICT:
         if (c->state != SC_CLASH_JUDGE || arg > SC_CLASH_SIDES) return refuse(c);
         if (arg < SC_CLASH_SIDES) c->wins[arg]++; else c->draws++;
@@ -118,7 +84,7 @@ void sc_clash_step(sc_clash *c, uint32_t tick)
             c->cues |= SC_CUE_ROUND_END;
             if (c->cfg.chain && c->side == 0u) {   // Clash mode: side B's volley, now; judged after it
                 if (c->round < 254u) c->round++;
-                c->side = 1u; c->reloads = c->stamps = 0; round_start(c, end);
+                c->side = 1u; c->reloads = 0; round_start(c, end);
             } else go(c, SC_CLASH_JUDGE, end);
         } else return;
     }
@@ -143,13 +109,9 @@ uint32_t sc_clash_digest(const sc_clash *c)
 {
     uint32_t h = 2166136261u;
     h = fnv(h, c->state); h = fnv(h, c->side); h = fnv(h, c->round); h = fnv(h, c->reloads);
-    h = fnv(h, c->stamps); h = fnv(h, c->cues); h = fnv(h, c->t0); h = fnv(h, c->last_stamp);
-    h = fnv(h, c->wins[0]); h = fnv(h, c->wins[1]); h = fnv(h, c->draws); h = fnv(h, c->rejected); h = fnv(h, c->no_slot);
-    h = fnv(h, c->nlog);
-    for (uint32_t i = 0; i < SC_CLASH_MASK_WORDS; i++) { h = fnv(h, c->played[i]); h = fnv(h, c->plates[0][i]); h = fnv(h, c->plates[1][i]); }
-    h = fnv(h, c->repeats); h = fnv(h, c->pen[0]); h = fnv(h, c->pen[1]); h = fnv(h, c->ndub); h = fnv(h, c->dub.tick);
-    h = fnv(h, (uint32_t)c->dub.round | (uint32_t)c->dub.side << 8 | (uint32_t)c->dub.riddim << 16 | (uint32_t)c->dub.slot << 24);
-    h = fnv(h, c->dub.excl); h = fnv(h, c->cfg.riddim); h = fnv(h, c->cfg.chain); h = fnv(h, c->lead);
+    h = fnv(h, c->cues); h = fnv(h, c->t0);
+    h = fnv(h, c->wins[0]); h = fnv(h, c->wins[1]); h = fnv(h, c->draws); h = fnv(h, c->rejected);
+    h = fnv(h, c->nlog); h = fnv(h, c->cfg.chain); h = fnv(h, c->lead);
     for (uint32_t i = 0; i < SC_CLASH_LOG; i++) { h = fnv(h, c->log[i].tick); h = fnv(h, c->log[i].from); h = fnv(h, c->log[i].to); }
     return h;
 }

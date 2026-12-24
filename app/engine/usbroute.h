@@ -15,7 +15,7 @@
 
 #define SC_USBR_FADE  441u      // samples: 10 ms each side
 #define SC_USBR_LEVEL 16384     // Q15: -6 dB into the dry block (the Bluetooth stream's nominal)
-#define SC_CC_USB_ROUTE 3       // one-shot channel: >= 64 on, else off
+#define SC_CC_USB_ROUTE 3       // clash channel: >= 64 on, else off
 enum { SC_USBR_OFF, SC_USBR_PLAY_DOWN, SC_USBR_IN_UP, SC_USBR_ON, SC_USBR_IN_DOWN, SC_USBR_PLAY_UP };
 
 typedef struct {

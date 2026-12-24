@@ -48,7 +48,7 @@
 #define SC_ECHO_CLEAR    32u       // tape samples cleared per output sample after a panic
 enum { SC_ECHO_FREE, SC_ECHO_D16, SC_ECHO_D8, SC_ECHO_D8D, SC_ECHO_D4, SC_ECHO_D4D, SC_ECHO_D2, SC_ECHO_NSYNC };
 
-// One-shot channel CCs (engine.c clash_cc), after the preamp's 20-25: 26 send, 27 REPEAT RATE (0 slow .. 127 fast),
+// Clash channel CCs (engine.c clash_cc), after the preamp's 20-25: 26 send, 27 REPEAT RATE (0 slow .. 127 fast),
 // 28 INTENSITY (0 .. 1.4), 29 heads (v >> 4: bit 0 head 1, bit 1 head 2, bit 2 head 3; 0 none), 30 PUSH (>= 64
 // held), 31 HOLD (>= 64 on), 85 sync (0-15 free, then 1/16 1/8 1/8. 1/4 1/4. 1/2 over the rest); the RE-201's other
 // knobs (sound controllers 6-10, then 80): 75 ECHO VOLUME, 76 INPUT (-12 .. +12 dB), 77 BASS, 78 TREBLE (64 flat),

@@ -22,21 +22,18 @@ expect sc_tune 1
 wait 4100
 expect sc_clash 2
 expect sc_clash_side 0
-expect sc_groove_on 0
 expect sc_tune_falls 0
-# the stream stops: the ring drains, the grace runs out, the synth comes in on the beat
+# the stream stops: the ring drains, the grace runs out: dropped (held silent), the round runs on
 btin off
 wait 900
 expect sc_tune 2
 expect sc_tune_falls 1
-expect sc_groove_on 1
 expect sc_dry_clips 0
-# it returns: clean for 0.5 s, then on the next bar line (2 s at 120 BPM) the stream takes it back
+# it returns: clean for 0.5 s, then on the next bar line (2 s at 120 BPM) the stream fades back in
 btin tone 16000
 wait 2700
 expect sc_tune 1
 expect sc_tune_backs 1
-expect sc_groove_on 0
 # 16 bars (32 s) from the start: side B's volley, no JUDGE between
 wait 30000
 expect sc_clash 2

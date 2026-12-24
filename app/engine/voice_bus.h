@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Shared voice-bus contract: every source (synth, MC bank, dub send) renders int16 mono into a
+// Shared voice-bus contract: every source (synth, siren, dub send) renders int16 mono into a
 // caller-owned block and the bus sums at 32 bits, then a DC blocker, an optional insert (the preamp, preamp.h), and
 // one cubic soft clip (the one saturation point), with health counters and meters before and after the clip.
 #ifndef SC_VOICE_BUS_H

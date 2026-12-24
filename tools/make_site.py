@@ -3,9 +3,8 @@
 """DUB CLASH's site: fm1-base's (base/tools/make_site.py: the front page, installer, emulator, manual, words,
 companion), then DUB CLASH's own pages beside them, which base's site has no place for yet
 (platform/site-app-pages.md), then every page in DUB CLASH's colours (app/site/theme.css) with the section tabs on
-top, as Bass Something 2's site does (Home, Emulator, Install, Riddims, Backup, Manual):
+top, as Bass Something 2's site does (Home, Emulator, Install, Backup, Manual):
 
-  dubplate/       the MIDI riddims importer, the dub-plate press (app/web/dubplate/: index.html, dubplate.js)
   backup/         base's backup page, the Backup tab (fm1.toml backup = true, app.h APP_BACKUP_OBJS): the settings
                   and the preset bank in one file, a restore confirmed on the FM-1, with DUB CLASH's notes
   companion/      base's companion page (not a tab): the settings alone as a file, for older settings-only backups; its
@@ -24,9 +23,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAGES = ("dubplate",)
-TABS = (("", "Home"), ("emu/", "Emulator"), ("install/", "Install"), ("dubplate/", "Riddims"),
-        ("backup/", "Backup"), ("manual/", "Manual"))
+PAGES = ()                     # DUB CLASH's own pages under app/web/ (none now: the dub-plate press is gone)
+TABS = (("", "Home"), ("emu/", "Emulator"), ("install/", "Install"), ("backup/", "Backup"), ("manual/", "Manual"))
 URL = "https://imijes.github.io/DUB-CLASH/"
 META = {
     "": ("DUB CLASH: a dub sound-system clash for the M-VAVE FM-1",
@@ -138,7 +136,7 @@ def main(app, pkg, version, out):
     for here in [p for p, _ in TABS] + ["companion/"]:
         if here != "emu/" and (out / here / "index.html").exists():   # (the emulator brings its own page)
             theme(out / here / "index.html", here, css, extras.get(here, ""))
-    print(f"site: {out}: + {', '.join(p + '/' for p in PAGES)} (DUB CLASH's own), fm1ports.js, tabs and theme")
+    print(f"site: {out}: + {', '.join(p + '/' for p in PAGES) or 'no pages'} (DUB CLASH's own), fm1ports.js, tabs and theme")
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ enum { SC_GT_PERFECT, SC_GT_GOOD, SC_GT_LOOSE };                  // timing tier
 #define SC_GEST_MULT_MAX      12u   // the chain's multiplier in quarters: x1.0 (4) + x0.25 a hit after the first, up to x3.0
 #define SC_GEST_SLOTS         29u   // the controls watched
 #define SC_GEST_ROUND_MAX     3u    // CLASH (rules on): a move or combo scores at most this often a round (as the 3 pull-ups);
-                                    // each repeat in the round at half the last one's points (as a repeated riddim's penalty)
+                                    // each repeat in the round at half the last one's points
 #define SC_GEST_GRACE_MS      100u  // the phase's grace window (in ticks at the tempo, 80-120 ms at reggae tempos)
 #define SC_GEST_GRACE_MIN     2u
 #define SC_GEST_GRACE_MAX     6u

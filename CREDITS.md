@@ -9,11 +9,8 @@ DUB CLASH is MPL-2.0. These are the parts it is built on, and their authors.
 
 ## Samples
 
-- **Record backspin** (bank slot `REWIND`, the pull-up's scratch): "backspin" by **il112** on Freesound
-  (<https://freesound.org/s/182316/>), CC0 1.0 (public domain dedication). Trimmed to 0.755 s, mixed to mono,
-  resampled to 16 kHz and stored 8-bit with TPDF dither by a local staging script (numpy); not committed, baked
-  locally by `tools/bake_riddims.py` (`"bits": 8`). It replaces the earlier synthesized rewind
-  (`.staging/gen_rewind_sfx.py`, DUB CLASH's own).
+None. The sample bank and its record backspin ("backspin" by il112 on Freesound, CC0 1.0) were removed in v2-slim;
+the pull-up's REWIND is silent until a backspin made from the Bluetooth stream replaces it.
 
 ## Artwork
 
@@ -54,14 +51,6 @@ DUB CLASH is MPL-2.0. These are the parts it is built on, and their authors.
   Kingston dub mixing (King Tubby's); no code, schematic or recording is taken from anyone.
 
 Nothing GPL-only is used. FM-Dub, Felucca GPL code and Ableton Link are not used.
-
-## The dub-plate press (app/web/dubplate/) and dub plates (app/engine/patrec.h)
-
-Written for DUB CLASH (MPL-2.0). The page's MIDI reading, General MIDI roles, chord hearing and completion, key and
-mode inference (diatonic fit, circle-of-fifths proximity), voicings and backing line are its own; it finds the FM-1
-with fm1-base's `web/fm1ports.js` (Charles Vestal, Chris Farrell; MPL-2.0), imported as the site serves it, not
-copied. No MIDI file is part of DUB CLASH: the tests write their own. A plate made from someone's file carries the
-terms its maker gives in the package's manifest (`.dubplate.json`), never in the firmware or this repository.
 
 
 ## HOME gestures

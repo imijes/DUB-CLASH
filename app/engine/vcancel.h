@@ -15,7 +15,7 @@
 #define SC_VC_FADE    441u      // frames: 10 ms
 #define SC_VC_LP_G    210       // tan(pi 90 / 44100), Q15
 #define SC_VC_LP_K    46341     // 1 / Q = sqrt 2 (Butterworth), Q15
-#define SC_CC_VCANCEL 17        // one-shot channel: >= 64 on, else off
+#define SC_CC_VCANCEL 17        // clash channel: >= 64 on, else off
 typedef struct {
     sc_svf_k k;
     sc_svf   s;

@@ -33,7 +33,7 @@ tick count, so it follows whatever drives the tick. The only missing piece was a
   - JUDGE comes once after the last volley, and that one verdict ends the clash.
   - The arm and a pull-up's restart land on bar lines, so every boundary is a multiple of 96 ticks.
   - The clash page's PLAY is still GO.
-- **`engine/crate.[ch]`: crate pulls.**
+- **`engine/crate.[ch]`: crate pulls.** (Removed in v2-slim, with the bank: see docs/BUDGETS.md.)
   - The crate holds the bank's loop entries (64 at most) in a Fisher-Yates deal driven by xorshift32.
   - No riddim repeats until the crate is exhausted. Then it reshuffles, and never opens a deal with the riddim that
     closed the last one.
@@ -390,7 +390,7 @@ the run, so the 0x4C and 0x48 sends are timed from the audio capture, not the lo
 - The final log: gap 0x7EC (2028 µs, the known stats-record `fl_write`), late 2, `BT clk 308 gap 20..22 late 85/85`
   (the 3b BLE ticks).
 
-## Slice 5: the record-rewind SFX, baked and on at boot
+## Slice 5: the record-rewind SFX, baked and on at boot (removed in v2-slim: REWIND is silent until the stream backspin)
 
 - **Sample.** The local script `.staging/gen_rewind_sfx.py` (stdlib only, fixed seed, original and procedural;
   CREDITS.md) writes `rewind.wav`: 16 kHz mono 16-bit, 0.4 s (6400 frames), a one-shot. It is a harmonic tone

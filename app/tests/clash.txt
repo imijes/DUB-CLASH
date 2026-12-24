@@ -27,37 +27,18 @@ expect sc_clash 1
 said R1A ARM
 wait 2100
 expect sc_clash 2
-# the riddim: the bank is empty here, so the round start finds none (RID NONE on the HUD), counted, silent
-expect sc_riddim_idx 255
-expect sc_riddim_miss 1
-expect sc_riddim 0
-# the round start's bank callout: none in the empty bank, counted, silent (section.h)
-expect sc_callouts 0
-expect sc_cues_missing 1
 shot clash-page.png
-# a stamp (CC 104): the bank is empty, so it is refused as NO SLOT and spends none of the round's stamps
-midi B9 68 7F
-wait 30
-expect sc_clash_noslot 1
-expect sc_clash_stamps 0
-said NO SLOT
-expect sc_clash_dubs 0
-# SEL's REWIND held mid-volley: the pull-up, taken (no BT here: the scratch alone, its slot not in the empty
-# bank, counted); the volley plays on, nothing more refused (the 1: the stamp's NO SLOT)
+# SEL's REWIND held mid-volley: the pull-up, taken (no BT here: no duck), counted; the volley plays on, nothing refused
 press SEL
 wait 520
 release SEL
 wait 30
 expect sc_clash 2
-expect sc_clash_rej 1
-expect sc_scrub_sfx 1
-expect sc_scrub_sfx_miss 1
+expect sc_clash_rej 0
+expect sc_scrub_pulls 1
 wait 600
 listen
 expect sc_clash 2
-expect sc_riddim_miss 1
-expect sc_cues_missing 1
-expect sc_stabs 0
 # a verdict out of turn is refused: the round goes on
 midi B9 69 00
 wait 30
@@ -72,9 +53,6 @@ expect sc_clash_draws 0
 expect sc_clash_round 1
 expect sc_clash 1
 shot clash-judge.png
-# the bank is empty: no riddim, so round starts are not tracked as repeats (no hype penalty)
-expect sc_clash_rpt 0
-expect sc_clash_pen1 0
 # HOME tapped in a round: nothing (the page and the clash stay); held a second: ABORT
 tap HOME
 wait 30
@@ -114,7 +92,7 @@ expect sc_clash_wins1 0
 # (the panic holds the master shut while the delay lines empty: quiet after that)
 wait 1000
 expect sc_quiet 1
-# the page's knobs map nothing of their own (no bank up): K1 and K2 only name themselves; no riddim or slot sent
+# the page's knobs map nothing of their own: K1 and K2 only name themselves
 listen
 turn K1 1
 said K1 1
@@ -125,7 +103,6 @@ expect sc_clash_rej 0
 midi B9 78 00
 wait 30
 expect sc_clash 0
-expect sc_clash_slot 0
 # SEQ again: the main page, where FX opens its dub FX subpages (K1..K3 post FX CCs) and the clash is left alone
 tap SEQ
 wait 30

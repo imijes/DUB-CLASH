@@ -18,7 +18,7 @@ enum { SC_ISO_MOMENTARY, SC_ISO_LATCH, SC_ISO_SOLO };   // a band key: kill whil
 #define SC_HPF_GLIDE 14u        // blocks of 32 (~10 ms): a corner change glides g once per block
 #define SC_PRE_LIMIT ((1 << 17) - 1)   // insert input clamp (+12 dBFS; counted): keeps the Q8 states inside 2^31
 
-// One-shot channel CCs (engine.c clash_cc): 20-23 a band key (>= 64 press, < 64 release), 24 the key mode
+// Clash channel CCs (engine.c clash_cc): 20-23 a band key (>= 64 press, < 64 release), 24 the key mode
 // (0-42 MOMENTARY, 43-85 LATCH, 86-127 SOLO; a change opens every band), 25 the HPF position (v * 11 / 128, 0 Flat).
 enum { SC_CC_ISO_SUB = 20, SC_CC_ISO_BASS, SC_CC_ISO_MIDS, SC_CC_ISO_TOPS, SC_CC_ISO_MODE, SC_CC_HPF };
 // the bands' EQ levels (the PREAMP page's EQ LEVELS, K1..K4): CC 54-57 SUB, BASS, MIDS, TOPS; 0 off, 1 -40 dB .. 64

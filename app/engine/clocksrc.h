@@ -34,7 +34,7 @@ uint32_t sc_clocksrc_block(sc_clocksrc *s, sc_clock *c, uint32_t n);
 int  sc_clocksrc_rt(sc_clocksrc *s, sc_clock *c, uint8_t status, uint8_t port);
 // The tempo seam: INT only (an external source keeps its own tempo); bpm_x100 clamped 2000..30000
 void sc_clocksrc_tempo(sc_clocksrc *s, sc_clock *c, uint32_t bpm_x100);
-// CC 117 (one-shot track's channel): 0..31 INT, 32..63 USB, 64..95 TRS, 96..127 BLE
+// CC 117 (clash track's channel): 0..31 INT, 32..63 USB, 64..95 TRS, 96..127 BLE
 static inline uint8_t sc_clocksrc_cc(uint8_t v) { return (uint8_t)(v >> 5); }
 #define SC_CC_CLOCK_SRC 117
 #endif
