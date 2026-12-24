@@ -247,7 +247,8 @@ preset bank (slots 1 to 29, their names, the active slot) and the unlocks in one
 firmware. To put a backup back, stop playing (no sound, no round on; else the FM-1 says STOP FIRST) and choose the
 file: the page checks it whole, then the FM-1 asks RESTORE FROM USB? Press SEL to restore, HOME to keep what you
 have. Nothing changes before SEL; then all of it does, and the screen says RESTORED. A restore never locks an NPC
-preset again.
+preset again. An older settings-only backup (a zip from before the full backup) goes back through the site's
+companion/ page instead; it holds no presets.
 
 ---
 

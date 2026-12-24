@@ -3,9 +3,9 @@
 # request followed by the answer it gets. Run by tests/run_tests.sh:
 #   template/build/host/template_host template/tests/companion.txt template/build/host
 wait 300
-# list file 0: two files (then "presets", the bank), "settings" (kind 6 settings, flags 3: read and write), empty, room 3840 bytes
+# list file 0: one file (never the preset bank: only the SEL-confirmed backup restores it), "settings" (kind 6 settings, flags 3: read and write), empty, room 3840 bytes
 sysex F0 00 32 05 1B 00 00 00 00 00 00 7C 07 F7
-expect_sysex F0 00 32 05 4B 01 00 00 00 00 00 00 10 00 40 41 01 00 00 00 00 00 60 03 00 00 66 15 23 47 2E 1A 37 67 66 01 20 07 F7
+expect_sysex F0 00 32 05 4B 01 00 00 00 00 00 00 08 00 40 41 01 00 00 00 00 00 60 03 00 00 66 15 23 47 2E 1A 37 67 66 01 28 07 F7
 sysex_out
 # write it: begin (12 bytes and their CRC-32), the bytes (magic SCS1, octave +2, wave 1 triangle, BLE on, saw voices omni,
 # one-shots channel 4, follow channel 6 playing the one-shots), commit
@@ -33,7 +33,7 @@ sysex F0 00 32 05 4B 00 00 40 00 00 00 00 00 00 00 00 00 01 7A 03 F7
 expect_sysex F0 00 32 05 23 01 00 40 00 00 00 00 00 00 00 00 00 53 06 4D 0A 23 20 00 00 7E 07 14 08 00 40 36 F7
 # listed again: 12 bytes
 sysex F0 00 32 05 1B 00 00 00 00 00 00 7C 07 F7
-expect_sysex F0 00 32 05 4B 01 00 00 00 00 00 00 10 00 40 41 01 0C 00 00 00 00 60 03 00 00 66 15 23 47 2E 1A 37 67 66 01 40 06 F7
+expect_sysex F0 00 32 05 4B 01 00 00 00 00 00 00 08 00 40 41 01 0C 00 00 00 00 60 03 00 00 66 15 23 47 2E 1A 37 67 66 01 48 06 F7
 # deleting it: not allowed (no flag 2), the settings stay
 sysex F0 00 32 05 1B 00 00 00 03 00 00 64 07 F7
 expect_sysex F0 00 32 05 23 00 00 00 03 03 00 00 30 0F F7

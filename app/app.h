@@ -47,11 +47,10 @@ void app_backup_hold(int on);            /* no store writes while a backup strea
 void app_backup_restored(void);          /* the restore committed: everything from the store again */
 
 /* the objects a computer may keep as files (fm1.toml companion = true: web/companion, tools/fm1_companion.py): object,
- * kind, what it may do, the file's name. Never OBJ_PANEL (the unit's own) or OBJ_BLE (this FM-1's pairings). The
- * preset bank (OBJ_PRESETS: the player's 29 slots and the unlocks) after the settings: a restore never locks an NPC
- * preset again (app_file_changed: the unlocks only ever added to) */
-#define APP_FILE_OBJS {{OBJ_SETTINGS, PLAT_FK_SETTINGS, PLAT_FF_READ | PLAT_FF_WRITE, "settings"}, \
-                       {OBJ_PRESETS, PLAT_FK_BANK, PLAT_FF_READ | PLAT_FF_WRITE, "presets"}}
+ * kind, what it may do, the file's name. Never OBJ_PANEL (the unit's own) or OBJ_BLE (this FM-1's pairings). Never
+ * OBJ_PRESETS: the preset bank is restored only by the backup service below, which asks on the screen first (the
+ * companion's settings file stays, for older settings-only backups) */
+#define APP_FILE_OBJS {{OBJ_SETTINGS, PLAT_FK_SETTINGS, PLAT_FF_READ | PLAT_FF_WRITE, "settings"}}
 int app_file_busy(void);                 /* 1: no file written now (playing) */
 void app_file_changed(uint32_t obj);     /* the computer wrote obj: load it again */
 

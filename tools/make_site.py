@@ -8,8 +8,8 @@ top, as Bass Something 2's site does (Home, Emulator, Install, Riddims, Backup, 
   dubplate/       the MIDI riddims importer, the dub-plate press (app/web/dubplate/: index.html, dubplate.js)
   backup/         base's backup page, the Backup tab (fm1.toml backup = true, app.h APP_BACKUP_OBJS): the settings
                   and the preset bank in one file, a restore confirmed on the FM-1, with DUB CLASH's notes
-  companion/      base's companion page (not a tab): the same two objects as single files, its restore's result said
-                  plainly
+  companion/      base's companion page (not a tab): the settings alone as a file, for older settings-only backups; its
+                  restore's result said plainly. The preset bank is not there: only backup/ restores it
   fm1ports.js     fm1-base's port finder (base/web/fm1ports.js) at the site's top, which the press imports; copied
                   only when base's site did not put it there (it does with companion = true)
 
@@ -45,6 +45,13 @@ INSTALL_NOTES = """<section class="dc-notes">
   <p>The <b>receiver image</b> (Bluetooth audio in, callouts baked in) is built locally with
   <code>tools/rx_build.sh</code> and installed with <code>python3 base/tools/fm1_install.py</code>; it is not
   offered here. See the manual's section 10.</p>
+</section>
+"""
+COMPANION_NOTES = """<section class="dc-notes">
+  <h2>Older settings-only backups</h2>
+  <p>This page puts back a <b>settings</b> file, from a backup made before DUB CLASH had a full backup. It does not
+  hold or restore the preset bank: for that, use the <a href="../backup/">Backup</a> page, which the FM-1 confirms
+  (SEL yes, HOME no). A restore here never locks an NPC preset again.</p>
 </section>
 """
 BACKUP_NOTES = """<section class="dc-notes">
@@ -127,7 +134,7 @@ def main(app, pkg, version, out):
     if not (out / "fm1ports.js").exists():
         shutil.copy(ROOT / "base" / "web" / "fm1ports.js", out / "fm1ports.js")
     css = (app / "site" / "theme.css").read_text(encoding="utf-8")
-    extras = {"install/": INSTALL_NOTES, "backup/": BACKUP_NOTES}
+    extras = {"install/": INSTALL_NOTES, "backup/": BACKUP_NOTES, "companion/": COMPANION_NOTES}
     for here in [p for p, _ in TABS] + ["companion/"]:
         if here != "emu/" and (out / here / "index.html").exists():   # (the emulator brings its own page)
             theme(out / here / "index.html", here, css, extras.get(here, ""))

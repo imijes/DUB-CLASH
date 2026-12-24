@@ -3599,7 +3599,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
         plate_reply(cmd, SC_PATREC_E_FIELD);
     return 1;
 }
-static uint8_t file_restored;            /* the last restore said: 1 settings, 2 settings reset, 3 presets, 4 unreadable,
+static uint8_t file_restored;            /* the last restore said: 1 settings, 2 settings reset (the companion's file),
                                           * 5 a whole backup (app_backup_restored) */
 static void unlocks_kept(void)           /* after a restore: an unlock the record lacked written back (none ever lost) */
 {
@@ -3633,16 +3633,8 @@ void app_backup_restored(void)           /* as at power-on: the settings, the ba
     ui.redraw = 1;
     app_say("RESTORED", "SETTINGS + PRESETS");
 }
-void app_file_changed(uint32_t obj)      /* the computer replaced the settings or the preset bank: use them */
+void app_file_changed(uint32_t obj)      /* the computer replaced the settings (the companion's only file): use them */
 {
-    if (obj == OBJ_PRESETS) {                /* (as at boot: a bank it cannot read made anew, the unlocks kept) */
-        pb_load();
-        unlocks_kept();                      /* a file with fewer unlocks: ours written back */
-        ui.redraw = 1;
-        file_restored = pb_reset ? 4u : 3u;
-        app_say("RESTORED", pb_reset ? "PRESETS UNREADABLE" : "PRESETS");   /* (the player sees it took) */
-        return;
-    }
     if (obj != OBJ_SETTINGS)
         return;
     settings_load();

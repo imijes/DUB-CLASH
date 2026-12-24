@@ -60,7 +60,6 @@ for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tes
     echo "== $t"
     "$host" "$t" app/build/host
 done
-"${PYTHON:-python3}" tests/companion_bank_test.py
 echo "== tests/dubplate_test.mjs: the dub-plate press (app/web/dubplate/), then its frames into the FM-1 (app/build/host/plate.txt)"
 node tests/dubplate_test.mjs
 "$host" app/build/host/plate.txt app/build/host
