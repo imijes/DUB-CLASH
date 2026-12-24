@@ -40,6 +40,8 @@ the pull-up's REWIND is silent until a backspin made from the Bluetooth stream r
   headers, README and `LICENSES/Apache-2.0.txt` are kept.
 - `platform/receiver/bt_receiver_pcm.c`, `app/engine/btin.*`, `asrc.*` and `btin_feed.*` are DUB CLASH's own
   (MPL-2.0).
+- `app/speaker.h` (GLO SPEAKER EQ: FLAT, BASS+, OFF for the FM-1's own speaker) is ported 1:1 from Bass Something 2
+  (John Brown, MPL-2.0): `bs2/bs2_spk.c`.
 - `app/engine/preamp.*` (Stage A HPF + isolator) and its `fx.h` filter/meter helpers are DUB CLASH's own (MPL-2.0).
 - `app/engine/echo.*` (Stage B1 Space Echo: tape), `tank.*` (the RE-201 spring tank: the echo's and the reverb's SPRING), `reverb.*` (Stage B2 MIX REVERB) and `fmath.h`
   are ported 1:1 from Bass Something 2 (John Brown, MPL-2.0): `bs2/bs2_se.c` (Space Something 201, after the Roland

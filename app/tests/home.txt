@@ -75,6 +75,7 @@ tap GLO
 tap GLO
 tap GLO
 tap GLO
+tap GLO
 wait 1200
 expect sc_glo 0
 expect sc_home 1

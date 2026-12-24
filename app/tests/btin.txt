@@ -26,3 +26,27 @@ wait 300
 expect sc_btin_quiet 0
 expect sc_btin_overruns 0
 expect sc_btin_underruns 1
+# ECHO RATE under a TEMPO SYNC: the echo freed while it turns (the setting kept), back on the division 2 s after the last turn
+tap EDIT
+tap EDIT
+wait 30
+turn K3 1
+turn K3 1
+turn K3 1
+wait 60
+expect sc_se_sync 3
+expect sc_echo_sync 3
+tap FX
+wait 30
+expect sc_fx 1
+turn K1 5
+wait 60
+expect sc_echo_sync 0
+expect sc_se_sync 3
+wait 1500
+turn K1 -5
+wait 1500
+expect sc_echo_sync 0
+wait 700
+expect sc_echo_sync 3
+expect sc_se_sync 3

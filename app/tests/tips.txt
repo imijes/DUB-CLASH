@@ -109,6 +109,7 @@ turn SELECT 1
 wait 30
 expect set_tips_off 1
 tap GLO
+tap GLO
 wait 30
 press SAVE
 wait 1100

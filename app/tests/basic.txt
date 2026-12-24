@@ -185,6 +185,7 @@ tap GLO
 tap GLO
 tap GLO
 tap GLO
+tap GLO
 wait 30
 # each port's messages counted (plat_midi_count): this is the tenth from USB in this script
 midi USB 90 40 50
@@ -244,6 +245,7 @@ tap GLO
 tap GLO
 tap GLO
 tap GLO
+tap GLO
 wait 30
 # the header's dropout count (beside both cores' load)
 expect sc_drops 0
@@ -283,6 +285,44 @@ turn SELECT 1
 wait 30
 expect set_tips_off 0
 expect sc_tips_fit 1
+# SPEAKER EQ (the last subpage, Bass Something 2's): FLAT, BASS+, OFF, held at the ends; the speaker alone (no
+# headphones: the speaker plays; headphones in: they are left as they are), kept with the settings
+tap GLO
+wait 30
+expect sc_glo 6
+expect set_spk 0
+said SPEAKER EQ FLAT
+turn SELECT 1
+wait 30
+expect set_spk 1
+said SPEAKER EQ BASS+
+turn SELECT 1
+wait 30
+expect set_spk 2
+said SPEAKER EQ OFF
+turn SELECT 1
+wait 30
+expect set_spk 2
+# OFF, nothing in the jack: a note (GROUP CH 2, set above) is not heard
+midi 91 3C 64
+wait 200
+peakreset
+wait 300
+expect peak_db_max -60
+# headphones in: as they were (a note at its level)
+jack in
+wait 300
+peakreset
+wait 300
+expect peak_db_min -30
+jack out
+wait 300
+midi 81 3C 00
+wait 300
+turn SELECT -1
+turn SELECT -1
+wait 30
+expect set_spk 0
 tap GLO
 wait 30
 expect sc_glo 0

@@ -106,6 +106,7 @@ expect sc_glo 3
 tap GLO
 tap GLO
 tap GLO
+tap GLO
 wait 1500
 expect sc_glo 0
 expect sc_stage 1
