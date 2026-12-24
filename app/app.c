@@ -1245,6 +1245,7 @@ static void input(void)
             ui.stage = ui.page;
             ui.home_t = 0;                   /* (the knobs keep their bank) */
             app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
+            if (ui.page) callout_post(SC_CALL_READY, 1);   /* in: the mix ducked, READY PLAYER ONE, the air horn */
             continue;
         }
         if (k == B_EDIT) {                   /* either page: K1..K4 and the encoders to the MIXER's levels, or back */
@@ -2210,7 +2211,7 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
         if (cl->wins[0] < wins_seen || cl->state == SC_CLASH_IDLE) ui.npc_ko = 0;   /* a new clash: the crew back */
         else if (cl->wins[0] > wins_seen) {
             ui.npc_ko |= (uint8_t)(1u << (ui.battler % SC_CLASH_CREW));   /* (still its NPC) */
-            pb_npc_beaten(ui.battler % SC_CLASH_CREW);   /* ...its preset unlocked in the bank (kept at a quiet moment) */
+            pb_npc_beaten(ui.battler % SC_CLASH_CREW);   /* ...its preset unlocked in the bank (written now) */
         }
         wins_seen = cl->wins[0];
         ui.stage_cam.want_ko = ui.npc_ko;
@@ -2779,12 +2780,12 @@ static void pb_say_slot(const char *a, uint32_t s)   /* "05 NAME" after a */
     if (pb_npc(s) && !pb_open(s)) text_cat(t, " LOCKED");
     app_say(a, t);
 }
-static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked (kept at the next quiet moment) */
+static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked, written now (between rounds) */
 {
     const uint8_t b = (uint8_t)(1u << (n % PB_NPCS));
     if (pb_unlock & b) return;
     pb_unlock |= b;
-    pb_owe |= PB_OWE_BANK | PB_OWE_SET;
+    if (pb_commit(PB_OWE_BANK | PB_OWE_SET)) app_say("SAVE", "FAILED");   /* (failed: still owed, tried again later) */
     pb_say_slot("PRESET UNLOCKED", PB_USER + n % PB_NPCS);
 }
 static void pb_recall(uint32_t s)        /* slot s's knobs on the engine (diffed), the active slot from now on */
@@ -2798,7 +2799,7 @@ static void pb_recall(uint32_t s)        /* slot s's knobs on the engine (diffed
     pb.active = (uint8_t)s;
     set.fx = p.fx;                           /* (SAVE unlit: the knobs are the slot's) */
     if (!set.fx.g_have) glob_snap_to(&set.fx);
-    pb_owe |= PB_OWE_BANK | PB_OWE_SET;
+    if (pb_commit(PB_OWE_BANK | PB_OWE_SET)) app_say("SAVE", "FAILED");   /* now: the music rarely stops (a brief dropout) */
     pb_loads++;
     pb_say_slot("LOADED", s);
 }
@@ -3837,6 +3838,10 @@ int app_expect(const char *what, int *got)
         *got = sc_engine_audible(&sc_eng);
     else if (!strcmp(what, "sc_follow"))
         *got = sc_router.auto_chan;
+    else if (!strcmp(what, "sc_cue_sfx"))     /* callout cues' sfx played (a variant, or a THEN: READY's air horn) */
+        *got = (int)sc_eng.co_sfx;
+    else if (!strcmp(what, "sc_cue_horn"))    /* the air horn sounding now, as a cue's */
+        *got = !sc_sfx_quiet(&sc_eng.cue_sfx) && sc_eng.cue_sfx.p == &sc_sfx_presets[SC_SFX_AIRHORN];
     else if (!strcmp(what, "sc_route_synth"))   /* the synth track's MIDI channel as the router has it */
         *got = sc_router.track_chan[SC_TRACK_SYNTH];
     else if (!strcmp(what, "set_sync3"))      /* the BPM SYNC as kept (XOR 3: 0 AUTO, 1 FOLLOW, 3 OFF) */

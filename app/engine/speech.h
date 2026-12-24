@@ -39,6 +39,8 @@ void sc_speech_init(sc_speech *s, uint32_t rate);
 void sc_speech_say(sc_speech *s, const sc_speech_clip *c);   // null / empty: ignored; again: starts over, no click
 int  sc_speech_fire(sc_speech *s, uint8_t id);  // a catalog callout (speech_cfg.h), one of its phrases: 0 if none / not baked / out of range
 int  sc_speech_baked(uint8_t id);               // the callout has words in this build
+uint32_t sc_speech_phrases(uint8_t id);         // ...how many phrases (0: none baked)
+int  sc_speech_say_phrase(sc_speech *s, uint8_t id, uint32_t v);   // its phrase v now: 0 if there is none
 #ifdef SC_SPEECH_TEST
 void sc_speech_test_table(const sc_speech_call *t);   // host tests: words for the catalog (SC_CALL_N entries); 0 unbinds
 #endif

@@ -147,7 +147,10 @@ tap GLO
 midi B9 76 00
 wait 30
 tap SEQ
+# the clash page entered: READY PLAYER ONE (no words in this build: the air horn alone), the mix ducked
 wait 600
+expect sc_cue_sfx 1
+expect sc_cue_horn 1
 tap PLAY
 wait 2300
 expect sc_clash 2
@@ -158,7 +161,7 @@ wait 32000
 expect sc_clash_wins0 1
 said PRESET UNLOCKED
 expect pb_unlock 1
-expect pb_owe 3
+expect pb_owe 0
 wait 3900
 expect sc_clash_side 1
 expect sc_npc_fx 3
@@ -173,8 +176,8 @@ wait 30
 expect sc_save_refused 2
 expect pb_mode 0
 expect pb_active 2
-expect store_writes 11
-# the clash aborted: the player's knobs back, the active slot kept, the unlock written once quiet
+expect store_writes 13
+# the clash aborted: the player's knobs back, the active slot kept (the unlock already written, between rounds)
 midi B9 6A 7F
 wait 30
 expect sc_clash 0
@@ -183,11 +186,8 @@ expect sc_fxv1 72
 expect pb_active 2
 expect sc_riddim 0
 wait 3000
-expect pb_owe 3
-# (the echo and reverb tails die away: then quiet, and written)
-wait 30000
-expect sc_quiet 1
 expect pb_owe 0
+expect store_writes 13
 reboot
 wait 600
 expect pb_unlock 1
@@ -203,6 +203,8 @@ wait 60
 said LOADED
 expect pb_loads 1
 expect pb_active 29
+# (written now: the music rarely stops)
+expect pb_owe 0
 expect sc_fxv1 74
 expect pb_fxv1_29 74
 turn PRESET 1

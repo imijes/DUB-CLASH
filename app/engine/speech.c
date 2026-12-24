@@ -152,6 +152,12 @@ static uint32_t sp_phrases(uint8_t id)   // a callout's baked phrases (the first
     return n;
 }
 int sc_speech_baked(uint8_t id) { return sp_phrases(id) != 0; }
+uint32_t sc_speech_phrases(uint8_t id) { return sp_phrases(id); }
+int sc_speech_say_phrase(sc_speech *s, uint8_t id, uint32_t v)
+{
+    if (v >= sp_phrases(id) || !s->step) return 0;
+    sc_speech_say(s, &SP_CALLS[id][v]); return 1;
+}
 int sc_speech_fire(sc_speech *s, uint8_t id)   // one phrase at random (the noise's LFSR: deterministic), not the last again
 {
     const uint32_t n = sp_phrases(id);

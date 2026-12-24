@@ -13,4 +13,5 @@ static const sc_speech_call sc_test_calls[SC_CALL_N] = {
     [SC_CALL_KNOCKOUT] = { { TCALL_KNOCKOUT, 1504u, 0 } },
     [SC_CALL_PULL_UP] = { { TCALL_PULL_UP, 604u, 0 }, { TCALL_TIME, 604u, 0 }, { TCALL_FORWARD, 604u, 0 } },   // three phrases
     [SC_CALL_WHEEL] = { { TCALL_WHEEL, 1504u, 0 } },
+    [SC_CALL_READY] = { { TCALL_TIME, 604u, 0 } },   // (borrowed: READY's phrase, then its THEN, the air horn)
 };

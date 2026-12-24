@@ -51,11 +51,16 @@ typedef struct {
     sc_sweep sweep;               // Stage B4: band-pass / notch after the preamp (sweep.h); off by default
     sc_speech speech;             // LPC callouts (speech.h): added after the FX, over the whole mix ducked (co_duck)
     sc_ramp   co_duck;            // the mix under a callout: SC_CALL_DUCK_Q15 while it talks, unity at rest
+    sc_ramp   co_dry_duck;        // the dry music under a cue's sfx (before the FX and the sfx): SC_CALL_DUCK_Q15 while it plays
     // the callout queue (engine.c callout_*): one pending, said on the next beat past the cooldown, held through a
     // pull-up; stale after SC_CALL_STALE_TICKS. forced (combos, knock-outs): no anti-repeat, cuts a callout talking
     uint8_t  co_id, co_forced, co_last, co_pull, co_pull_duck, co_pull_sfx, co_aud;
     uint32_t co_at, co_last_at, co_pull_at, co_said, co_dropped, co_repeats;
     sc_sfx    sfx;                // one-shot trick / combo sfx (CC 42: 1.. fires a preset, 0 stops) in the dry block, as the siren
+    sc_sfx    cue_sfx;            // a callout's sfx (engine.c's cues: a variant, or its THEN): in the dry block, through the FX
+    uint8_t  co_then, co_vlast[SC_CALL_N];   // a cue's sfx owed after its phrase; each cue's last pick (+1; 0 none)
+    uint16_t co_lfsr;
+    uint32_t co_sfx;              // cue sfx played (a variant or a THEN)
     sc_phaser phaser;             // Stage C: the phaser insert after the sweep (phaser.h); off by default
     sc_siren dsiren;              // Stage C: the dub siren (CC 18 fire / release, 19 level) in the dry block, so the
                                   // Space Echo and spring sends (CC 26 / 87) carry it

@@ -10,7 +10,7 @@
 #define SC_SPEECH_AUDITION 0      // 1: CC SC_CC_CALLOUT auditions callouts (QA; strip before a release)
 #endif
 #define SC_CC_CALLOUT 43u         // (audition builds only) 0 stops; 1..SC_CALL_N-1 says that one now; above: the next baked
-#define SC_CALL_VARIANTS 4u       // phrases a callout may have (one said at random, not the last one again)
+#define SC_CALL_VARIANTS 4u       // phrases a callout may have (with its sfx, engine.c's cues: one at random, not the last again)
 #define SC_SPEECH_ROM_CAP 16384u  // the baked callouts' bytes, at most (the generated header's SC_CALL_BYTES)
 // The catalog: 0 none, 1.. a callout. Tricks, combos and clash events name one of these; a bake fills any of them with
 // up to SC_CALL_VARIANTS phrases (encode.py ID=TEXT, an id again for another), and an id it leaves out (or out of
@@ -26,5 +26,6 @@ enum { SC_CALL_NONE = 0,
        SC_CALL_BLACK_ARK,        // the BLACK ARK combo
        SC_CALL_BIG_TUNE,         // the other combos
        SC_CALL_BOOM,             // signature singles (SLAM BACK)
+       SC_CALL_READY,            // the clash page entered (SEQ): "READY PLAYER ONE", then the air horn (engine.c's cues)
        SC_CALL_N };
 #endif

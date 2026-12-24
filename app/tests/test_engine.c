@@ -1377,6 +1377,36 @@ static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 
     sc_sfx_fire(&s, SC_SFX_BUSY); sc_sfx_silence(&s); memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK);
     int any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= acc[i] != 0;
     CHECK("sfx: silence is immediate", sc_sfx_quiet(&s) && !any);
+    {   /* AIRHORN (the reference take's): legato "duuun du du duuuun" (2.65 s), each blast falling from ~415 Hz to its
+         * hold at ~304 Hz; RICOCHET: a crack, then a whistle falling from ~2 kHz to ~850 Hz as it dies away (1.8 s) */
+        static int16_t h[120000]; uint32_t m = 0;
+#define SFX_RUN(id) do { m = 0; sc_sfx_fire(&s, (id)); while (!sc_sfx_quiet(&s) && m + SC_BLOCK <= 120000u) { \
+            memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK); \
+            for (unsigned i_ = 0; i_ < SC_BLOCK; i_++) h[m + i_] = (int16_t)acc[i_]; m += SC_BLOCK; } } while (0)
+#define PERIOD(at, lo, hi, out) do { int64_t bc_ = INT64_MIN; (out) = 0; for (uint32_t lag_ = (lo); lag_ <= (hi); lag_++) { \
+            int64_t c_ = 0; for (uint32_t i_ = (at); i_ < (at) + 1323u; i_++) c_ += (int64_t)h[i_] * h[i_ + lag_]; \
+            if (c_ > bc_) { bc_ = c_; (out) = lag_; } } } while (0)
+        uint32_t p0, p1, p2, z = 0; int hp = 0, gap = 0;
+        SFX_RUN(SC_SFX_AIRHORN);
+        for (uint32_t i = 0; i < m; i++) { int a = h[i] < 0 ? -h[i] : h[i]; if (a > hp) hp = a; }
+        for (uint32_t i = 2000u; i + 441u < 115000u && i < m; i += 441u) { int a = 0; for (uint32_t q = i; q < i + 441u; q++) a |= h[q] > 300 || h[q] < -300; gap |= !a; }
+        PERIOD(1323u, 90u, 160u, p0);    /* 30 ms in: high */
+        PERIOD(17640u, 120u, 160u, p1);  /* 400 ms in: the hold */
+        CHECK("sfx: AIRHORN lasts 2.65 s, legato (no gap), <= -17 dBFS", sc_sfx_quiet(&s) && m >= 116900u && m <= 116960u + SC_RAMP_LEN + SC_BLOCK
+              && !gap && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 2);
+        CHECK("sfx: AIRHORN's blast falls from ~415 Hz to its hold at ~304 Hz", p0 >= 104u && p0 <= 114u && p1 >= 144u && p1 <= 146u);
+        SFX_RUN(SC_SFX_RICOCHET); hp = 0;
+        for (uint32_t i = 0; i < m; i++) { int a = h[i] < 0 ? -h[i] : h[i]; if (a > hp) hp = a; }
+        PERIOD(1100u, 18u, 30u, p0);     /* 25 ms in: ~2 kHz (22 samples) */
+        PERIOD(66150u, 45u, 60u, p2);    /* 1.5 s in: ~850 Hz (52) */
+        int64_t e0 = 0, e1 = 0; for (uint32_t i = 0; i < 4410u; i++) { e0 += (int64_t)h[1000u + i] * h[1000u + i]; e1 += (int64_t)h[66150u + i] * h[66150u + i]; }
+        for (uint32_t i = 1; i < 880u; i++) z += (h[i - 1] < 0) != (h[i] < 0);   /* the crack: noise, many crossings */
+        CHECK("sfx: RICOCHET lasts 1.8 s, <= -17 dBFS, its crack noisy", sc_sfx_quiet(&s) && m >= 79300u && m <= 79380u + SC_RAMP_LEN + SC_BLOCK
+              && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 2 && z > 200u);
+        CHECK("sfx: RICOCHET's whistle falls ~2 kHz -> ~850 Hz, ~20 dB quieter", p0 >= 21u && p0 <= 23u && p2 >= 51u && p2 <= 53u && e1 * 100 < e0);
+#undef SFX_RUN
+#undef PERIOD
+    }
 }
 
 static int siren_run(sc_siren *s, uint32_t blocks, int *peak, int *step, uint32_t *zc_first, uint32_t *zc_last)
@@ -4494,8 +4524,8 @@ static void test_callouts(void)
 #define CO(id, f) do { sc_event ev_ = { e.clock.tick, SC_EV_CALLOUT, 0, 0, (id), (f), SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &ev_); } while (0)
 #define UNTIL(cond, max) do { for (uint32_t n_ = 0; n_ < (max) && !(cond); n_++) tune_run(&e, out, 1, 1); } while (0)
     CHECK("callout: the fixture bakes some ids; 0, unbaked, out of range none",
-          sc_speech_baked(SC_CALL_FORWARD) && !sc_speech_baked(SC_CALL_BOOM) && !sc_speech_baked(0) && !sc_speech_baked(SC_CALL_N) && !sc_speech_baked(255));
-    CO(SC_CALL_BOOM, 1); CO(200, 1); tune_run(&e, out, 4, 1);
+          sc_speech_baked(SC_CALL_FORWARD) && !sc_speech_baked(SC_CALL_TUBBY) && !sc_speech_baked(0) && !sc_speech_baked(SC_CALL_N) && !sc_speech_baked(255));
+    CO(SC_CALL_TUBBY, 1); CO(200, 1); tune_run(&e, out, 4, 1);   /* (TUBBY: no words, no sfx; BOOM has the ricochet) */
     CHECK("callout: unbaked / out-of-range ids are no-ops", !e.co_id && sc_speech_quiet(&e.speech) && !e.co_said);
     // a round's start (the clash's cue) says FORWARD, on a beat
     ho_cmd(&r, &e, SC_CLASH_START); UNTIL(e.clash.state == SC_CLASH_PLAYING, 20000u);
@@ -4559,11 +4589,11 @@ static void test_callouts(void)
     // ABORT: a callout talking fades out, the queue cleared; panic: silent now
     UNTIL(sc_speech_quiet(&e.speech), 4000u);
     ho_cmd(&r, &e, SC_CLASH_START); tune_run(&e, out, 4, 1);
-    CO(SC_CALL_WHEEL, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u); CO(SC_CALL_KNOCKOUT, 1); tune_run(&e, out, 1, 1);
+    CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u); CO(SC_CALL_TIME, 1); tune_run(&e, out, 1, 1);
     ho_cmd(&r, &e, SC_CLASH_ABORT); tune_run(&e, out, 1, 1);
     UNTIL(sc_speech_quiet(&e.speech), (4u * SC_RAMP_LEN) / SC_BLOCK + 2u);
     CHECK("callout: ABORT fades the talking one out, the queue cleared", sc_speech_quiet(&e.speech) && !e.co_id && !e.co_pull);
-    CO(SC_CALL_WHEEL, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u);
+    CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u);
     { sc_event p = { e.clock.tick, SC_EV_CC, 0, 0, SC_CC_ALL_SOUND_OFF, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &p); }
     tune_run(&e, out, 1, 1);
     CHECK("callout: panic silences it now", sc_speech_quiet(&e.speech) && !e.co_id);
@@ -4580,6 +4610,38 @@ static void test_callouts(void)
     CHECK("callout: a combo's line is forced, a signature single has one, others none",
           sc_gest_callout(SC_GM_WHEEL) == SC_CALL_WHEEL && sc_gest_callout(SC_GM_SLAM_BACK) == SC_CALL_BOOM
           && !sc_gest_callout(SC_GM_DROPOUT) && !sc_gest_callout(SC_GM_PULL_UP) && !sc_gest_callout(SC_GM_N));
+    {   /* cues: a callout's variants are its phrases and its sfx (engine.c CUES), one at random, never twice running */
+        UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 100, 1);
+        uint32_t last = 0, seen = 0; int twice = 0;
+        for (int i = 0; i < 8; i++) {
+            CO(SC_CALL_WHEEL, 1);
+            UNTIL(!sc_speech_quiet(&e.speech) || !sc_sfx_quiet(&e.cue_sfx), 8000u);
+            const uint32_t k = sc_sfx_quiet(&e.cue_sfx) ? 1u : 2u;   /* 1 its line, 2 the horn */
+            twice |= k == last; last = k; seen |= k;
+            UNTIL(sc_speech_quiet(&e.speech) && sc_sfx_quiet(&e.cue_sfx), 40000u); tune_run(&e, out, 60, 1);
+        }
+        CHECK("cue: WHEEL plays its line or the air horn, at random, never the same twice running", !twice && seen == 3u);
+        /* READY: its phrase, then (THEN) the horn; the mix ducked through both, the gap too, back to unity after */
+        CO(SC_CALL_READY, 1); UNTIL(!sc_speech_quiet(&e.speech), 8000u);
+        const uint32_t f0 = e.co_sfx; int up = 0;
+        while (sc_sfx_quiet(&e.cue_sfx) && e.co_then) { tune_run(&e, out, 1, 1); if (e.co_then) up |= e.co_duck.target != SC_CALL_DUCK_Q15; }   /* (the gap) */
+        const int horn = !sc_sfx_quiet(&e.cue_sfx) && e.cue_sfx.p == &sc_sfx_presets[SC_SFX_AIRHORN] && e.co_sfx == f0 + 1u;
+        tune_run(&e, out, 20, 1); const int16_t dh = sc_ramp_gain(&e.co_dry_duck), mh = (int16_t)e.co_duck.target;
+        UNTIL(sc_sfx_quiet(&e.cue_sfx), 40000u); tune_run(&e, out, 400, 1);
+        CHECK("cue: READY says its phrase (the whole mix ducked), then the air horn through the FX (the dry music ducked), back after",
+              horn && !up && dh == SC_CALL_DUCK_Q15 && mh == SC_Q15_ONE && sc_speech_quiet(&e.speech) && e.co_duck.target == SC_Q15_ONE
+              && sc_ramp_done(&e.co_duck) && e.co_dry_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_dry_duck));
+        /* no words baked (the committed app/): READY is the horn alone, ducked; an id with nothing still a no-op */
+        sc_speech_test_table(0); tune_run(&e, out, 100, 1);
+        const uint32_t f1 = e.co_sfx; CO(SC_CALL_READY, 1); UNTIL(!sc_sfx_quiet(&e.cue_sfx), 8000u); tune_run(&e, out, 20, 1);
+        CHECK("cue: no words baked: READY is the air horn alone, the dry music ducked (not the whole mix)", e.co_sfx == f1 + 1u
+              && sc_speech_quiet(&e.speech) && sc_ramp_gain(&e.co_dry_duck) == SC_CALL_DUCK_Q15 && sc_ramp_gain(&e.co_duck) == SC_Q15_ONE);
+        ho_cmd(&r, &e, SC_CLASH_START); tune_run(&e, out, 4, 1); ho_cmd(&r, &e, SC_CLASH_ABORT); tune_run(&e, out, 1, 1);
+        UNTIL(sc_sfx_quiet(&e.cue_sfx), (4u * SC_RAMP_LEN) / SC_BLOCK + 2u);
+        CHECK("cue: ABORT fades a cue's sfx out too", sc_sfx_quiet(&e.cue_sfx) && !e.co_then);
+        CO(SC_CALL_TUBBY, 1); tune_run(&e, out, 200, 1);
+        CHECK("cue: unbaked, no sfx: still a no-op", sc_sfx_quiet(&e.cue_sfx) && sc_speech_quiet(&e.speech));
+    }
     sc_speech_test_table(0);   // the other tests: this build's (none baked)
 #undef CO
 #undef UNTIL
