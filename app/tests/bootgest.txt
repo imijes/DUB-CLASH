@@ -1,0 +1,24 @@
+# A saved kill posted at boot (fx_load: the record's knobs) is no gesture: HOME scores the player's moves only, never
+# a record the firmware posts (boot, a LOAD, an NPC's set, a restore). Run by tests/run_tests.sh.
+wait 600
+expect sc_home 1
+# the SUB kill turned on by hand on the PREAMP page
+tap ENV
+wait 30
+turn K1 127
+wait 30
+wait 2000
+# saved (SAVE held a second) with the kill on, then a power cycle
+press SAVE
+wait 1200
+release SAVE
+wait 300
+reboot
+wait 600
+expect sc_home 1
+# (before the fix: a DROP-OUT popped at boot, 187 points)
+expect sc_pop 0
+expect sc_gest_score 0
+wait 1000
+expect sc_pop 0
+expect sc_gest_score 0

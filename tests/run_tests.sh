@@ -56,7 +56,7 @@ w = wave.open("app/build/host/usbtone.wav", "wb"); w.setnchannels(2); w.setsampw
 w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(352800))))
 w.close()
 PY
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt app/tests/clashgest.txt app/tests/presets.txt app/tests/backup.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt app/tests/clashgest.txt app/tests/presets.txt app/tests/backup.txt app/tests/bootgest.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done

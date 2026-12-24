@@ -14,6 +14,16 @@ backup app/build/host/dc_backup.bin
 pbank unlock 0
 expect pb_unlock 1
 expect pb_unlock_set 1
+# a key held: refused (STOP FIRST, A NOTE PLAYS), nothing changed
+key 7 down
+wait 30
+restore app/build/host/dc_backup.bin
+expect restore_rc 10
+said STOP FIRST
+expect pb_unlock_set 1
+# let go: the synth's release and the FX tails ring on, which never block a restore (the device panics, then asks)
+key 7 up
+wait 400
 restore app/build/host/dc_backup.bin
 expect restore_rc 0
 expect file_restored 5

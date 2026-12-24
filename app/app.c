@@ -798,6 +798,7 @@ static const uint8_t FX_FIRST[FX_PAGES + 1u] = {0, 4, 8, 12, FX_CTLS};   /* each
 static const uint8_t FX_INIT[FX_CTLS] = {64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 0, 0, 64, 0, 0};
 static int fx_switch(uint8_t cc) { return cc == SC_CC_PHASER_STAGES; }
 static void gest_cc(uint8_t cc, uint8_t v);
+static uint8_t fx_applying;              /* fx_apply posts a record (boot, a LOAD, an NPC's set, a restore): no gesture */
 static void fx_cc(uint8_t cc, uint8_t v)  /* an FX CC on the FX track (the engine's FX-channel gate: sc_cc_fx) */
 {
     sc_event e = {0, SC_EV_CC, 0, SC_PORT_LOCAL, cc, v, SC_TRACK_FX};
@@ -2191,7 +2192,7 @@ static int gest_on(void)                 /* the player's tricks read: HOME (prac
 }
 static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC (its tick: the clock's now) */
 {
-    if (gest_on()) {
+    if (gest_on() && !fx_applying) {         /* (the player's moves only: a saved kill posted at boot is no DROP-OUT) */
         sc_gest_bar(&sc_gest_st, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
         sc_gest_cc(&sc_gest_st, cc, v, plat_ms(), sc_eng.cauto.tick_in_beat);
     }
@@ -2505,7 +2506,14 @@ static int fx_unsaved(void)              /* a knob moved since the record was sa
     return d;
 }
 /* a record's knobs into the UI, each that differs from the record the engine has (from) posted as its CC */
-static void fx_apply(const fx_rec_t *to, const fx_rec_t *from)
+static void fx_apply_(const fx_rec_t *to, const fx_rec_t *from);
+static void fx_apply(const fx_rec_t *to, const fx_rec_t *from)   /* a record posted: the knobs, never a gesture */
+{
+    fx_applying = 1;
+    fx_apply_(to, from);
+    fx_applying = 0;
+}
+static void fx_apply_(const fx_rec_t *to, const fx_rec_t *from)
 {
     uint32_t i;
     memcpy(ui.fxv, to->fxv, sizeof ui.fxv);
@@ -3275,6 +3283,7 @@ void app_ui_init(void)
 {
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
     lcd_fill(0, 0, 240, 240, C_BLACK);
+    ui.home_up = ui.stage_up = 0;            /* (the scene painted whole again: after a restore's screen, not black) */
     fx_load();                               /* the knobs as saved (or their defaults), posted to the engine */
     bpm_sync_post(set.sync3 ^ 3u);           /* the BPM SYNC as saved (a fresh install: AUTO) */
     ui.redraw = 1;
@@ -3606,14 +3615,17 @@ static void unlocks_kept(void)           /* after a restore: an unlock the recor
     if (pb.unlock != pb_unlock || set.npc_unlock != pb_unlock)
         pb_owe |= PB_OWE_BANK | PB_OWE_SET;
 }
-int app_backup_playing(void)
+int app_backup_playing(void)             /* what the player plays, as Bass Something 2's: never a tail, the panic's
+                                          * echo clear (the restore panics first, then asks again), or audio coming in */
 {
     const sc_clash *cl = &sc_eng.clash;
-    if (app_file_busy() || !(cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)) {
-        app_say("RESTORE", "STOP FIRST");
-        return 1;
-    }
-    return 0;
+    const char *what = !(cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE) ? "A ROUND IS ON"
+                     : voice_note >= 0 || !sc_synth_quiet(&sc_eng.synth) ? "A NOTE PLAYS"
+                     : !sc_riddim_quiet(&sc_eng.riddim) || !sc_groove_quiet(&sc_eng.groove) ? "THE RIDDIM PLAYS" : 0;
+    if (!what)
+        return 0;
+    app_say("STOP FIRST", what);
+    return 1;
 }
 void app_backup_flush(void) { if (pb_owe) (void)pb_commit(0); }   /* (unsaved knobs stay unsaved: SAVE is the player's) */
 void app_backup_hold(int on) { backup_held = (uint8_t)(on != 0); }
