@@ -457,6 +457,7 @@ static struct {
     uint8_t tips_stage, tips_pg;         /* ...its stage (TIPS_CONNECT, TIPS_MUSIC, TIPS_DUB: only forward); its page in it */
     uint8_t tips_chars, tips_dirty;      /* ...its line's letters typed so far (as drawn); the scene painted under it: owed */
     uint8_t tips_vis;                    /* ...its rows on the screen (0..TIPS_H: sliding up, or down after a close) */
+    uint8_t tips_octfx;                  /* ...its keys' line as drawn: 1 OCT the FX's (FX ECHO / REVERB on the knobs) */
     uint32_t tips_at, tips_slide_at;     /* ...when its page came up (the type-on runs from it); its slide's start */
     uint8_t redraw;
 } ui = { .kill = 1u };                    /* (the knobs' bank at boot: ENV's first, PREAMP MUTES) */
@@ -3051,18 +3052,25 @@ static const tips_page TIPS_P1[] = {
     {"2  CUE UP THE MUSIC", "CONNECTED! OPEN A MUSIC APP"}, {"2  CUE UP THE MUSIC", "MAKE A PLAYLIST TO DUB OUT"},
     {"2  CUE UP THE MUSIC", "READY? HIT PLAY ON IT"},
 };
-static const tips_page TIPS_P2[] = {
-    {"ENV  DROP-OUT", "K1 KILLS THE SUB, THEN BACK IN"}, {"EDIT 2X  ECHO THROW", "K1 SEND UP FAST, THEN DOWN"},
-    {"FX 4X  PHASER SWEEP", "TURN K3 DEPTH UP"},        {"LFO  SIREN STAB", "TAP LFO ON THE BEAT"},
-    {"SEL  PULL-UP", "HOLD SEL: REWIND THE TUNE"},       {"COMBO  TUBBY SPECIAL", "DROP-OUT, THROW, BACK IN"},
-    {"COMBO  SOUND SYS WHEEL", "SIREN STAB, THEN PULL-UP"}, {"COMBO  BLACK ARK", "ECHO THROW, THEN PHASER"},
+static const tips_page TIPS_P2[] = {   /* every single, then the combos, the banks jumbled: a hop each page */
+    {"ENV  DROP-OUT", "K1 KILLS THE SUB, THEN BACK IN"},     {"LFO  SIREN STAB", "TAP LFO ON THE BEAT"},
+    {"EDIT SENDS  ECHO THROW", "K1 UP FAST, THEN DOWN"},     {"SEL  PULL-UP", "HOLD SEL: REWIND THE TUNE"},
+    {"FX PHASER  PHASER SWEEP", "TURN K3 DEPTH UP"},         {"ENV  SLAM BACK", "K2 KILL, THEN BACK ON THE 1"},
+    {"COMBO  TUBBY SPECIAL", "DROP-OUT, THROW, BACK IN"},     {"FX ECHO  TAPE GLIDE", "K1 RATE: SWING IT FAST"},
+    {"EDIT SENDS  SPRING SPLASH", "K2 UP FAST, THEN DOWN"},  {"COMBO  SOUND SYS WHEEL", "SIREN STAB, THEN PULL-UP"},
+    {"ENV  HPF SWEEP", "PRESET UP FAST: ECHO HPF"},          {"FX ECHO  FREEZE DROP", "OCT+ HOLD, THEN OCT+ AGAIN"},
+    {"COMBO  BLACK ARK SPIRAL", "ECHO THROW, THEN PHASER"},  {"COMBO  DEAD-AIR AMBUSH", "KILL, FREEZE DROP, BACK IN"},
+    {"FX ECHO  FEEDBACK SWELL", "K2 INTENS UP, QUICK"},      {"COMBO  TUBBY QA", "TUBBY SPECIAL, THEN SPLASH"},
+    {"COMBO  METRIC FLIP", "GLIDE, FREEZE DROP, GLIDE"},     {"COMBO  ONE-DROP HAMMER", "KILL, THROW, SPLASH, SIREN"},
+    {"COMBO  BERLIN DUB CLOUD", "BLACK ARK, THEN SLAM BACK"}, {"COMBO  HALF-TIME", "GLIDE, KILL, SLAM, GLIDE"},
+    {"COMBO  BLACK ARK SWELL", "SPLASH, KILL, SLAM, THROW"}, {"COMBO  VERSION ARCH", "TUBBY, SLOW: 12 S OR MORE"},
     {"SEQ  THE DUB ARENA", "READY? CLASH THE CREW"},
 };
 static const struct { const tips_page *p; uint8_t n; } TIPS_ST[TIPS_STAGES] = {
     {TIPS_P0, sizeof TIPS_P0 / sizeof TIPS_P0[0]}, {TIPS_P1, sizeof TIPS_P1 / sizeof TIPS_P1[0]},
     {TIPS_P2, sizeof TIPS_P2 / sizeof TIPS_P2[0]},
 };
-_Static_assert(sizeof TIPS_P2 / sizeof TIPS_P2[0] <= 9u, "the footer's count is one digit");
+_Static_assert(sizeof TIPS_P2 / sizeof TIPS_P2[0] <= 99u, "the footer's count is two digits");
 static const tips_page *tips_cur(void) { return &TIPS_ST[ui.tips_stage].p[ui.tips_pg]; }
 static void hint_off(void) { if (!set.tips_off) app_say("BOOT TIPS", "OFF IN GLO"); }
 static void tips_show(uint32_t pg, uint32_t now)   /* the stage's page pg up: typed on from now; to a screen reader, whole */
@@ -3098,8 +3106,10 @@ static void tips_close(void)             /* slid down (HOME on the screen), else
     if (ui.home_up && home_on() && !ui.pb) tips_slide(plat_ms());
     else ui.tips_vis = 0;
 }
+static int tips_oct_fx(void) { return !ui.glo && (ui.fx == FX_ECHO || ui.fx == FX_REVERB); }   /* OCT's the FX's here */
 static int tips_button(uint32_t k)       /* the tutorial up, a button: 1 its own (OCT- / OCT+); 0 the button's own */
 {
+    if (tips_oct_fx()) return 0;         /* (FX ECHO's PUSH / HOLD, REVERB's THROW: the lessons need them) */
     if (k == B_OCTDN) { tips_close(); hint_off(); return 1; }
     if (k == B_OCTUP) { tips_show((ui.tips_pg + 1u) % TIPS_ST[ui.tips_stage].n, plat_ms()); return 1; }
     return 0;
@@ -3107,7 +3117,7 @@ static int tips_button(uint32_t k)       /* the tutorial up, a button: 1 its own
 static int tips_round(void) { return sc_eng.clash.state != SC_CLASH_IDLE && sc_eng.clash.state != SC_CLASH_DONE; }
 static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene dimmed, the title and the count, the line, the keys */
 {
-    char n[4], s[32];
+    char n[8], m[4], s[32];
     const tips_page *h = tips_cur();
     const int32_t y0 = 240 - ui.tips_vis;
     const int32_t dt = (int32_t)(now - ui.tips_at);
@@ -3120,10 +3130,11 @@ static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene d
     cv_begin(240, ui.tips_vis, C_BLACK);
     sc_home_draw(cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, SC_ART_PAL_DIM);
     cv_text(8, 2, &FONT_XS, h->title, C_HI);
-    n[0] = (char)('1' + ui.tips_pg); n[1] = '/'; n[2] = (char)('0' + TIPS_ST[ui.tips_stage].n); n[3] = 0;
+    int_text((int32_t)ui.tips_pg + 1, n); text_cat(n, "/"); int_text((int32_t)TIPS_ST[ui.tips_stage].n, m); text_cat(n, m);
     cv_text(232 - text_w(&FONT_XS, n), 2, &FONT_XS, n, C_GRAY);
     cv_text(8, 15, &FONT_XS, s, C_WHITE);
-    cv_text(8, 28, &FONT_XS, "OCT+ NEXT   OCT- CLOSE", C_DIM);
+    ui.tips_octfx = (uint8_t)tips_oct_fx();
+    cv_text(8, 28, &FONT_XS, ui.tips_octfx ? "OCT IS FX ON THIS BANK" : "OCT+ NEXT   OCT- CLOSE", C_DIM);
     cv_blit(0, (uint32_t)y0);
 }
 static void tips_frame(uint32_t now)     /* each frame: opened once a boot when Player1 has settled; sensed, slid, typed */
@@ -3135,6 +3146,7 @@ static void tips_frame(uint32_t now)     /* each frame: opened once a boot when 
             const uint32_t st = tips_sense();
             if (st > ui.tips_stage) { ui.tips_stage = (uint8_t)st; tips_show(0, now); }
         }
+        if (ui.tips && (uint8_t)tips_oct_fx() != ui.tips_octfx) ui.tips_dirty = 1;   /* (the keys' line follows the bank) */
         if ((v = tips_slid(now)) != ui.tips_vis) {
             if (v < ui.tips_vis && ui.home_up) {   /* (sliding down: the rows it left back to the scene) */
                 const sc_art_rect f = {0, 240 - ui.tips_vis, 240, 240 - (int32_t)v};
@@ -3168,7 +3180,7 @@ static int32_t tips_widest(void)         /* (the host's check: every line fits t
     for (s = 0; s < TIPS_STAGES; s++)
         for (i = 0; i < TIPS_ST[s].n; i++) {
             if ((x = 8 + text_w(&FONT_XS, TIPS_ST[s].p[i].txt)) > w) w = x;
-            if ((x = 8 + text_w(&FONT_XS, TIPS_ST[s].p[i].title) + 8 + text_w(&FONT_XS, "9/9")) > w) w = x;
+            if ((x = 8 + text_w(&FONT_XS, TIPS_ST[s].p[i].title) + 8 + text_w(&FONT_XS, "23/23")) > w) w = x;
         }
     return w;
 }
@@ -3839,6 +3851,8 @@ int app_expect(const char *what, int *got)
         *got = ui.tips ? ui.tips_pg + 1 : 0;
     else if (!strcmp(what, "sc_tips_stage")) /* ...its stage: 0 CONNECT, 1 MUSIC, 2 DUB */
         *got = ui.tips_stage;
+    else if (!strcmp(what, "sc_echo_held"))  /* the echo's HOLD (a freeze) on: 1 */
+        *got = sc_eng.echo.held != 0;
     else if (!strcmp(what, "sc_tips_vis"))   /* ...the footer's rows on the screen (0..42: sliding) */
         *got = ui.tips_vis;
     else if (!strcmp(what, "set_tips_off"))  /* BOOT TIPS as kept (1 off) */

@@ -47,6 +47,24 @@ shot tips-dub.png
 tap OCT+
 wait 30
 expect sc_tips 2
+# FX ECHO on the knobs: OCT is its (HOLD on, then let go: a FREEZE DROP), the page stays; another bank: the tutorial's
+tap FX
+wait 30
+expect sc_fx 1
+tap OCT+
+wait 60
+expect sc_echo_held 1
+expect sc_tips 2
+tap OCT+
+wait 60
+expect sc_echo_held 0
+expect sc_tips 2
+shot tips-octfx.png
+tap ENV
+wait 30
+tap OCT+
+wait 30
+expect sc_tips 3
 # the music gone: the stage stays (only forward)
 btin off
 wait 3000
