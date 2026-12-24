@@ -328,28 +328,28 @@ static void test_tracks(void)
 {
     static sc_midi_router r; sc_event e;
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    CHECK("tracks: defaults, ch10 one-shots, saw omni", route(&r, 0x99, 36) == SC_TRACK_SHOT
+    CHECK("tracks: defaults, ch10 one-shots, saw omni", route(&r, 0x99, 36) == SC_TRACK_CLASH
           && route(&r, 0x90, 60) == SC_TRACK_SYNTH && route(&r, 0x9F, 60) == SC_TRACK_SYNTH);
-    CHECK("tracks: CC follows the track's channel", route(&r, 0xB9, 74) == SC_TRACK_SHOT && route(&r, 0xB2, 74) == SC_TRACK_SYNTH);
+    CHECK("tracks: CC follows the track's channel", route(&r, 0xB9, 74) == SC_TRACK_CLASH && route(&r, 0xB2, 74) == SC_TRACK_SYNTH);
     CHECK("tracks: channel-mode CC is global", route(&r, 0xB9, SC_CC_ALL_NOTES_OFF) == SC_TRACK_GLOBAL
           && route(&r, 0xF8, 0) == SC_TRACK_GLOBAL);
     uint32_t f = r.filtered;
-    CHECK("tracks: remap posts all-notes-off", sc_midi_set_track_chan(&r, SC_TRACK_SHOT, 3) && sc_evq_pop(&r.in, &e)
+    CHECK("tracks: remap posts all-notes-off", sc_midi_set_track_chan(&r, SC_TRACK_CLASH, 3) && sc_evq_pop(&r.in, &e)
           && e.type == SC_EV_CC && e.d1 == SC_CC_ALL_NOTES_OFF && e.track == SC_TRACK_GLOBAL && !sc_evq_count(&r.in));
-    CHECK("tracks: remapped, ch10 back to omni", route(&r, 0x93, 36) == SC_TRACK_SHOT && route(&r, 0x99, 36) == SC_TRACK_SYNTH
-          && route(&r, 0xB3, 1) == SC_TRACK_SHOT);
-    CHECK("tracks: same channel posts nothing", sc_midi_set_track_chan(&r, SC_TRACK_SHOT, 3) && !sc_evq_count(&r.in));
+    CHECK("tracks: remapped, ch10 back to omni", route(&r, 0x93, 36) == SC_TRACK_CLASH && route(&r, 0x99, 36) == SC_TRACK_SYNTH
+          && route(&r, 0xB3, 1) == SC_TRACK_CLASH);
+    CHECK("tracks: same channel posts nothing", sc_midi_set_track_chan(&r, SC_TRACK_CLASH, 3) && !sc_evq_count(&r.in));
     sc_midi_set_track_chan(&r, SC_TRACK_SYNTH, SC_CHAN_OFF);
     CHECK("tracks: OFF, no omni -> unrouted, filtered", route(&r, 0x90, 60) == SC_TRACK_NONE && r.filtered == f + 1
-          && route(&r, 0x93, 36) == SC_TRACK_SHOT && route(&r, 0xB0, SC_CC_ALL_SOUND_OFF) == SC_TRACK_GLOBAL);
-    sc_midi_set_track_chan(&r, SC_TRACK_SHOT, SC_CHAN_OMNI);
-    CHECK("tracks: omni hears every channel", route(&r, 0x90, 60) == SC_TRACK_SHOT && route(&r, 0x9F, 60) == SC_TRACK_SHOT);
+          && route(&r, 0x93, 36) == SC_TRACK_CLASH && route(&r, 0xB0, SC_CC_ALL_SOUND_OFF) == SC_TRACK_GLOBAL);
+    sc_midi_set_track_chan(&r, SC_TRACK_CLASH, SC_CHAN_OMNI);
+    CHECK("tracks: omni hears every channel", route(&r, 0x90, 60) == SC_TRACK_CLASH && route(&r, 0x9F, 60) == SC_TRACK_CLASH);
     CHECK("tracks: bad args refused", !sc_midi_set_track_chan(&r, SC_TRACK_COUNT, 0) && !sc_midi_set_track_chan(&r, 0, 16)
           && !sc_midi_set_auto(&r, SC_CHAN_OMNI, 0) && !sc_midi_set_auto(&r, 0, SC_TRACK_COUNT));
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_midi_set_auto(&r, 0, SC_TRACK_SHOT);
-    CHECK("tracks: auto channel follows the active track", route(&r, 0x90, 36) == SC_TRACK_SHOT && route(&r, 0xB0, 7) == SC_TRACK_SHOT
-          && (sc_midi_set_auto(&r, 0, SC_TRACK_SYNTH), route(&r, 0x90, 36) == SC_TRACK_SYNTH) && route(&r, 0x99, 36) == SC_TRACK_SHOT);
+    sc_midi_set_auto(&r, 0, SC_TRACK_CLASH);
+    CHECK("tracks: auto channel follows the active track", route(&r, 0x90, 36) == SC_TRACK_CLASH && route(&r, 0xB0, 7) == SC_TRACK_CLASH
+          && (sc_midi_set_auto(&r, 0, SC_TRACK_SYNTH), route(&r, 0x90, 36) == SC_TRACK_SYNTH) && route(&r, 0x99, 36) == SC_TRACK_CLASH);
     sc_midi_init(&r, 0x01, 0, 0xFFFF);
     CHECK("tracks: port filter still first", !sc_midi_ingress(&r, SC_PORT_BLE, 0, 0x99, 36, 100) && r.filtered == 1);
 
@@ -364,7 +364,7 @@ static void test_tracks(void)
     cc.d1 = SC_CC_ALL_SOUND_OFF; sc_evq_push(&q, &cc); sc_evq_push(&q, &on);
     sc_engine_render(&en, out, SC_BLOCK);
     CHECK("tracks: global all-sound-off panics, flushes the rest", sc_synth_quiet(&en.synth) && en.hold && !sc_evq_count(&q));
-    sc_event shot_cc = { 0, SC_EV_CC, 9, 0, 1, 127, SC_TRACK_SHOT }, none = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_NONE };
+    sc_event shot_cc = { 0, SC_EV_CC, 9, 0, 1, 127, SC_TRACK_CLASH }, none = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_NONE };
     sc_evq_push(&q, &shot_cc); sc_evq_push(&q, &none); sc_engine_render(&en, out, SC_BLOCK);
     CHECK("tracks: shot CC and unrouted events reach no voice", sc_synth_quiet(&en.synth));
 }
@@ -376,11 +376,11 @@ static void test_live_routing(void)   // GLO's channels: bass / FX tracks, group
     CHECK("live: CC-only traffic never claims live (BT NEXT stays open)", sc_midi_ingress(&r, SC_PORT_USB, 0, 0xB9, 102, 127)
           && sc_midi_ingress(&r, SC_PORT_UART, 0, 0xB0, 26, 64) && !sc_midi_live(&r) && !r.live_refused);
     while (sc_evq_pop(&r.in, &e)) {}
-    CHECK("fx: OFF by default, FX CCs follow the one-shots", route(&r, 0xB9, 26) == SC_TRACK_SHOT && route(&r, 0xB0, 20) == SC_TRACK_SYNTH);
+    CHECK("fx: OFF by default, FX CCs follow the one-shots", route(&r, 0xB9, 26) == SC_TRACK_CLASH && route(&r, 0xB0, 20) == SC_TRACK_SYNTH);
     sc_midi_set_track_chan(&r, SC_TRACK_FX, 3); sc_evq_pop(&r.in, &e);
     uint32_t f = r.filtered;
     CHECK("fx: on ch 4, FX CCs from it alone; other CCs and notes as before", route(&r, 0xB3, 26) == SC_TRACK_FX
-          && route(&r, 0xB9, 26) == SC_TRACK_NONE && r.filtered == f + 1 && route(&r, 0xB9, 102) == SC_TRACK_SHOT
+          && route(&r, 0xB9, 26) == SC_TRACK_NONE && r.filtered == f + 1 && route(&r, 0xB9, 102) == SC_TRACK_CLASH
           && route(&r, 0xB3, 74) == SC_TRACK_SYNTH && route(&r, 0x93, 60) == SC_TRACK_SYNTH);
     f = r.filtered;
     CHECK("fx: CC 92 REWIND is FX-gated (ch 4 only)", route(&r, 0xB3, 92) == SC_TRACK_FX && route(&r, 0xB9, 92) == SC_TRACK_NONE && r.filtered == f + 1);
@@ -587,20 +587,20 @@ static void test_route_cmds(void)   // the settings/command path: main-loop queu
     CHECK("route cmd: no stuck notes", sc_synth_quiet(&e.synth));
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x91, 62, 100); RUN(2);
     CHECK("route cmd: the new channel plays", voices_on(&e) == 1);
-    c = sc_midi_follow_cmd(5, SC_TRACK_SHOT); sc_evq_push(&kq, &c); RUN(4);
-    CHECK("follow cmd: set, held note released", r.auto_chan == 5 && r.active == SC_TRACK_SHOT && sc_synth_quiet(&e.synth));
+    c = sc_midi_follow_cmd(5, SC_TRACK_CLASH); sc_evq_push(&kq, &c); RUN(4);
+    CHECK("follow cmd: set, held note released", r.auto_chan == 5 && r.active == SC_TRACK_CLASH && sc_synth_quiet(&e.synth));
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB5, SC_CC_CLASH_START, 127); RUN(1);
     CHECK("follow cmd: clash CCs follow it too", e.clash.state == SC_CLASH_ARMED);
     c = sc_midi_follow_cmd(5, SC_TRACK_SYNTH); sc_evq_push(&kq, &c); RUN(4);
     CHECK("follow cmd: switched back to the synth", r.active == SC_TRACK_SYNTH);
     uint32_t q0 = sc_evq_count(&r.in);
     c = sc_midi_route_cmd(SC_TRACK_COUNT, 0); sc_evq_push(&kq, &c);
-    c = sc_midi_route_cmd(SC_TRACK_SHOT, 16); sc_evq_push(&kq, &c);
-    c = sc_midi_follow_cmd(SC_CHAN_OMNI, SC_TRACK_SHOT); sc_evq_push(&kq, &c);
+    c = sc_midi_route_cmd(SC_TRACK_CLASH, 16); sc_evq_push(&kq, &c);
+    c = sc_midi_follow_cmd(SC_CHAN_OMNI, SC_TRACK_CLASH); sc_evq_push(&kq, &c);
     sc_midi_merge(&r, &kq, e.clock.tick);
     CHECK("route cmd: bad commands refused, nothing posted", r.cmd_refused == 3 && sc_evq_count(&r.in) == q0
-          && r.track_chan[SC_TRACK_SHOT] == SC_SHOT_CHAN_DEFAULT && r.auto_chan == 5);
-    c = sc_midi_route_cmd(SC_TRACK_SHOT, SC_CHAN_OFF); sc_evq_push(&kq, &c);
+          && r.track_chan[SC_TRACK_CLASH] == SC_CLASH_CHAN_DEFAULT && r.auto_chan == 5);
+    c = sc_midi_route_cmd(SC_TRACK_CLASH, SC_CHAN_OFF); sc_evq_push(&kq, &c);
     c = sc_midi_follow_cmd(SC_CHAN_OFF, SC_TRACK_SYNTH); sc_evq_push(&kq, &c);
     c = sc_midi_route_cmd(SC_TRACK_SYNTH, SC_CHAN_OMNI); sc_evq_push(&kq, &c); RUN(2);
     CHECK("route cmd: OFF and OMNI through the path", route(&r, 0x99, 36) == SC_TRACK_SYNTH && route(&r, 0x95, 36) == SC_TRACK_SYNTH
@@ -614,8 +614,8 @@ static void test_status(void)   // the screen's status lines
     static sc_midi_router r; static sc_clash c; char s[SC_STATUS_LEN];
     sc_midi_init(&r, 0x07, 0, 0xFFFF); sc_clash_init(&c, 0);
     sc_status_channels(s, &r);  CHECK("status: default channels", !strcmp(s, "CH * 10"));
-    sc_midi_set_track_chan(&r, SC_TRACK_SYNTH, 0); sc_midi_set_track_chan(&r, SC_TRACK_SHOT, SC_CHAN_OFF);
-    sc_midi_set_auto(&r, 15, SC_TRACK_SHOT);
+    sc_midi_set_track_chan(&r, SC_TRACK_SYNTH, 0); sc_midi_set_track_chan(&r, SC_TRACK_CLASH, SC_CHAN_OFF);
+    sc_midi_set_auto(&r, 15, SC_TRACK_CLASH);
     sc_status_channels(s, &r);  CHECK("status: remapped, off, follow", !strcmp(s, "CH 1 - F16D"));
     uint32_t sig = sc_status_sig(&r, &c);
     sc_status_clash(s, &c);     CHECK("status: clash idle", !strcmp(s, "CLASH -"));
@@ -1275,7 +1275,7 @@ static void test_clkauto(void)
           && e.echo.rate > 0.78f && e.echo.rate < 0.79f && e.clock.bpm_x100 == 9000);
     sc_clkauto_set(&e.cauto, &e.csrc, &e.clock, 0);
     ca_run(&e, &q, &t, 0, 100, 1, 2);
-    sc_event c40 = { e.clock.tick, SC_EV_CC, 9, SC_PORT_LOCAL, SC_CC_BPM_SYNC, 127, SC_TRACK_SHOT }; sc_evq_push(&q, &c40); ca_run(&e, &q, &t, 0, 0, 0, 1);
+    sc_event c40 = { e.clock.tick, SC_EV_CC, 9, SC_PORT_LOCAL, SC_CC_BPM_SYNC, 127, SC_TRACK_CLASH }; sc_evq_push(&q, &c40); ca_run(&e, &q, &t, 0, 0, 0, 1);
     const int on40 = e.cauto.on; c40.tick = e.clock.tick; c40.d2 = 70; sc_evq_push(&q, &c40); ca_run(&e, &q, &t, 0, 0, 0, 1);
     CHECK("clkauto: CC 40: 127 AUTO on, 70 FOLLOW (AUTO off)", on40 && !e.cauto.on && b.mode == SC_BPM_FOLLOW);
     c40.tick = e.clock.tick; c40.d2 = 0; sc_evq_push(&q, &c40); ca_run(&e, &q, &t, 0, 0, 0, 1);

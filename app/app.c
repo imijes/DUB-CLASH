@@ -17,7 +17,8 @@
 #define SET_SCS1_BYTES 12
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
-#define GLO_PAGES 6u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP, then BOOT TIPS */
+#define GLO_PAGES 5u                     /* GLO's subpages: a channel per live track (GLO_TRACK), then GROUP, then BOOT TIPS */
+#define GLO_CHANS 3u                     /* ...the channel subpages (the bass track is gone: v2-slim) */
 #define GLO_TIPS GLO_PAGES               /* ...the last: the boot popup (and its hints) ON / OFF (settings_t.tips_off) */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
@@ -186,8 +187,11 @@ static void wave_post(void) { key_post(SC_EV_WAVE, set.wave, 0); }   /* main loo
 static void route_post(void)
 {
     uint8_t t;
-    for (t = 0; t < SC_TRACK_COUNT; t++) { sc_event e = sc_midi_route_cmd(t, set.chan[t]); sc_evq_push(&sc_keys_q, &e); }
-    sc_event f = sc_midi_follow_cmd(set.follow_chan, set.follow_track);
+    for (t = 0; t < SC_TRACK_COUNT; t++) {   /* (the bass track's slot kept in the settings, always OFF: no voice plays it) */
+        sc_event e = sc_midi_route_cmd(t, t == SC_TRACK_BASS ? SC_CHAN_OFF : set.chan[t]);
+        sc_evq_push(&sc_keys_q, &e);
+    }
+    sc_event f = sc_midi_follow_cmd(set.follow_chan, set.follow_track == SC_TRACK_BASS ? SC_TRACK_SYNTH : set.follow_track);
     sc_evq_push(&sc_keys_q, &f);
 }
 static void note_on(int32_t note, uint32_t vel)
@@ -214,7 +218,7 @@ static uint32_t gest_drop;
 static void gest_put(uint8_t ch, uint8_t cc, uint8_t v)
 {
     const uint8_t t = sc_midi_track_of(&sc_router, ch);
-    if (t != SC_TRACK_SHOT && t != SC_TRACK_FX) return;
+    if (t != SC_TRACK_CLASH && t != SC_TRACK_FX) return;
     if ((uint8_t)(gest_w - gest_r) >= GEST_RING) { gest_drop++; return; }
     gest_ring[gest_w % GEST_RING] = (uint32_t)cc | (uint32_t)v << 8 | (uint32_t)sc_eng.cauto.tick_in_beat << 16
                                   | (uint32_t)(sc_eng.cauto.beat & 3u) << 24;   /* the bar's beat: the catalog's phase */
@@ -320,7 +324,7 @@ static void settings_defaults(void)
     set.wave = 0;
     set.ble_off = 0;
     set.chan[SC_TRACK_SYNTH] = SC_CHAN_OMNI;
-    set.chan[SC_TRACK_SHOT] = SC_SHOT_CHAN_DEFAULT;
+    set.chan[SC_TRACK_CLASH] = SC_CLASH_CHAN_DEFAULT;
     set.chan[SC_TRACK_BASS] = set.chan[SC_TRACK_FX] = SC_CHAN_OFF;   /* FX CCs follow the one-shots, as SCS1 did */
     set.follow_chan = SC_CHAN_OFF;
     set.follow_track = SC_TRACK_SYNTH;
@@ -336,7 +340,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
         memcpy(&o, &set, sizeof o);
         settings_defaults();
         set.octave = o.octave; set.wave = o.wave; set.ble_off = o.ble_off;
-        set.chan[SC_TRACK_SYNTH] = o.chan[0]; set.chan[SC_TRACK_SHOT] = o.chan[1];
+        set.chan[SC_TRACK_SYNTH] = o.chan[0]; set.chan[SC_TRACK_CLASH] = o.chan[1];
         set.follow_chan = o.follow_chan; set.follow_track = o.follow_track;
     } else if ((n == SET_SCS2_BYTES && set.magic == SET_MAGIC_SCS2) || (n == SET_SCS3_BYTES && set.magic == SET_MAGIC_SCS3)) {   /* version 2: its fields kept, the knobs defaulted */
         fx_defaults();
@@ -678,10 +682,12 @@ static void octave_step(int32_t d)
 
 int template_ble_off(void) { return set.ble_off; }
 
-/* GLO's subpages (main page; the clash page keeps GLO for its stage view): one track's MIDI channel each, then GROUP,
- * the synth, one-shots and bass on one channel together (they all hear it: midi_route.h). SELECT turns the value:
- * OFF, OMNI (not GROUP), channels 1..16. Kept with the settings (SAVE); the router follows at once (route_post). */
-static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH CH", "SHOT CH", "BASS CH", "FX CH", "GROUP CH", "BOOT TIPS"};
+/* GLO's subpages (main page; the clash page keeps GLO for its stage view): one track's MIDI channel each (the synth,
+ * the clash CCs, the FX CCs), then GROUP, the synth and the clash CCs on one channel together (both hear it:
+ * midi_route.h). SELECT turns the value: OFF, OMNI (not GROUP), channels 1..16. Kept with the settings (SAVE); the
+ * router follows at once (route_post). */
+static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH CH", "CLASH CH", "FX CH", "GROUP CH", "BOOT TIPS"};
+static const uint8_t GLO_TRACK[GLO_CHANS] = {SC_TRACK_SYNTH, SC_TRACK_CLASH, SC_TRACK_FX};
 static void chan_text(uint8_t c, char *t)
 {
     if (c == SC_CHAN_OFF || c == SC_CHAN_OMNI) {
@@ -706,9 +712,9 @@ static void glo_say(void)
 {
     char t[8];
     const uint8_t p = (uint8_t)(ui.glo - 1u);
-    const uint8_t c = set.chan[p < SC_TRACK_COUNT ? p : SC_TRACK_SYNTH];
+    const uint8_t c = set.chan[p < GLO_CHANS ? GLO_TRACK[p] : SC_TRACK_SYNTH];
     if (ui.glo == GLO_TIPS) { app_say(GLO_NAME[p], set.tips_off ? "OFF" : "ON"); return; }
-    chan_text(p >= SC_TRACK_COUNT && c == SC_CHAN_OMNI ? SC_CHAN_OFF : c, t);   /* GROUP skips OMNI: shown OFF */
+    chan_text(p >= GLO_CHANS && c == SC_CHAN_OMNI ? SC_CHAN_OFF : c, t);   /* GROUP skips OMNI: shown OFF */
     app_say(GLO_NAME[p], t);
 }
 static void glo_turn(int32_t d)
@@ -716,11 +722,11 @@ static void glo_turn(int32_t d)
     const uint8_t p = (uint8_t)(ui.glo - 1u);
     if (ui.glo == GLO_TIPS) {                /* BOOT TIPS: any detent flips it (kept with the settings: SAVE) */
         set.tips_off ^= 1u;
-    } else if (p < SC_TRACK_COUNT) {
-        set.chan[p] = chan_step(set.chan[p], d, 1);
+    } else if (p < GLO_CHANS) {
+        set.chan[GLO_TRACK[p]] = chan_step(set.chan[GLO_TRACK[p]], d, 1);
     } else {
         const uint8_t c = chan_step(set.chan[SC_TRACK_SYNTH] == SC_CHAN_OMNI ? SC_CHAN_OFF : set.chan[SC_TRACK_SYNTH], d, 0);
-        set.chan[SC_TRACK_SYNTH] = set.chan[SC_TRACK_SHOT] = set.chan[SC_TRACK_BASS] = c;
+        set.chan[SC_TRACK_SYNTH] = set.chan[SC_TRACK_CLASH] = c;
     }
     set_dirty = 1;
     route_post();

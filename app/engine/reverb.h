@@ -27,7 +27,7 @@
 enum { SC_RV_ROOM, SC_RV_PLATE, SC_RV_HALL, SC_RV_CHAMBER, SC_RV_GATED, SC_RV_SPRING, SC_RV_NTYPE };
 _Static_assert(SC_TANK_FLOATS <= SC_RV_BUF, "SPRING's tank runs on the reverb's own lines");
 
-// One-shot channel CCs (engine.c clash_cc): 87 send, 89 DECAY (GATED: LENGTH), 90 TONE (PLATE: DAMPING, HALL: SIZE),
+// Clash channel CCs (engine.c clash_cc): 87 send, 89 DECAY (GATED: LENGTH), 90 TONE (PLATE: DAMPING, HALL: SIZE),
 // 81 TYPE (v * 6 / 128: ROOM PLATE HALL CHAMBER GATED SPRING), 82 the type's third (ROOM: INPUT TONE, PLATE and
 // HALL: PRE-DELAY, CHAMBER: EARLY, GATED: DENSITY, SPRING: DRIP); 64 as modelled; 84 LEVEL (its return: 64 as modelled, 127 +6 dB),
 // 12 THROW (>= 64 held: the send to unity in 10 ms, back on release), 13 KILL TAIL (>= 64: the output faded out over

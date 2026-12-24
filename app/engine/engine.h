@@ -74,7 +74,7 @@ typedef struct {
     sc_bus   bus;
     sc_preamp pre;                // Stage A preamp (preamp.h): the isolator on the dry block, the echo send's HPF
     sc_ramp  master;              // mute/unmute is ramped
-    sc_ramp  intl;                // the internal stream's level (synth, riddim instruments, groove, cues; CC 53): Q15
+    sc_ramp  intl;                // the internal stream's level (synth, siren, sfx, cues; CC 53): Q15
     sc_ramp  ext;                 // the external sources' level (BT + routed USB, CC 9): Q15, unity by default
     sc_ramp  tail;                // panic declick: the last output sample, ramped to 0 over SC_RAMP_LEN (no step)
     int16_t  last;                // the last output sample rendered (the tail's start)

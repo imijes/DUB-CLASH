@@ -10,7 +10,7 @@
 // Per-track channel table (one byte a track): 0..15 = MIDI channel 1..16, or one of these.
 #define SC_CHAN_OFF   0xFFu      // the track hears nothing
 #define SC_CHAN_OMNI  0xFEu      // the track hears every channel no other track claims
-#define SC_SHOT_CHAN_DEFAULT 9u   // one-shots/drums on MIDI channel 10; the saw voices omni
+#define SC_CLASH_CHAN_DEFAULT 9u   // the clash CCs on MIDI channel 10; the saw voices omni
 // a track's channel (omni allowed) or the follow channel (omni not): the one check, for commands and settings
 static inline int sc_midi_chan_ok(uint8_t c, int omni) { return c < 16u || c == SC_CHAN_OFF || (omni && c == SC_CHAN_OMNI); }
 

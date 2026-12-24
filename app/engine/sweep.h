@@ -13,7 +13,7 @@
 
 #define SC_SWEEP_FADE 441u      // samples: 10 ms
 enum { SC_SWEEP_OFF, SC_SWEEP_BP, SC_SWEEP_NOTCH };
-// One-shot channel CCs (engine.c clash_cc): 14 mode (0-42 off, 43-85 BAND-PASS, 86-127 NOTCH), 15 centre, 16 Q
+// Clash channel CCs (engine.c clash_cc): 14 mode (0-42 off, 43-85 BAND-PASS, 86-127 NOTCH), 15 centre, 16 Q
 enum { SC_CC_SWEEP_MODE = 14, SC_CC_SWEEP_FREQ = 15, SC_CC_SWEEP_Q = 16 };
 
 typedef struct {

@@ -7,7 +7,7 @@ void sc_midi_init(sc_midi_router *r, uint8_t in_mask, uint8_t thru_mask, uint16_
 {
     r->in_mask = in_mask; r->thru_mask = thru_mask; r->chan_mask = chan_mask; r->filtered = r->cmd_refused = 0;
     r->track_chan[SC_TRACK_SYNTH] = SC_CHAN_OMNI;
-    r->track_chan[SC_TRACK_SHOT] = SC_SHOT_CHAN_DEFAULT;
+    r->track_chan[SC_TRACK_CLASH] = SC_CLASH_CHAN_DEFAULT;
     r->track_chan[SC_TRACK_BASS] = r->track_chan[SC_TRACK_FX] = SC_CHAN_OFF;   // as before: FX CCs follow the shot track
     r->auto_chan = SC_CHAN_OFF; r->active = SC_TRACK_SYNTH;
     r->live_port = SC_PORT_COUNT; r->live_stale = 0; r->live_left = 0; r->live_hold = SC_MIDI_LIVE_HOLD; r->live_refused = 0;

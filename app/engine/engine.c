@@ -399,7 +399,7 @@ static void dispatch(sc_engine *e, const sc_event *ev)
         if (ev->d1 == SC_CC_ALL_SOUND_OFF) sc_engine_panic(e);
         else if (ev->d1 == SC_CC_ALL_NOTES_OFF) { sc_siren_stop(&e->dsiren); sc_sfx_stop(&e->sfx); sc_synth_release_all(&e->synth); }   // ramped
         break;
-    case SC_TRACK_SHOT:                   // the clash CCs (clash.h) on this track's channel; its notes: nothing now
+    case SC_TRACK_CLASH:                   // the clash CCs (clash.h) on this track's channel; its notes: nothing now
         if (ev->type == SC_EV_CC) clash_cc(e, ev->d1, ev->d2);
         break;
     case SC_TRACK_SYNTH: sc_synth_event(&e->synth, ev); break;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// The dub siren: the groove's FX layer. One sine whose pitch falls an octave (a linear glide of the phase increment)
+// The dub siren (CC 18, the stage's trick). One sine whose pitch falls an octave (a linear glide of the phase increment)
 // under a triangle wobble, on a ramped envelope: fired late in a phrase, released at the next downbeat, and cut
 // off after SC_SIREN_MAX samples whatever the tempo. A level ramp (CC 114) sits after it. Peak <= -17 dBFS. No heap
 // or logging; 32-bit only in the render (the LFO increment is worked out once, at init).
@@ -28,7 +28,7 @@ typedef struct {
 void sc_siren_init(sc_siren *s, const uint32_t *tab, uint32_t rate);
 void sc_siren_fire(sc_siren *s, uint8_t vel);    // from the level now (a re-fire cannot click)
 void sc_siren_release(sc_siren *s);              // a downbeat: SC_SIREN_RELEASE
-void sc_siren_stop(sc_siren *s);                 // a groove stop: out in SC_RAMP_LEN x 4
+void sc_siren_stop(sc_siren *s);                 // a stop (all notes off, a clash's end): out in SC_RAMP_LEN x 4
 void sc_siren_silence(sc_siren *s);              // panic: off at gain 0, now
 void sc_siren_set_level(sc_siren *s, int16_t q15);
 int  sc_siren_quiet(const sc_siren *s);

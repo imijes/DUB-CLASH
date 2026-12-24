@@ -9,15 +9,15 @@
 typedef struct { uint32_t tick; uint8_t type, chan, port, d1, d2, track; } sc_event;   // shared event struct
 #define SC_PORT_LOCAL 0xFFu   // port of the FM-1's own keys (not live MIDI: never cut by the source priority)
 // track: which engine part an event is for (midi_route.c sets it from its channel table); 0 = the saw voices
-// BASS: the groove's bass played live (notes only); FX: the preamp / FX CCs (sc_cc_fx) on a channel of their own
-enum { SC_TRACK_SYNTH = 0, SC_TRACK_SHOT = 1, SC_TRACK_BASS = 2, SC_TRACK_FX = 3, SC_TRACK_COUNT = 4,
+// BASS: retired (v2-slim: its slot kept in the settings, always OFF); FX: the preamp / FX CCs (sc_cc_fx) on a channel of their own
+enum { SC_TRACK_SYNTH = 0, SC_TRACK_CLASH = 1, SC_TRACK_BASS = 2, SC_TRACK_FX = 3, SC_TRACK_COUNT = 4,
        SC_TRACK_GLOBAL = 0xFE, SC_TRACK_NONE = 0xFF };
 // the preamp / FX CCs: ECHO VOICE 48-51, phaser FEEDBACK 52, the internal level 53, reverb K4 63, the bands' EQ levels 54-57, echo FEEDBACK 8 and WOW/FLUTTER 58, the sends' band-passes 59-62 (echo Q / centre, reverb Q / centre), the external level 9, reverb THROW / KILL TAIL 12-13, sweep 14-16, vcancel 17, dub siren 18-19, preamp 20-25, echo 26-31 + 85 + 75-80 + 83, SPACE 86,
 // reverb 87-90 + 81-82 + 84, the reverb send's HPF 91, REWIND 92, phaser 93-95 (engine.c clash_cc)
 static inline int sc_cc_fx(uint8_t cc) { return cc == 8u || cc == 9u || (cc >= 48u && cc <= 63u) || (cc >= 12u && cc <= 31u) || (cc >= 75u && cc <= 95u) || cc == 42u || (SC_SPEECH_AUDITION && cc == SC_CC_CALLOUT); }   // 42: the one-shot sfx (sfx.h); 43: callout audition (QA builds)
 enum { SC_CC_ALL_SOUND_OFF = 120, SC_CC_ALL_NOTES_OFF = 123, SC_CC_MODE_FIRST = 120 };   // global (channel mode)
 enum { SC_EV_NOTE_OFF = 0x80, SC_EV_NOTE_ON = 0x90, SC_EV_CC = 0xB0, SC_EV_CLOCK = 0xF8,
-       SC_EV_TRIG = 0x01,     // internal (never a MIDI status): one-shot, d1 bank index, d2 velocity
+       SC_EV_RSVD1 = 0x01,    // internal: retired (the one-shot trigger, v2-slim); never posted
        SC_EV_WAVE = 0x02,     // internal: SC_TRACK_SYNTH waveform, d1 = SC_WAVE_* (clamped)
        SC_EV_CLASH = 0x03,    // internal: clash command, d1 = SC_CLASH_* command, d2 its argument (clash.h)
        SC_EV_ROUTE = 0x04,    // internal: channel-table command, applied by midi_route.c, never reaches the engine

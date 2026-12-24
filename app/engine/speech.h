@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include "ramp.h"
 #include "speech_cfg.h"
-#define SC_SPEECH_PEAK  9200      // -11 dBFS (hw 2026-12-23: +6 dB from -17, the callouts too quiet over the riddim)
+#define SC_SPEECH_PEAK  9200      // -11 dBFS (hw 2026-12-23: +6 dB from -17, the callouts too quiet over the mix)
 #define SC_SPEECH_GAIN  14400     // Q15 (+6 dB with the cap; 7200 before: -2 dB from 9000, real clips met the cap on 1.7% of samples): the lattice's full scale (+-32767) to the output, before the cap
 #define SC_SPEECH_RATE  8000u
 #define SC_SPEECH_FRAME 80u       // samples at 8 kHz: 10 ms

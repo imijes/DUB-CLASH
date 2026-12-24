@@ -27,13 +27,13 @@ static inline char *sc_st_chan(char *o, uint8_t c)
     if (c >= 16u) return sc_st_put(o, "-");
     return sc_st_num(o, c + 1u);
 }
-// "CH * 10" (saw voices, one-shots), then " F6D" while a follow channel plays a track (S saw, D drums/one-shots)
+// "CH * 10" (saw voices, the clash CCs), then " F6D" while a follow channel plays a track (S saw, D the clash track)
 static inline void sc_status_channels(char *o, const sc_midi_router *r)
 {
     o = sc_st_put(o, "CH ");
     o = sc_st_chan(o, r->track_chan[SC_TRACK_SYNTH]); o = sc_st_put(o, " ");
-    o = sc_st_chan(o, r->track_chan[SC_TRACK_SHOT]);
-    if (r->auto_chan < 16u) { o = sc_st_put(o, " F"); o = sc_st_chan(o, r->auto_chan); sc_st_put(o, r->active == SC_TRACK_SHOT ? "D" : "S"); }
+    o = sc_st_chan(o, r->track_chan[SC_TRACK_CLASH]);
+    if (r->auto_chan < 16u) { o = sc_st_put(o, " F"); o = sc_st_chan(o, r->auto_chan); sc_st_put(o, r->active == SC_TRACK_CLASH ? "D" : "S"); }
 }
 // "CLASH -" idle; "R1A ARM" / "R1A PLAY" / "R1A RELD" / "R1A JUDG" (round, side); "DONE 2-1" (wins A-B)
 static inline void sc_status_clash(char *o, const sc_clash *c)
@@ -70,7 +70,7 @@ static inline sc_event sc_hud_event(uint8_t act)
                                                  SC_CLASH_VERDICT, SC_CLASH_VERDICT, SC_CLASH_VERDICT, SC_CLASH_ABORT,
                                                  SC_CLASH_REPULL };
     static const uint8_t ARG[SC_HUD_ACTIONS] = { 0, 0, 0, 1, 2, 0, 0 };
-    sc_event e = { 0, SC_EV_CLASH, 0, 0, 0, 0, SC_TRACK_SHOT };
+    sc_event e = { 0, SC_EV_CLASH, 0, 0, 0, 0, SC_TRACK_CLASH };
     if (act < SC_HUD_ACTIONS) { e.d1 = CMD[act]; e.d2 = ARG[act]; }
     return e;   // an unknown action: d1 0, refused (and counted) by the clash
 }
