@@ -3,9 +3,9 @@
 # request followed by the answer it gets. Run by tests/run_tests.sh:
 #   template/build/host/template_host template/tests/companion.txt template/build/host
 wait 300
-# list file 0: one file, "settings" (kind 6 settings, flags 3: read and write), empty, room 3840 bytes
+# list file 0: two files (then "presets", the bank), "settings" (kind 6 settings, flags 3: read and write), empty, room 3840 bytes
 sysex F0 00 32 05 1B 00 00 00 00 00 00 7C 07 F7
-expect_sysex F0 00 32 05 4B 01 00 00 00 00 00 00 08 00 40 41 01 00 00 00 00 00 60 03 00 00 66 15 23 47 2E 1A 37 67 66 01 28 07 F7
+expect_sysex F0 00 32 05 4B 01 00 00 00 00 00 00 10 00 40 41 01 00 00 00 00 00 60 03 00 00 66 15 23 47 2E 1A 37 67 66 01 20 07 F7
 sysex_out
 # write it: begin (12 bytes and their CRC-32), the bytes (magic SCS1, octave +2, wave 1 triangle, BLE on, saw voices omni,
 # one-shots channel 4, follow channel 6 playing the one-shots), commit
@@ -16,7 +16,8 @@ expect_sysex F0 00 32 05 43 00 00 00 02 00 00 00 60 00 00 00 00 6F 01 F7
 sysex F0 00 32 05 1B 00 00 40 02 00 00 68 07 F7
 expect_sysex F0 00 32 05 63 00 00 40 02 00 00 00 60 00 00 00 00 16 4C 01 56 00 15 F7
 sysex_out
-# saved, and the app took it (app_file_changed): octave +2, the triangle
+# saved, and the app took it (app_file_changed): octave +2, the triangle; the screen says RESTORED SETTINGS
+expect file_restored 1
 expect store_writes 1
 expect octave 2
 expect wave 1
@@ -32,7 +33,7 @@ sysex F0 00 32 05 4B 00 00 40 00 00 00 00 00 00 00 00 00 01 7A 03 F7
 expect_sysex F0 00 32 05 23 01 00 40 00 00 00 00 00 00 00 00 00 53 06 4D 0A 23 20 00 00 7E 07 14 08 00 40 36 F7
 # listed again: 12 bytes
 sysex F0 00 32 05 1B 00 00 00 00 00 00 7C 07 F7
-expect_sysex F0 00 32 05 4B 01 00 00 00 00 00 00 08 00 40 41 01 0C 00 00 00 00 60 03 00 00 66 15 23 47 2E 1A 37 67 66 01 48 06 F7
+expect_sysex F0 00 32 05 4B 01 00 00 00 00 00 00 10 00 40 41 01 0C 00 00 00 00 60 03 00 00 66 15 23 47 2E 1A 37 67 66 01 40 06 F7
 # deleting it: not allowed (no flag 2), the settings stay
 sysex F0 00 32 05 1B 00 00 00 03 00 00 64 07 F7
 expect_sysex F0 00 32 05 23 00 00 00 03 03 00 00 30 0F F7
@@ -55,6 +56,7 @@ sysex_out
 # refused field by field: every setting back to its default (saw omni, one-shots channel 10, no follow)
 wait 30
 expect set_reset 1
+expect file_restored 2
 expect octave 0
 expect wave 0
 expect sc_chan0 254

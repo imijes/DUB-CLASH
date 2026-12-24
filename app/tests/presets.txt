@@ -95,6 +95,9 @@ shot presets.png
 tap PLAY
 tap ARP
 wait 30
+# the refusal says LOCKED once (not "LOCKED 30 TUBBY-BOT LOCKED")
+said LOCKED 30 TUBBY-BOT
+unsaid TUBBY-BOT LOCKED
 expect pb_lock_refused 2
 expect pb_loads 0
 tap REC

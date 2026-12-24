@@ -6,8 +6,10 @@ companion), then DUB CLASH's own pages beside them, which base's site has no pla
 top, as Bass Something 2's site does (Home, Emulator, Install, Riddims, Backup, Manual):
 
   dubplate/       the MIDI riddims importer, the dub-plate press (app/web/dubplate/: index.html, dubplate.js)
-  companion/      base's companion page, the Backup tab: the settings file out and back in (fm1.toml companion =
-                  true, app.h APP_FILE_OBJS), with DUB CLASH's notes on what it holds
+  backup/         base's backup page, the Backup tab (fm1.toml backup = true, app.h APP_BACKUP_OBJS): the settings
+                  and the preset bank in one file, a restore confirmed on the FM-1, with DUB CLASH's notes
+  companion/      base's companion page (not a tab): the same two objects as single files, its restore's result said
+                  plainly
   fm1ports.js     fm1-base's port finder (base/web/fm1ports.js) at the site's top, which the press imports; copied
                   only when base's site did not put it there (it does with companion = true)
 
@@ -24,15 +26,15 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGES = ("dubplate",)
 TABS = (("", "Home"), ("emu/", "Emulator"), ("install/", "Install"), ("dubplate/", "Riddims"),
-        ("companion/", "Backup"), ("manual/", "Manual"))
+        ("backup/", "Backup"), ("manual/", "Manual"))
 URL = "https://imijes.github.io/DUB-CLASH/"
 META = {
     "": ("DUB CLASH: a dub sound-system clash for the M-VAVE FM-1",
          "DUB CLASH is firmware for the M-VAVE FM-1: a dub sound-system clash with riddims, a Space Echo, spring "
          "reverb, a Dub Preamp and three NPC sound systems to beat."),
     "install/": ("Install · DUB CLASH", "Install DUB CLASH on the M-VAVE FM-1 from Chrome or Edge, over USB."),
-    "companion/": ("Backup · DUB CLASH", "Back up DUB CLASH's saved settings from the M-VAVE FM-1, and put them back, "
-                   "from Chrome or Edge, over USB."),
+    "backup/": ("Backup · DUB CLASH", "Back up DUB CLASH's settings and 32-slot preset bank from the M-VAVE FM-1, "
+                   "and put them back, from Chrome or Edge, over USB."),
     "manual/": ("Manual · DUB CLASH", "The manual for DUB CLASH on the M-VAVE FM-1: the pages and controls, SAVE "
                 "and the preset bank, the clash, callouts, MIDI and the dub FX."),
 }
@@ -47,12 +49,25 @@ INSTALL_NOTES = """<section class="dc-notes">
 """
 BACKUP_NOTES = """<section class="dc-notes">
   <h2>What a DUB CLASH backup holds</h2>
-  <p>Today: the <b>settings</b> (the active preset's knobs, the GLO channels, BPM SYNC and the NPC unlocks). A
-  restore never locks an NPC preset again: the unlocks are only ever added to.</p>
-  <p>Not yet: the <b>32-slot preset bank</b> (OBJ_PRESETS). It needs the bank listed in the firmware's companion
-  files (app.h APP_FILE_OBJS) first; until then, keep your presets on the FM-1.</p>
+  <p>One file with the <b>settings</b> (the active preset's knobs, the GLO channels, BPM SYNC) and the <b>preset
+  bank</b> (your slots 1 to 29, their names, the active slot) and the NPC unlocks. The NPCs' slots 30 to 32 come with
+  the firmware.</p>
+  <p>A restore is checked whole first, then the FM-1 asks <b>RESTORE FROM USB?</b>: press <b>SEL</b> to restore,
+  <b>HOME</b> to keep what it has. Only then is anything changed, all of it or none. The FM-1 then shows
+  <b>RESTORED</b>, and this page says so. Stop playing first (no sound, no round on): the FM-1 says STOP FIRST
+  otherwise.</p>
+  <p>A restore never locks an NPC preset again: the unlocks are only ever added to.</p>
 </section>
 """
+
+
+# base's companion page reports "N files sent, M already the same": DUB CLASH's says whether a restore was done
+RESTORE_OLD = 'return `Restored from ${file.name}: ${sent} file${sent === 1 ? "" : "s"} sent` + (only ? `, ${same} already the same.` : ".");'
+RESTORE_NEW = ('return sent ? `Restore done: ${sent} file${sent === 1 ? "" : "s"} from ${file.name} written to the FM-1`'
+               ' + (same ? `, ${same} already the same` : "") + ". The FM-1 shows RESTORED." : same ? `Nothing restored:'
+               ' the FM-1 already has ${same === 1 ? "this file" : "these files"} from ${file.name}. Untick \u201conly what'
+               ' changed\u201d to send ${same === 1 ? "it" : "them"} anyway.` : `Nothing restored from ${file.name}: see the list'
+               ' below.`;')
 
 
 def tabs(here, up):
@@ -90,6 +105,10 @@ def theme(page, here, css, extra=""):
         html, n = re.subn(r"<body[^>]*>\n?", lambda m: m.group(0) + nav, html, count=1)
         if n != 1:
             sys.exit(f"{page}: no <body> for the tabs")
+    if here == "companion/":                          # the restore's result said plainly
+        if html.count(RESTORE_OLD) != 1:
+            sys.exit(f"{page}: base's restore message changed: update RESTORE_OLD in tools/make_site.py")
+        html = html.replace(RESTORE_OLD, RESTORE_NEW)
     if extra:                                         # DUB CLASH's notes, before the footer or at the end
         html, n = re.subn(r"<footer", lambda m: extra + m.group(0), html, count=1)
         if n != 1:
@@ -108,8 +127,8 @@ def main(app, pkg, version, out):
     if not (out / "fm1ports.js").exists():
         shutil.copy(ROOT / "base" / "web" / "fm1ports.js", out / "fm1ports.js")
     css = (app / "site" / "theme.css").read_text(encoding="utf-8")
-    extras = {"install/": INSTALL_NOTES, "companion/": BACKUP_NOTES}
-    for here, _ in TABS:
+    extras = {"install/": INSTALL_NOTES, "backup/": BACKUP_NOTES}
+    for here in [p for p, _ in TABS] + ["companion/"]:
         if here != "emu/" and (out / here / "index.html").exists():   # (the emulator brings its own page)
             theme(out / here / "index.html", here, css, extras.get(here, ""))
     print(f"site: {out}: + {', '.join(p + '/' for p in PAGES)} (DUB CLASH's own), fm1ports.js, tabs and theme")

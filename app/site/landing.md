@@ -14,7 +14,8 @@ You install it at your own risk, and the installer can put M-VAVE's own firmware
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB. This is the plain release image.
 - [Riddims](dubplate/): make a riddim (a dub plate) from a MIDI file or a chord chart, see its parts, BPM and how
   each track maps to the groove, and send it to the FM-1 over Web MIDI, a frame at a time, each one answered.
-- [Backup](companion/): save DUB CLASH's settings to a file and put them back. NPC unlocks are never lost.
+- [Backup](backup/): save DUB CLASH's settings and its preset bank to one file, and put it back: the FM-1 asks
+  first (SEL yes, HOME no) and says RESTORED. NPC unlocks are never lost.
 - The [Manual](manual/) explains the pages, SAVE and the 32-slot preset bank, the clash, callouts and MIDI.
 - [Download {{PKG}}](firmware/{{PKG}}) for the command-line installer: `python3 tools/fm1_install.py {{PKG}}`.
 

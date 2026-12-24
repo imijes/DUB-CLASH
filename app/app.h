@@ -30,12 +30,28 @@ int template_ble_off(void);
  * the panel's (numbered after OBJ_BLE: an object keeps its number from one release to the next) */
 enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_PRESETS, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0xDA000u}
-#define APP_STORE_BOUNCE 1   /* the store's driver buffer one 256 B page, not a whole payload (base storage.c: -3,584 B
-                              * RAM, same flash and results; not with backup = true). Remove to revert */
+/* (APP_STORE_BOUNCE gone: base's storage.c refuses it with backup = true, which needs the whole payload buffer:
+ * +3,584 B RAM) */
+
+/* backup and restore over USB (fm1.toml backup = true: base device/backup.c, the site's backup/ page, tools/
+ * fm1_backup.py), as Bass Something 2's: the image checked whole and staged, then RESTORE FROM USB? asked on the
+ * screen (SEL yes, HOME no), then committed whole or not at all. Never OBJ_PANEL or OBJ_BLE */
+#define APP_BACKUP_OBJS {OBJ_SETTINGS, OBJ_PRESETS}
+#define APP_BACKUP_MAGIC 0x31424344u     /* "DCB1" */
+#define APP_BACKUP_VERSION 1u
+#define APP_BACKUP_VERSION_MIN 1u
+#define APP_BACKUP_WHAT "replaces the settings and presets"
+int app_backup_playing(void);            /* 1: no restore now (sounding, or a round on): STOP FIRST */
+void app_backup_flush(void);             /* a backup starts: what is owed written */
+void app_backup_hold(int on);            /* no store writes while a backup streams */
+void app_backup_restored(void);          /* the restore committed: everything from the store again */
 
 /* the objects a computer may keep as files (fm1.toml companion = true: web/companion, tools/fm1_companion.py): object,
- * kind, what it may do, the file's name. Never OBJ_PANEL (the unit's own) or OBJ_BLE (this FM-1's pairings) */
-#define APP_FILE_OBJS {{OBJ_SETTINGS, PLAT_FK_SETTINGS, PLAT_FF_READ | PLAT_FF_WRITE, "settings"}}
+ * kind, what it may do, the file's name. Never OBJ_PANEL (the unit's own) or OBJ_BLE (this FM-1's pairings). The
+ * preset bank (OBJ_PRESETS: the player's 29 slots and the unlocks) after the settings: a restore never locks an NPC
+ * preset again (app_file_changed: the unlocks only ever added to) */
+#define APP_FILE_OBJS {{OBJ_SETTINGS, PLAT_FK_SETTINGS, PLAT_FF_READ | PLAT_FF_WRITE, "settings"}, \
+                       {OBJ_PRESETS, PLAT_FK_BANK, PLAT_FF_READ | PLAT_FF_WRITE, "presets"}}
 int app_file_busy(void);                 /* 1: no file written now (playing) */
 void app_file_changed(uint32_t obj);     /* the computer wrote obj: load it again */
 

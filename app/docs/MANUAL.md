@@ -242,8 +242,12 @@ and BPM SYNC. It does not keep MASTER or whether Bluetooth is on.
 **Side B.** While side B plays, its knobs are the NPC's set: the header says SIDE B KNOBS LOCKED, and a SAVE hold
 says SAVE LOCKED, NPC'S SET and writes nothing.
 
-**Backup.** The site's Backup page saves the settings (the active slot's knobs, the channels and the unlocks) to a
-file and puts them back. The whole bank is not in a backup yet.
+**Backup.** The site's Backup page saves the settings (the active slot's knobs, the channels, BPM SYNC) and the
+preset bank (slots 1 to 29, their names, the active slot) and the unlocks in one file; slots 30 to 32 come with the
+firmware. To put a backup back, stop playing (no sound, no round on; else the FM-1 says STOP FIRST) and choose the
+file: the page checks it whole, then the FM-1 asks RESTORE FROM USB? Press SEL to restore, HOME to keep what you
+have. Nothing changes before SEL; then all of it does, and the screen says RESTORED. A restore never locks an NPC
+preset again.
 
 ---
 

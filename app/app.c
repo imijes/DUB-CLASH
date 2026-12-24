@@ -2763,10 +2763,12 @@ static void pb_load(void)                /* the bank from the store; with none (
     if (pb.active >= PB_SLOTS || !pb_open(pb.active)) pb.active = 0;
     pb_head();
 }
+static uint8_t backup_held;              /* a backup streams (app_backup_hold): writes owed, not made */
 static int pb_commit(uint32_t what)      /* the bank and / or the settings written now, with whatever else is owed: 0 ok */
 {
     int bad = 0;
     what |= pb_owe;
+    if (backup_held) { pb_owe = (uint8_t)what; return 0; }   /* (written when the backup ends: the quiet-moment write) */
     pb.unlock = pb_unlock;
     set.npc_unlock = pb_unlock;
     if (what & PB_OWE_BANK) bad |= plat_store_save(OBJ_PRESETS, &pb, PB_BYTES) != 0;
@@ -2777,6 +2779,7 @@ static int pb_commit(uint32_t what)      /* the bank and / or the settings writt
     pb_owe = bad ? (uint8_t)what : 0u;       /* (a failed write still owed: tried again later) */
     return bad ? -1 : 0;
 }
+static const char PB_LOCKED[] = "LOCKED";   /* a locked slot's refusal: its line already says it (pb_say_slot) */
 static void pb_say_slot(const char *a, uint32_t s)   /* "05 NAME" after a */
 {
     char t[24], n[PB_NAME_N + 6u];
@@ -2784,7 +2787,7 @@ static void pb_say_slot(const char *a, uint32_t s)   /* "05 NAME" after a */
     text_cat(t, " ");
     pb_name_of(s, n);
     text_cat(t, n);
-    if (pb_npc(s) && !pb_open(s)) text_cat(t, " LOCKED");
+    if (pb_npc(s) && !pb_open(s) && a != PB_LOCKED) text_cat(t, " LOCKED");   /* (not "LOCKED 30 X LOCKED") */
     app_say(a, t);
 }
 static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked, written now (between rounds) */
@@ -2899,7 +2902,7 @@ static int pb_button(uint32_t k)         /* the bank up, a button: 1 its own (do
         return 1;
     }
     if (k == B_PLAY) {                       /* LOAD */
-        if (!pb_open(s)) { pb_lock_refused++; pb_say_slot("LOCKED", s); }
+        if (!pb_open(s)) { pb_lock_refused++; pb_say_slot(PB_LOCKED, s); }
         else if (!pb_used(s)) app_say("EMPTY", "NOTHING TO LOAD");
         else pb_recall(s);
     } else if (k == B_REC) {                 /* STORE: the knobs here (a used slot not the active one: asked first) */
@@ -2907,7 +2910,7 @@ static int pb_button(uint32_t k)         /* the bank up, a button: 1 its own (do
         if (pb_used(s) && s != pb.active) { ui.pb = PB_CONFIRM; ui.pb_op = PB_OP_STORE; pb_say_slot("OVERWRITE? PLAY", s); }
         else (void)pb_store(s);
     } else if (k == B_ARP) {                 /* COPY: to a player's slot (PRESET picks it) */
-        if (!pb_open(s)) { pb_lock_refused++; pb_say_slot("LOCKED", s); return 1; }
+        if (!pb_open(s)) { pb_lock_refused++; pb_say_slot(PB_LOCKED, s); return 1; }
         if (!pb_used(s)) { app_say("EMPTY", "NOTHING TO COPY"); return 1; }
         ui.pb = PB_COPY;
         ui.pb_to = (uint8_t)(pb_npc(s) ? 0u : s);
@@ -3596,11 +3599,57 @@ int app_sysex(const uint8_t *p, uint32_t n)
         plate_reply(cmd, SC_PATREC_E_FIELD);
     return 1;
 }
-void app_file_changed(uint32_t obj)      /* the computer replaced the settings: use them */
+static uint8_t file_restored;            /* the last restore said: 1 settings, 2 settings reset, 3 presets, 4 unreadable,
+                                          * 5 a whole backup (app_backup_restored) */
+static void unlocks_kept(void)           /* after a restore: an unlock the record lacked written back (none ever lost) */
 {
+    if (pb.unlock != pb_unlock || set.npc_unlock != pb_unlock)
+        pb_owe |= PB_OWE_BANK | PB_OWE_SET;
+}
+int app_backup_playing(void)
+{
+    const sc_clash *cl = &sc_eng.clash;
+    if (app_file_busy() || !(cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)) {
+        app_say("RESTORE", "STOP FIRST");
+        return 1;
+    }
+    return 0;
+}
+void app_backup_flush(void) { if (pb_owe) (void)pb_commit(0); }   /* (unsaved knobs stay unsaved: SAVE is the player's) */
+void app_backup_hold(int on) { backup_held = (uint8_t)(on != 0); }
+void app_backup_restored(void)           /* as at power-on: the settings, the bank, the engine told; the screen from app_ui_init */
+{
+    backup_held = 0;
+    pb_owe = 0;                          /* (anything owed was the old set's) */
+    settings_load();
+    pb_load();
+    unlocks_kept();
+    wave_post();
+    route_post();
+    fx_load();
+    bpm_sync_post(set.sync3 ^ 3u);
+    set_dirty = 0;
+    file_restored = 5u;
+    ui.redraw = 1;
+    app_say("RESTORED", "SETTINGS + PRESETS");
+}
+void app_file_changed(uint32_t obj)      /* the computer replaced the settings or the preset bank: use them */
+{
+    if (obj == OBJ_PRESETS) {                /* (as at boot: a bank it cannot read made anew, the unlocks kept) */
+        pb_load();
+        unlocks_kept();                      /* a file with fewer unlocks: ours written back */
+        ui.redraw = 1;
+        file_restored = pb_reset ? 4u : 3u;
+        app_say("RESTORED", pb_reset ? "PRESETS UNREADABLE" : "PRESETS");   /* (the player sees it took) */
+        return;
+    }
     if (obj != OBJ_SETTINGS)
         return;
     settings_load();
+    if (pb_unlock)                           /* (the record's unlocks merged in RAM: written back, none ever lost) */
+        pb_owe |= PB_OWE_SET;
+    file_restored = set_reset ? 2u : 1u;
+    app_say("RESTORED", set_reset ? "SETTINGS RESET" : "SETTINGS");
     wave_post();
     route_post();
     fx_load();
@@ -3957,6 +4006,8 @@ int app_expect(const char *what, int *got)
         *got = ui.pb;
     else if (!strcmp(what, "pb_cur"))        /* ...its cursor's slot (0..31) */
         *got = ui.pb_cur;
+    else if (!strcmp(what, "file_restored")) /* the last restore the screen confirmed (app_file_changed) */
+        *got = file_restored;
     else if (!strcmp(what, "pb_active"))     /* the active slot */
         *got = pb.active;
     else if (!strcmp(what, "pb_used"))       /* the player's slots holding a preset, a bit each */
@@ -4074,6 +4125,10 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
                                               * pbank old RS: the bank rewritten as an older firmware's, RS bytes a preset */
         static uint8_t o[sizeof pb];
         if (!strcmp(a, "wipe")) { plat_store_save(OBJ_PRESETS, o, 0); return 1; }
+        if (!strcmp(a, "unlock") && b) {     /* pbank unlock N: NPC N's preset unlocked, as a KO does (written now) */
+            pb_unlock |= (uint8_t)(1u << (atoi(b) % (int)PB_NPCS));
+            return pb_commit(PB_OWE_BANK | PB_OWE_SET) == 0;
+        }
         if (!strcmp(a, "old")) {
             const uint32_t rs = (uint32_t)atoi(b);
             uint32_t i;

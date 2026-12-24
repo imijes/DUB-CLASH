@@ -1,0 +1,36 @@
+# Backup and restore over USB (fm1.toml backup = true: base device/backup.c), as Bass Something 2's: the settings and
+# the preset bank (app.h APP_BACKUP_OBJS) in one image; a restore (the host runs it as SEL answers RESTORE FROM USB?)
+# puts both back whole, refused while a round is on; the NPC unlocks only ever added to. Run by tests/run_tests.sh.
+wait 600
+listen
+# a preset saved (SAVE held a second) and the bank backed up, no NPC unlocked yet
+press SAVE
+wait 1200
+release SAVE
+wait 300
+expect pb_unlock 0
+backup app/build/host/dc_backup.bin
+# then TUBBY-BOT beaten (its preset unlocked), and the old backup put back
+pbank unlock 0
+expect pb_unlock 1
+expect pb_unlock_set 1
+restore app/build/host/dc_backup.bin
+expect restore_rc 0
+expect file_restored 5
+wait 30
+said RESTORED
+# the backup had no unlock: never locked again, and ours written back at a quiet moment
+expect pb_unlock 1
+expect pb_owe 3
+wait 7000
+expect pb_owe 0
+expect pb_unlock_set 1
+reboot
+wait 600
+listen
+expect pb_unlock 1
+# a damaged backup: refused, nothing changed
+backup_damage app/build/host/dc_backup.bin
+restore app/build/host/dc_backup.bin
+expect restore_rc 5
+expect pb_unlock 1
