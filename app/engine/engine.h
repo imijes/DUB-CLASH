@@ -45,8 +45,8 @@ typedef struct {
     sc_reverb reverb;             // beside it (reverb.h, Stage B2): its own send, parallel to the echo; optional (attach_reverb)
     sc_hpf   spring_hpf;          // the reverb send's stepped HPF (CC 91; the echo's is pre.hpf, CC 25)
     sc_sweep sweep;               // Stage B4: band-pass / notch after the preamp (sweep.h); off by default
-    sc_speech speech;             // LPC callouts (speech.h): added after the FX, over the whole mix ducked (co_duck)
-    sc_ramp   co_duck;            // the mix under a callout: SC_CALL_DUCK_Q15 while it talks, unity at rest
+    sc_speech speech;             // LPC callouts (speech.h): in the dry block as the sfx (through the FX), the dry music
+                                  // ducked under it (co_dry_duck)
     sc_ramp   co_dry_duck;        // the dry music under a cue's sfx (before the FX and the sfx): SC_CALL_DUCK_Q15 while it plays
     // the callout queue (engine.c callout_*): one pending, said on the next beat past the cooldown, held through a
     // pull-up; stale after SC_CALL_STALE_TICKS. forced (combos, knock-outs): no anti-repeat, cuts a callout talking

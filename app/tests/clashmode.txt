@@ -81,7 +81,7 @@ expect sc_clash 1
 expect sc_clash_round 4
 expect sc_clash_draws 0
 expect sc_clash_wins1 2
-expect sc_npc_hits 21
+expect sc_npc_hits 23
 expect sc_battler 2
 # an abort ends it here
 midi B9 6A 7F

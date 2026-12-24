@@ -3265,6 +3265,33 @@ static void test_gesture(void)   // HOME's gestures (gesture.h): classification,
     CHECK("gest: taken once", !sc_gest_take(&g, &h));
     CHECK("gest: the same move inside its cooldown not scored", !sc_gest_cc(&g, SC_CC_ISO_BASS, 127, 1600, 0) && g.spam == 1u && g.score == 275u);
     CHECK("gest: after the cooldown it scores again", !sc_gest_cc(&g, SC_CC_ISO_BASS, 0, 1700, 0) && sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 2600, 6) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.timing == SC_GT_LOOSE && h.chain == 3u && h.points == 75);
+    {   // a move repeated: SC_GEST_REPEAT_MAX in a run score, the next starts a 15 s cooldown, then a fresh run
+        uint32_t i, ms = 100000u, ok = 1;
+        sc_gest_init(&g);
+        for (i = 0; i < SC_GEST_REPEAT_MAX; i++, ms += 1000u) {
+            ok &= sc_gest_cc(&g, SC_CC_ISO_SUB, 127, ms, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT;
+            sc_gest_cc(&g, SC_CC_ISO_SUB, 0, ms + 500u, 0); sc_gest_take(&g, &h);
+        }
+        ok &= !sc_gest_cc(&g, SC_CC_ISO_SUB, 127, ms, 0) && g.cooled == SC_GM_DROPOUT && g.cools >= 1u;
+        CHECK("gest: a move past its repeats: its cooldown starts (said once), not scored", ok);
+        sc_gest_cc(&g, SC_CC_ISO_SUB, 0, ms + 500u, 0); g.cooled = 0;   // (its release: SLAM BACK's own cooldown)
+        ok = !sc_gest_cc(&g, SC_CC_ISO_SUB, 127, ms + 10000u, 0) && !g.cooled;
+        sc_gest_cc(&g, SC_CC_ISO_SUB, 0, ms + 10500u, 0);
+        CHECK("gest: ...still cooling 10 s on", ok);
+        ok = sc_gest_cc(&g, SC_CC_ISO_SUB, 127, ms + SC_GEST_REST_MS, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT;
+        CHECK("gest: ...15 s on: it scores again (a fresh run)", ok);
+        sc_gest_init(&g);
+        for (i = 0; i < 2u * SC_GEST_REPEAT_MAX; i++) ok &= sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 200000u + i * 16000u, 0) && sc_gest_take(&g, &h)
+                                                         && (sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 200500u + i * 16000u, 0), 1);
+        CHECK("gest: repeats rested 15 s apart never cool down (the session flows)", ok && !g.cools);
+    }
+    {   // the TUBBY SPECIAL at a human's pace: a bank switched between its steps (10 s in all)
+        sc_gest_init(&g);
+        sc_gest_cc(&g, SC_CC_ECHO_SEND, 10, 0, 0);
+        sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0); sc_gest_take(&g, &h);
+        sc_gest_cc(&g, SC_CC_ECHO_SEND, 80, 5000, 0); sc_gest_cc(&g, SC_CC_ECHO_SEND, 10, 5600, 0); sc_gest_take(&g, &h);
+        CHECK("gest: drop, throw, back in over 10 s: a TUBBY SPECIAL", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 11000, 0) && g.out.move == SC_GM_TUBBY && g.out.combo);
+    }
     sc_gest_init(&g);
     CHECK("gest: a knob's first value is where it is", !sc_gest_cc(&g, SC_CC_HPF, 100, 0, 0));
     sc_gest_init(&g);
@@ -3298,10 +3325,11 @@ static void test_gesture(void)   // HOME's gestures (gesture.h): classification,
     CHECK("gest: a splash into the phaser: a BLACK ARK SPIRAL", sc_gest_cc(&g, SC_CC_PHASER_DEPTH, 90, 2200, 3) && sc_gest_take(&g, &h) && h.move == SC_GM_BLACK_ARK && h.combo && h.timing == SC_GT_GOOD && h.points == 875);
     sc_gest_init(&g);
     sc_gest_cc(&g, SC_CC_DSIREN, 127, 1000, 0); sc_gest_cc(&g, SC_CC_DSIREN, 0, 1100, 0);
-    CHECK("gest: a combo's steps past its window are singles", sc_gest_cc(&g, SC_CC_REWIND, 127, 4200, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_PULL_UP);
+    CHECK("gest: a combo's steps past its window are singles", sc_gest_cc(&g, SC_CC_REWIND, 127, 1100 + 9000 + 100, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_PULL_UP);
     sc_gest_init(&g);
     { uint32_t t = 1000, i, ok = 1;   // a chain: x0.25 a hit, to x3.0; broken by a gap past SC_GEST_CHAIN_MS
-      for (i = 0; i < 12u; i++, t += 2000u) { sc_gest_cc(&g, SC_CC_ISO_SUB, i & 1u ? 0 : 127, t, 0); sc_gest_take(&g, &h); ok &= h.chain == i + 1u && h.mult == (i < 8u ? 4u + i : 12u); }
+      for (i = 0; i < 12u; i++, t += 2000u) { g.reps[SC_GM_DROPOUT] = g.reps[SC_GM_SLAM_BACK] = 0;   // (the repeat cap aside)
+          sc_gest_cc(&g, SC_CC_ISO_SUB, i & 1u ? 0 : 127, t, 0); sc_gest_take(&g, &h); ok &= h.chain == i + 1u && h.mult == (i < 8u ? 4u + i : 12u); }
       ok &= h.points == 100u * 3u * 12u / 8u;
       sc_gest_cc(&g, SC_CC_ISO_SUB, 127, t + SC_GEST_CHAIN_MS, 0); sc_gest_take(&g, &h);
       CHECK("gest: the chain's HITS and multiplier (x1.0 .. x3.0), reset by a gap", ok && h.chain == 1u && h.mult == 4u && h.points == 150u);
@@ -3313,7 +3341,7 @@ static void test_gesture(void)   // HOME's gestures (gesture.h): classification,
       sc_gest_round(&g, 1);
       CHECK("gest: CLASH: a new round, the move scores again", sc_gest_cc(&g, SC_CC_ISO_SUB, 127, t + 3000u, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.points == 150u);
       sc_gest_round(&g, 0);
-      for (i = 0, n = 0; i < 10u; i++) { t += 4000u; n += sc_gest_cc(&g, SC_CC_ISO_SUB, i & 1u ? 127 : 0, t, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.points == 150u; }
+      for (i = 0, n = 0; i < 10u; i++) { t += 8000u;   /* (16 s a kill: rested, no cooldown) */ n += sc_gest_cc(&g, SC_CC_ISO_SUB, i & 1u ? 127 : 0, t, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT && h.points == 150u; }
       CHECK("gest: HOME (rules off): free play, no cap, no halving", n == 5u); }
     CHECK("gest: names and tags", !strcmp(sc_gest_name(SC_GM_TUBBY), "TUBBY SPECIAL") && !strcmp(sc_gest_tag(SC_GM_BLACK_ARK), "LEE PERRY") && !strcmp(sc_gest_tag(SC_GM_DROPOUT), "TAKEAWAY") && sc_gest_name(200)[0] == 0);
 }
@@ -3351,7 +3379,7 @@ static void test_gest_catalog(void)   /* gesture.h: the 46-technique catalog, th
     CHECK("cat: mute, the tail choked, slam: DEAD-AIR AMBUSH", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 2500, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DEAD_AIR && h.combo && h.tech == 18u - 9u);
     sc_gest_init(&g);
     sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 127, 3000, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 0, 3200, 0);
-    CHECK("cat: the TUBBY's shape held past its window: VERSION ARCH", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 5500, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_VERSION && h.combo);
+    CHECK("cat: the TUBBY's shape held past its window: VERSION ARCH", sc_gest_cc(&g, SC_CC_ISO_SUB, 0, 1000 + 12000 + 1000, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_VERSION && h.combo);
     sc_gest_init(&g);
     sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 127, 1500, 0); sc_gest_cc(&g, SC_CC_ECHO_PUSH, 0, 1700, 0);
     sc_gest_cc(&g, SC_CC_DSIREN, 127, 2500, 0); sc_gest_cc(&g, SC_CC_DSIREN, 0, 2600, 0);
@@ -3402,11 +3430,11 @@ static void test_callouts(void)
     ho_cmd(&r, &e, SC_CLASH_ABORT); tune_run(&e, out, 4, 1); UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 40, 1);
     const int16_t d0 = bt.duck.target;
     CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 20, 1);   /* (the duck down: 16 blocks) */
-    const int16_t dk = bt.duck.target, dmix = sc_ramp_gain(&e.co_duck);
+    const int16_t dk = bt.duck.target, dmix = sc_ramp_gain(&e.co_dry_duck);
     UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 400, 1);
-    CHECK("callout: the whole mix ducked -12 dB while it talks (BT not twice), back to unity after",
+    CHECK("callout: the dry music ducked -12 dB while it talks (BT not twice; the FX returns not), back to unity after",
           d0 == SC_Q15_ONE && dk == SC_Q15_ONE && bt.duck.target == SC_Q15_ONE
-          && dmix == SC_CALL_DUCK_Q15 && e.co_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_duck));
+          && dmix == SC_CALL_DUCK_Q15 && e.co_dry_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_dry_duck));
     // queued mid-beat: said on the next one, not before
     UNTIL(e.clock.tick % SC_PPQN == 3u, 4000u);
     CO(SC_CALL_TIME, 0);
@@ -3485,18 +3513,18 @@ static void test_callouts(void)
         /* READY: its phrase, then (THEN) the horn; the mix ducked through both, the gap too, back to unity after */
         CO(SC_CALL_READY, 1); UNTIL(!sc_speech_quiet(&e.speech), 8000u);
         const uint32_t f0 = e.co_sfx; int up = 0;
-        while (sc_sfx_quiet(&e.cue_sfx) && e.co_then) { tune_run(&e, out, 1, 1); if (e.co_then) up |= e.co_duck.target != SC_CALL_DUCK_Q15; }   /* (the gap) */
+        while (sc_sfx_quiet(&e.cue_sfx) && e.co_then) { tune_run(&e, out, 1, 1); if (e.co_then) up |= e.co_dry_duck.target != SC_CALL_DUCK_Q15; }   /* (the gap) */
         const int horn = !sc_sfx_quiet(&e.cue_sfx) && e.cue_sfx.p == &sc_sfx_presets[SC_SFX_AIRHORN] && e.co_sfx == f0 + 1u;
-        tune_run(&e, out, 20, 1); const int16_t dh = sc_ramp_gain(&e.co_dry_duck), mh = (int16_t)e.co_duck.target;
+        tune_run(&e, out, 20, 1); const int16_t dh = sc_ramp_gain(&e.co_dry_duck);
         UNTIL(sc_sfx_quiet(&e.cue_sfx), 40000u); tune_run(&e, out, 400, 1);
-        CHECK("cue: READY says its phrase (the whole mix ducked), then the air horn through the FX (the dry music ducked), back after",
-              horn && !up && dh == SC_CALL_DUCK_Q15 && mh == SC_Q15_ONE && sc_speech_quiet(&e.speech) && e.co_duck.target == SC_Q15_ONE
-              && sc_ramp_done(&e.co_duck) && e.co_dry_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_dry_duck));
+        CHECK("cue: READY says its phrase, then the air horn, both through the FX (the dry music ducked through both), back after",
+              horn && !up && dh == SC_CALL_DUCK_Q15 && sc_speech_quiet(&e.speech)
+              && e.co_dry_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_dry_duck));
         /* no words baked (the committed app/): READY is the horn alone, ducked; an id with nothing still a no-op */
         sc_speech_test_table(0); tune_run(&e, out, 100, 1);
         const uint32_t f1 = e.co_sfx; CO(SC_CALL_READY, 1); UNTIL(!sc_sfx_quiet(&e.cue_sfx), 8000u); tune_run(&e, out, 20, 1);
         CHECK("cue: no words baked: READY is the air horn alone, the dry music ducked (not the whole mix)", e.co_sfx == f1 + 1u
-              && sc_speech_quiet(&e.speech) && sc_ramp_gain(&e.co_dry_duck) == SC_CALL_DUCK_Q15 && sc_ramp_gain(&e.co_duck) == SC_Q15_ONE);
+              && sc_speech_quiet(&e.speech) && sc_ramp_gain(&e.co_dry_duck) == SC_CALL_DUCK_Q15);
         ho_cmd(&r, &e, SC_CLASH_START); tune_run(&e, out, 4, 1); ho_cmd(&r, &e, SC_CLASH_ABORT); tune_run(&e, out, 1, 1);
         UNTIL(sc_sfx_quiet(&e.cue_sfx), (4u * SC_RAMP_LEN) / SC_BLOCK + 2u);
         CHECK("cue: ABORT fades a cue's sfx out too", sc_sfx_quiet(&e.cue_sfx) && !e.co_then);

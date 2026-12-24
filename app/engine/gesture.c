@@ -124,22 +124,22 @@ static const struct { uint8_t tech, prim, cc, pre, gx; } RES[] = {
 };
 #define RES_N (sizeof RES / sizeof RES[0])
 // the combos: steps oldest first (a block: 0x80 | SC_GB_*; a move or a combo landed: SC_GM_*), all inside win, at least
-// lo x 100 ms. The first 3 first (as before: what they read is theirs); the 8 after them only what those leave
+// lo x 100 ms. The windows sized for a human on the panel (a bank switched between steps: ENV, EDIT, FX): 9 s and up. The first 3 first (as before: what they read is theirs); the 8 after them only what those leave
 // (a combo of the first 3 a step of an upgrade: QA, BERLIN; VERSION the TUBBY's shape held past its window).
 static const struct { uint8_t move, n, step[SC_GEST_HIST]; uint16_t win; uint8_t lo; } COMBO[] = {
-    {SC_GM_TUBBY, 3, {B(TK), B(TH), B(RS)}, 4000, 0},          // drop it, throw it, bring it back
-    {SC_GM_WHEEL, 2, {SC_GM_SIREN_STAB, SC_GM_PULL_UP}, 3000, 0},   // the siren calls the wheel-up (HPF rise optional)
-    {SC_GM_BLACK_ARK, 2, {B(TH), B(WP)}, 3000, 0},             // a throw into the phaser / tape
-    {SC_GM_TUBBY_QA, 2, {SC_GM_TUBBY, SC_GM_SPRING_SPLASH}, 3000, 0},     // the special answered by the spring on 4
-    {SC_GM_BERLIN, 2, {SC_GM_BLACK_ARK, SC_GM_SLAM_BACK}, 3000, 0},       // cascade, wobble, then the sub slam
-    {SC_GM_BERLIN, 3, {SC_GM_BLACK_ARK, B(TK), SC_GM_SLAM_BACK}, 5000, 0},   // (a slam: its kill first)
-    {SC_GM_ONE_DROP, 4, {B(TK), SC_GM_ECHO_THROW, SC_GM_SPRING_SPLASH, SC_GM_SIREN_STAB}, 5000, 0},
-    {SC_GM_HALF_TIME, 4, {SC_GM_TAPE_GLIDE, SC_GM_DROPOUT, SC_GM_SLAM_BACK, SC_GM_TAPE_GLIDE}, 8000, 0},
-    {SC_GM_VERSION, 3, {SC_GM_DROPOUT, SC_GM_ECHO_THROW, SC_GM_SLAM_BACK}, 8000, 40},   // the strip held a bar or two
-    {SC_GM_DEAD_AIR, 3, {SC_GM_DROPOUT, SC_GM_FREEZE_DROP, SC_GM_SLAM_BACK}, 6000, 0},  // mute, tail choked, slam
-    {SC_GM_ARK_SWELL, 4, {SC_GM_SPRING_SPLASH, B(TK), SC_GM_SLAM_BACK, SC_GM_ECHO_THROW}, 6000, 0},
-    {SC_GM_ARK_SWELL, 3, {SC_GM_SPRING_SPLASH, B(RS), SC_GM_ECHO_THROW}, 5000, 0},
-    {SC_GM_METRIC_FLIP, 3, {SC_GM_TAPE_GLIDE, SC_GM_FREEZE_DROP, SC_GM_TAPE_GLIDE}, 6000, 0},
+    {SC_GM_TUBBY, 3, {B(TK), B(TH), B(RS)}, 12000, 0},          // drop it, throw it, bring it back
+    {SC_GM_WHEEL, 2, {SC_GM_SIREN_STAB, SC_GM_PULL_UP}, 9000, 0},   // the siren calls the wheel-up (HPF rise optional)
+    {SC_GM_BLACK_ARK, 2, {B(TH), B(WP)}, 9000, 0},             // a throw into the phaser / tape
+    {SC_GM_TUBBY_QA, 2, {SC_GM_TUBBY, SC_GM_SPRING_SPLASH}, 9000, 0},     // the special answered by the spring on 4
+    {SC_GM_BERLIN, 2, {SC_GM_BLACK_ARK, SC_GM_SLAM_BACK}, 9000, 0},       // cascade, wobble, then the sub slam
+    {SC_GM_BERLIN, 3, {SC_GM_BLACK_ARK, B(TK), SC_GM_SLAM_BACK}, 15000, 0},   // (a slam: its kill first)
+    {SC_GM_ONE_DROP, 4, {B(TK), SC_GM_ECHO_THROW, SC_GM_SPRING_SPLASH, SC_GM_SIREN_STAB}, 15000, 0},
+    {SC_GM_HALF_TIME, 4, {SC_GM_TAPE_GLIDE, SC_GM_DROPOUT, SC_GM_SLAM_BACK, SC_GM_TAPE_GLIDE}, 24000, 0},
+    {SC_GM_VERSION, 3, {SC_GM_DROPOUT, SC_GM_ECHO_THROW, SC_GM_SLAM_BACK}, 24000, 40},   // the strip held a bar or two
+    {SC_GM_DEAD_AIR, 3, {SC_GM_DROPOUT, SC_GM_FREEZE_DROP, SC_GM_SLAM_BACK}, 18000, 0},  // mute, tail choked, slam
+    {SC_GM_ARK_SWELL, 4, {SC_GM_SPRING_SPLASH, B(TK), SC_GM_SLAM_BACK, SC_GM_ECHO_THROW}, 18000, 0},
+    {SC_GM_ARK_SWELL, 3, {SC_GM_SPRING_SPLASH, B(RS), SC_GM_ECHO_THROW}, 15000, 0},
+    {SC_GM_METRIC_FLIP, 3, {SC_GM_TAPE_GLIDE, SC_GM_FREEZE_DROP, SC_GM_TAPE_GLIDE}, 18000, 0},
 };
 #define COMBO_N (sizeof COMBO / sizeof COMBO[0])
 
@@ -229,8 +229,18 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint8_t beat, uint32_t m
     sc_gest_hit h;
     if (!ms) ms = 1u;                                // (0: never)
     if (g->last_t[move] && ms - g->last_t[move] < SC_GEST_COOL_MS) { g->spam++; return 0; }
+    if (g->cool_t[move]) {                           // cooling down after too many repeats: not scored till it ends
+        if (ms - g->cool_t[move] < SC_GEST_REST_MS) { g->spam++; return 0; }
+        g->cool_t[move] = 0; g->reps[move] = 0;
+    }
+    if (g->last_t[move] && ms - g->last_t[move] >= SC_GEST_REST_MS) g->reps[move] = 0;   // rested: a fresh run
+    if (g->reps[move] >= SC_GEST_REPEAT_MAX) {       // one too many in a run: its cooldown starts (said once)
+        g->cool_t[move] = ms; g->cooled = move; g->cools++; g->spam++;
+        return 0;
+    }
     if (g->rules && g->uses[move] >= SC_GEST_ROUND_MAX) { g->refused++; return 0; }   // CLASH: over its cap this round
     g->last_t[move] = ms;
+    g->reps[move]++;
     g->chain = g->chain && ms - g->chain_t <= SC_GEST_CHAIN_MS && g->chain < 255u ? g->chain + 1u : 1u;
     if (g->chain == 1u) g->score = 0;                // a new trick, combo or chain: its own score
     g->chain_t = ms;
@@ -316,7 +326,7 @@ int sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
 void sc_gest_round(sc_gest *g, int rules)
 {
     uint32_t i;
-    for (i = 0; i < SC_GM_N; i++) g->uses[i] = 0;
+    for (i = 0; i < SC_GM_N; i++) { g->uses[i] = 0; g->reps[i] = 0; g->cool_t[i] = 0; }   /* (a round: no cooldowns carried) */
     g->rules = rules != 0;
 }
 

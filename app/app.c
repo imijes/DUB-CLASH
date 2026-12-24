@@ -2263,6 +2263,10 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         pop_show(&h, now);
         callout_post(sc_gest_callout(h.move), h.move >= SC_GM_SINGLES);   /* a combo's line every time (forced) */
     }
+    if (sc_gest_st.cooled) {                 /* a move repeated too often: not scored for 15 s (said once) */
+        app_say(sc_gest_name(sc_gest_st.cooled), "COOL DOWN");
+        sc_gest_st.cooled = 0;
+    }
     if (!ui.pop_up || !pop_scene())
         return;
     if ((ui.pop_up & POP_BAN) && (int32_t)(now - ui.pop_until) >= 0)
@@ -3907,6 +3911,8 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_gest_st.refused;
     else if (!strcmp(what, "sc_gest_spam"))  /* moves again inside the cooldown: not scored */
         *got = (int)sc_gest_st.spam;
+    else if (!strcmp(what, "sc_gest_cools"))  /* ...cooldowns started (a move repeated past SC_GEST_REPEAT_MAX) */
+        *got = (int)sc_gest_st.cools;
     else if (!strcmp(what, "sc_msg"))        /* the header's message up: its first two letters (0: none) */
         *got = (int32_t)(plat_ms() - ui.msg_until) < 0 ? ui.msg[0][0] << 8 | ui.msg[0][1] : 0;
     else if (!strcmp(what, "sc_home"))       /* the Home scene: 1 on the screen (its paint done), 0 not */

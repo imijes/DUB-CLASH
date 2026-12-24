@@ -31,10 +31,13 @@ enum { SC_GT_PERFECT, SC_GT_GOOD, SC_GT_LOOSE };                  // timing tier
 
 #define SC_GEST_PERFECT_TICKS 2u    // within this many ticks (24 a beat) of a beat or an offbeat: PERFECT
 #define SC_GEST_GOOD_TICKS    4u    // ...this many: GOOD (the grace window); further: loose / off-grid
-#define SC_GEST_COOL_MS       1500u // the same move again inside this: not scored (anti-spam)
+#define SC_GEST_COOL_MS       800u  // the same move again inside this: not scored (one motion read twice, or a mash)
+#define SC_GEST_REPEAT_MAX    4u    // a move scores this often in a run (each inside SC_GEST_REST_MS of the last); the next
+                                    // starts its cooldown: not scored for SC_GEST_REST_MS, then a fresh run (spam, not flow)
+#define SC_GEST_REST_MS       15000u
 #define SC_GEST_COMBO_COOL_MS 4000u // a combo again inside this: not a combo (its steps scored as singles)
 #define SC_GEST_HIST          4u    // the moves a combo looks back over (a combo landed stays, as a step of the next)
-#define SC_GEST_CHAIN_MS      2500u // a move inside this of the last one scored: the chain goes on (HITS + 1)
+#define SC_GEST_CHAIN_MS      5000u // a move inside this of the last one scored: the chain goes on (HITS + 1)
 #define SC_GEST_MULT_MAX      12u   // the chain's multiplier in quarters: x1.0 (4) + x0.25 a hit after the first, up to x3.0
 #define SC_GEST_SLOTS         29u   // the controls watched
 #define SC_GEST_ROUND_MAX     3u    // CLASH (rules on): a move or combo scores at most this often a round (as the 3 pull-ups);
@@ -56,6 +59,10 @@ typedef struct {
     uint8_t  hist[SC_GEST_HIST];         // the last moves (newest first) and when they landed
     uint32_t hist_t[SC_GEST_HIST];
     uint32_t last_t[SC_GM_N];            // each move's last scored landing (0: never)
+    uint32_t cool_t[SC_GM_N];            // ...its cooldown's start (0: none): too many repeats
+    uint8_t  reps[SC_GM_N];              // ...its scored landings this run
+    uint8_t  cooled;                     // a move whose cooldown just started (the app's to say, then 0)
+    uint32_t cools;                      // cooldowns started
     sc_gest_hit out;                     // the hit for the screen (out.move 0: none)
     uint32_t score, hits, spam, combos;  // score: the chain's (from 0 at each new trick, combo or chain)
     uint32_t chain_t;                    // the last scored landing (the chain's)
