@@ -40,7 +40,7 @@
 /* Flash/ROM (read-only at runtime): template leaves about 372 KB; code growth needs the rest. */
 #define SC_FLASH_DATA_CAP     SC_KIB(370)     // 231 + 139 for the Home scene and its clips (V2: the redwood clearing; of the ~372 KB left)
 #define SC_MC_BANK_BYTES      SC_KIB(128)     // placeholder: MC sample bank (tools/bake_riddims.py's max)
-#define SC_ART_BYTES          SC_KIB(242)     // the art, asserted in ui/art.h: the Clash stage (ui/clash_art.h) + the Home scene and Player1's clips (ui/home_art.h, rows shared) + the popup icons: 243,748 B, 4 KB spare
+#define SC_ART_BYTES          SC_KIB(242)     // the art, asserted in ui/art.h: the Clash stage (ui/clash_art.h) + the Home scene and Player1's clips (ui/home_art.h, rows shared) + the popup icons: 243,485 B, 4 KB spare
 #define SC_FLASH_DATA_TOTAL   (SC_MC_BANK_BYTES + SC_ART_BYTES)
 
 _Static_assert(SC_RAM_TOTAL <= SC_RAM_CAP, "DUB CLASH RAM (.bss) caps exceed SC_RAM_CAP");
