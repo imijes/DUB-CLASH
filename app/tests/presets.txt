@@ -237,3 +237,71 @@ reboot
 wait 600
 expect pb_migrated 1
 expect pb_unlock 1
+# --- every panel setting in the preset: the kills and echo HOLD (latched), OCTAVE, WAVE, GLO's channels, BPM SYNC
+tap OCT+
+turn PRESET 1
+tap GLO
+turn SELECT 1
+wait 30
+expect octave 1
+expect wave 1
+expect sc_route_synth 0
+tap ENV
+turn K2 1
+tap FX
+tap OCT+
+wait 60
+expect sc_iso_kill 2
+expect sc_echo_push 2
+press SAVE
+wait 1050
+said SAVED
+release SAVE
+wait 30
+expect pb_active 0
+# a restart: all of it back (the settings mirror the active slot)
+reboot
+wait 600
+expect octave 1
+expect wave 1
+expect sc_route_synth 0
+expect sc_iso_kill 2
+expect sc_echo_push 2
+# changed (HOLD off, BASS open, OCTAVE +2, WAVE sine), then the slot LOADed: all of it back
+tap EDIT
+tap FX
+tap OCT+
+tap ENV
+turn K2 -1
+tap EDIT
+tap OCT+
+turn PRESET 1
+wait 60
+expect sc_iso_kill 0
+expect sc_echo_push 0
+expect octave 2
+expect wave 0
+tap SAVE
+wait 30
+expect pb_cur 0
+tap PLAY
+wait 30
+tap PLAY
+wait 90
+said LOADED
+expect octave 1
+expect wave 1
+expect sc_route_synth 0
+expect sc_iso_kill 2
+expect sc_echo_push 2
+# an NPC's preset keeps no globals: OCTAVE, WAVE, the channels stay; its kills and HOLD none
+turn PRESET 29
+tap PLAY
+wait 90
+said LOADED
+expect pb_active 29
+expect octave 1
+expect wave 1
+expect sc_route_synth 0
+expect sc_iso_kill 0
+expect sc_echo_push 0

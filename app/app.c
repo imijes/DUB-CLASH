@@ -50,7 +50,12 @@ typedef struct {
         uint8_t se_in, se_sp, se_wow, se_sync, space;   /* MIXER: the echo's drive, spring, WOW, TEMPO SYNC; SPACE */
         uint8_t tilt64;                  /* ECHO VOICE: the tape's TILT, XOR 64 (a record's spare 0 reads as 64, flat) */
         uint8_t wowa64, flut64;          /* MIXER SENDS PRESET / ALGO: WOW, FLUTTER, XOR 64 (a spare 0 reads as 64, x 1) */
-        uint8_t rsv[16];                 /* (room for more knobs: 0 until used; store a non-zero default XORed, as above) */
+        uint8_t live;                    /* the latched states: bit b the band b killed (ENV PREAMP K1-K4), bit 4 echo HOLD */
+        uint8_t g_have;                  /* 1: the panel's globals below are the record's (0, an older or NPC record: none) */
+        uint8_t g_oct, g_wave;           /* ...OCTAVE + 2 (0..4), WAVE */
+        uint8_t g_chan[4], g_fchan, g_ftrack;   /* ...GLO: each track's channel, GROUP's, its track (pb_chan_enc: < 128) */
+        uint8_t g_sync;                  /* ...the BPM SYNC (settings_t.sync3's value) */
+        uint8_t rsv[4];                  /* (room for more knobs: 0 until used; store a non-zero default XORed, as above) */
     } fx;
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
@@ -336,6 +341,7 @@ static void pb_frame(void);
 static void save_hold(int locked);
 static void save_tap(int locked);
 static void pb_npc_beaten(uint32_t n);
+static void glob_snap_to(__typeof__(set.fx) *f);
 static void fx_snap(void);
 static int fx_unsaved(void);
 static void settings_defaults(void)
@@ -386,6 +392,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     set_reset_say |= (uint8_t)reset;
     pb_unlock |= set.npc_unlock;             /* (an unlock never lost: a reset or a computer's record keeps them) */
     set.npc_unlock = pb_unlock;
+    if (!set.fx.g_have) glob_snap_to(&set.fx);   /* (an older record: its globals are the settings', SAVE unlit) */
 }
 
 void app_init(void)
@@ -2416,6 +2423,31 @@ static void draw(void)
 /* SAVE's knobs (settings_t.fx): their defaults, a check, the UI's values to and from the record, and every one posted
  * to the engine as its CC (at power-on and when the computer writes the settings) */
 typedef __typeof__(set.fx) fx_rec_t;
+/* a MIDI channel in a record's byte (< 128, as fx_rec_ok wants): 0..15 itself, OMNI 16, OFF 17 */
+static uint8_t pb_chan_enc(uint8_t c) { return c == SC_CHAN_OMNI ? 16u : c == SC_CHAN_OFF ? 17u : c; }
+static uint8_t pb_chan_dec(uint8_t c) { return c == 16u ? SC_CHAN_OMNI : c == 17u ? SC_CHAN_OFF : c; }
+static void glob_snap_to(fx_rec_t *f)    /* the panel's globals (OCTAVE, WAVE, GLO's channels, BPM SYNC) into a record */
+{
+    uint32_t t;
+    f->g_have = 1u;
+    f->g_oct = (uint8_t)(set.octave + 2); f->g_wave = set.wave;
+    for (t = 0; t < 4u; t++) f->g_chan[t] = pb_chan_enc(set.chan[t]);
+    f->g_fchan = pb_chan_enc(set.follow_chan); f->g_ftrack = set.follow_track;
+    f->g_sync = set.sync3;
+}
+static uint8_t glob_owe;                 /* a LOAD's globals set, their events still to post (pb_frame: the queue's room) */
+#define GLOB_EVENTS (1u + SC_TRACK_COUNT + 1u + 3u)   /* wave_post, route_post, bpm_sync_post */
+static void glob_apply(const fx_rec_t *f)   /* a record's globals (if it has them) into the settings; posted soon */
+{
+    uint32_t t;
+    if (!f->g_have) return;
+    set.octave = (int8_t)((int32_t)f->g_oct - 2); set.wave = f->g_wave;
+    for (t = 0; t < 4u; t++) set.chan[t] = pb_chan_dec(f->g_chan[t]);
+    set.follow_chan = pb_chan_dec(f->g_fchan); set.follow_track = f->g_ftrack;
+    set.sync3 = f->g_sync;
+    set_dirty = 1;
+    glob_owe = 1;
+}
 static void fx_defaults_to(fx_rec_t *f)
 {
     memset(f, 0, sizeof *f);
@@ -2432,7 +2464,10 @@ static int fx_rec_ok(const fx_rec_t *f)   /* every knob in its range (a damaged 
     const uint8_t *b = (const uint8_t *)f;
     for (uint32_t i = 0; i < sizeof *f; i++) if (b[i] > 127u) return 0;
     return f->se_mode < SC_ECHO_MODES && f->rv_type < SC_RV_NTYPE && f->sw_mode < 3u && f->mute_mode < 3u
-        && f->vc < 2u && f->se_sync < SC_ECHO_NSYNC;
+        && f->vc < 2u && f->se_sync < SC_ECHO_NSYNC && f->live < 32u && f->g_have < 2u
+        && (!f->g_have || (f->g_oct <= 4u && f->g_wave <= 1u && f->g_chan[0] <= 17u && f->g_chan[1] <= 17u
+                           && f->g_chan[2] <= 17u && f->g_chan[3] <= 17u && f->g_fchan <= 17u && f->g_fchan != 16u
+                           && f->g_ftrack < SC_TRACK_COUNT && f->g_sync <= 3u && f->g_sync != 2u));
 }
 static int fx_ok(void) { return fx_rec_ok(&set.fx); }
 static void fx_snap_to(fx_rec_t *f)     /* the UI's knobs into a record */
@@ -2448,6 +2483,8 @@ static void fx_snap_to(fx_rec_t *f)     /* the UI's knobs into a record */
     f->mute_mode = ui.mute_mode; f->vc = ui.vc;
     f->tilt64 = ui.se_tilt ^ 64u; f->wowa64 = ui.se_wowa ^ 64u; f->flut64 = ui.se_flut ^ 64u;
     f->se_in = ui.se_in; f->se_sp = ui.se_sp; f->se_wow = ui.se_wow; f->se_sync = ui.se_sync; f->space = ui.space;
+    f->live = (uint8_t)((sc_eng.pre.kill & 15u) | (sc_eng.echo.held ? 16u : 0u));   /* (as heard: the engine's) */
+    glob_snap_to(f);
 }
 static void fx_snap(void) { fx_snap_to(&set.fx); }   /* ...the saved one's (SAVE) */
 static int fx_unsaved(void)              /* a knob moved since the record was saved or loaded: SAVE lit */
@@ -2491,6 +2528,10 @@ static void fx_apply(const fx_rec_t *to, const fx_rec_t *from)
     FX_POST(SC_CC_SWEEP_MODE, ui.sw_mode * 64u - (ui.sw_mode == 2u), from->sw_mode * 64u - (from->sw_mode == 2u));
     FX_POST(SC_CC_ISO_MODE, ui.mute_mode * 64u - (ui.mute_mode == 2u), from->mute_mode * 64u - (from->mute_mode == 2u));
     FX_POST(SC_CC_VCANCEL, ui.vc ? 127u : 0u, from->vc ? 127u : 0u);
+    if (!to->mute_mode)                  /* the kills as kept (momentary, the panel's mode: a press each, held) */
+        for (i = 0; i < SC_ISO_BANDS; i++)
+            FX_POST(SC_CC_ISO_SUB + i, (to->live >> i & 1u) ? 127u : 0u, (from->live >> i & 1u) ? 127u : 0u);
+    FX_POST(SC_CC_ECHO_HOLD, (to->live & 16u) ? 127u : 0u, (from->live & 16u) ? 127u : 0u);
     FX_POST(SC_CC_ECHO_BASS, 127u - ui.se_tilt, 127u - (from->tilt64 ^ 64u)); FX_POST(SC_CC_ECHO_TREBLE, ui.se_tilt, from->tilt64 ^ 64u);
     FX_POST(SC_CC_ECHO_INPUT, ui.se_in, from->se_in); FX_POST(SC_CC_ECHO_SPRING, ui.se_sp, from->se_sp);
     FX_POST(SC_CC_ECHO_DEPTH, ui.se_wow, from->se_wow);
@@ -2556,13 +2597,14 @@ static void fx_let_go(void)              /* the held and momentary FX released (
     if (sc_eng.echo.held) fx_cc(SC_CC_ECHO_HOLD, 0);
     ui.se_push = 0;
 }
-#define FX_SWITCH_EVENTS 56u              /* the most a switch posts: fx_let_go's 8 and fx_apply's 48 */
+#define FX_SWITCH_EVENTS 61u              /* the most a switch posts: fx_let_go's 8 and fx_apply's 53 (kills, HOLD) */
 _Static_assert(FX_SWITCH_EVENTS <= SC_EVQ_LEN, "a preset switch fits the keys' queue");
 static void fx_switch_to(const fx_rec_t *to)   /* the knobs as they are -> to */
 {
     fx_rec_t cur;
     fx_snap_to(&cur);
     fx_let_go();
+    cur.live = 0;                        /* (let go: no kill, no HOLD) */
     fx_apply(to, &cur);
     ui.redraw = 1;
 }
@@ -2752,8 +2794,10 @@ static void pb_recall(uint32_t s)        /* slot s's knobs on the engine (diffed
     pb_load_to = 0;
     pb_get(s, &p);
     fx_switch_to(&p.fx);
+    glob_apply(&p.fx);                       /* (a record without them leaves OCTAVE, WAVE, GLO, BPM SYNC as they are) */
     pb.active = (uint8_t)s;
     set.fx = p.fx;                           /* (SAVE unlit: the knobs are the slot's) */
+    if (!set.fx.g_have) glob_snap_to(&set.fx);
     pb_owe |= PB_OWE_BANK | PB_OWE_SET;
     pb_loads++;
     pb_say_slot("LOADED", s);
@@ -2921,6 +2965,11 @@ static void pb_frame(void)               /* each frame: a LOAD waiting for room;
     if (pb_load_to) {
         if (sc_ok && (ui.npc_fx || npc_on())) pb_load_to = 0;   /* (side B began: the NPC's knobs) */
         else pb_recall(pb_load_to - 1u);
+    }
+    if (glob_owe && !pb_load_to && sc_evq_room(&sc_keys_q) >= GLOB_EVENTS) {   /* a LOAD's globals on the engine */
+        glob_owe = 0;
+        wave_post(); route_post(); bpm_sync_post(set.sync3 ^ 3u);
+        ui.redraw = 1;
     }
     if (pb_owe && (int32_t)(now - next) >= 0 && (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
         && !app_file_busy()) {
@@ -3788,6 +3837,10 @@ int app_expect(const char *what, int *got)
         *got = sc_engine_audible(&sc_eng);
     else if (!strcmp(what, "sc_follow"))
         *got = sc_router.auto_chan;
+    else if (!strcmp(what, "sc_route_synth"))   /* the synth track's MIDI channel as the router has it */
+        *got = sc_router.track_chan[SC_TRACK_SYNTH];
+    else if (!strcmp(what, "set_sync3"))      /* the BPM SYNC as kept (XOR 3: 0 AUTO, 1 FOLLOW, 3 OFF) */
+        *got = set.sync3;
     else if (!strcmp(what, "set_reset"))     /* the last settings load fell back to defaults */
         *got = set_reset;
     else if (!strcmp(what, "sc_clash"))      /* clash state (clash.h SC_CLASH_*), its stamps and refusals */
