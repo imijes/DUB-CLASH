@@ -133,11 +133,17 @@ see felucca-bsp's `tools/fm1_rescue.sh`.
 
 ## 8. MIDI channels, dub FX and the combo
 
-**GLO channel subpages.** On the main page, tap GLO to step through SYNTH CH, SHOT CH, BASS CH, FX CH and GROUP CH,
-then closed (GLO DONE). SELECT sets the shown track's channel: OFF, OMNI, or 1 to 16. GROUP CH puts the synth,
+**GLO channel subpages.** On the main page, tap GLO to step through SYNTH CH, SHOT CH, BASS CH, FX CH, GROUP CH and
+BOOT TIPS, then closed (GLO DONE). SELECT sets the shown track's channel: OFF, OMNI, or 1 to 16. GROUP CH puts the synth,
 one-shots and bass on one channel together; it has no OMNI, and shows OFF while the synth is on OMNI. Tracks that
 share a channel each hear it. With FX CH OFF, the FX CCs follow the one-shots' channel. SAVE keeps the channels. On
 the clash page, GLO leaves for the main page and its first subpage.
+
+**Boot tips.** If the Home scene sits silent and untouched for 4 seconds after startup, a two-screen card opens: how
+to get sound in (pair Bluetooth audio or plug in USB, start a playlist), then the clash in one line a button. OCT+
+goes to the next screen (DONE on the last), OCT- closes it; any other button or knob closes it and does its own job,
+and it closes by itself when audio starts. It shows once per startup. Turn SELECT on GLO's BOOT TIPS page to switch it
+OFF or ON (default ON); SAVE keeps it.
 
 **Home, SEQ and HOME.** After the startup screen, the FM-1 opens on the Home scene: the bedroom sound system, with
 the player at the desk, filling the screen under the header. The player stands still in silence and moves while

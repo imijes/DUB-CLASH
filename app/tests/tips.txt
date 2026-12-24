@@ -1,0 +1,89 @@
+# The boot popup (BOOT TIPS, GLO's last subpage, default ON): HOME in silence past its 4 s grace opens two screens,
+# GET SOUND IN then DUB CLASH; OCT+ the next (the last: DONE), OCT- closes, another button closes it and does its own,
+# audio closes it. Once a boot; a reboot owes it again; BOOT TIPS OFF (saved) keeps it shut.
+listen
+wait 600
+expect sc_home 1
+expect sc_tips 0
+wait 3600
+expect sc_tips 1
+expect sc_home 0
+said GET SOUND IN OCT+ NEXT
+shot tips-1.png
+tap OCT+
+wait 30
+expect sc_tips 2
+expect octave 0
+said DUB CLASH OCT+ DONE
+shot tips-2.png
+tap OCT+
+wait 30
+expect sc_tips 0
+expect octave 0
+said SEQ DUB ARENA
+wait 1500
+expect sc_home 1
+# once a boot
+wait 5000
+expect sc_tips 0
+# a reboot: owed again; OCT- closes it (the octave kept), its hint says where it goes off
+reboot
+wait 4200
+expect sc_tips 1
+tap OCT-
+wait 30
+expect sc_tips 0
+expect octave 0
+said BOOT TIPS OFF IN GLO
+# audio closes it (a note played)
+reboot
+wait 4200
+expect sc_tips 1
+midi 90 3C 64
+wait 60
+expect sc_tips 0
+said AUDIO IN SEQ: ARENA
+midi 80 3C 00
+wait 1500
+# another button closes it and does its own (SEQ: the clash page)
+reboot
+wait 4200
+expect sc_tips 1
+tap SEQ
+wait 60
+expect sc_tips 0
+expect sc_page 1
+tap SEQ
+wait 60
+# audio within the grace: none this boot
+reboot
+wait 500
+midi 90 3C 64
+wait 300
+midi 80 3C 00
+wait 5000
+expect sc_tips 0
+# BOOT TIPS OFF, saved (SAVE held): none after a reboot either
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 30
+expect sc_glo 6
+turn SELECT 1
+wait 30
+expect set_tips_off 1
+tap GLO
+wait 30
+press SAVE
+wait 1100
+release SAVE
+wait 100
+reboot
+wait 6000
+expect set_tips_off 1
+expect sc_tips 0
+expect sc_home 1
+expect sc_drops 0

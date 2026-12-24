@@ -17,7 +17,8 @@
 #define SET_SCS1_BYTES 12
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
-#define GLO_PAGES 5u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP */
+#define GLO_PAGES 6u                     /* GLO's subpages: a channel per track (SC_TRACK_*), then GROUP, then BOOT TIPS */
+#define GLO_TIPS GLO_PAGES               /* ...the last: the boot popup (and its hints) ON / OFF (settings_t.tips_off) */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 #define FX_CTLS 16u                      /* ...their controls, K1..K4 each at most */
@@ -37,7 +38,7 @@ typedef struct {
                                           * a spare 0 (a fresh install, an older record) reads as AUTO */
     uint8_t npc_unlock;                  /* the NPCs' presets unlocked (beaten in a clash), a bit each: a copy of the
                                           * bank's (pbank_t.unlock), only ever added to (a spare 0 in an older record) */
-    uint8_t rsv[1];
+    uint8_t tips_off;                    /* the boot popup (GLO BOOT TIPS) off: 1; 0, the default (a spare 0 in an older record): ON */
     struct {                             /* SCS3: every mapped FX / mixer knob, CC scale (0..127), as SAVE found them */
         uint8_t fxv[16];                 /* ECHO, ECHO VOICE, REVERB, PHASER: K1-K4 each (FX_CTL's order) */
         uint8_t se_mode, rv_type;        /* ECHO MODE (0..11), REVERB TYPE (0..SC_RV_NTYPE - 1) */
@@ -338,6 +339,11 @@ static int pb_turn(uint32_t k, int32_t e);
 static void pb_close(void);
 static void pb_draw(void);
 static void pb_frame(void);
+static int tips_button(uint32_t k);
+static void tips_close(void);
+static void tips_draw(void);
+static void tips_frame(uint32_t now);
+static uint32_t tips_boot;               /* the boot popup's grace: from the boot (app_init) */
 static void save_hold(int locked);
 static void save_tap(int locked);
 static void pb_npc_beaten(uint32_t n);
@@ -355,7 +361,7 @@ static void settings_defaults(void)
     set.chan[SC_TRACK_BASS] = set.chan[SC_TRACK_FX] = SC_CHAN_OFF;   /* FX CCs follow the one-shots, as SCS1 did */
     set.follow_chan = SC_CHAN_OFF;
     set.follow_track = SC_TRACK_SYNTH;
-    set.sync3 = 0; set.npc_unlock = set.rsv[0] = 0;   /* (sync3 0: AUTO; the unlocks kept in RAM: pb_unlock) */
+    set.sync3 = 0; set.npc_unlock = set.tips_off = 0;   /* (sync3 0: AUTO; the unlocks kept in RAM: pb_unlock) */
     fx_defaults();
 }
 
@@ -382,7 +388,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     }
     for (t = 0; t < SC_TRACK_COUNT; t++)
         bad |= !sc_midi_chan_ok(set.chan[t], 1);
-    if (bad || set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u || set.sync3 > 3u || set.sync3 == 2u
+    if (bad || set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u || set.sync3 > 3u || set.sync3 == 2u || set.tips_off > 1u
         || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT || !fx_ok())
     {
         reset = 1;
@@ -399,6 +405,7 @@ void app_init(void)
 {
     engine_init();
     settings_load();
+    tips_boot = plat_ms();
     pb_load();                               /* the preset bank (the one saved preset its slot 0, the first time) */
     wave_post();
     route_post();
@@ -483,6 +490,7 @@ static struct {
     uint8_t pb;                          /* the preset bank's screen (SAVE tapped): 0 closed, PB_BROWSE, PB_NAME, ... */
     uint8_t pb_cur, pb_to, pb_op, pb_pos;   /* ...the slot under the cursor; COPY's target; CONFIRM's op; NAME's letter */
     char pb_name[PB_NAME_N];             /* ...NAME's edit */
+    uint8_t tips, tips_done;             /* the boot popup: 0 closed, 1..TIPS_SCREENS its screen; shown (or passed) this boot */
     uint8_t redraw;
 } ui;
 
@@ -741,7 +749,7 @@ int template_ble_off(void) { return set.ble_off; }
 /* GLO's subpages (main page; the clash page keeps GLO for its stage view): one track's MIDI channel each, then GROUP,
  * the synth, one-shots and bass on one channel together (they all hear it: midi_route.h). SELECT turns the value:
  * OFF, OMNI (not GROUP), channels 1..16. Kept with the settings (SAVE); the router follows at once (route_post). */
-static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH CH", "SHOT CH", "BASS CH", "FX CH", "GROUP CH"};
+static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH CH", "SHOT CH", "BASS CH", "FX CH", "GROUP CH", "BOOT TIPS"};
 static void chan_text(uint8_t c, char *t)
 {
     if (c == SC_CHAN_OFF || c == SC_CHAN_OMNI) {
@@ -767,13 +775,16 @@ static void glo_say(void)
     char t[8];
     const uint8_t p = (uint8_t)(ui.glo - 1u);
     const uint8_t c = set.chan[p < SC_TRACK_COUNT ? p : SC_TRACK_SYNTH];
+    if (ui.glo == GLO_TIPS) { app_say(GLO_NAME[p], set.tips_off ? "OFF" : "ON"); return; }
     chan_text(p >= SC_TRACK_COUNT && c == SC_CHAN_OMNI ? SC_CHAN_OFF : c, t);   /* GROUP skips OMNI: shown OFF */
     app_say(GLO_NAME[p], t);
 }
 static void glo_turn(int32_t d)
 {
     const uint8_t p = (uint8_t)(ui.glo - 1u);
-    if (p < SC_TRACK_COUNT) {
+    if (ui.glo == GLO_TIPS) {                /* BOOT TIPS: any detent flips it (kept with the settings: SAVE) */
+        set.tips_off ^= 1u;
+    } else if (p < SC_TRACK_COUNT) {
         set.chan[p] = chan_step(set.chan[p], d, 1);
     } else {
         const uint8_t c = chan_step(set.chan[SC_TRACK_SYNTH] == SC_CHAN_OMNI ? SC_CHAN_OFF : set.chan[SC_TRACK_SYNTH], d, 0);
@@ -1239,6 +1250,8 @@ static void input(void)
             ui.save_t = plat_ms() | 1u;
             continue;
         }
+        if (ui.tips && tips_button(k))       /* the boot popup up: OCT- / OCT+ its own; another closes it, then does its own */
+            continue;
         if (ui.pb && pb_button(k))           /* the bank up: its own buttons; another closes it, then does its own */
             continue;
         if (k == B_SEQ) {                    /* the clash page, straight to its stage view */
@@ -1455,6 +1468,8 @@ static void input(void)
         ui.turns[k] += e;
         ui.turned_at[k] = plat_ms();
         ui.redraw = 1;
+        if (ui.tips)                         /* the boot popup up: a knob closes it, then does its own */
+            tips_close();
         if (ui.pb && pb_turn(k, e))          /* the bank up: SELECT / PRESET / ALGO its cursor (NAME: K1, K2 too) */
             continue;
         if (ui.siren && k == EN_K1) {        /* LFO held: K1 the siren's level (CC 19) */
@@ -2346,6 +2361,12 @@ static void draw(void)
     uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
     header(now);
+    if (ui.tips && !ui.pb) {                 /* the boot popup over HOME (the scene painted whole after it) */
+        if (ui.stage_up || ui.home_up) lcd_fill(0, SC_ART_MTR1, 240, 36 - SC_ART_MTR1, C_BLACK);
+        ui.stage_up = ui.home_up = 0;
+        tips_draw();
+        return;
+    }
     if (ui.pb) {                             /* the preset bank over either page (the scene painted whole after it) */
         if (ui.stage_up || ui.home_up) lcd_fill(0, SC_ART_MTR1, 240, 36 - SC_ART_MTR1, C_BLACK);
         ui.stage_up = ui.home_up = 0;
@@ -3044,6 +3065,104 @@ static void pb_draw(void)                /* the bank: 8 slots round the cursor, 
     cv_blit(0, 180);
 }
 
+/* The boot popup (BOOT TIPS, GLO's last subpage, default ON): after the boot, HOME in silence past TIPS_GRACE_MS,
+ * untouched (no button, knob or MIDI FX CC since the boot) and no round on, two screens over the scene: how to get sound in, then the clash in one-liners. OCT+ the next (the
+ * last: DONE), OCT- closes; any other button or knob closes it and does its own; audio starting closes it. Once a
+ * boot. Its hints (bs2's shape: a const table, hint_show gated by the setting) go through the header (app_say), so
+ * they cost flash, no RAM but the popup's two bytes. Main loop only. */
+#define TIPS_GRACE_MS 4000u
+#define TIPS_SCREENS 2u
+#define TIPS_LINES 5u
+static const char *const TIPS_TITLE[TIPS_SCREENS] = {"GET SOUND IN", "DUB CLASH"};
+static const char *const TIPS_TXT[TIPS_SCREENS][TIPS_LINES] = {
+#ifdef APP_BT_RECEIVER
+    {"1  PHONE: BLUETOOTH ON", "2  PAIR IT WITH THE FM-1", "3  START A MUSIC PLAYLIST", "4  MASTER UP: DUB IT LIVE", ""},
+#else
+    {"1  AUDIO IN OVER USB", "2  START A MUSIC PLAYLIST", "3  OR PLAY THE KEYS", "4  MASTER UP: DUB IT LIVE", ""},
+#endif
+    {"SEQ   ENTER THE DUB ARENA", "HOME  PRACTICE YOUR DUBS", "FX ENV LFO  DUB TRICKS", "SEL   PULL-UP, NEXT TUNE", "TAP SAVE  YOUR PRESETS"},
+};
+enum { HINT_OFF, HINT_DONE, HINT_AUDIO, HINT_N };
+static const char *const HINT[HINT_N][2] = {   /* (the header's two words: what happened, what to do next) */
+    [HINT_OFF] = {"BOOT TIPS", "OFF IN GLO"}, [HINT_DONE] = {"SEQ", "DUB ARENA"}, [HINT_AUDIO] = {"AUDIO IN", "SEQ: ARENA"}};
+static void hint_show(uint32_t h) { if (!set.tips_off && h < HINT_N) app_say(HINT[h][0], HINT[h][1]); }
+static void tips_say(void)               /* the screen's title, and to a screen reader its lines */
+{
+    uint32_t i;
+    app_say(TIPS_TITLE[ui.tips - 1u], ui.tips < TIPS_SCREENS ? "OCT+ NEXT" : "OCT+ DONE");
+    if (ann_on())
+        for (i = 0; i < TIPS_LINES; i++)
+            if (TIPS_TXT[ui.tips - 1u][i][0]) ann_say(TIPS_TXT[ui.tips - 1u][i], 0, 0);
+}
+static void tips_close(void)
+{
+    if (!ui.tips) return;
+    ui.tips = 0;
+    ui.redraw = 1;
+}
+static int tips_button(uint32_t k)       /* the popup up, a button: 1 its own (done); 0 the popup shut, the button its own */
+{
+    if (k == B_OCTDN) { tips_close(); hint_show(HINT_OFF); return 1; }
+    if (k == B_OCTUP) {
+        if (ui.tips < TIPS_SCREENS) { ui.tips++; ui.redraw = 1; tips_say(); }
+        else { tips_close(); hint_show(HINT_DONE); }
+        return 1;
+    }
+    tips_close();
+    return 0;
+}
+static int tips_round(void) { return sc_eng.clash.state != SC_CLASH_IDLE && sc_eng.clash.state != SC_CLASH_DONE; }
+static void tips_frame(uint32_t now)     /* each frame: opened once a boot after its grace in silence; closed by audio */
+{
+    const int aud = sc_ok && sc_engine_audible(&sc_eng);
+    if (ui.tips) {
+        if (aud || !home_on() || ui.pb || tips_round()) {
+            tips_close();
+            if (aud) hint_show(HINT_AUDIO);
+        }
+        return;
+    }
+    if (ui.tips_done) return;
+    if (aud || set.tips_off || !home_on() || tips_round() || ui.pop_up
+        || (ui.touch_t && (int32_t)(ui.touch_t - tips_boot) >= 0)) {   /* (sounding, busy, or played with: not this boot) */
+        ui.tips_done = 1;
+        return;
+    }
+    if (now - tips_boot < TIPS_GRACE_MS || ui.pb || ui.glo || ui.fx || ui.kill || ui.mix) return;   /* (a page of the knobs up: waits) */
+    ui.tips_done = 1;
+    ui.tips = 1;
+    ui.redraw = 1;
+    tips_say();
+}
+static void tips_draw(void)              /* a framed card over HOME: the screen's lines; the footer its keys */
+{
+    char n[8];
+    uint32_t i;
+    const uint32_t s = (ui.tips - 1u) % TIPS_SCREENS;
+    cv_begin(240, 144, C_BLACK);
+    cv_rect(2, 0, 236, 144, C_HI);
+    cv_rect(4, 2, 232, 140, C_BLACK);
+    cv_text(10, 4, &FONT_B, TIPS_TITLE[s], C_WHITE);
+    n[0] = (char)('1' + s); n[1] = '/'; n[2] = (char)('0' + TIPS_SCREENS); n[3] = 0;
+    cv_text(228 - text_w(&FONT_XS, n), 8, &FONT_XS, n, C_GRAY);
+    for (i = 0; i < TIPS_LINES; i++)
+        cv_text(12, 32 + (int32_t)i * 21, &FONT_XS, TIPS_TXT[s][i], s ? C_WHITE : i & 1u ? C_HI : C_WHITE);
+    cv_blit(0, 36);
+    cv_begin(240, 60, C_BLACK);
+    cv_text(8, 4, &FONT_XS, s + 1u < TIPS_SCREENS ? "OCT+ NEXT   OCT- CLOSE" : "OCT+ DONE   OCT- CLOSE", C_HI);
+    cv_text(8, 22, &FONT_XS, "GLO: BOOT TIPS ON / OFF", C_DIM);
+    cv_blit(0, 180);
+}
+static int32_t tips_widest(void)         /* (the host's check: every line fits the card) */
+{
+    int32_t w = 0, x;
+    uint32_t s, i;
+    for (s = 0; s < TIPS_SCREENS; s++)
+        for (i = 0; i < TIPS_LINES; i++)
+            if ((x = 12 + text_w(&FONT_XS, TIPS_TXT[s][i])) > w) w = x;
+    return w;
+}
+
 /* side B's NPC this volley: the crew standing (side A's wins knock them out in order) in turn, a pair of volleys each */
 static uint32_t npc_battler(const sc_clash *cl)   /* the round's NPC: the standing ones in turn, a round each */
 {
@@ -3491,6 +3610,7 @@ void app_frame(void)
         ui.clash_ns = ns;
     }
     pb_frame();                              /* the bank: a LOAD waiting for room; what it owes the store, when quiet */
+    tips_frame(now);                         /* the boot popup: opened after its grace in silence, closed when audio plays */
     if (set_reset_say) {                     /* a saved record was refused: said once */
         set_reset_say = 0;
         app_say("SETTINGS", "RESET");
@@ -3822,6 +3942,12 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_router.live_refused;
     else if (!strcmp(what, "sc_live_held"))
         *got = (int)sc_eng.live_held;
+    else if (!strcmp(what, "sc_tips"))       /* the boot popup: 0 closed, 1..2 its screen */
+        *got = ui.tips;
+    else if (!strcmp(what, "set_tips_off"))  /* BOOT TIPS as kept (1 off) */
+        *got = set.tips_off;
+    else if (!strcmp(what, "sc_tips_fit"))   /* the popup's lines all inside its card (ends at 236; 4 px spare): 1 */
+        *got = tips_widest() <= 232;
     else if (!strcmp(what, "sc_glo"))        /* GLO's subpage on the main page (0: closed) */
         *got = ui.glo;
     else if (!strcmp(what, "sc_fx"))         /* FX's subpage on the main page (0: closed) */
@@ -4107,6 +4233,7 @@ void app_host_reboot(void)                /* the bank's RAM forgotten (the store
     pb_unlock = 0; pb_owe = 0; pb_load_to = 0;
     pb_ro_refused = pb_lock_refused = pb_loads = 0;
     ui.pb = 0; ui.save_t = 0;
+    ui.tips = ui.tips_done = 0;              /* (the boot popup: owed again) */
 }
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {

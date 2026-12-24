@@ -146,6 +146,7 @@ tap GLO
 tap GLO
 tap GLO
 tap GLO
+tap GLO
 # --- CLASH: side A beats TUBBY-BOT (per-round verdicts), its preset unlocked; side B's SAVE locked
 midi B9 76 00
 wait 30
@@ -269,6 +270,7 @@ wait 500
 expect pb_mode 0
 expect store_writes <99
 # (GLO round to closed: no bank on the knobs, as before)
+tap GLO
 tap GLO
 tap GLO
 tap GLO

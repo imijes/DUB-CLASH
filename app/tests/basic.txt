@@ -191,6 +191,7 @@ tap GLO
 tap GLO
 tap GLO
 tap GLO
+tap GLO
 wait 30
 # each port's messages counted (plat_midi_count): this is the eleventh from USB in this script
 midi USB 90 40 50
@@ -250,6 +251,7 @@ tap GLO
 tap GLO
 tap GLO
 tap GLO
+tap GLO
 wait 30
 # the header's dropout count (beside both cores' load)
 expect sc_drops 0
@@ -276,6 +278,19 @@ expect sc_chan0 1
 expect sc_chan1 1
 expect sc_chan2 1
 expect sc_chan3 255
+# BOOT TIPS (the last subpage): a detent flips it, kept with the settings; the boot popup's card fits its lines
+tap GLO
+wait 30
+expect sc_glo 6
+expect set_tips_off 0
+turn SELECT 1
+wait 30
+expect set_tips_off 1
+said BOOT TIPS OFF
+turn SELECT 1
+wait 30
+expect set_tips_off 0
+expect sc_tips_fit 1
 tap GLO
 wait 30
 expect sc_glo 0
