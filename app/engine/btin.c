@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "btin.h"
 #include "fx.h"
-#include "riddim.h"
 #include "scrub.h"
 // compiler barrier: frames are copied before the index that publishes them. No __atomic: pi32v2 lowers it to
 // libcalls the firmware does not link; the ring is single-core (stream task / audio interrupt), as evq.h
@@ -31,10 +30,9 @@ uint32_t sc_btin_write(sc_btin *b, const int16_t *lr, uint32_t n)
 
 void sc_btin_duck(sc_btin *b, int on)
 {
-    if (on < SC_BTIN_HOLD) sc_duck_set(&b->duck, on);
-    else if (on == SC_BTIN_HOLD) { if (b->duck.target) sc_ramp_to(&b->duck, 0, SC_BTIN_HOLD_LEN); }
-    else if (b->duck.target != SC_SCRUB_DUCK_Q15)    // down as the groove duck goes in, up (from held) as it goes out
-        sc_ramp_to(&b->duck, SC_SCRUB_DUCK_Q15, b->duck.target > SC_SCRUB_DUCK_Q15 ? SC_RIDDIM_DUCK_IN : SC_RIDDIM_DUCK_OUT);
+    const int16_t g = on == SC_BTIN_HOLD ? 0 : on == SC_BTIN_SCRUB ? SC_SCRUB_DUCK_Q15 : SC_Q15_ONE;
+    if (b->duck.target != g)                          // down fast into a scrub, a drop faded out, back up slowly
+        sc_ramp_to(&b->duck, g, g == 0 || g > b->duck.target ? SC_BTIN_HOLD_LEN : SC_BTIN_DUCK_IN);
 }
 
 void sc_btin_panic(sc_btin *b)
@@ -44,7 +42,7 @@ void sc_btin_panic(sc_btin *b)
     b->rd = b->wr;                                    // buffered audio goes (rd: the reader's own index)
 }
 
-_Static_assert(SC_SCRUB_DUCK_Q15 > 0 && SC_SCRUB_DUCK_Q15 < SC_RIDDIM_DUCK_Q15, "the scrub duck sits under the groove ceiling");
+_Static_assert(SC_SCRUB_DUCK_Q15 > 0 && SC_SCRUB_DUCK_Q15 < SC_Q15_ONE, "the scrub duck: down, not off");
 
 void sc_btin_open(sc_btin *b) { sc_ramp_to(&b->gain, SC_BTIN_Q15, SC_RAMP_LEN); }
 

@@ -5,49 +5,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 "${PYTHON:-python3}" tools/check_identity.py      # FM-1_24 + version (tools/check_identity.py)
-"${PYTHON:-python3}" tools/bake_riddims.py --check   # baker contract and cap (budgets.h)
-fx=tests/fixtures/riddims; bk=app/build/riddims        # baker v1: fixture bakes to golden bytes, overflow fails
-"${PYTHON:-python3}" tools/bake_riddims.py "$fx" --out "$bk"
-(cd "$bk" && shasum -a 256 -c "$OLDPWD/$fx/expected.sha256")
-if "${PYTHON:-python3}" tools/bake_riddims.py "$fx" --check --max-bytes 64 2>/dev/null; then
-    echo "FAIL bake_riddims accepted an over-cap bank"; exit 1
-fi
-echo "ok   bake_riddims rejects an over-cap bank"
-# loop hygiene: the fixture's skank loop has a 7968-LSB seam: warned (bytes unchanged above), strict fails, a
-# seam fade fixes it without touching the non-loop kick (header + kick data: the first 136 bytes)
-"${PYTHON:-python3}" tools/bake_riddims.py "$fx" --check 2>&1 >/dev/null | grep -q "loop SKANK: seam step 7968"
-if "${PYTHON:-python3}" tools/bake_riddims.py "$fx" --check --strict-seams 2>/dev/null; then
-    echo "FAIL bake_riddims accepted a clicking loop seam with --strict-seams"; exit 1
-fi
-"${PYTHON:-python3}" tools/bake_riddims.py "$fx" --out "$bk/fade" --seam-fade 16 --strict-seams >/dev/null
-cmp -s -n 136 "$bk/riddims.bin" "$bk/fade/riddims.bin"
-if cmp -s "$bk/riddims.bin" "$bk/fade/riddims.bin"; then echo "FAIL bake_riddims --seam-fade changed nothing"; exit 1; fi
-echo "ok   bake_riddims loop seams: warned, strict fails, fade fixes, non-loops untouched"
-# 8-bit storage: an 8-bit WAV (and a 16-bit one, "bits": 8) bake to one byte a frame, flag bit1 (PCM8), exact
-"${PYTHON:-python3}" - "$bk/pcm8" <<'PY'
-import json, pathlib, struct, sys, wave
-d = pathlib.Path(sys.argv[1]); d.mkdir(parents=True, exist_ok=True)
-w = wave.open(str(d / "u8.wav"), "wb"); w.setnchannels(1); w.setsampwidth(1); w.setframerate(16000)
-w.writeframes(bytes([128, 255, 0, 64, 192])); w.close()
-w = wave.open(str(d / "s16.wav"), "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
-w.writeframes(struct.pack("<3h", 32767, -32768, 127)); w.close()
-(d / "manifest.json").write_text(json.dumps({"samples": [{"file": "u8.wav", "name": "U8", "bits": 8},
-                                                         {"file": "s16.wav", "name": "S16", "bits": 8}]}))
-PY
-"${PYTHON:-python3}" tools/bake_riddims.py "$bk/pcm8" --out "$bk/pcm8/out" >/dev/null
-"${PYTHON:-python3}" - "$bk/pcm8/out/riddims.bin" <<'PY'
-import struct, sys
-b = open(sys.argv[1], "rb").read()
-e = [struct.unpack_from("<IIHH", b, 12 + 12 * i) for i in range(2)]
-assert [x[1:] for x in e] == [(5, 16000, 2), (3, 16000, 2)], e
-assert struct.unpack_from("<5b", b, e[0][0]) == (0, 127, -128, -64, 64)
-assert struct.unpack_from("<3b", b, e[1][0]) == (127, -128, 0) and e[1][0] == e[0][0] + 8 and len(b) == e[1][0] + 4
-PY
-if printf '{"samples": [{"file": "u8.wav", "bits": 12}]}' > "$bk/pcm8/manifest.json" \
-   && "${PYTHON:-python3}" tools/bake_riddims.py "$bk/pcm8" --check 2>/dev/null; then
-    echo "FAIL bake_riddims accepted bits 12"; exit 1
-fi
-echo "ok   bake_riddims 8-bit: a byte a frame, flagged PCM8, exact; bits 12 refused"
 ./build.sh --host
 host=app/build/host/dubclash_host
 "${PYTHON:-python3}" - <<'PY'   # usbroute.txt's tone: 1 kHz at -12 dBFS, stereo 16-bit 44.1 kHz, 8 s
@@ -60,13 +17,10 @@ for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tes
     echo "== $t"
     "$host" "$t" app/build/host
 done
-echo "== tests/dubplate_test.mjs: the dub-plate press (app/web/dubplate/), then its frames into the FM-1 (app/build/host/plate.txt)"
-node tests/dubplate_test.mjs
-"$host" app/build/host/plate.txt app/build/host
-echo "== render path: btin + asrc + clocksrc + crate call nothing outside the engine (no heap, logging, waits, locks or store writes)"
+echo "== render path: btin + asrc + clocksrc call nothing outside the engine (no heap, logging, waits, locks or store writes)"
 mkdir -p app/build/host
-for f in asrc btin clocksrc crate; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
-ext=$(nm -u app/build/host/rp_asrc.o app/build/host/rp_btin.o app/build/host/rp_clocksrc.o app/build/host/rp_crate.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^sc_asrc_\|^sc_clock_\|^sc_bank_get$' | grep -v '^$' || true)
+for f in asrc btin clocksrc; do "${CC:-cc}" -std=c11 -O2 -fno-stack-protector -c "app/engine/$f.c" -o "app/build/host/rp_$f.o"; done
+ext=$(nm -u app/build/host/rp_asrc.o app/build/host/rp_btin.o app/build/host/rp_clocksrc.o | grep -v ':$' | sed 's/^ *U //; s/^_//' | grep -v '^sc_asrc_\|^sc_clock_' | grep -v '^$' || true)
 if [ -n "$ext" ]; then echo "FAIL render path calls out: $ext"; exit 1; fi
 echo "ok   render path: no external calls"
 echo "== the audio BPM (bpm.c: CPU0 feed + CPU2 worker) and the clock pick (clkauto.c) call nothing outside the engine (bar zeroing and clocksrc), 32-bit only"
@@ -128,10 +82,10 @@ if grep -nE 'int64_t|uint64_t|long long|double|float|malloc|printf|mutex|_lock' 
 fi
 echo "== app/tests/test_engine.c"
 # (SC_SPEECH_TEST: test_callouts binds hand-made callouts; SC_SPEECH_AUDITION: the QA CC, as an rx image's)
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bk" -Ibase/include -o app/build/host/test_engine \
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Ibase/include -o app/build/host/test_engine \
     -DSC_SPEECH_TEST -DSC_SPEECH_AUDITION=1 \
     app/tests/test_engine.c app/engine/*.c app/midi/*.c -lm
-app/build/host/test_engine "$bk/riddims.bin"
+app/build/host/test_engine
 echo "== the A2DP sink build (tools/rx_build.sh: base export + platform/*.patch + platform/receiver, receiver host sim)"
 tools/rx_build.sh --host >/dev/null
 for t in app/tests/basic.txt app/tests/btin.txt app/tests/btrx.txt; do

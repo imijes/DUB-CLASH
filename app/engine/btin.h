@@ -2,7 +2,7 @@
 // Bluetooth audio in (A2DP sink seam): a single-writer / single-reader ring of interleaved stereo int16 frames.
 // The writer is the platform's stream task (pairing, stream setup and saves all stay there, never in the render);
 // the reader is the engine render, which folds each frame to mono (32-bit, saturated) and adds it into the dry
-// block at -6 dB nominal, under the groove auto-duck ceiling (CC 107 = 32, riddim.h). An empty ring holds the last
+// block at -6 dB nominal. An empty ring holds the last
 // sample and fades it out over SC_BTIN_FADE frames (no click), then fades back in once half the ring is buffered
 // again (prefill = the drift servo's fill target: the writer's jitter cushion, symmetric headroom for either clock
 // running fast, and no pitch slew after a resume). The source's clock drift is corrected on this side (asrc.h): the
@@ -16,7 +16,7 @@
 #include "ramp.h"
 #include "asrc.h"
 #include "vcancel.h"
-#define SC_BTIN_Q15  16384          // nominal level -6 dB: headroom under the riddim, groove and section cues
+#define SC_BTIN_Q15  16384          // nominal level -6 dB: headroom under the synth, the sfx and the FX returns
 #define SC_BTIN_FADE SC_RAMP_LEN    // frames: the underrun fade-out / recovery fade-in
 typedef struct {
     int16_t *buf;                   // interleaved L, R
@@ -36,16 +36,16 @@ typedef struct {
 } sc_btin;
 #define SC_BTIN_HUSH_LSB 8          // |mono| below this: silence (about -72 dBFS)
 
-#define SC_BTIN_HOLD_LEN 4096u   // samples: as the groove's fade, so a hand-back crossfades
+#define SC_BTIN_HOLD_LEN 4096u   // samples (~93 ms): a drop's fade out, and the duck's way back up
+#define SC_BTIN_DUCK_IN (SC_RAMP_LEN * 4u)   // ~6 ms: down into a scrub
 int  sc_btin_init(sc_btin *b, int16_t *buf, uint32_t frames);    // 0 on a bad buffer (NULL, frames not pow2 >= 2)
 uint32_t sc_btin_write(sc_btin *b, const int16_t *lr, uint32_t n); // writer: n frames; returns frames taken
 uint32_t sc_btin_avail(const sc_btin *b);                          // frames buffered (either side; a snapshot)
 // reader (the audio thread):
 void sc_btin_mix(sc_btin *b, int16_t *dry, uint32_t n, uint32_t *clips);   // adds n mono samples into dry
-enum { SC_BTIN_OPEN, SC_BTIN_CEIL, SC_BTIN_HOLD, SC_BTIN_SCRUB };
-void sc_btin_duck(sc_btin *b, int on);      // per block, with the riddim's: 1 the CC 107 = 32 ceiling; 2 held
-                                            // silent (Clash mode's synth fallback), faded over SC_BTIN_HOLD_LEN;
-                                            // 3 scrubbed (a REWIND hold, scrub.h SC_SCRUB_DUCK_Q15)
+enum { SC_BTIN_OPEN, SC_BTIN_HOLD = 2, SC_BTIN_SCRUB };
+void sc_btin_duck(sc_btin *b, int on);      // per block: 0 open; 2 held silent (Clash mode's stream dropped),
+                                            // faded over SC_BTIN_HOLD_LEN; 3 scrubbed (a REWIND hold, scrub.h SC_SCRUB_DUCK_Q15)
 void sc_btin_panic(sc_btin *b);             // gain ramps to 0, the read position jumps to the write position
 void sc_btin_open(sc_btin *b);              // the engine's hold is over: gain ramps back to nominal
 static inline int sc_btin_quiet(const sc_btin *b) { return sc_ramp_done(&b->fade) && !sc_ramp_gain(&b->fade); }

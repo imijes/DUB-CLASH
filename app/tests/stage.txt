@@ -69,7 +69,7 @@ wait 30
 expect sc_clash 1
 wait 4100
 expect sc_clash 2
-# side A's round: the crew holds its frame 0 (a stare-down) until two pull-ups (or stamps) unlock its groove
+# side A's round: the crew holds its frame 0 (a stare-down) until two pull-ups unlock its groove
 # (a pull-up: SEL's REWIND held, taken mid-volley; two of them hype the crew)
 wait 600
 expect sc_stage_groove 0

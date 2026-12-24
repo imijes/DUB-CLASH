@@ -5,7 +5,7 @@ gh-pages branch, pushed to origin, as Bass Something 2 publishes its site. The w
 
   python3 tools/publish_pages.py VERSION [SITE_DIR]   (SITE_DIR: build/site)
 
-Then https://imijes.github.io/DUB-CLASH/ (emu/, install/, dubplate/, companion/, manual/). It pushes: run it only
+Then https://imijes.github.io/DUB-CLASH/ (emu/, install/, companion/, manual/). It pushes: run it only
 when a release's site is meant to go live (CLAUDE.md section 7)."""
 import os
 import subprocess

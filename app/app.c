@@ -79,7 +79,6 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
  * delay lines live in the pool (docs/BUDGETS.md). voice_note is only what the screen and the checks show. */
 #include "engine/engine.h"
 #include "engine/btin_feed.h"
-#include "engine/patrec.h"
 #include "engine/vcancel.h"
 #include "engine/gesture.h"
 #include "midi/midi_route.h"
@@ -156,39 +155,6 @@ static sc_ramp sc_master;                /* MASTER, glided across each block */
 static int16_t sc_out[APP_BLOCK];
 static volatile uint8_t sc_panic_req;    /* app_panic -> the render (the engine belongs to the audio interrupt) */
 static uint8_t sc_ok;                    /* the engine started */
-/* The riddim bank: tools/bake_riddims.py's riddims.inc, embedded read-only (flash, no pool copy) when baked into
- * engine/; without it the bank is empty and every one-shot is rejected, silently (bank.h). */
-#if defined(__has_include)
-#if __has_include("engine/riddims.inc")
-#define SC_HAVE_BANK 1
-#endif
-#endif
-#ifdef SC_HAVE_BANK
-static const _Alignas(4) uint8_t sc_bank_blob[] = {
-#include "engine/riddims.inc"
-};
-_Static_assert(sizeof sc_bank_blob <= SC_MC_BANK_BYTES, "riddims.inc over SC_MC_BANK_BYTES");
-#define SC_BANK_BLOB sc_bank_blob
-#define SC_BANK_LEN ((uint32_t)sizeof sc_bank_blob)
-#define STAGE_COMBO_HYPE SC_ART_COMBO_BANK   /* (ui/art.h: Player1's combo tiers, by whether stamps can land) */
-#else
-#define STAGE_COMBO_HYPE SC_ART_COMBO_NO_BANK
-#define SC_BANK_BLOB ((const uint8_t *)0)
-#define SC_BANK_LEN 0u
-#endif
-/* v2 slice 5: the record-rewind SFX's slot, the baked bank's REWIND index when its riddims.h names one; the boot
- * sets it only if the bank loaded holds that index (sc_engine_scrub_sfx_slot refuses otherwise: NONE, off). RAM only. */
-#if defined(SC_HAVE_BANK) && __has_include("engine/riddims.h")
-#include "engine/riddims.h"
-#endif
-#ifdef SC_RIDDIM_REWIND
-#define SC_SCRUB_SFX_DEFAULT ((uint8_t)SC_RIDDIM_REWIND)
-#else
-#define SC_SCRUB_SFX_DEFAULT SC_SCRUB_SFX_NONE
-#endif
-static sc_bank sc_bank_rom;
-static uint8_t sc_bank_st;               /* sc_bank_load's result: 0 ok, 1 absent, ... (bank.h) */
-
 static void engine_init(void)
 {
     sc_midi_init(&sc_router, 0x07u, 0u, 0xFFFFu);   /* every port, every channel, no thru (as the template) */
@@ -203,9 +169,6 @@ static void engine_init(void)
     if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
         sc_engine_attach_btin(&sc_eng, &sc_bt);
     sc_btin_feed_init(&sc_bt_feed, &sc_bt, 0, 0, 0);   /* CPU0's always: CPU2 runs the FX bus only */
-    sc_bank_st = (uint8_t)sc_bank_load(&sc_bank_rom, SC_BANK_BLOB, SC_BANK_LEN);   /* boot, not the audio path */
-    sc_engine_bank(&sc_eng, &sc_bank_rom);   /* empty on error: deterministic silent fallback */
-    (void)sc_engine_scrub_sfx_slot(&sc_eng, SC_SCRUB_SFX_DEFAULT, SC_SCRUB_SFX_VEL);   /* not in the bank: stays NONE */
     sc_eng.clash.cfg.chain = 1;              /* Clash mode: 16-bar volleys back to back, judged at the end (CC 118 off) */
     sc_ramp_set(&sc_master, 0);
 }
@@ -303,7 +266,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     midi_in();
     sc_midi_merge(&sc_router, &sc_keys_q, sc_eng.clock.tick);   /* keys after MIDI: both due now */
-    sc_midi_live_age(&sc_router, n);         /* live DAW MIDI: the crate deal and BT NEXT held while it plays */
+    sc_midi_live_age(&sc_router, n);         /* live DAW MIDI: the BT NEXT held while it plays */
     sc_engine_live(&sc_eng, sc_midi_live(&sc_router));
     {   /* B5: the route's hand-over a render at a time (usbroute.h): the platform's switch and playback level, and
          * this render's routed frames (24-bit stereo -> int16 mono) for the engine's dry block */
@@ -481,12 +444,8 @@ static struct {
     uint8_t battler;                     /* side B's NPC dubbing this volley (SC_ART_SPEAKER..MC) */
     uint8_t npc_ko;                      /* the NPCs knocked out this clash (the ones who lost a round), a bit each */
     uint32_t pop_t, pop_until, chain_until, pop_anim, score_from, score_to;   /* the banner's end, the chain's; the count */
-    uint32_t clash_rej, clash_ns;        /* the clash's refusals, as last told */
+    uint32_t clash_rej;                  /* the clash's refusals, as last told */
     uint8_t clash_state, clash_round;    /* ...and its state */
-    uint8_t clash_rpt;                   /* ...its repeated riddims */
-    uint32_t clash_dub;                  /* ...and its stamps (dubplates) */
-    uint8_t clash_rid, clash_slot;       /* ...its riddim and stamp slot, as last told */
-    uint8_t sel_seen;                    /* ...taken once at the first frame (boot is not a change) */
     uint32_t save_t;                     /* SAVE went down (0: not held, or its hold already saved): a tap at release */
     uint8_t pb;                          /* the preset bank's screen (SAVE tapped): 0 closed, PB_BROWSE, PB_NAME, ... */
     uint8_t pb_cur, pb_to, pb_op, pb_pos;   /* ...the slot under the cursor; COPY's target; CONFIRM's op; NAME's letter */
@@ -499,9 +458,9 @@ static struct {
  * name themselves. Nothing here is destructive: ABORT (HOME) needs a second's hold, a verdict only lands in JUDGE,
  * and the clash refuses the rest out of turn (counted, said). SEQ leaves the page; the keys play throughout. ARP (v2)
  * re-pulls: the stream's next track, between volleys only (the engine's handoff gate, CC 119 the same). */
-static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, NB, NB, NB, NB, NB, B_HOME, B_ARP};   /* (DRAW: CC 105 = 2; EDIT is the MIXER) */   /* NB: no button
-              (RELOAD is SEL's PULL-UP, STAMP CC 104, a verdict CC 105: FX, SEL, ENV, LFO are the top row's tricks) */
-static const char *const HUD_LABEL[SC_HUD_ACTIONS] = {"PLAY GO", "FX RLD", "SEL STP", "ENV A", "LFO B", "EDIT DRW",
+static const uint8_t HUD_BTN[SC_HUD_ACTIONS] = {B_PLAY, NB, NB, NB, NB, B_HOME, B_ARP};   /* (DRAW: CC 105 = 2; EDIT is the MIXER) */   /* NB: no button
+              (RELOAD is SEL's PULL-UP, a verdict CC 105: FX, SEL, ENV, LFO are the top row's tricks) */
+static const char *const HUD_LABEL[SC_HUD_ACTIONS] = {"PLAY GO", "FX RLD", "ENV A", "LFO B", "EDIT DRW",
                                                       "HOME ABT", "ARP NXT"};
 static void text_cat(char *d, const char *s);
 static void int_text(int32_t v, char *b);
@@ -519,28 +478,6 @@ static void callout_post(uint8_t id, int forced)   /* main loop: a move's speech
     sc_event e = {0, SC_EV_CALLOUT, 0, SC_PORT_LOCAL, id, (uint8_t)(forced ? 1u : 0u), SC_TRACK_GLOBAL};
     if (id && sc_evq_room(&sc_keys_q)) sc_evq_push(&sc_keys_q, &e);   /* full: a callout is not worth a key (skipped) */
 }
-/* K1 / K2 on the clash page: the riddim / stamp slot, stepped through the bank (wrapping); the engine applies it
- * (the riddim only between rounds, else refused and said) and the frame says the result. Empty bank: NONE. */
-static void clash_select(uint8_t cmd, uint8_t cur, int32_t step)
-{
-    const sc_bank *b = sc_eng.shot.bank;
-    int32_t n = b ? (int32_t)(b->count < SC_RIDDIM_NONE ? b->count : SC_RIDDIM_NONE) : 0, i;
-    sc_event e = sc_hud_event(SC_HUD_ACTIONS);
-    if (n <= 0) {
-        app_say(cmd == SC_CLASH_SEL_RIDDIM ? "RIDDIM" : "SLOT", "NONE");
-        return;
-    }
-    i = cur == SC_RIDDIM_NONE ? (step > 0 ? -1 : 0) : (int32_t)cur;
-    i = ((i + step) % n + n) % n;
-    if (cmd == SC_CLASH_SEL_SLOT) {          /* stamps are one-shots (the engine refuses a loop): K2 steps over loops */
-        sc_sample x;
-        for (int32_t k = 0; k < n && sc_bank_get(b, (uint32_t)i, &x) && (x.flags & SC_BANK_LOOP); k++)
-            i = ((i + (step > 0 ? 1 : -1)) % n + n) % n;
-    }
-    e.d1 = cmd;
-    e.d2 = (uint8_t)i;
-    clash_send(e);
-}
 static uint32_t hud_leds(void)           /* the page's lit buttons: SEQ, and the actions the clash would take now */
 {
     uint32_t a = sc_hud_allowed(&sc_eng.clash), m = 1u << B_SEQ, i;
@@ -549,12 +486,6 @@ static uint32_t hud_leds(void)           /* the page's lit buttons: SEQ, and the
             m |= 1u << HUD_BTN[i];
     return m;
 }
-static int hud_slot_ok(void)             /* main loop, read-only: the stamp's slot is in the bank loaded now */
-{
-    sc_sample x;
-    return sc_bank_get(sc_eng.shot.bank, sc_eng.clash.cfg.stamp_idx, &x);
-}
-
 static void text_cat(char *d, const char *s)
 {
     while (*d)
@@ -1699,7 +1630,7 @@ static void stage_attack(uint32_t i, uint32_t clip, uint32_t now)   /* character
     stage_pending(sc_art_on_screen(sc_art_dirty(from, stage_frame(i)), sc_art_cam_view(&ui.stage_cam)));
 }
 
-static void stage_hud(void)              /* round and phase, reloads and stamps left, the phase's progress */
+static void stage_hud(void)              /* round and phase, reloads left, the phase's progress */
 {
     char t[SC_STATUS_LEN];
     const sc_clash *c = &sc_eng.clash;
@@ -1755,10 +1686,10 @@ static void stage_turn(uint32_t now)
     if (!ui.page || !ui.stage || !ui.stage_up)
         return;
     {
-        static uint32_t pulls0;              /* the pull-ups (SEL's REWIND, taken: the scratch at least) since the clash began */
+        static uint32_t pulls0;              /* the pull-ups (SEL's REWIND, taken) since the clash began */
         const uint32_t live = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;
-        if (!live) pulls0 = sc_eng.scrub.sfx;
-        groove = sc_art_crew_groove(live, cl->side, cl->stamps, cl->reloads + (sc_eng.scrub.sfx - pulls0), cl->pen[0]);
+        if (!live) pulls0 = sc_eng.scrub.pulls;
+        groove = sc_art_crew_groove(live, cl->side, cl->reloads + (sc_eng.scrub.pulls - pulls0));
     }
     ui.stage_groove = (uint8_t)groove;
     const int side_b = cl->side && cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;   /* only the NPC dubbing moves */
@@ -2407,21 +2338,8 @@ static void draw(void)
             cv_rect(10, 46, (int32_t)(den > 0xFFFFFFu ? at / (den / 220u) : 220u * at / den), 6, C_HI);   /* at <= den */
         sc_hud_limits(t, c);
         cv_text(10, 58, &FONT_XS, t, C_WHITE);
-        {
-            int ok = hud_slot_ok();
-            sc_hud_slot(t, c, ok);
-            cv_text(10, 71, &FONT_XS, t, ok ? C_GRAY : C_HI);
-        }
-        sc_hud_riddim(t, &sc_eng.riddim);    /* right of limits and slot: the riddim's transport and its FX */
-        cv_text(230 - text_w(&FONT_XS, t), 58, &FONT_XS, t, sc_eng.riddim.state == SC_RID_PLAY ? C_HI : C_GRAY);
-        sc_hud_fx(t, &sc_eng.riddim);
-        cv_text(230 - text_w(&FONT_XS, t), 71, &FONT_XS, t, C_GRAY);
         sc_hud_refusals(t, c);
         cv_text(10, 84, &FONT_XS, t, C_HI);
-        sc_hud_dub(t, c);                    /* right of the phase: the last dubplate stamp; under FX: repeats */
-        cv_text(230 - text_w(&FONT_XS, t), 26, &FONT_XS, t, c->dub.excl ? C_HI : C_GRAY);
-        sc_hud_repeat(t, c);
-        cv_text(230 - text_w(&FONT_XS, t), 84, &FONT_XS, t, C_HI);
         for (i = 0; i < SC_HUD_ACTIONS; i++)
             cell(4 + (int32_t)(i % 4u) * 58, 102 + (int32_t)(i / 4u) * 21, 56, HUD_LABEL[i],
                  (allowed >> i & 1u) || (ui.btn >> HUD_BTN[i] & 1u));
@@ -3574,7 +3492,7 @@ void app_frame(void)
     }
     {                                        /* the status lines: redrawn when the clash or the channels change */
         static uint32_t last_sig;
-        uint32_t sig = ui.page ? (sc_hud_sig(&sc_router, &sc_eng.clash, sc_eng.clock.tick) ^ sc_hud_riddim_sig(&sc_eng.riddim) ^ 1u)
+        uint32_t sig = ui.page ? (sc_hud_sig(&sc_router, &sc_eng.clash, sc_eng.clock.tick) ^ 1u)
                                : sc_status_sig(&sc_router, &sc_eng.clash);
         if (sig != last_sig) {
             last_sig = sig;
@@ -3583,36 +3501,16 @@ void app_frame(void)
     }
     {                                        /* the clash said as it moves (buttons or MIDI): its state, a refusal */
         const sc_clash *c = &sc_eng.clash;
-        uint32_t rej = c->rejected, ns = c->no_slot;
+        const uint32_t rej = c->rejected;
         if (c->state != ui.clash_state || c->round != ui.clash_round) {
             char t[SC_STATUS_LEN];
             ui.clash_state = c->state;
             ui.clash_round = c->round;
             sc_status_clash(t, c);
-            app_say(c->repeats > ui.clash_rpt ? "REPEAT" : "CLASH", c->state == SC_CLASH_IDLE ? "STOPPED" : t);
-        } else if (c->ndub > ui.clash_dub) {   /* a stamp: its plate, in words ("DUB A EXCLUSIVE", "RIDDIM 1 SLOT 0") */
-            char a[SC_STATUS_LEN], b[SC_STATUS_LEN];
-            sc_say_dub(a, b, c);
-            app_say(a, b);
+            app_say("CLASH", c->state == SC_CLASH_IDLE ? "STOPPED" : t);
         } else if (rej > ui.clash_rej)
-            app_say("CLASH", ns > ui.clash_ns ? "NO SLOT" : "REFUSED");
-        else if (ui.sel_seen && (c->cfg.riddim != ui.clash_rid || c->cfg.stamp_idx != ui.clash_slot)) {
-            char t[12];
-            int r = c->cfg.riddim != ui.clash_rid;
-            t[0] = 0;
-            if (r && c->cfg.riddim == SC_CLASH_NO_RIDDIM)
-                text_cat(t, "NONE");
-            else
-                int_text(r ? c->cfg.riddim : c->cfg.stamp_idx, t);
-            app_say(r ? "RIDDIM" : "SLOT", t);
-        }
-        ui.sel_seen = 1;
-        ui.clash_rid = c->cfg.riddim;
-        ui.clash_slot = c->cfg.stamp_idx;
-        ui.clash_rpt = c->repeats;
-        ui.clash_dub = c->ndub;
+            app_say("CLASH", "REFUSED");
         ui.clash_rej = rej;                  /* (a panic clears them: taken as they are) */
-        ui.clash_ns = ns;
     }
     pb_frame();                              /* the bank: a LOAD waiting for room; what it owes the store, when quiet */
     tips_frame(now);                         /* the boot popup: opened after its grace in silence, closed when audio plays */
@@ -3655,84 +3553,6 @@ void app_frame(void)
  * download and send back (app.h APP_FILE_OBJS); the platform checks a file whole before it saves it */
 int app_file_busy(void) { return sc_ok && !sc_engine_quiet(&sc_eng); }   /* a safe boundary: nothing sounding */
 
-/* Dub plates (engine/patrec.h): a record in SysEx chunks into rx, checked whole, decoded into the slot the audio thread
- * is not playing (staging; the other is active), handed over at its next bar line (sc_groove_rec), and kept in the RAM
- * crate for recall. Main loop; RAM only (no store writes) */
-static struct {
-    uint8_t rx[SC_PATREC_MAX];           /* the record as it comes */
-    uint16_t len, got;                   /* its announced length; the bytes in so far, in order */
-    uint8_t err, slot, kept;             /* the last answer's status; the slot filled last; the crate slot last kept */
-    uint32_t loads, recalls;             /* records loaded; crate recalls handed over */
-    sc_patrec slots[2];                  /* active / staging */
-    sc_patrec_crate crate;
-} plate;
-static void plate_reply(uint8_t cmd, uint8_t st)   /* F0 7D 53 43 50 10 cmd status F7, if the queue has room */
-{
-    const uint8_t f[] = { 0xF0, 0x7D, 0x53, 0x43, 0x50, 0x10, cmd, st, 0xF7 };
-    plate.err = st;
-    if (plat_sysex_room() >= sizeof f)
-        (void)plat_sysex_send(f, sizeof f);
-}
-static int plate_stage(const uint8_t *rec, uint32_t n)   /* decode into the staging slot and hand it over */
-{
-    sc_groove *g = &sc_eng.groove;
-    if (g->rec_req) return SC_PATREC_E_BUSY;           /* (the last one not yet taken: its slot is not to be touched) */
-    const uint8_t slot = g->rec == &plate.slots[0].bar[0] ? 1u : 0u;
-    const int st = sc_patrec_decode(rec, n, &plate.slots[slot]);
-    if (st == SC_PATREC_OK) {
-        (void)sc_groove_rec(g, plate.slots[slot].bar, plate.slots[slot].bars);
-        plate.slot = slot;
-    }
-    return st;
-}
-static uint32_t get21(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 7 | (uint32_t)p[2] << 14; }
-int app_sysex(const uint8_t *p, uint32_t n)
-{
-    if (n < 5u || p[0] != 0x7Du || p[1] != 0x53u || p[2] != 0x43u || p[3] != 0x50u)
-        return 0;                            /* not a plate's: the platform's others */
-    const uint8_t cmd = p[4], arg = n >= 6u ? p[5] : (uint8_t)SC_PATREC_ANY;   /* END, RECALL, CLEAR: a crate slot */
-    const int slot_ok = arg < SC_PATREC_CRATE || arg == SC_PATREC_ANY;
-    if (!sc_ok) { plate_reply(cmd, SC_PATREC_E_BUSY); return 1; }
-    if (cmd == 1u && n >= 8u) {              /* BEGIN */
-        const uint32_t len = get21(p + 5);
-        plate.got = 0, plate.len = (uint16_t)(len <= SC_PATREC_MAX ? len : 0u);
-        plate_reply(cmd, plate.len ? SC_PATREC_OK : SC_PATREC_E_SIZE);
-    } else if (cmd == 2u && n >= 8u) {       /* DATA: in order, no gaps */
-        const uint32_t at = get21(p + 5);
-        if (!plate.len || at != plate.got) { plate_reply(cmd, SC_PATREC_E_ORDER); return 1; }
-        const uint32_t k = sc_patrec_unpack7(p + 8, n - 8u, plate.rx + at, plate.len - at);
-        if (!k) { plate.len = 0; plate_reply(cmd, SC_PATREC_E_SIZE); return 1; }
-        plate.got = (uint16_t)(at + k);
-        plate_reply(cmd, SC_PATREC_OK);
-    } else if (cmd == 3u) {                  /* END [slot]: check, stage and hand over, keep in the crate */
-        if (!plate.len || plate.got != plate.len) { plate_reply(cmd, SC_PATREC_E_SIZE); return 1; }
-        if (!slot_ok) { plate_reply(cmd, SC_PATREC_E_FIELD); return 1; }
-        const int st = plate_stage(plate.rx, plate.len);
-        if (st == SC_PATREC_E_BUSY) { plate_reply(cmd, (uint8_t)st); return 1; }   /* the record kept: END again */
-        if (st == SC_PATREC_OK) {
-            plate.kept = (uint8_t)sc_patrec_crate_put(&plate.crate, arg, plate.rx, plate.len);
-            plate.loads++;
-        }
-        plate.len = 0;
-        plate_reply(cmd, (uint8_t)st);
-    } else if (cmd == 4u) {                  /* SELECT: the plate in, again (after the pattern CC chose another) */
-        sc_groove_set_pat(&sc_eng.groove, SC_GROOVE_REC);
-        plate_reply(cmd, sc_eng.groove.rec ? SC_PATREC_OK : SC_PATREC_E_NONE);
-    } else if (cmd == 5u && n >= 6u) {       /* RECALL slot: the crate's record in, at the next bar line (at once when still) */
-        uint32_t len = 0;
-        const uint8_t *r = sc_patrec_crate_get(&plate.crate, arg, &len);
-        if (arg >= SC_PATREC_CRATE) { plate_reply(cmd, SC_PATREC_E_FIELD); return 1; }
-        if (!r) { plate_reply(cmd, SC_PATREC_E_NONE); return 1; }
-        const int st = plate_stage(r, len);
-        if (st == SC_PATREC_OK) plate.recalls++;
-        plate_reply(cmd, (uint8_t)st);
-    } else if (cmd == 6u && n >= 6u && slot_ok) {   /* CLEAR slot (7F: all); a plate playing plays on (its own copy) */
-        sc_patrec_crate_clear(&plate.crate, arg);
-        plate_reply(cmd, SC_PATREC_OK);
-    } else
-        plate_reply(cmd, SC_PATREC_E_FIELD);
-    return 1;
-}
 static uint8_t file_restored;            /* the last restore said: 1 settings, 2 settings reset (the companion's file),
                                           * 5 a whole backup (app_backup_restored) */
 static void unlocks_kept(void)           /* after a restore: an unlock the record lacked written back (none ever lost) */
@@ -3745,8 +3565,7 @@ int app_backup_playing(void)             /* what the player plays, as Bass Somet
 {
     const sc_clash *cl = &sc_eng.clash;
     const char *what = !(cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE) ? "A ROUND IS ON"
-                     : voice_note >= 0 || !sc_synth_quiet(&sc_eng.synth) ? "A NOTE PLAYS"
-                     : !sc_riddim_quiet(&sc_eng.riddim) || !sc_groove_quiet(&sc_eng.groove) ? "THE RIDDIM PLAYS" : 0;
+                     : voice_note >= 0 || !sc_synth_quiet(&sc_eng.synth) ? "A NOTE PLAYS" : 0;
     if (!what)
         return 0;
     app_say("STOP FIRST", what);
@@ -3917,24 +3736,8 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.pre.hpf.on;
     else if (!strcmp(what, "sc_pre_clamps")) /* preamp input samples clamped at +12 dBFS */
         *got = (int)sc_eng.pre.clamps;
-    else if (!strcmp(what, "sc_dry_clips"))  /* dry-block samples saturated summing the riddim and the groove */
+    else if (!strcmp(what, "sc_dry_clips"))  /* dry-block samples saturated summing the sources */
         *got = (int)sc_eng.dry_clips;
-    else if (!strcmp(what, "sc_groove"))     /* groove starts (bass + drums; AUTO: rounds with no bank riddim) */
-        *got = (int)sc_eng.groove.starts;
-    else if (!strcmp(what, "sc_fills"))      /* groove phrase-end timbale fills played (one per 4-bar phrase) */
-        *got = (int)sc_eng.groove.fills;
-    else if (!strcmp(what, "sc_keys"))       /* groove piano-chop stabs played (the keys lane) */
-        *got = (int)sc_eng.groove.organ.hits[SC_KEYS_LANE];
-    else if (!strcmp(what, "sc_sirens"))     /* groove dub-siren throws fired (one per 8 bars) */
-        *got = (int)sc_eng.groove.siren.hits;
-    else if (!strcmp(what, "sc_guitar"))     /* groove guitar chops played (the skank chop lane) */
-        *got = (int)sc_eng.groove.guitar.hits[SC_GTR_CHOP];
-    else if (!strcmp(what, "sc_callouts"))   /* round-start bank callouts played (empty bank: 0, section.h) */
-        *got = (int)sc_eng.section.callouts;
-    else if (!strcmp(what, "sc_stabs"))      /* phrase bank stabs played in rounds */
-        *got = (int)sc_eng.section.stabs;
-    else if (!strcmp(what, "sc_cues_missing")) /* section cues with no bank sample (silent fallback) */
-        *got = (int)sc_eng.section.missing;
     else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
         *got = (int)(sc_router.in.h.dropped + sc_keys_q.h.dropped);
     else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */
@@ -3945,8 +3748,6 @@ int app_expect(const char *what, int *got)
         *got = sc_midi_live(&sc_router);
     else if (!strcmp(what, "sc_live_refused"))
         *got = (int)sc_router.live_refused;
-    else if (!strcmp(what, "sc_live_held"))
-        *got = (int)sc_eng.live_held;
     else if (!strcmp(what, "sc_tips"))       /* the boot popup: 0 closed, 1..2 its screen */
         *got = ui.tips;
     else if (!strcmp(what, "set_tips_off"))  /* BOOT TIPS as kept (1 off) */
@@ -4041,13 +3842,13 @@ int app_expect(const char *what, int *got)
         *got = set.sync3;
     else if (!strcmp(what, "set_reset"))     /* the last settings load fell back to defaults */
         *got = set_reset;
-    else if (!strcmp(what, "sc_clash"))      /* clash state (clash.h SC_CLASH_*), its stamps and refusals */
+    else if (!strcmp(what, "sc_clash"))      /* clash state (clash.h SC_CLASH_*) */
         *got = sc_eng.clash.state;
     else if (!strcmp(what, "sc_clash_side"))  /* the side playing (0 A, 1 B); Clash mode on (CC 118) */
         *got = sc_eng.clash.side;
     else if (!strcmp(what, "sc_clash_chain"))
         *got = sc_eng.clash.cfg.chain;
-    else if (!strcmp(what, "sc_tune"))       /* Clash mode's tune (engine.h SC_TUNE_*), its fallbacks and hand-backs */
+    else if (!strcmp(what, "sc_tune"))       /* Clash mode's tune (engine.h SC_TUNE_*), its drops and fades back */
         *got = sc_eng.tune;
     else if (!strcmp(what, "sc_tune_falls"))
         *got = (int)sc_eng.tune_falls;
@@ -4057,38 +3858,18 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.handoff.req;
     else if (!strcmp(what, "sc_source"))
         *got = sc_engine_source(&sc_eng);
-    else if (!strcmp(what, "sc_scrub_backs"))   /* v2 slice 3: BACK / REWIND accepted, held back, SFX cues, duck */
+    else if (!strcmp(what, "sc_scrub_backs"))   /* v2 slice 3: BACK / REWIND accepted, held back, pull-ups, duck */
         *got = (int)sc_eng.scrub.backs;
     else if (!strcmp(what, "sc_scrub_rews"))
         *got = (int)sc_eng.scrub.rewinds;
     else if (!strcmp(what, "sc_scrub_why"))
         *got = sc_eng.scrub.why;
-    else if (!strcmp(what, "sc_scrub_sfx"))
-        *got = (int)sc_eng.scrub.sfx;
+    else if (!strcmp(what, "sc_scrub_pulls"))
+        *got = (int)sc_eng.scrub.pulls;
     else if (!strcmp(what, "sc_scrub_duck"))
         *got = sc_eng.scrub.duck;
-    else if (!strcmp(what, "sc_scrub_sfx_slot"))   /* slice 5: the SFX's bank slot (255: none) */
-        *got = sc_eng.scrub.sfx_idx;
-    else if (!strcmp(what, "sc_scrub_sfx_miss"))   /* slice 4: SFX cues not played (no slot / not in the bank) */
-        *got = (int)sc_eng.scrub.sfx_miss;
     else if (!strcmp(what, "sc_btin_duck"))   /* slice 4: the stream's duck ramp target, Q15 */
         *got = sc_bt.duck.target;
-    else if (!strcmp(what, "sc_patrec_bars"))  /* the dub plate the groove holds: its bars (0: none) */
-        *got = sc_eng.groove.rec_bars;
-    else if (!strcmp(what, "sc_patrec_loads")) /* plates loaded */
-        *got = (int)plate.loads;
-    else if (!strcmp(what, "sc_crate_used"))  /* the record crate: bit i, slot i holds a record */
-        *got = sc_patrec_crate_used(&plate.crate);
-    else if (!strcmp(what, "sc_crate_kept"))  /* the crate slot the last plate loaded was kept in */
-        *got = plate.kept;
-    else if (!strcmp(what, "sc_crate_recalls"))   /* crate recalls handed to the groove */
-        *got = (int)plate.recalls;
-    else if (!strcmp(what, "sc_patrec_err"))   /* the last plate answer's status (patrec.h SC_PATREC_OK ..) */
-        *got = plate.err;
-    else if (!strcmp(what, "sc_groove_pat"))  /* the groove's pattern (2: the plate) */
-        *got = sc_eng.groove.pat;
-    else if (!strcmp(what, "sc_groove_on"))  /* the synth groove is playing now */
-        *got = sc_eng.groove.playing;
     else if (!strcmp(what, "sc_clk_src"))    /* the clock's source (clocksrc.h SC_CLK_*), ticks from other ports */
         *got = sc_eng.csrc.src;
     else if (!strcmp(what, "sc_clk_ignored"))
@@ -4193,32 +3974,6 @@ int app_expect(const char *what, int *got)
         *got = sc_eng.clash.wins[atoi(what + 13) & 1];
     else if (!strcmp(what, "sc_clash_draws"))
         *got = sc_eng.clash.draws;
-    else if (!strcmp(what, "sc_clash_stamps"))
-        *got = sc_eng.clash.stamps;
-    else if (!strcmp(what, "sc_clash_rpt"))  /* repeated riddims, a sound's hype penalty, stamps (dubplates) */
-        *got = sc_eng.clash.repeats;
-    else if (!strncmp(what, "sc_clash_pen", 12))
-        *got = sc_eng.clash.pen[atoi(what + 12) & 1];
-    else if (!strcmp(what, "sc_clash_dubs"))
-        *got = (int)sc_eng.clash.ndub;
-    else if (!strcmp(what, "sc_clash_slot"))
-        *got = sc_eng.clash.cfg.stamp_idx;
-    else if (!strcmp(what, "sc_clash_noslot"))
-        *got = (int)sc_eng.clash.no_slot;
-    else if (!strcmp(what, "sc_bank"))       /* sc_bank_load's result (bank.h: 0 ok, 1 absent) */
-        *got = sc_bank_st;
-    else if (!strcmp(what, "sc_shots"))      /* one-shots started, and rejected (empty bank, bad index) */
-        *got = (int)sc_eng.shot.played;
-    else if (!strcmp(what, "sc_shot_rej"))
-        *got = (int)sc_eng.shot.rejected;
-    else if (!strcmp(what, "sc_riddim"))     /* the riddim's transport (riddim.h SC_RID_*), its index, starts, misses */
-        *got = sc_eng.riddim.state;
-    else if (!strcmp(what, "sc_riddim_idx"))
-        *got = sc_eng.riddim.idx;
-    else if (!strcmp(what, "sc_riddim_starts"))
-        *got = (int)sc_eng.riddim.starts;
-    else if (!strcmp(what, "sc_riddim_miss"))
-        *got = (int)sc_eng.riddim.missing;
     else if (!strcmp(what, "sc_quiet"))
         *got = sc_engine_quiet(&sc_eng);
     else if (!strcmp(what, "dirty"))

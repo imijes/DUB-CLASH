@@ -81,19 +81,15 @@ expect sc_voices 0
 expect sc_quiet 1
 expect sc_clips 0
 expect sc_drops 0
-# no riddims.inc baked into engine/: the bank is empty, so a channel-10 trigger is rejected and silent, the
-# saw voices untouched
-expect sc_bank 1
+# a channel-10 note (the clash CC track's channel) plays nothing: the saw voices untouched
 midi 99 24 64
 wait 30
-expect sc_shot_rej 1
-expect sc_shots 0
 expect sc_voices 0
 expect note -1
 expect sc_quiet 1
 midi 89 24 00
 # a clash from MIDI: CCs 102..106 on the one-shot track's channel (10). START arms, a bar later (2 s at 120 BPM)
-# the round plays; with the empty bank a stamp is refused and silent; RELOAD rewinds for a beat; ABORT ends it.
+# the round plays; RELOAD rewinds for a beat; ABORT ends it.
 # Clash mode (the default): the arm and the pull-up's restart wait for the next bar line, so up to a bar longer
 midi B9 66 7F
 wait 30
@@ -101,11 +97,6 @@ expect sc_clash 1
 wait 4100
 expect sc_clash 2
 shot clash.png
-midi B9 68 7F
-wait 30
-expect sc_clash_noslot 1
-expect sc_clash_stamps 0
-expect sc_shots 0
 midi B9 67 7F
 wait 30
 expect sc_clash 3
@@ -193,10 +184,10 @@ tap GLO
 tap GLO
 tap GLO
 wait 30
-# each port's messages counted (plat_midi_count): this is the eleventh from USB in this script
+# each port's messages counted (plat_midi_count): this is the tenth from USB in this script
 midi USB 90 40 50
 wait 20
-expect midi_in_usb 11
+expect midi_in_usb 10
 midi USB 80 40 00
 # Bluetooth's two links, the computer's and the device's: TO_BLE goes to both, each with its own room; their MIDI
 # comes in on PORT_BLE, and plat_midi_in_from says which link (MIDI thru sends it to every other)

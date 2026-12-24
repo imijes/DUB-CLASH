@@ -7,7 +7,6 @@
 # build.py. The committed app/ stays receiver-off, so ./build.sh and ./tests/run_tests.sh are unchanged.
 #   tools/rx_build.sh [build.py flags]     e.g. --host, or nothing for the device image
 #   tools/rx_build.sh --export-only        stop after the export (for patch work: diff against base/)
-#   RX_BANK=DIR tools/rx_build.sh          embed DIR's riddims.h / riddims.inc (a local, untracked bake) in the image
 #   RX_SPEECH_HDR=FILE tools/rx_build.sh   embed FILE's speech callouts (a local, untracked bake; the CC 43 audition
 #                                          only with RX_SPEECH_AUDITION=1, for QA images)
 set -eu
@@ -29,10 +28,6 @@ done
 [ "${1:-}" = "--export-only" ] && { echo "rx: exported to $rx/base"; exit 0; }
 rm -rf "$rx/app" && mkdir -p "$rx/app"
 (cd app && tar -c --exclude ./build .) | tar -x -C "$rx/app"
-if [ -n "${RX_BANK:-}" ]; then                 # a baked bank (tools/bake_riddims.py --out DIR) for this image only:
-    cp "$RX_BANK/riddims.h" "$RX_BANK/riddims.inc" "$rx/app/engine/"   # the committed app/ (and its tests) stay bank-less
-    echo "rx: bank from $RX_BANK"
-fi
 if [ -n "${RX_SPEECH_HDR:-}" ]; then           # baked callouts (.staging/speech/encode.py's callouts.h) for this image only:
     cp "$RX_SPEECH_HDR" "$rx/app/engine/speech_local.h"   # its copy of speech_cfg.h turns them (and the CC 43 audition,
     a=${RX_SPEECH_AUDITION:-0}                            # RX_SPEECH_AUDITION=1: on, for QA) on; the committed app/ says nothing

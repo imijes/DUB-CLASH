@@ -188,7 +188,6 @@ expect sc_clash 0
 expect sc_npc_fx 0
 expect sc_fxv1 72
 expect pb_active 2
-expect sc_riddim 0
 wait 3000
 expect pb_owe 0
 expect store_writes 13

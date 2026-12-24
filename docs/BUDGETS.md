@@ -5,6 +5,25 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
+
+Gone: the groove (bass, drums, skank organ / keys, guitar chop, its siren throws), the riddim and one-shot players,
+the sample bank and its baked backspin, the section cues, the crate deal, dub plates (patrec, the SysEx path, the
+web press), the dub stamps and their slot / riddim picks, repeat-riddim penalties, and the MIDI bass track's voice.
+A Bluetooth dropout in a round is now held silent and faded back in at a bar line (`SC_TUNE_DROP`), not covered
+by a synth groove. The REWIND pull-up is silent until the stream backspin lands. `SC_MC_BANK_BYTES` is gone: the
+flash-data cap is the art's alone.
+
+| Image (receiver + speech) | before (with the bank) | v2-slim | freed |
+|---|---|---|---|
+| Flash: app image, of 581,564 B | 554,440 B (27,124 free, 4.7 %) | 522,772 B (58,792 free, 10.1 %) | 31,668 B |
+| RAM code `.ram_text`, of 32,768 B | 24,660 B | 22,760 B | 1,900 B |
+| RAM `.data` + `.bss`, of 98,304 B | 69,724 B | 63,860 B | 5,864 B |
+| Pool, of 344,064 B | 283,948 B | 283,948 B | 0 |
+
+The plain image is 476,524 B. CCs 104 and 107-116 lost their engine meanings: 104 (STAMP) and the clash commands
+3, 6 and 7 are refused, 107 is only the REWIND + slam combo's fader, and 108-116 do nothing.
+
 ## Handoff (2026-12-21)
 
 - **Stage view:** approved and committed locally on `clash-mode-v2` (f6e6698), not pushed. `base/` is at 0dfcbf5; the
@@ -928,16 +947,13 @@ app slot; an install erases them.
 | Bluetooth in ring (`btin.h`) | pool | 32 KiB cap, 32 KiB in use | measured: 32,768 B |
 | Spring tank (`spring.h`, B2) | pool | 8 KiB cap, 6 KiB in use (3 x 1024 int16) | measured: 6,144 B |
 | **Pool total** | pool | caps 168 of 168 KiB ceiling; 166 KiB in use (`SC_POOL_IN_USE`) | asserted; measured 169,984 B |
-| MC sample bank (`tools/bake_riddims.py --max-bytes`; `engine/bank.c` rejects a bank over it and reads it in place, no pool copy) | flash | 128 KiB | measured: 0 B (no bank embedded); 88,048 B in the 2F08FD8A smoke-test build |
 | Clash stage art (`ui/clash_art.h`, read in place, no pool copy) | flash | 52 KiB | measured: 50,026 B (background 28,080, frames 21,834, two palettes 64, frame table 48); asserted in `ui/art.h` |
 | **Flash data total** | flash | 180 of 192 KiB | asserted |
 
 The 166 KiB in use is app.c's power-of-two lines (64 KiB echo tape + 64 KiB overdub + 32 KiB Bluetooth in + 6 KiB
 springs), a sub-usage of the 168 KiB of caps, which equal the 168 KiB pool ceiling.
 
-Riddim bank: `app.c` embeds `app/engine/riddims.inc` (baked, git-ignored) when present; without it the bank is
-empty and channel-10 one-shots are rejected silently. `app/tests/basic.txt` expects that empty bank
-(`expect sc_bank 1`): update it if a real bank is ever committed. Loop-flagged samples loop until their note-off.
+(v2-slim: the riddim bank, its player and the one-shots are gone; channel 10 carries the clash CCs only.)
 
 ## MIDI controls and host probes
 
@@ -950,21 +966,15 @@ one-shot track's channel (channel 10 by default, `midi_route.h`). Press CCs fire
 | 3 | USB audio routed into the engine (>= 64 on; off by default, not saved; 441-sample hand-overs) | `usbroute.h` |
 | 17 | L-R vocal cancel on the Bluetooth and USB inputs (>= 64 on; off by default; 10 ms crossfades) | `vcancel.h` |
 | 14 / 15 / 16 | sweep filter mode (0-42 off, 43-85 BAND-PASS, 86-127 NOTCH) / centre 200 Hz-5 kHz / Q 0.7-4 | `sweep.h` |
-| 102 / 103 / 104 / 106 | clash START / RELOAD / STAMP / ABORT (press) | `clash.h` |
+| 102 / 103 / 106 | clash START / RELOAD / ABORT (press); 104 (STAMP) retired in v2-slim | `clash.h` |
 | 105 | VERDICT: the value names the winner (0, 1; 2 a draw) | `clash.h` |
-| 107 / 108 | riddim preamp level / low-pass cutoff | `riddim.h` |
-| 109 / 110 / 111 | groove level / pattern (v >> 6: one drop, steppers) / mode (>= 64 ON, else AUTO) | `groove.h` |
-| 112 / 113 / 114 / 115 | groove organ / keys / siren / guitar level | `groove.h` |
-| 116 | section cues' level (bank callouts and stabs) | `section.h` |
+| 107 | the fader the REWIND + slam combo reads (`SC_CC_SLAM`; no level of its own since v2-slim) | `engine.h` |
 | 120 (channel mode) | all sound off: panic, hard silence, clash reset | `evq.h` |
 | 123 (channel mode) | all notes off: ramped release and stop of every layer | `evq.h` |
 
-Host probes (`expect NAME N` in `app/tests/*.txt`, `app.c`): `sc_groove` (groove starts), `sc_fills` (phrase-end
-fills), `sc_keys` (keys stabs), `sc_sirens` (siren throws), `sc_guitar` (guitar chops), `sc_callouts` (round-start
-bank callouts), `sc_stabs` (phrase bank stabs), `sc_cues_missing` (section cues with no bank sample), `sc_sweep_mode` / `sc_sweep_on` (B4), `sc_usb_route` /
+Host probes (`expect NAME N` in `app/tests/*.txt`, `app.c`): `sc_scrub_pulls` (pull-ups taken), `sc_sweep_mode` / `sc_sweep_on` (B4), `sc_usb_route` /
 `sc_usb_state` / `sc_usb_play` / `sc_usb_in` (B5), `sc_vcancel` (B6), with the
-older `sc_clips`, `sc_dry_clips`, `sc_drops`, `sc_bank`, `sc_shots` / `sc_shot_rej`, `sc_riddim*` and
-`sc_clash*` probes.
+older `sc_clips`, `sc_dry_clips`, `sc_drops` and `sc_clash*` probes.
 
 WAVE: app.c's setting (sine/triangle) reaches the synth as an `SC_EV_WAVE` event; changes crossfade over
 `SC_RAMP_LEN`, and every wave keeps the 4-voice headroom.

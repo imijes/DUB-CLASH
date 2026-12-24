@@ -13,8 +13,8 @@
 // Slice 4: sc_scrub.duck is the A2DP duck window, published by the main loop and read by the render each block
 // (btin.h SC_BTIN_SCRUB: the stream ramped to SC_SCRUB_DUCK_Q15). It covers the hold and, after a release on the
 // tick count or the cap, 1 beat more; a cancel or the link / source gone clears it at once (ramped, no tail).
-// An accepted REWIND plays the record-rewind SFX: a bank one-shot at sfx_idx (SC_SCRUB_SFX_NONE: none; a slot not
-// in the bank: counted in sfx_miss). v1's 250 ms fallback grace is untouched (it reads the ring, not the duck).
+// An accepted REWIND counts a pull-up (pulls; the engine also counts one taken with no BT hold). v1's 250 ms fallback
+// grace is untouched (it reads the ring, not the duck).
 // Plain integer math: no heap, logging, waits or store writes.
 #ifndef SC_SCRUB_H
 #define SC_SCRUB_H
@@ -28,15 +28,11 @@ enum { SC_SCRUB_NONE, SC_SCRUB_BACK, SC_SCRUB_REWIND };
 #define SC_SCRUB_CAP_MS     6000u   // a hold's wall-clock ceiling...
 #define SC_SCRUB_CAP_PAD_MS 250u    // ...else twice its length at the clock's tempo, plus this
 #define SC_SCRUB_DUCK_Q15   4096    // -18 dB: the stream while scrubbed, under the groove ceiling (CC 107 = 32)
-#define SC_SCRUB_SFX_NONE   0xFFu   // sfx_idx: no record-rewind SFX
-#define SC_SCRUB_SFX_VEL    55u
 typedef struct {
     volatile uint32_t req;          // seq << 24 | kind << 16 | ticks (audio thread writes, main loop reads)
     volatile uint32_t cancel;       // hold-ending events (free running)
     uint32_t held[SC_HO_NREASONS];  // requests held back, by verdict ([SC_HO_OK] unused)
-    uint32_t backs, rewinds, sfx;   // accepted; sfx: record-rewind SFX cues (one per REWIND accepted)
-    uint32_t sfx_miss;              // of those, not played: no slot set, or the slot not in the bank
-    uint8_t  sfx_idx, sfx_vel;      // the SFX's bank slot (SC_SCRUB_SFX_NONE: none) and velocity
+    uint32_t backs, rewinds, pulls; // accepted; pulls: pull-ups taken (a REWIND accepted, or alone with no BT hold)
     volatile uint8_t duck;          // the A2DP duck window (main loop writes; the render reads it each block)
     uint8_t  why;                   // the last verdict
 } sc_scrub;
@@ -49,7 +45,7 @@ static inline int sc_scrub_try(sc_scrub *s, uint8_t why, uint8_t kind, uint32_t 
     s->why = why;
     if (why != SC_HO_OK) { s->held[why]++; return 0; }
     const uint32_t t = kind == SC_SCRUB_REWIND ? sc_scrub_ticks(beats) : 0;
-    if (kind == SC_SCRUB_REWIND) s->rewinds++, s->sfx++; else s->backs++;
+    if (kind == SC_SCRUB_REWIND) s->rewinds++, s->pulls++; else s->backs++;
     s->req = ((s->req >> 24) + 1u) << 24 | (uint32_t)kind << 16 | t;   // one 32-bit store publishes
     return 1;
 }

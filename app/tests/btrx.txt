@@ -212,16 +212,14 @@ expect sc_scrub_backs 2
 expect bt_back_drop 1
 expect bt_back_sent 1
 btrx 1 1
-# REWIND 6 beats (144 ticks, 3 s): one press, the duck window (slice 4: the render ducks the stream to -18 dB) and
-# the SFX cue (no bank here, so the boot left the slot at NONE: counted missed); a refresh a second, not a tick
-expect sc_scrub_sfx_slot 255
+# REWIND 6 beats (144 ticks, 3 s): one press, the duck window (slice 4: the render ducks the stream to -18 dB);
+# the pull-up counted; a refresh a second, not a tick
 clash 10 6
 wait 30
 expect bt_rew_press 1
 expect bt_hold 1
 expect bt_last_op 72
-expect sc_scrub_sfx 1
-expect sc_scrub_sfx_miss 1
+expect sc_scrub_pulls 1
 expect sc_scrub_duck 1
 expect sc_btin_duck 4096
 wait 1500
@@ -321,8 +319,7 @@ expect bt_hold_why 3
 expect bt_rew_rel 4
 expect sc_scrub_duck 1
 expect bt_hold_rels 5
-expect sc_scrub_sfx 6
-expect sc_scrub_sfx_miss 6
+expect sc_scrub_pulls 6
 midi B9 75 00
 wait 30
 expect sc_clk_src 0

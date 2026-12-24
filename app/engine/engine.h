@@ -9,15 +9,11 @@
 #include "voice_bus.h"
 #include "delay.h"
 #include "synth.h"
+#include "siren.h"
 #include "cpu2.h"
-#include "bank.h"
 #include "clash.h"
-#include "riddim.h"
-#include "groove.h"
-#include "section.h"
 #include "btin.h"
 #include "clocksrc.h"
-#include "crate.h"
 #include "handoff.h"
 #include "scrub.h"
 #include "bpm.h"
@@ -31,12 +27,12 @@
 #include "speech.h"
 #include "usbroute.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
-// Clash mode's tune (chain on, a clash running): BANK the riddim / groove as v0.2 (no Bluetooth seen); BT the
-// Bluetooth stream is the volley's tune (riddim and groove held off); SYNTH the stream paused, dropped or starved
-// past SC_TUNE_GRACE: the synth groove takes over on the next beat, the stream held silent until it has run
-// SC_TUNE_RECOVER clean, then handed back on the next bar line (the groove fades, the stream fades in)
-enum { SC_TUNE_BANK, SC_TUNE_BT, SC_TUNE_SYNTH };
-#define SC_TUNE_GRACE(rate)   ((rate) / 4u)   // 250 ms starved: fall back
+// Clash mode's tune (chain on, a clash running): NONE no Bluetooth stream seen (the round runs on the clock, the
+// player's own sound only); BT the Bluetooth stream is the volley's tune; DROP the stream paused, dropped or starved
+// past SC_TUNE_GRACE: held silent (the round runs on) until it has run SC_TUNE_RECOVER clean, then faded back in
+// on the next bar line
+enum { SC_TUNE_NONE, SC_TUNE_BT, SC_TUNE_DROP };
+#define SC_TUNE_GRACE(rate)   ((rate) / 4u)   // 250 ms starved: dropped
 #define SC_TUNE_RECOVER(rate) ((rate) / 2u)   // 500 ms clean: hand back
 
 typedef struct {
@@ -54,7 +50,7 @@ typedef struct {
     sc_ramp   co_dry_duck;        // the dry music under a cue's sfx (before the FX and the sfx): SC_CALL_DUCK_Q15 while it plays
     // the callout queue (engine.c callout_*): one pending, said on the next beat past the cooldown, held through a
     // pull-up; stale after SC_CALL_STALE_TICKS. forced (combos, knock-outs): no anti-repeat, cuts a callout talking
-    uint8_t  co_id, co_forced, co_last, co_pull, co_pull_duck, co_pull_sfx, co_aud;
+    uint8_t  co_id, co_forced, co_last, co_pull, co_pull_duck, co_aud;
     uint32_t co_at, co_last_at, co_pull_at, co_said, co_dropped, co_repeats;
     sc_sfx    sfx;                // one-shot trick / combo sfx (CC 42: 1.. fires a preset, 0 stops) in the dry block, as the siren
     sc_sfx    cue_sfx;            // a callout's sfx (engine.c's cues: a variant, or its THEN): in the dry block, through the FX
@@ -68,11 +64,7 @@ typedef struct {
     const int16_t *usb_src;       // this render's routed frames (mono int16, sc_engine_usb_block), or NULL
     uint32_t usb_off;             // how far into them the render is
     sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
-    sc_clash clash;               // clash rounds / reload / dub-stamp state (SC_EV_CLASH commands)
-    sc_shot  shot;                // one-shots from the riddim bank (SC_EV_TRIG or MIDI ch 10, bank.h); empty bank: rejected
-    sc_riddim riddim;             // the clash's riddim loop (riddim.h): summed into dry, so the dub send hears it
-    sc_groove groove;             // synthesized bass + dub drums (groove.h): into dry too; AUTO: rounds with no riddim
-    sc_section section;           // round-section callouts / stabs from the bank (section.h): into dry; empty bank: silent
+    sc_clash clash;               // clash rounds / reload state (SC_EV_CLASH commands)
     sc_clkauto cauto;             // the clock source picked by itself (clkauto.h; off by default) + beat telemetry
     struct { uint8_t ok, amt, decay, tone, level; int16_t send, fb; } space;   // SPACE (reverb.h): its amount over the knobs' values (ok: taken)
     uint8_t  bpm_say;             // CC 41 (clkauto.h): the BPM toast on (main loop reads it)
@@ -96,20 +88,18 @@ typedef struct {
     int16_t  fx_in[SC_BLOCK], fx_ret[SC_BLOCK];
     uint32_t fx_n;                // the job's length (this block's k)
     uint32_t fx_jobs, fx_drops;   // jobs CPU2 did; jobs it dropped (wait -1), redone on CPU0
-    uint32_t dry_clips;           // dry-block samples saturated summing the riddim, the groove and the section cues (before the bus)
-    sc_crate crate;               // Clash mode's riddims (crate.h): round-locked, deal slot round / 2 for both sides
-    uint32_t crate_seed, starts;  // the crate's seed (sc_engine_crate_seed); clashes started (mixed into it)
+    uint32_t dry_clips;           // dry-block samples saturated summing the sources and the FX voices (before the bus)
+    uint32_t starts;              // clashes started
     uint8_t  tune;                // SC_TUNE_*
-    uint32_t tune_at;             // tick a pending fallback (beat) or hand-back (bar) lands; 0: none pending
-    uint8_t  tune_pending;
+    uint32_t tune_at;             // tick a pending fade back in (a bar line) lands
+    uint8_t  tune_pending;        // 2: a fade back in pending at tune_at; 0: none
     uint32_t bt_dry, bt_live;     // samples the stream has been starved / clean in a row (saturating)
-    uint32_t tune_falls, tune_backs;   // fallbacks to the synth; hand-backs to the stream
+    uint32_t tune_falls, tune_backs;   // drops of the stream; fades back in
     sc_handoff handoff;           // v2 turn handoff (handoff.h): AVRCP NEXT requests at volley boundaries / re-pulls
     sc_scrub scrub;               // v2 slice 3: BACK / clock-gated REWIND requests (scrub.h), between volleys
     volatile uint8_t usb_live;    // USB audio in present and clean (main loop: sc_engine_usb_in; no UAC path yet)
     uint8_t  live;                // live DAW MIDI in (render context: sc_engine_live, from the router's live hold)
-    uint32_t live_held;           // round-locked crate deals held back while live (the riddim playing stays)
-    uint8_t  live_cut;            // BT / USB audio the source: live MIDI notes cut (priority: audio > live > crate)
+    uint8_t  live_cut;            // BT / USB audio the source: live MIDI notes cut (priority: audio > live MIDI)
     uint32_t live_muted;          // live MIDI note-ons dropped under BT / USB audio
     // REWIND + fader slam combo: an accepted REWIND arms it; CC 107 slammed (<= SC_SLAM_LO to >= SC_SLAM_HI within
     // SC_SLAM_TICKS) inside SC_COMBO_TICKS of it queues a NEXT through the handoff gate: mid-volley it waits for the
@@ -137,26 +127,16 @@ void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15);   // r
 // audio thread only: hard silence (voices, queue, sends, feedback), master shut until the lines are clear
 void sc_engine_panic(sc_engine *e);
 int  sc_engine_quiet(const sc_engine *e);   // a safe boundary: nothing sounding, no panic hold (read-only)
-// bank: validated by sc_bank_load, or NULL (fallback: triggers rejected). Before start or audio thread.
-void sc_engine_bank(sc_engine *e, const sc_bank *bank);
-// The clash stamp's bank slot and velocity (vel clamped 1..127): 0, nothing changed, if the slot is not in the
-// bank loaded now. Stamps check the slot again when they fire (the bank may change), refusing silently.
-int  sc_engine_clash_stamp_slot(sc_engine *e, uint8_t idx, uint8_t vel);
-// v2 slice 4: the record-rewind SFX's bank slot (SC_SCRUB_SFX_NONE: off); 0, unchanged, if not in the bank. As above.
-int  sc_engine_scrub_sfx_slot(sc_engine *e, uint8_t idx, uint8_t vel);
-// the riddim: a bank index (0, nothing changed, if not in the bank loaded now). Before start or audio thread.
-int  sc_engine_riddim(sc_engine *e, uint8_t idx);
 // Bluetooth audio in (A2DP sink): a ring set up by sc_btin_init, or NULL to detach. Before start or audio thread.
 void sc_engine_attach_btin(sc_engine *e, sc_btin *bt);
 void sc_engine_attach_bpm(sc_engine *e, sc_bpm *b);   // before the audio starts
 uint8_t sc_engine_bpm_hold(const sc_engine *e);       // render: SC_BPM_HOLD_* for this block
-void sc_engine_crate_seed(sc_engine *e, uint32_t seed);   // before the audio starts (boot): reshuffles
-// v2: the active source (handoff.h SC_SRC_*): USB audio in over the Bluetooth stream over the local synth / bank
+// v2: the active source (handoff.h SC_SRC_*): USB audio in over the Bluetooth stream over the local synth
 uint8_t sc_engine_source(const sc_engine *e);
 int  sc_engine_stream_audible(const sc_engine *e);   // the BT / USB stream over live MIDI: audible (2 s silence gate)
 int  sc_engine_audible(const sc_engine *e);          // that, or the engine's own sound (main loop, read-only)
 static inline void sc_engine_usb_in(sc_engine *e, int live) { e->usb_live = (uint8_t)(live != 0); }   // main loop
-// render context, before sc_engine_render: live MIDI passthrough holds the crate deal and the BT NEXT transitions
+// render context, before sc_engine_render: live MIDI passthrough holds the BT NEXT transitions
 static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(live != 0); }
 #define SC_SLAM_LO 8u
 #define SC_SLAM_HI 120u
@@ -171,7 +151,10 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_CALL_STALE_TICKS (2u * SC_PPQN)   // a queued callout not said within two beats of its beat: dropped
 #define SC_CALL_PULL_TICKS (8u * SC_PPQN)    // a pull-up with no duck window (not BT): its callout after two bars
 #define SC_CC_SFX 42u         // 1..SC_SFX_COUNT-1 fires that one-shot sfx (sfx.h), 0 stops it (FX-gated)
-#define SC_CC_INT_LEVEL 53u    // the internal stream's level (the synth and the MIDI riddim's instruments), as CC 9
+#define SC_CC_INT_LEVEL 53u    // the internal stream's level (the synth), as CC 9
+#define SC_CC_SLAM 107u        // the fader the REWIND + slam combo reads (<= SC_SLAM_LO, then >= SC_SLAM_HI); no level of its own
+#define SC_CC_Q15(v) ((v) >= 127u ? 32767 : (int16_t)((v) << 8))   // a CC value as a Q15 level; 127 = unity
+static inline int16_t sc_cc_q15(uint8_t v) { return SC_CC_Q15(v); }
 #define SC_CC_EXT_LEVEL 9u     // the external sources' level (Bluetooth + routed USB audio), v * 258, 127 unity (FX-gated)
 #define SC_CC_SPRING_HPF 91u  // the reverb send's HPF position (v * 11 / 128, 0 Flat), as CC 25 the echo's (FX-gated)
 #define SC_CC_REWIND 92u      // >= 64: SC_CLASH_REWIND (as the SysEx / page command; arms the CC 107 slam combo)

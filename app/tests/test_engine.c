@@ -8,17 +8,14 @@
 #include "../engine/cpu2.h"
 #include "../engine/engine.h"
 #include "../engine/btin_feed.h"
-#include "../engine/patrec.h"
 #include "../engine/asrc_fir.h"
 #include "../engine/gesture.h"
 #include <math.h>
 #include "../midi/midi_route.h"
-#include "../engine/bank.h"
 #include "../ui/status.h"
 #include "../ui/meter.h"
 #include "../ui/art.h"
 #include "speech_fixture.h"   // hand-made callouts (test_callouts binds them)
-#include "riddims.h"   // baked from tests/fixtures/riddims by tests/run_tests.sh (-I app/build/riddims)
 
 static int fails;
 #define CHECK(name, cond) do { if (cond) printf("ok %s\n", name); else { printf("FAIL %s (%s:%d)\n", name, __FILE__, __LINE__); fails++; } } while (0)
@@ -316,127 +313,10 @@ static void test_engine_lifecycle(void)
     CHECK("panic: lines clear, master reopened, quiet", !echo && sc_engine_quiet(&e) && sc_ramp_gain(&e.master) == SC_Q15_ONE);
 }
 
-static uint32_t bank_raw[SC_MC_BANK_BYTES / 4u + 1u];   // aligned stand-in for the flash copy
-static uint32_t bank_bad[SC_MC_BANK_BYTES / 4u + 1u];
-
-static int corrupt(uint32_t at, uint8_t v, uint32_t len)   // load a copy with one byte changed
-{
-    sc_bank b; memcpy(bank_bad, bank_raw, SC_RIDDIM_BYTES); ((uint8_t *)bank_bad)[at] = v;
-    return sc_bank_load(&b, bank_bad, len);
-}
 
 // The bus DC blocker (fx.h) leaves a sub-audible tail after a source with DC in it stops: a few LSB, decaying to
 // exactly 0 over ~0.25 s. "Silent right after a sound" checks allow it; panic and bank swaps clear it outright.
 #define DC_TAIL_OK(x) ((x) >= -16 && (x) <= 16)
-static uint32_t shot_run(const sc_bank *bank, uint8_t idx, int16_t *out, uint32_t n, sc_engine *e)
-{
-    static sc_evq q; sc_evq_init(&q);
-    sc_engine_init(e, 44100, 12000, &q, 0, dub_buf, 1024);
-    sc_engine_bank(e, bank);
-    sc_event trig = { 0, SC_EV_TRIG, 0, 0, idx, 127, SC_TRACK_SYNTH }; sc_evq_push(&q, &trig);
-    uint32_t nz = 0;
-    for (uint32_t i = 0; i < n; i += SC_BLOCK) { sc_engine_render(e, out + i, SC_BLOCK); }
-    for (uint32_t i = 0; i < n; i++) nz += !DC_TAIL_OK(out[i]);
-    return nz;
-}
-
-static void test_bank(const char *path)
-{
-    sc_bank b; sc_sample s; uint32_t len = 0;
-    FILE *f = fopen(path, "rb");
-    if (f) { len = (uint32_t)fread(bank_raw, 1, sizeof bank_raw, f); fclose(f); }
-    CHECK("bank: valid fixture loads", sc_bank_load(&b, bank_raw, len) == SC_BANK_OK && len == SC_RIDDIM_BYTES
-          && b.count == SC_RIDDIM_COUNT && SC_RIDDIM_SCHEMA == SC_BANK_SCHEMA);
-    CHECK("bank: entries match the bake", sc_bank_get(&b, SC_RIDDIM_KICK, &s) && s.frames == 50 && s.rate == 22050
-          && !(s.flags & SC_BANK_LOOP) && sc_bank_get(&b, SC_RIDDIM_SKANK, &s) && (s.flags & SC_BANK_LOOP)
-          && !sc_bank_get(&b, SC_RIDDIM_COUNT, &s));
-    CHECK("bank: absent -> empty", sc_bank_load(&b, 0, 0) == SC_BANK_ABSENT && !b.count && !sc_bank_get(&b, 0, &s));
-    CHECK("bank: bad magic", corrupt(0, 'X', len) == SC_BANK_MAGIC);
-    CHECK("bank: bad schema", corrupt(4, 2, len) == SC_BANK_VERSION);
-    CHECK("bank: truncated", corrupt(0, 'S', len - 4) == SC_BANK_SIZE);
-    CHECK("bank: entry past end", corrupt(SC_BANK_HEAD + 5, 0x7F, len) == SC_BANK_BAD_ENTRY);
-    CHECK("bank: misaligned entry", corrupt(SC_BANK_HEAD, (uint8_t)(((uint8_t *)bank_raw)[SC_BANK_HEAD] + 2), len) == SC_BANK_BAD_ENTRY);
-    CHECK("bank: zero count", corrupt(6, 0, len) == SC_BANK_BAD_ENTRY);
-    memcpy((uint8_t *)bank_bad + 1, bank_raw, len);
-    CHECK("bank: misaligned blob", sc_bank_load(&b, (uint8_t *)bank_bad + 1, len) == SC_BANK_ALIGN && !b.count);
-    uint32_t big = SC_MC_BANK_BYTES + 4u; memcpy(bank_bad, bank_raw, len);
-    ((uint8_t *)bank_bad)[8] = (uint8_t)big; ((uint8_t *)bank_bad)[9] = (uint8_t)(big >> 8);
-    ((uint8_t *)bank_bad)[10] = (uint8_t)(big >> 16); ((uint8_t *)bank_bad)[11] = 0;
-    CHECK("bank: over the 128 KiB cap", sc_bank_load(&b, bank_bad, big) == SC_BANK_SIZE && !b.count);
-
-    static sc_engine e1, e2; static int16_t o1[256], o2[256];
-    sc_bank ok; sc_bank_load(&ok, bank_raw, len);
-    uint32_t nz = shot_run(&ok, SC_RIDDIM_KICK, o1, 256, &e1);
-    shot_run(&ok, SC_RIDDIM_KICK, o2, 256, &e2);
-    int tail0 = 1; for (unsigned i = 100; i < 256; i++) tail0 &= DC_TAIL_OK(o1[i]);
-    CHECK("shot: plays, bounded to its length", nz > 50 && nz <= 100 && tail0 && e1.shot.played == 1
-          && e1.shot.pos <= e1.shot.frames && sc_engine_quiet(&e1));
-    CHECK("shot: declicked edges", o1[0] > -1024 && o1[0] < 1024 && DC_TAIL_OK(o1[99]));
-    CHECK("shot: deterministic", !memcmp(o1, o2, sizeof o1));
-    CHECK("shot: bad index rejected, silent", !shot_run(&ok, SC_RIDDIM_COUNT, o1, 64, &e1) && e1.shot.rejected == 1);
-    sc_bank none; sc_bank_load(&none, bank_bad, big);
-    CHECK("shot: invalid bank fallback silent", !shot_run(&none, 0, o1, 64, &e1) && e1.shot.rejected == 1
-          && !shot_run(0, 0, o1, 64, &e2) && e2.shot.rejected == 1);
-    shot_run(&ok, SC_RIDDIM_SKANK, o1, 32, &e1);
-    sc_shot_trigger(&e1.shot, SC_RIDDIM_KICK, 100);     // steal mid-sample
-    int16_t prev = o1[31]; int jump = 0;
-    for (int k = 0; k < 8; k++) { sc_engine_render(&e1, o1, SC_BLOCK);
-        for (unsigned i = 0; i < SC_BLOCK; i++) { int d = o1[i] - prev; if (d < 0) d = -d; if (d > jump) jump = d; prev = o1[i]; } }
-    static sc_evq mq; static sc_engine me; sc_evq_init(&mq);   // the wired source: MIDI channel 10 note-ons
-    sc_engine_init(&me, 44100, 12000, &mq, 0, dub_buf, 1024); sc_engine_bank(&me, &ok);
-    sc_event ch10[] = { { 0, SC_EV_NOTE_ON, 9, 0, SC_SHOT_NOTE0 - 1, 100, SC_TRACK_SHOT },   // rejected (idle)
-                        { 0, SC_EV_NOTE_ON, 9, 0, SC_SHOT_NOTE0 + SC_RIDDIM_KICK, 100, SC_TRACK_SHOT },
-                        { 0, SC_EV_NOTE_OFF, 9, 0, SC_SHOT_NOTE0 + SC_RIDDIM_KICK, 0, SC_TRACK_SHOT },
-                        { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH } };
-    for (unsigned i = 0; i < 4; i++) sc_evq_push(&mq, &ch10[i]);
-    sc_engine_render(&me, o1, SC_BLOCK);
-    uint32_t saw = 0; for (unsigned i = 0; i < SC_VOICES; i++) saw += me.synth.v[i].active;
-    CHECK("shot: ch10 note-on triggers, note-off ignored, low note rejected, saw on ch1",
-          me.shot.played == 1 && me.shot.rejected == 1 && saw == 1);
-    sc_engine_panic(&me);
-    CHECK("shot: panic silences it", sc_shot_quiet(&me.shot) && !me.synth.v[0].active);
-    sc_engine_bank(&me, &none); sc_evq_push(&mq, &ch10[1]); sc_engine_render(&me, o1, SC_BLOCK);
-    CHECK("shot: ch10 with an invalid bank rejected", me.shot.rejected == 2 && sc_shot_quiet(&me.shot));
-    CHECK("shot: steal fades, then plays the new one", e1.shot.played == 2 && sc_shot_quiet(&e1.shot) && jump < 16384);
-
-    // loops: the skank sample is loop-flagged (manifest.json), the kick is not
-    static sc_evq lq; static sc_engine le; static int16_t lo[SC_BLOCK]; sc_evq_init(&lq);
-    sc_engine_init(&le, 44100, 12000, &lq, 0, dub_buf, 1024); sc_engine_bank(&le, &ok);
-    #define SHOT_EV(type, note, vel, trk) do { sc_event x_ = { 0, type, 9, 0, (uint8_t)(SC_SHOT_NOTE0 + (note)), vel, trk }; \
-        sc_evq_push(&lq, &x_); } while (0)
-    #define LRUN(blocks) for (int b_ = 0; b_ < (blocks); b_++) sc_engine_render(&le, lo, SC_BLOCK)
-    int any;
-    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(20);      // 640 samples over a 33-frame sample
-    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= lo[i];
-    CHECK("loop: keeps playing past its length, in bounds", le.shot.active && le.shot.loop && any
-          && le.shot.pos < le.shot.frames && le.shot.played == 1 && !sc_engine_quiet(&le));
-    SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_KICK, 0, SC_TRACK_SHOT); LRUN(4);
-    CHECK("loop: another note's note-off leaves it", le.shot.active && !le.shot.fading);
-    SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_SKANK, 0, SC_TRACK_SHOT); LRUN(1);
-    CHECK("loop: note-off fades it (ramped, not cut)", le.shot.fading && le.shot.active);
-    LRUN(2);
-    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= !DC_TAIL_OK(lo[i]);
-    CHECK("loop: stopped within the ramp, silent", sc_shot_quiet(&le.shot) && !any);
-    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_KICK, 120, SC_TRACK_SHOT); LRUN(1);
-    SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_KICK, 0, SC_TRACK_SHOT); LRUN(1);
-    CHECK("one-shot: note-off ignored, plays on", le.shot.active && !le.shot.fading && !le.shot.loop);
-    LRUN(4);
-    CHECK("one-shot: completes by itself", sc_shot_quiet(&le.shot) && le.shot.played == 2);
-    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(8);
-    SHOT_EV(SC_EV_CC, 0, 0, SC_TRACK_GLOBAL); lq.buf[(lq.h.head - 1u) % SC_EVQ_LEN].d1 = SC_CC_ALL_NOTES_OFF; LRUN(3);
-    CHECK("loop: all-notes-off stops it (ramped)", sc_shot_quiet(&le.shot));
-    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(8);
-    sc_engine_panic(&le);
-    CHECK("loop: panic clears it at once", sc_shot_quiet(&le.shot) && !le.shot.loop && !le.shot.fading);
-    CHECK("loop: stays silent after panic", panic_settled(&le, lo) && sc_shot_quiet(&le.shot));
-    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(4);
-    SHOT_EV(SC_EV_NOTE_ON, SC_RIDDIM_SKANK, 120, SC_TRACK_SHOT); LRUN(1);    // retrigger: steal, then the new loop
-    SHOT_EV(SC_EV_NOTE_OFF, SC_RIDDIM_SKANK, 0, SC_TRACK_SHOT); LRUN(4);
-    CHECK("loop: note-off during a retrigger's fade leaves nothing looping", sc_shot_quiet(&le.shot));
-    #undef SHOT_EV
-    #undef LRUN
-}
-
 static uint8_t route(sc_midi_router *r, uint8_t st, uint8_t d1)   // ingress one message, the track it got
 {
     sc_event e; while (sc_evq_pop(&r->in, &e)) {}
@@ -486,7 +366,7 @@ static void test_tracks(void)
     CHECK("tracks: global all-sound-off panics, flushes the rest", sc_synth_quiet(&en.synth) && en.hold && !sc_evq_count(&q));
     sc_event shot_cc = { 0, SC_EV_CC, 9, 0, 1, 127, SC_TRACK_SHOT }, none = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_NONE };
     sc_evq_push(&q, &shot_cc); sc_evq_push(&q, &none); sc_engine_render(&en, out, SC_BLOCK);
-    CHECK("tracks: shot CC and unrouted events reach no voice", sc_synth_quiet(&en.synth) && sc_shot_quiet(&en.shot));
+    CHECK("tracks: shot CC and unrouted events reach no voice", sc_synth_quiet(&en.synth));
 }
 
 static void test_live_routing(void)   // GLO's channels: bass / FX tracks, grouped channels, live passthrough
@@ -526,23 +406,16 @@ static void test_live_routing(void)   // GLO's channels: bass / FX tracks, group
     CHECK("tracks: FX never takes notes, FX follow takes only FX CCs", (sc_midi_set_auto(&r, 5, SC_TRACK_FX), sc_evq_pop(&r.in, &e),
           sc_midi_tracks_of(&r, 5, SC_EV_NOTE_ON, 60) == 0 && sc_midi_tracks_of(&r, 5, SC_EV_CC, 26) == 1u << SC_TRACK_FX));
 
-    static sc_evq q; static sc_engine en; int16_t out[SC_BLOCK]; sc_evq_init(&q);   // the bass, played live
+    static sc_evq q; static sc_engine en; int16_t out[SC_BLOCK]; sc_evq_init(&q);   // priority: audio in over live notes
     sc_engine_init(&en, 44100, 12000, &q, 0, dub_buf, 1024);
-    const uint32_t bn = en.groove.bass.notes;
-    sc_event on = { 0, SC_EV_NOTE_ON, 1, 0, 43, 100, SC_TRACK_BASS }; sc_evq_push(&q, &on);
-    sc_engine_render(&en, out, SC_BLOCK);
-    CHECK("bass track: a note plays the groove's bass", en.groove.bass.notes == bn + 1u && en.groove.bass.note == 43 && !sc_bass_quiet(&en.groove.bass));
-    sc_event off = on; off.type = SC_EV_NOTE_OFF; sc_evq_push(&q, &off);
-    for (int i = 0; i < 200; i++) sc_engine_render(&en, out, SC_BLOCK);
-    CHECK("bass track: its note-off releases it", sc_bass_quiet(&en.groove.bass));
-    sc_engine_usb_in(&en, 1); en.usbr.route = 1; sc_engine_live(&en, 1);   // priority: USB (routed) / BT audio over live MIDI notes over the crate
+    sc_engine_usb_in(&en, 1); en.usbr.route = 1; sc_engine_live(&en, 1);
     sc_event sn = { 0, SC_EV_NOTE_ON, 0, SC_PORT_USB, 60, 100, SC_TRACK_SYNTH }, kn = sn; kn.port = SC_PORT_LOCAL; kn.d1 = 64;
-    sc_evq_push(&q, &on); sc_evq_push(&q, &sn); sc_evq_push(&q, &kn); sc_engine_render(&en, out, SC_BLOCK);
+    sc_evq_push(&q, &sn); sc_evq_push(&q, &kn); sc_engine_render(&en, out, SC_BLOCK);
     uint32_t act = 0; for (uint32_t k = 0; k < SC_VOICES; k++) act += en.synth.v[k].active | en.synth.v[k].pending;
-    CHECK("priority: USB audio the source, live notes cut (counted); the keys still play", en.live_muted == 2 && en.live_cut
-          && sc_bass_quiet(&en.groove.bass) && act == 1);
-    sc_engine_usb_in(&en, 0); sc_evq_push(&q, &on); sc_engine_render(&en, out, SC_BLOCK);
-    CHECK("priority: audio gone, live notes play again", !en.live_cut && !sc_bass_quiet(&en.groove.bass) && en.live_muted == 2);
+    CHECK("priority: USB audio the source, live notes cut (counted); the keys still play", en.live_muted == 1 && en.live_cut && act == 1);
+    sc_engine_usb_in(&en, 0); sc_evq_push(&q, &sn); sc_engine_render(&en, out, SC_BLOCK);
+    act = 0; for (uint32_t k = 0; k < SC_VOICES; k++) act += en.synth.v[k].active | en.synth.v[k].pending;
+    CHECK("priority: audio gone, live notes play again", !en.live_cut && en.live_muted == 1 && act == 2);
 }
 
 static void test_pitch_tab(void)
@@ -608,9 +481,9 @@ static void test_wave(void)
 
 typedef struct { uint32_t tick; uint8_t cmd, arg; } clash_rec;
 static const clash_rec clash_script[] = {   // a recorded clash: ticks, commands
-    { 10, SC_CLASH_START, 0 }, { 200, SC_CLASH_STAMP, 0 }, { 210, SC_CLASH_STAMP, 0 }, { 260, SC_CLASH_STAMP, 0 },
+    { 10, SC_CLASH_START, 0 }, { 200, SC_CLASH_RSVD3, 0 },
     { 300, SC_CLASH_CMD_RELOAD, 0 }, { 400, SC_CLASH_VERDICT, 0 }, { 2000, SC_CLASH_VERDICT, 1 },
-    { 2100, SC_CLASH_STAMP, 0 }, { 4000, SC_CLASH_VERDICT, 2 },
+    { 2100, SC_CLASH_CMD_RELOAD, 0 }, { 4000, SC_CLASH_VERDICT, 2 },
 };
 
 static uint32_t clash_replay(sc_clash *c)
@@ -628,7 +501,7 @@ static void test_clash(void)
 {
     static sc_clash c; sc_clash_cfg cfg; sc_clash_defaults(&cfg);
     sc_clash_init(&c, 0);
-    CHECK("clash: idle, nothing but START accepted", c.state == SC_CLASH_IDLE && !sc_clash_cmd(&c, SC_CLASH_STAMP, 0, 0)
+    CHECK("clash: idle, nothing but START accepted", c.state == SC_CLASH_IDLE && !sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, 0)
           && !sc_clash_cmd(&c, SC_CLASH_ABORT, 0, 0) && !sc_clash_cmd(&c, 99, 0, 0) && c.rejected == 3);
     CHECK("clash: START arms", sc_clash_cmd(&c, SC_CLASH_START, 0, 10) && c.state == SC_CLASH_ARMED && c.side == 0);
     sc_clash_step(&c, 10 + cfg.arm_ticks - 1);
@@ -637,15 +510,11 @@ static void test_clash(void)
     CHECK("clash: round starts on the exact tick", c.state == SC_CLASH_PLAYING && c.t0 == 10 + cfg.arm_ticks
           && sc_clash_take_cues(&c) == SC_CUE_ROUND_START);
     uint32_t t = c.t0;
-    CHECK("clash: stamp cued", sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + 1) && sc_clash_take_cues(&c) == SC_CUE_STAMP);
-    CHECK("clash: stamp cooldown", !sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + cfg.stamp_cooldown)
-          && sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + 1 + cfg.stamp_cooldown));
-    for (uint32_t k = 2; k < 8; k++) sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + k * 100);
-    CHECK("clash: stamps capped per round", c.stamps == cfg.max_stamps);
-    sc_clash_take_cues(&c);
+    CHECK("clash: the retired stamp / riddim / slot commands refused", !sc_clash_cmd(&c, SC_CLASH_RSVD3, 0, t + 1)
+          && !sc_clash_cmd(&c, SC_CLASH_RSVD6, 0, t + 1) && !sc_clash_cmd(&c, SC_CLASH_RSVD7, 0, t + 1) && !sc_clash_take_cues(&c));
     t = t + 900;
     CHECK("clash: reload cues and rewinds", sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, t) && c.state == SC_CLASH_RELOAD
-          && sc_clash_take_cues(&c) == SC_CUE_RELOAD && !sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t + 1));
+          && sc_clash_take_cues(&c) == SC_CUE_RELOAD && !sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, t + 1));
     sc_clash_step(&c, t + cfg.reload_ticks);
     CHECK("clash: pulled up, round timer restarted", c.state == SC_CLASH_PLAYING && c.t0 == t + cfg.reload_ticks
           && sc_clash_take_cues(&c) == SC_CUE_ROUND_START);
@@ -656,7 +525,7 @@ static void test_clash(void)
     CHECK("clash: round ends, judge", c.state == SC_CLASH_JUDGE && sc_clash_take_cues(&c) == SC_CUE_ROUND_END
           && !sc_clash_cmd(&c, SC_CLASH_VERDICT, 3, c.t0));
     CHECK("clash: verdict scores, next round, other side, limits reset", sc_clash_cmd(&c, SC_CLASH_VERDICT, 1, c.t0 + 1)
-          && c.wins[1] == 1 && c.round == 1 && c.side == 1 && c.state == SC_CLASH_ARMED && !c.stamps && !c.reloads);
+          && c.wins[1] == 1 && c.round == 1 && c.side == 1 && c.state == SC_CLASH_ARMED && !c.reloads);
     for (int r = 0; r < 6; r++) { sc_clash_step(&c, c.t0 + cfg.arm_ticks + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, r & 1 ? 2 : 1, c.t0); }
     CHECK("clash: ties and side B's wins knock no one out: rounds go on past any cap", c.state == SC_CLASH_ARMED
           && c.round == 7 && c.draws == 3 && c.wins[1] == 4 && !c.wins[0]);
@@ -669,8 +538,8 @@ static void test_clash(void)
     static sc_clash r1, r2;
     uint32_t d1 = clash_replay(&r1), d2 = clash_replay(&r2);
     CHECK("clash: deterministic replay", d1 == d2 && r1.round == 2 && !r1.wins[0] && r1.wins[1] == 1   // tick-400 verdict
-          && r1.draws == 1 && r1.state == SC_CLASH_PLAYING && r1.rejected == 2 && r1.nlog == 10);      // refused mid-round
-    sc_clash_cmd(&r2, SC_CLASH_STAMP, 0, 5001);
+          && r1.draws == 1 && r1.state == SC_CLASH_PLAYING && r1.rejected == 2 && r1.nlog == 12);      // RSVD3 refused, one more
+    sc_clash_cmd(&r2, SC_CLASH_CMD_RELOAD, 0, 5001);
     CHECK("clash: digest sees a difference", sc_clash_digest(&r2) != d1);
 
     static sc_evq q; static sc_engine e; int16_t out[SC_BLOCK]; sc_evq_init(&q);   // through the engine
@@ -680,16 +549,13 @@ static void test_clash(void)
     while (e.clash.state != SC_CLASH_PLAYING) sc_engine_render(&e, out, SC_BLOCK);
     sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH }; on.tick = e.clock.tick; sc_evq_push(&q, &on);
     sc_engine_render(&e, out, SC_BLOCK);
-    sc_event stamp = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_STAMP, 0, SC_TRACK_GLOBAL }; sc_evq_push(&q, &stamp);
-    sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("clash: engine stamp with no bank refused before the clash spends it", !e.clash.stamps && e.clash.no_slot == 1 && !e.shot.rejected);
     sc_event rl = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_CMD_RELOAD, 0, SC_TRACK_GLOBAL }; sc_evq_push(&q, &rl);
     for (int b = 0; b < 4; b++) sc_engine_render(&e, out, SC_BLOCK);
     CHECK("clash: engine reload releases the voices (ramped)", e.clash.state == SC_CLASH_RELOAD && sc_synth_quiet(&e.synth) && !e.hold);
     sc_evq_push(&q, &on); sc_evq_push(&q, &rl);
     sc_engine_panic(&e);
     sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("clash: panic resets to idle, drains, silent", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected && !e.clash.stamps
+    CHECK("clash: panic resets to idle, drains, silent", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected
           && !sc_evq_count(&q) && sc_synth_quiet(&e.synth) && panic_settled(&e, out));
 }
 
@@ -698,267 +564,13 @@ static void play_until(sc_engine *e, uint8_t state, int16_t *out)   // bounded: 
     for (int b = 0; b < 100000 && e->clash.state != state; b++) sc_engine_render(e, out, SC_BLOCK);
 }
 
-static void test_clash_stamp(void)   // after test_bank: bank_raw holds the baked fixture
-{
-    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
-    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
-    CHECK("stamp slot: out of range refused, kept", !sc_engine_clash_stamp_slot(&e, SC_RIDDIM_COUNT, 127)
-          && e.clash.cfg.stamp_idx == 0 && sc_engine_clash_stamp_slot(&e, SC_RIDDIM_KICK, 0) && e.clash.cfg.stamp_vel == 1
-          && sc_engine_clash_stamp_slot(&e, SC_RIDDIM_KICK, 200) && e.clash.cfg.stamp_vel == 127);
-    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
-    CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("e2e: ch10 CC102 starts the clash", e.clash.state == SC_CLASH_ARMED);
-    CC10(SC_CC_CLASH_START, 0); sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB0, SC_CC_CLASH_ABORT, 127);
-    sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("e2e: CC release and other tracks' CCs do nothing", e.clash.state == SC_CLASH_ARMED && !e.clash.rejected);
-    play_until(&e, SC_CLASH_PLAYING, out);
-    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
-    int any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= out[i];
-    CHECK("e2e: stamp fires the kick", e.clash.state == SC_CLASH_PLAYING && e.clash.stamps == 1 && e.shot.played == 1 && any);
-    for (int b = 0; b < 720; b++) sc_engine_render(&e, out, SC_BLOCK);         // past the stamp cooldown (0.5 s)
-    sc_engine_bank(&e, &none);
-    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
-    any = 0; for (unsigned i = 0; i < SC_BLOCK; i++) any |= out[i];
-    CHECK("stamp slot: empty bank -> refused, silent, budget kept", e.clash.no_slot == 1 && e.clash.stamps == 1
-          && e.shot.played == 1 && !any && sc_shot_quiet(&e.shot));
-    sc_engine_bank(&e, &ok); e.clash.cfg.stamp_idx = 200;                    // a slot set before a smaller bank
-    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("stamp slot: out of the loaded bank -> refused", e.clash.no_slot == 2 && e.clash.stamps == 1 && e.shot.played == 1);
-    e.clash.cfg.stamp_idx = SC_RIDDIM_KICK;
-    CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("e2e: CC103 reloads", e.clash.state == SC_CLASH_RELOAD && e.clash.reloads == 1);
-    play_until(&e, SC_CLASH_JUDGE, out);
-    CC10(SC_CC_CLASH_VERDICT, 1); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("e2e: round plays out, CC105 = 1 scores side B", e.clash.wins[1] == 1 && e.clash.round == 1
-          && e.clash.state == SC_CLASH_ARMED);
-    sc_midi_set_track_chan(&r, SC_TRACK_SHOT, 3);                              // clash CCs follow the track
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB3, SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("e2e: remapped track, CC106 on its new channel aborts", e.clash.state == SC_CLASH_IDLE);
-    CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("e2e: ch10 no longer the clash's", e.clash.state == SC_CLASH_IDLE);
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB3, SC_CC_CLASH_START, 127);
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB3, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("e2e: CC120 panic resets the clash, silent", e.clash.state == SC_CLASH_IDLE && e.hold && panic_settled(&e, out));
-    #undef CC10
-}
-
-static uint32_t rid_clips;
-static int16_t rid_run(sc_riddim *d, uint32_t samples, int16_t *last)   // mix into silence; the peak |x|
-{
-    int16_t o[SC_BLOCK]; int16_t peak = 0;
-    for (uint32_t done = 0; done < samples; done += SC_BLOCK) {
-        memset(o, 0, sizeof o); sc_riddim_mix(d, o, SC_BLOCK, &rid_clips);
-        for (unsigned i = 0; i < SC_BLOCK; i++) { int16_t a = o[i] < 0 ? (int16_t)-o[i] : o[i]; if (a > peak) peak = a; }
-        if (last) *last = o[SC_BLOCK - 1];
-    }
-    return peak;
-}
-
-static void test_riddim(void)   // after test_bank: bank_raw holds the baked fixture (KICK one-shot, SKANK loop)
-{
-    static sc_riddim d; static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK], last; char s[SC_STATUS_LEN];
-    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
-    sc_riddim_init(&d, 44100); sc_riddim_bank(&d, &none);
-    sc_hud_riddim(s, &d); CHECK("riddim: empty bank -> none", d.idx == SC_RIDDIM_NONE && !strcmp(s, "RID NONE"));
-    sc_riddim_start(&d);
-    CHECK("riddim: start without one counted, silent", d.missing == 1 && d.state == SC_RID_STOP && !rid_run(&d, 256, 0));
-    sc_riddim_bank(&d, &ok);
-    CHECK("riddim: bank's first loop is the riddim", d.idx == SC_RIDDIM_SKANK);
-    CHECK("riddim: select checks the bank", !sc_riddim_select(&d, SC_RIDDIM_COUNT) && d.idx == SC_RIDDIM_SKANK
-          && sc_riddim_select(&d, SC_RIDDIM_KICK) && sc_riddim_select(&d, SC_RIDDIM_SKANK));
-    sc_riddim_start(&d);
-    int16_t play = rid_run(&d, 4096, 0);
-    sc_hud_riddim(s, &d);
-    CHECK("riddim: plays the loop", d.state == SC_RID_PLAY && d.starts == 1 && d.deck.loop && play > 0 && !strcmp(s, "RID1 PLAY"));
-    sc_riddim_pull(&d);
-    CHECK("riddim: pull closes the filter", d.state == SC_RID_PULL && d.pulls == 1 && d.lp.target == SC_RIDDIM_LP_PULL);
-    sc_hud_fx(s, &d); CHECK("hud: fx while pulled", !strcmp(s, "PRE50 LP3"));
-    rid_run(&d, SC_RIDDIM_FADE - 256, 0);
-    int16_t tail = rid_run(&d, 256, 0);
-    CHECK("riddim: pull fades (no jump at its end)", tail < play / 8 + 1);
-    rid_run(&d, 8192, &last);
-    CHECK("riddim: pulled -> silent, deck stopped, waits", d.state == SC_RID_PULL && sc_riddim_quiet(&d) && !last
-          && !rid_run(&d, 256, 0));
-    sc_riddim_pull(&d); CHECK("riddim: pull twice counts once", d.pulls == 1);
-    sc_riddim_start(&d); rid_run(&d, SC_BLOCK, 0);
-    CHECK("riddim: restart from the top, filter reopens", d.state == SC_RID_PLAY && d.starts == 2 && d.deck.active
-          && d.lp.target == SC_RIDDIM_LP_OPEN);
-    sc_hud_fx(s, &d); CHECK("hud: fx open", !strcmp(s, "PRE50 LP100"));
-    sc_riddim_stop(&d); rid_run(&d, SC_RIDDIM_FADE + 8192, &last);
-    CHECK("riddim: stop fades to STOP", d.state == SC_RID_STOP && sc_riddim_quiet(&d) && !last);
-    sc_riddim_start(&d); rid_run(&d, 512, 0); sc_riddim_silence(&d);
-    CHECK("riddim: silence is immediate", d.state == SC_RID_STOP && sc_riddim_quiet(&d) && !rid_run(&d, 256, 0));
-    // the low-pass has no dead band: a constant loop settles to the same level, open or nearly closed
-    static uint32_t dc_raw[8];
-    uint8_t *b8 = (uint8_t *)dc_raw; static const uint8_t head[24] = { 'S','C','R','B', 1,0, 1,0, 32,0,0,0,
-                                                                       24,0,0,0, 4,0,0,0, 0x44,0xAC, 1,0 };
-    memcpy(b8, head, 24); for (int i = 0; i < 4; i++) { b8[24 + 2 * i] = 0xE8; b8[25 + 2 * i] = 0x03; }   // 1000
-    sc_bank dc; CHECK("riddim: dc bank loads", sc_bank_load(&dc, dc_raw, 32) == SC_BANK_OK);
-    int16_t open, closed;
-    sc_riddim_bank(&d, &dc); sc_riddim_start(&d); rid_run(&d, 8192, &open);
-    sc_riddim_set_cut(&d, 0); rid_run(&d, 44100, &closed);
-    CHECK("riddim: low-pass settles exactly (no DC offset)", open > 400 && closed == open && d.cut == SC_RIDDIM_LP_MIN);
-    sc_riddim_set_pre(&d, 0); rid_run(&d, 44100, &last);
-    CHECK("riddim: preamp to 0 is silent", !last);
-    int16_t cap, ref, low, lowd;   // auto-duck: a ceiling at the CC 107 = 32 level, not a cut
-    sc_riddim_set_pre(&d, 32767); sc_riddim_duck(&d, 1); rid_run(&d, 44100, &cap);
-    sc_riddim_duck(&d, 0); sc_riddim_set_pre(&d, SC_RIDDIM_DUCK_Q15); rid_run(&d, 44100, &ref);
-    CHECK("riddim duck: caps CC107 127 at the CC107 32 level", cap == ref && cap && d.duck.target == SC_Q15_ONE
-          && sc_ramp_gain(&d.duck) == SC_Q15_ONE && SC_RIDDIM_DUCK_Q15 == sc_riddim_cc_q15(32));
-    sc_riddim_set_pre(&d, sc_riddim_cc_q15(16)); rid_run(&d, 44100, &low);
-    sc_riddim_duck(&d, 1); rid_run(&d, 44100, &lowd);
-    CHECK("riddim duck: CC107 below 32 untouched", low == lowd && low && low < ref && d.pre.target == sc_riddim_cc_q15(16));
-    sc_riddim_silence(&d);
-    CHECK("riddim duck: silence reopens it at once", d.duck.target == SC_Q15_ONE && sc_ramp_gain(&d.duck) == SC_Q15_ONE);
-    // the engine: clash cues drive it, CCs 107/108 set its FX, abort and CC 120 stop it
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
-    CHECK("engine riddim: index from the bank", e.riddim.idx == SC_RIDDIM_SKANK && !sc_engine_riddim(&e, 200)
-          && sc_engine_riddim(&e, SC_RIDDIM_SKANK));
-    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
-    CC10(SC_CC_RIDDIM_PRE, 127); CC10(SC_CC_RIDDIM_CUT, 64); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine riddim: CC107 preamp, CC108 cutoff", e.riddim.pre.target == 32767 && e.riddim.cut == 16384);
-    CC10(SC_CC_CLASH_START, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine riddim: armed, not yet playing", e.riddim.state == SC_RID_STOP && !e.riddim.starts);
-    play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine riddim: round start plays it", e.riddim.state == SC_RID_PLAY && e.riddim.starts == 1);
-    CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine riddim: reload pulls it", e.riddim.state == SC_RID_PULL && e.riddim.pulls == 1);
-    play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine riddim: pulled up, it restarts", e.riddim.state == SC_RID_PLAY && e.riddim.starts == 2
-          && e.riddim.lp.target == 16384);
-    play_until(&e, SC_CLASH_JUDGE, out);
-    for (int b = 0; b < 600; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine riddim: round end fades it out", e.riddim.state == SC_RID_STOP && sc_riddim_quiet(&e.riddim));
-    CC10(SC_CC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine riddim: abort fades it", e.clash.state == SC_CLASH_IDLE && e.riddim.state == SC_RID_FADE);
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CC10(SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine riddim: CC120 panic silences it", e.riddim.state == SC_RID_STOP && sc_riddim_quiet(&e.riddim)
-          && e.clash.state == SC_CLASH_IDLE && panic_settled(&e, out));
-    uint32_t sig = sc_hud_riddim_sig(&e.riddim); e.riddim.state = SC_RID_PLAY;
-    CHECK("hud: riddim signature follows its state", sig != sc_hud_riddim_sig(&e.riddim));
-    #undef CC10
-}
-
-static void test_clash_rules(void)   // repeat riddims, hype penalties, dubplate stamp metadata, their HUD lines
-{
-    static sc_clash c; sc_clash_cfg cfg; char s[SC_STATUS_LEN]; sc_clash_defaults(&cfg);
-    cfg.riddim = 3; cfg.stamp_idx = 5;
-    sc_clash_init(&c, &cfg);
-    sc_hud_repeat(s, &c); CHECK("hud: repeat blank before any", !s[0]);
-    sc_hud_dub(s, &c); CHECK("hud: dub blank before any stamp", !s[0]);
-    uint32_t sig0 = sc_hud_sig(&(sc_midi_router){0}, &c, 0);
-    sc_clash_cmd(&c, SC_CLASH_START, 0, 0); sc_clash_step(&c, cfg.arm_ticks);
-    CHECK("rules: first play of a riddim, no penalty", c.state == SC_CLASH_PLAYING && !c.repeats && !c.pen[0]);
-    uint32_t t = c.t0 + 1;
-    CHECK("rules: stamp accepted", sc_clash_cmd(&c, SC_CLASH_STAMP, 0, t) && c.ndub == 1);
-    CHECK("rules: dub metadata", c.dub.tick == t && c.dub.round == 0 && c.dub.side == 0 && c.dub.riddim == 3
-          && c.dub.slot == 5 && c.dub.excl);
-    sc_hud_dub(s, &c); CHECK("hud: dub line", !strcmp(s, "DUB R3 S5 A EXCL"));
-    sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, t + 1); sc_clash_step(&c, t + 1 + cfg.reload_ticks);
-    CHECK("rules: a pull-up restart is no repeat", c.state == SC_CLASH_PLAYING && !c.repeats);
-    sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 0, c.t0);
-    sc_clash_step(&c, c.t0 + cfg.arm_ticks);
-    CHECK("rules: side B repeats the riddim: B penalised", c.state == SC_CLASH_PLAYING && c.side == 1 && c.repeats == 1
-          && c.pen[0] == 0 && c.pen[1] == 1);
-    sc_hud_repeat(s, &c); CHECK("hud: repeat line", !strcmp(s, "RPT 1 PEN 0-1"));
-    sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1);
-    CHECK("rules: B stamps A's plate: not exclusive", c.ndub == 2 && c.dub.side == 1 && c.dub.round == 1 && !c.dub.excl);
-    sc_hud_dub(s, &c); CHECK("hud: dub line, not exclusive", !strcmp(s, "DUB R3 S5 B"));
-    c.cfg.stamp_idx = 6; sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1 + cfg.stamp_cooldown);
-    CHECK("rules: a fresh plate is exclusive", c.dub.slot == 6 && c.dub.excl && c.ndub == 3);
-    CHECK("hud: sig follows repeats and stamps", sc_hud_sig(&(sc_midi_router){0}, &c, c.t0) != sig0);
-    c.cfg.riddim = SC_CLASH_NO_RIDDIM;
-    sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 2, c.t0); sc_clash_step(&c, c.t0 + cfg.arm_ticks);
-    CHECK("rules: no riddim, untracked", c.state == SC_CLASH_PLAYING && c.repeats == 1);
-    sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1); sc_hud_dub(s, &c);
-    CHECK("hud: dub line without a riddim", !strcmp(s, "DUB R- S6 A"));
-    c.cfg.riddim = 3; c.cfg.repeat_pen = 200; c.pen[1] = 100;
-    sc_clash_step(&c, c.t0 + cfg.round_ticks); sc_clash_cmd(&c, SC_CLASH_VERDICT, 0, c.t0); sc_clash_step(&c, c.t0 + cfg.arm_ticks);
-    CHECK("rules: penalty saturates", c.side == 1 && c.pen[1] == 255 && c.repeats == 2);
-    uint32_t d = sc_clash_digest(&c); c.dub.excl ^= 1u;
-    CHECK("rules: digest covers the dub", sc_clash_digest(&c) != d);
-    sc_clash_cmd(&c, SC_CLASH_ABORT, 0, c.t0 + 1); sc_clash_cmd(&c, SC_CLASH_START, 0, c.t0 + 2);
-    CHECK("rules: a new clash clears repeats, penalties, plates", !c.repeats && !c.pen[0] && !c.pen[1] && !c.ndub
-          && !c.played[0] && !c.plates[0][0]);
-    sc_clash_reset(&c); CHECK("rules: reset clears them too", !c.ndub && !c.repeats);
-    // the engine keeps the clash's riddim in step with its deck
-    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
-    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
-    sc_engine_bank(&e, &none); CHECK("engine rules: empty bank, no riddim tracked", e.clash.cfg.riddim == SC_CLASH_NO_RIDDIM);
-    sc_engine_bank(&e, &ok); CHECK("engine rules: bank's riddim tracked", e.clash.cfg.riddim == SC_RIDDIM_SKANK);
-    sc_engine_riddim(&e, SC_RIDDIM_KICK); CHECK("engine rules: select follows", e.clash.cfg.riddim == SC_RIDDIM_KICK);
-    sc_engine_riddim(&e, SC_RIDDIM_SKANK);
-    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
-    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine rules: CC104 stamp records the plate", e.clash.ndub == 1 && e.clash.dub.riddim == SC_RIDDIM_SKANK
-          && e.clash.dub.slot == e.clash.cfg.stamp_idx && e.clash.dub.excl);
-    play_until(&e, SC_CLASH_JUDGE, out); CC10(SC_CC_CLASH_VERDICT, 1); play_until(&e, SC_CLASH_PLAYING, out);
-    CHECK("engine rules: one riddim, round 2 is a repeat", e.clash.repeats == 1 && e.clash.pen[1] == 1);
-    CC10(SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine rules: CC120 panic clears them", !e.clash.repeats && !e.clash.ndub && e.clash.state == SC_CLASH_IDLE);
-    #undef CC10
-}
-
-static void test_clash_select(void)   // riddim / slot selection, their HUD and callout lines
-{
-    sc_clash_cfg cfg; char s[SC_STATUS_LEN], b[SC_STATUS_LEN]; sc_clash_defaults(&cfg);
-    static sc_clash c; sc_clash_init(&c, &cfg);
-    sc_hud_title(s, &c); CHECK("hud: idle, READY", !strcmp(s, "READY"));
-    sc_clash_cmd(&c, SC_CLASH_START, 0, 0);
-    sc_hud_title(s, &c); CHECK("hud: round title by side", !strcmp(s, "ROUND 1  SIDE A"));
-    sc_say_dub(s, b, &c); CHECK("say: dub blank before a stamp", !s[0] && !b[0]);
-    c.cfg.riddim = 2; c.cfg.stamp_idx = 1; sc_clash_step(&c, cfg.arm_ticks); sc_clash_cmd(&c, SC_CLASH_STAMP, 0, c.t0 + 1);
-    sc_say_dub(s, b, &c); CHECK("say: dub in full words", !strcmp(s, "DUB SIDE A EXCLUSIVE") && !strcmp(b, "RIDDIM 2 SLOT 1"));
-    c.cfg.riddim = SC_CLASH_NO_RIDDIM; c.dub.riddim = SC_CLASH_NO_RIDDIM; c.dub.excl = 0;
-    sc_say_dub(s, b, &c); CHECK("say: dub without a riddim", !strcmp(s, "DUB SIDE A") && !strcmp(b, "RIDDIM NONE SLOT 1"));
-    CHECK("select: not mid-round", !sc_clash_can_select(&c));
-    // the engine: SEL commands through the keys path (SC_EV_CLASH), against its bank
-    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK]; sc_bank ok;
-    sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES);
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
-    #define SEL(cmd, i) do { sc_event v = { e.clock.tick, SC_EV_CLASH, 0, 0, (cmd), (i), SC_TRACK_SHOT }; \
-                             sc_evq_push(&r.in, &v); sc_engine_render(&e, out, SC_BLOCK); } while (0)
-    SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_KICK);
-    CHECK("engine select: idle riddim taken, the clash follows", e.riddim.idx == SC_RIDDIM_KICK && e.clash.cfg.riddim == SC_RIDDIM_KICK && !e.clash.rejected);
-    SEL(SC_CLASH_SEL_SLOT, SC_RIDDIM_SKANK);   // a loop: no stamp (it would run on past the round)
-    CHECK("engine select: a loop slot refused as NO SLOT, the one-shot kept", e.clash.cfg.stamp_idx == SC_RIDDIM_KICK
-          && e.clash.rejected == 1 && e.clash.no_slot == 1);
-    SEL(SC_CLASH_SEL_SLOT, 200);
-    CHECK("engine select: slot out of the bank refused as NO SLOT", e.clash.cfg.stamp_idx == SC_RIDDIM_KICK && e.clash.rejected == 2 && e.clash.no_slot == 2);
-    SEL(SC_CLASH_SEL_RIDDIM, 200);
-    CHECK("engine select: riddim out of the bank refused", e.riddim.idx == SC_RIDDIM_KICK && e.clash.rejected == 3);
-    SEL(SC_CLASH_START, 0); play_until(&e, SC_CLASH_PLAYING, out);
-    SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_SKANK);
-    CHECK("engine select: riddim refused mid-round", e.riddim.idx == SC_RIDDIM_KICK && e.clash.rejected == 4);
-    SEL(SC_CLASH_SEL_SLOT, 0);
-    CHECK("engine select: slot taken mid-round", e.clash.cfg.stamp_idx == 0 && e.clash.rejected == 4);
-    play_until(&e, SC_CLASH_JUDGE, out); SEL(SC_CLASH_SEL_RIDDIM, SC_RIDDIM_SKANK);
-    CHECK("engine select: riddim taken between rounds", e.riddim.idx == SC_RIDDIM_SKANK && e.clash.cfg.riddim == SC_RIDDIM_SKANK);
-    SEL(SC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out);
-    CHECK("engine select: a new riddim is no repeat", !e.clash.repeats);
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("engine select: panic keeps riddim, slot", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected
-          && e.clash.cfg.riddim == SC_RIDDIM_SKANK && e.clash.cfg.stamp_idx == 0);
-    #undef SEL
-}
-
 static int voices_on(const sc_engine *e) { int n = 0; for (unsigned i = 0; i < SC_VOICES; i++) n += e->synth.v[i].active; return n; }
 
 static void test_route_cmds(void)   // the settings/command path: main-loop queue -> sc_midi_merge in the render
 {
     static sc_midi_router r; static sc_engine e; static sc_evq kq; int16_t out[SC_BLOCK]; sc_event c;
-    sc_bank ok; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES);
     sc_midi_init(&r, 0x07, 0, 0xFFFF); sc_evq_init(&kq);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
     #define RUN(blocks) for (int b_ = 0; b_ < (blocks); b_++) { sc_midi_merge(&r, &kq, e.clock.tick); sc_engine_render(&e, out, SC_BLOCK); }
     sc_midi_ingress(&r, SC_PORT_USB, 0, 0x90, 60, 100); RUN(4);
     CHECK("route cmd: saw holds a ch1 note", voices_on(&e) == 1);
@@ -977,12 +589,10 @@ static void test_route_cmds(void)   // the settings/command path: main-loop queu
     CHECK("route cmd: the new channel plays", voices_on(&e) == 1);
     c = sc_midi_follow_cmd(5, SC_TRACK_SHOT); sc_evq_push(&kq, &c); RUN(4);
     CHECK("follow cmd: set, held note released", r.auto_chan == 5 && r.active == SC_TRACK_SHOT && sc_synth_quiet(&e.synth));
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x95, SC_SHOT_NOTE0 + SC_RIDDIM_SKANK, 100); RUN(8);
-    CHECK("follow cmd: the follow channel plays the active track (a loop)", e.shot.active && e.shot.loop);
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB5, SC_CC_CLASH_START, 127); RUN(1);
     CHECK("follow cmd: clash CCs follow it too", e.clash.state == SC_CLASH_ARMED);
     c = sc_midi_follow_cmd(5, SC_TRACK_SYNTH); sc_evq_push(&kq, &c); RUN(4);
-    CHECK("follow cmd: switching the active track stops the loop", sc_shot_quiet(&e.shot) && r.active == SC_TRACK_SYNTH);
+    CHECK("follow cmd: switched back to the synth", r.active == SC_TRACK_SYNTH);
     uint32_t q0 = sc_evq_count(&r.in);
     c = sc_midi_route_cmd(SC_TRACK_COUNT, 0); sc_evq_push(&kq, &c);
     c = sc_midi_route_cmd(SC_TRACK_SHOT, 16); sc_evq_push(&kq, &c);
@@ -1011,16 +621,16 @@ static void test_status(void)   // the screen's status lines
     sc_status_clash(s, &c);     CHECK("status: clash idle", !strcmp(s, "CLASH -"));
     sc_status_counts(s, &c);    CHECK("status: no counts while idle", !s[0]);
     sc_clash_cmd(&c, SC_CLASH_START, 0, 0); sc_clash_step(&c, 96);
-    sc_clash_cmd(&c, SC_CLASH_STAMP, 0, 100); sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, 130);
+    sc_clash_cmd(&c, SC_CLASH_CMD_RELOAD, 0, 130);
     sc_status_clash(s, &c);     CHECK("status: round, side, state", !strcmp(s, "R1A RELD"));
-    sc_status_counts(s, &c);    CHECK("status: reloads, stamps, score", !strcmp(s, "RL1 ST1 0-0"));
+    sc_status_counts(s, &c);    CHECK("status: reloads, score", !strcmp(s, "RL1 0-0"));
     CHECK("status: signature follows the clash", sc_status_sig(&r, &c) != sig);
     sc_clash_step(&c, 154 + 16 * 96); sc_clash_cmd(&c, SC_CLASH_VERDICT, 1, 2000);
     sc_status_clash(s, &c);     CHECK("status: next round, other side", !strcmp(s, "R2B ARM"));
     c.state = SC_CLASH_DONE; c.wins[0] = 12; c.wins[1] = 3;
     sc_status_clash(s, &c);     CHECK("status: done, score", !strcmp(s, "DONE 12-3"));
-    c.wins[0] = c.wins[1] = c.reloads = c.stamps = 255;
-    sc_status_counts(s, &c);    CHECK("status: longest line fits", strlen(s) < SC_STATUS_LEN && !strcmp(s, "RL255 ST255 255-255"));
+    c.wins[0] = c.wins[1] = c.reloads = 255;
+    sc_status_counts(s, &c);    CHECK("status: longest line fits", strlen(s) < SC_STATUS_LEN && !strcmp(s, "RL255 255-255"));
 }
 
 static void test_hud(void)   // the clash page: its lines, its lit buttons, its actions through the keys queue, panic
@@ -1039,26 +649,23 @@ static void test_hud(void)   // the clash page: its lines, its lit buttons, its 
     sc_hud_title(s, &c);  CHECK("hud: round title", !strcmp(s, "ROUND 1  SIDE A"));
     sc_hud_phase(s, &c, 96 + 2 * SC_HUD_BAR + 5); CHECK("hud: bar 3 of 16", !strcmp(s, "BAR 3/16"));
     CHECK("hud: progress in ticks", sc_hud_progress(&c, 96 + 2 * SC_HUD_BAR + 5, &den) == 2 * SC_HUD_BAR + 5 && den == 16 * SC_HUD_BAR);
-    CHECK("hud: playing allows reload, stamp, abort",
-          sc_hud_allowed(&c) == (1u << SC_HUD_RELOAD | 1u << SC_HUD_STAMP | 1u << SC_HUD_ABORT));
+    CHECK("hud: playing allows reload, abort", sc_hud_allowed(&c) == (1u << SC_HUD_RELOAD | 1u << SC_HUD_ABORT));
     uint32_t sig = sc_hud_sig(&r, &c, 96 + 2 * SC_HUD_BAR + 5);
     CHECK("hud: signature steady within a bar", sig == sc_hud_sig(&r, &c, 96 + 2 * SC_HUD_BAR + 90));
     CHECK("hud: signature moves with the bar", sig != sc_hud_sig(&r, &c, 96 + 3 * SC_HUD_BAR + 1));
-    c.reloads = c.cfg.max_reloads; c.stamps = c.cfg.max_stamps;
+    c.reloads = c.cfg.max_reloads;
     CHECK("hud: spent limits drop their buttons", sc_hud_allowed(&c) == 1u << SC_HUD_ABORT);
-    sc_hud_limits(s, &c); CHECK("hud: limits", !strcmp(s, "RLD 3/3 STP 4/4"));
-    c.reloads = c.stamps = c.cfg.max_reloads = c.cfg.max_stamps = c.cfg.stamp_idx = 255;
-    sc_hud_limits(s, &c); CHECK("hud: longest limits fit", strlen(s) < SC_STATUS_LEN);
-    sc_hud_slot(s, &c, 0); CHECK("hud: longest slot fits, empty", strlen(s) < SC_STATUS_LEN && !strcmp(s, "SLOT 255 V127 EMPTY"));
-    c.rejected = 5000; c.no_slot = 5000;
-    sc_hud_refusals(s, &c); CHECK("hud: refusals capped and fit", !strcmp(s, "REFUSED 999 NO SLOT 999"));
+    sc_hud_limits(s, &c); CHECK("hud: limits", !strcmp(s, "RLD 3/3"));
+    c.reloads = c.cfg.max_reloads = 255;
+    sc_hud_limits(s, &c); CHECK("hud: longest limits fit", strlen(s) < SC_STATUS_LEN && !strcmp(s, "RLD 255/255"));
+    c.rejected = 5000;
+    sc_hud_refusals(s, &c); CHECK("hud: refusals capped and fit", !strcmp(s, "REFUSED 999"));
     c.state = SC_CLASH_DONE; c.wins[0] = 2; c.wins[1] = 1; c.draws = 1;
     sc_hud_title(s, &c);  CHECK("hud: final score", !strcmp(s, "FINAL 2-1 D1"));
     CHECK("hud: an unknown action is refused by the clash", sc_hud_event(SC_HUD_ACTIONS).d1 == 0);
     // the buttons' path: actions -> keys queue -> sc_midi_merge -> the engine's clash, as app.c posts them
-    sc_bank empty; sc_bank_load(&empty, 0, 0);
     sc_midi_init(&r, 0x07, 0, 0xFFFF); sc_evq_init(&kq);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &empty);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
     #define ACT(a) do { sc_event x_ = sc_hud_event(a); sc_evq_push(&kq, &x_); } while (0)
     #define HRUN(blocks) for (int b_ = 0; b_ < (blocks); b_++) { sc_midi_merge(&r, &kq, e.clock.tick); sc_engine_render(&e, out, SC_BLOCK); }
     #define UNTIL(cond) for (int g_ = 0; g_ < 200000 && !(cond); g_++) { HRUN(1); }
@@ -1067,8 +674,6 @@ static void test_hud(void)   // the clash page: its lines, its lit buttons, its 
     ACT(SC_HUD_START); HRUN(2);
     CHECK("hud path: start arms", e.clash.state == SC_CLASH_ARMED);
     UNTIL(e.clash.state == SC_CLASH_PLAYING);
-    ACT(SC_HUD_STAMP); HRUN(2);
-    CHECK("hud path: stamp on an empty bank refused as no slot", e.clash.stamps == 0 && e.clash.no_slot == 1);
     ACT(SC_HUD_WIN_A); HRUN(2);
     CHECK("hud path: verdict out of turn refused", e.clash.state == SC_CLASH_PLAYING && e.clash.wins[0] == 0);
     ACT(SC_HUD_RELOAD); HRUN(2);
@@ -1084,7 +689,7 @@ static void test_hud(void)   // the clash page: its lines, its lit buttons, its 
     ACT(SC_HUD_START); HRUN(2);
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); HRUN(2);
     CHECK("hud path: CC 120 panic resets the clash", e.clash.state == SC_CLASH_IDLE && e.clash.wins[1] == 0
-          && e.clash.rejected == 0 && e.clash.no_slot == 0);
+          && e.clash.rejected == 0);
     CHECK("hud path: nothing dropped", r.in.h.dropped == 0 && kq.h.dropped == 0);
     #undef ACT
     #undef HRUN
@@ -1125,227 +730,6 @@ static void test_guard(void)   // Slice 5: the bus DC blocker, the cubic soft cl
     CHECK("guard: dry add saturates, counted", d == 32767 && dc == 1);
     d = -30000; sc_add_sat(&d, -5000, &dc);
     CHECK("guard: dry add negative clip counted", d == -32768 && dc == 2);
-}
-
-static void test_bass(void)
-{
-    static sc_synth sy; static sc_bass b; int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK], prev = 0;
-    sc_synth_init(&sy, 44100); sc_bass_init(&b, sy.inc_tab);
-    CHECK("bass: idle renders nothing", sc_bass_quiet(&b));
-    sc_bass_note(&b, 33, 127, 0);
-    int peak = 0, step = 0, cross = 0;
-    for (uint32_t t = 0; t < 44100; t += SC_BLOCK) {
-        memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK);
-        for (unsigned i = 0; i < SC_BLOCK; i++) { o[i] = (int16_t)acc[i]; int a = o[i] < 0 ? -o[i] : o[i]; if (a > peak) peak = a;
-                                                  if (t + i && (o[i] >= 0) != (prev >= 0)) cross++;
-                                                  prev = o[i]; }
-        int m = max_step16(o, SC_BLOCK, t ? o[0] : 0); if (m > step) step = m;
-    }
-    CHECK("bass: sine A1 at 55 Hz, under its peak", cross >= 108 && cross <= 112 && peak <= SC_BASS_PEAK + 8 && peak > SC_BASS_PEAK / 2);
-    CHECK("bass: attack and decay without a click", step < 160 && b.stage == SC_BASS_DEC);
-    sc_bass_note(&b, 45, 127, 1);
-    CHECK("bass: slide is legato (no new attack)", b.stage == SC_BASS_DEC && b.inc != b.tgt && b.notes == 2);
-    for (int k = 0; k < 200; k++) { memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK); }
-    CHECK("bass: glide lands on the note", b.inc == b.tgt && b.tgt == sc_pitch_inc(sy.inc_tab, 45));
-    sc_bass_wave(&b, SC_WAVE_SAW);
-    CHECK("bass: wave change waits while it sounds", b.wave == SC_WAVE_SINE && b.want == SC_WAVE_SAW);
-    sc_bass_off(&b); for (int k = 0; k < 32; k++) { memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK); }
-    CHECK("bass: wave taken once silent", b.wave == SC_WAVE_SAW && sc_bass_quiet(&b));
-    sc_bass_note(&b, 28, 127, 0);
-    step = 0; prev = 0;
-    for (int k = 0; k < 400; k++) {
-        memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK);
-        for (unsigned i = 0; i < SC_BLOCK; i++) o[i] = (int16_t)acc[i];
-        int m = max_step16(o, SC_BLOCK, prev); if (m > step) step = m; prev = o[SC_BLOCK - 1];
-    }
-    CHECK("bass: low-passed saw retrigger, no click", step < 2400 && b.cut < SC_Q15_ONE);
-    uint32_t inc = sc_pitch_inc(sy.inc_tab, 69); int naive = 0, blep = 0;   // 440 Hz: the jump shows
-    for (uint32_t p = 0, i = 0; i < 4410; i++, p += inc) {
-        int dn = sc_osc_saw(p + inc) - sc_osc_saw(p), db = sc_osc_saw_blep(p + inc, inc) - sc_osc_saw_blep(p, inc);
-        if (dn < 0) dn = -dn;
-        if (db < 0) db = -db;
-        if (dn > naive) naive = dn;
-        if (db > blep) blep = db;
-    }
-    CHECK("bass: PolyBLEP saw splits the jump", naive > 60000 && blep <= 50000);
-    sc_bass_off(&b);
-    for (int k = 0; k < 32; k++) { memset(acc, 0, sizeof acc); sc_bass_render(&b, acc, SC_BLOCK); }
-    CHECK("bass: release ends idle", sc_bass_quiet(&b) && !sc_ramp_gain(&b.env));
-}
-
-static void test_drums(void)
-{
-    static sc_drums a, c; int32_t x[SC_BLOCK], y[SC_BLOCK];
-    sc_drums_init(&a, 44100); sc_drums_init(&c, 44100);
-    sc_drums_hit(&a, 9, 127); sc_drums_hit(&a, SC_DRUM_KICK, 0);
-    CHECK("drums: bad lane / velocity 0 ignored", sc_drums_quiet(&a) && !a.hits);
-    for (uint8_t l = 0; l < SC_DRUM_LANES; l++) {
-        sc_drums_init(&a, 44100); sc_drums_hit(&a, l, 127);
-        int peak = 0, first = 1; uint32_t t = 0; int16_t f0 = 0;
-        for (; t < 44100 && !sc_drums_quiet(&a); t += SC_BLOCK) {
-            memset(x, 0, sizeof x); sc_drums_render(&a, x, SC_BLOCK);
-            if (first) { f0 = (int16_t)x[0]; first = 0; }
-            for (unsigned i = 0; i < SC_BLOCK; i++) { int v = x[i] < 0 ? -x[i] : x[i]; if (v > peak) peak = v; }
-        }
-        static const char *nm[] = { "drums: kick sounds, starts at 0, dies", "drums: snare sounds, dies", "drums: hat sounds, dies fast",
-                                    "drums: shaker sounds, dies fast", "drums: woodblock ticks, dies fast", "drums: timbale sounds, dies" };
-        static const int top[] = { 32767, 32767, 32767, 3300, 4200, 9000 };   // the percussion stays well under the kick
-        CHECK(nm[l], peak > (l == SC_DRUM_SHAKER ? 400 : 1000) && peak <= top[l] && sc_drums_quiet(&a) && (l || f0 == 0)
-              && (l < SC_DRUM_HAT || l == SC_DRUM_TIMBALE || t < 8192));
-    }
-    sc_drums_init(&a, 44100); sc_drums_hit(&a, SC_DRUM_SNARE, 100); sc_drums_hit(&c, SC_DRUM_SNARE, 100);
-    int same = 1;
-    for (int k = 0; k < 64; k++) { memset(x, 0, sizeof x); memset(y, 0, sizeof y); sc_drums_render(&a, x, SC_BLOCK); sc_drums_render(&c, y, SC_BLOCK);
-                                   same &= !memcmp(x, y, sizeof x); }
-    CHECK("drums: deterministic noise", same);
-    sc_drums_hit(&a, SC_DRUM_HAT, 127); sc_drums_silence(&a);
-    CHECK("drums: silence is immediate", sc_drums_quiet(&a));
-    sc_drums_init(&a, 44100); sc_drums_fill(&a, 0, 127); uint32_t hi = a.d[SC_DRUM_TIMBALE].inc;
-    sc_drums_fill(&a, 3, 127); uint32_t lo = a.d[SC_DRUM_TIMBALE].inc; sc_drums_fill(&a, 9, 127);
-    CHECK("drums: fill pitches fall, clamped", hi > lo && a.d[SC_DRUM_TIMBALE].inc == lo && a.hits == 3);
-    sc_drums_fill(&a, 0, 0); CHECK("drums: fill velocity 0 ignored", a.hits == 3);
-    sc_drums_init(&a, 44100); sc_drums_hit(&a, SC_DRUM_KICK, 127); sc_drums_fill(&a, 1, 127); sc_drums_hit(&a, SC_DRUM_SHAKER, 127);
-    int16_t o[SC_BLOCK], prev = 0; int st = 0; uint32_t tq = 0;
-    for (int b = 0; b < 4; b++) { memset(x, 0, sizeof x); sc_drums_render(&a, x, SC_BLOCK);
-                                  for (unsigned i = 0; i < SC_BLOCK; i++) o[i] = (int16_t)x[i];
-                                  prev = o[SC_BLOCK - 1]; }
-    sc_drums_choke(&a);
-    for (; tq < 4410 && !sc_drums_quiet(&a); tq += SC_BLOCK) {
-        memset(x, 0, sizeof x); sc_drums_render(&a, x, SC_BLOCK);
-        for (unsigned i = 0; i < SC_BLOCK; i++) o[i] = (int16_t)x[i];
-        int m = max_step16(o, SC_BLOCK, prev); if (m > st) st = m; prev = o[SC_BLOCK - 1];
-    }
-    CHECK("drums: a choke (groove stop) dies in < 20 ms, smooth", sc_drums_quiet(&a) && tq <= 882 && st < 12000);
-}
-
-static int skank_run(sc_skank *k, uint32_t blocks, int *peak, int *step, int16_t *first)   // renders, measures
-{
-    static int16_t prev; int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK]; uint32_t b = 0; *peak = *step = 0;
-    if (sc_skank_quiet(k)) prev = 0;   // from silence; else continuous with the last call
-    for (; b < blocks; b++) {
-        memset(acc, 0, sizeof acc); sc_skank_render(k, acc, SC_BLOCK);
-        for (unsigned i = 0; i < SC_BLOCK; i++) { o[i] = (int16_t)acc[i]; int a = o[i] < 0 ? -o[i] : o[i]; if (a > *peak) *peak = a; }
-        if (!b && first) *first = o[0];
-        int m = max_step16(o, SC_BLOCK, prev); if (m > *step) *step = m; prev = o[SC_BLOCK - 1];
-        if (sc_skank_quiet(k)) return (int)b + 1;
-    }
-    return 0;
-}
-
-static void test_skank(void)
-{
-    static sc_synth sy; static sc_skank k; static sc_groove g;
-    static const uint8_t am[SC_SKANK_NOTES] = { 57, 60, 64 }, hi[SC_SKANK_NOTES] = { 96, 100, 103 };
-    int peak, step, peak_open; int16_t first = 0;
-    sc_synth_init(&sy, 44100); sc_skank_init(&k, sy.inc_tab);
-    CHECK("skank: idle quiet", sc_skank_quiet(&k) && skank_run(&k, 1, &peak, &step, 0) == 1 && !peak);
-    sc_skank_bubble(&k, 0, 100); sc_skank_bubble(&k, 200, 100); sc_skank_chord(&k, am, 0);
-    CHECK("skank: rest / bad note / velocity 0 ignored", sc_skank_quiet(&k) && !k.hits[0] && !k.hits[1]);
-    sc_skank_chord(&k, am, 127);
-    int blocks = skank_run(&k, 400, &peak, &step, &first);
-    CHECK("skank: chord stab starts at 0, no click, peak -13..-5 dBFS", first > -400 && first < 400 && step < 1600
-          && peak > 7000 && peak < 18500 && k.hits[0] == 1);
-    int peak127 = peak;
-    CHECK("skank: chop decays to idle in attack + decay", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_SKANK_DECAY + 2u * SC_BLOCK);
-    sc_skank_bubble(&k, 45, 127); blocks = skank_run(&k, 400, &peak, &step, &first);
-    CHECK("skank: bubble shorter, -15..-9 dBFS", blocks && (uint32_t)blocks * SC_BLOCK <= SC_SKANK_ATTACK + SC_BUBBLE_DECAY + 2u * SC_BLOCK
-          && peak > 5800 && peak < 11800 && step < 1600);
-    int bubble127 = peak;
-    sc_skank_chord(&k, hi, 127); skank_run(&k, 400, &peak, &step, 0);
-    k.cut[SC_SKANK_LANE] = SC_Q15_ONE; sc_skank_chord(&k, hi, 127); skank_run(&k, 400, &peak_open, &step, 0);
-    CHECK("skank: the low-pass darkens a high chord", peak * 10 < peak_open * 8 && SC_BUBBLE_LP < SC_SKANK_LP);
-    k.cut[SC_SKANK_LANE] = SC_SKANK_LP;
-    sc_skank_chord(&k, am, 127); skank_run(&k, 2, &peak, &step, 0);
-    sc_skank_chord(&k, am, 127); int s2; skank_run(&k, 400, &peak, &s2, 0);
-    CHECK("skank: retrigger mid-chop, no click", s2 < 1600);
-    {   // CC 112 scaling on two fresh voices (same phases): 64 is half of 127, and >= 3 dB over Slice 6b's 64 (~2830)
-        static sc_skank a, b; int pa, pb;
-        sc_skank_init(&a, sy.inc_tab); sc_skank_init(&b, sy.inc_tab);
-        sc_skank_set_level(&b, sc_riddim_cc_q15(64)); sc_ramp_set(&b.level, sc_riddim_cc_q15(64));
-        sc_skank_chord(&a, am, 127); skank_run(&a, 400, &pa, &step, 0);
-        sc_skank_chord(&b, am, 127); skank_run(&b, 400, &pb, &step, 0);
-        CHECK("skank: CC112 = 64 is half of 127, +3 dB over Slice 6b", pb * 100 > pa * 48 && pb * 100 < pa * 52
-              && pb > 4000 && pa == peak127);
-    }
-    sc_skank_set_level(&k, SC_Q15_ONE);
-    sc_skank_set_level(&k, 0); sc_skank_chord(&k, am, 127); skank_run(&k, 3, &peak, &step, 0); skank_run(&k, 400, &peak, &step, 0);
-    CHECK("skank: level 0 mutes it (ramped)", !peak);
-    sc_skank_set_level(&k, SC_Q15_ONE); sc_skank_chord(&k, am, 127); sc_skank_bubble(&k, 45, 127); skank_run(&k, 2, &peak, &step, 0);
-    sc_skank_silence(&k);
-    CHECK("skank: silence is immediate", sc_skank_quiet(&k) && skank_run(&k, 1, &peak, &step, 0) == 1 && !peak);
-    {   // Slice 6c balance: the organ sits forward of the keys, both under the soft clip's knee summed
-        static const uint8_t kc[SC_SKANK_NOTES] = { 72, 76, 81 };
-        sc_skank_keys(&k, kc, 0);
-        CHECK("keys: velocity 0 ignored", sc_skank_quiet(&k) && !k.hits[SC_KEYS_LANE]);
-        sc_skank_keys(&k, kc, 127); blocks = skank_run(&k, 400, &peak, &step, &first);
-        CHECK("keys: stab -19..-13 dBFS, starts at 0, no click", first > -400 && first < 400 && step < 2400
-              && peak > 3600 && peak < 7400 && k.hits[SC_KEYS_LANE] == 1);
-        CHECK("keys: rings longer than the organ's chop, then idle", blocks
-              && (uint32_t)blocks * SC_BLOCK > SC_SKANK_ATTACK + SC_SKANK_DECAY
-              && (uint32_t)blocks * SC_BLOCK <= SC_KEYS_ATTACK + SC_KEYS_DECAY + 2u * SC_BLOCK);
-        CHECK("keys: under the organ, organ chord + bubble + keys < -1.6 dBFS", peak * 10 < peak127 * 8
-              && peak127 + bubble127 + peak < SC_SOFT_KNEE);
-        sc_skank_set_keys(&k, 0); sc_ramp_set(&k.keys, 0);
-        sc_skank_keys(&k, kc, 127); skank_run(&k, 400, &peak, &step, 0);
-        CHECK("keys: CC113 level 0 mutes the keys", !peak && k.hits[SC_KEYS_LANE] == 2);
-        sc_skank_chord(&k, am, 127); skank_run(&k, 400, &peak, &step, 0);
-        CHECK("keys: CC113 0 leaves the organ", peak * 10 > peak127 * 8 && peak <= 3 * 3 * SC_SKANK_PEAK / 2);
-        sc_ramp_set(&k.keys, SC_Q15_ONE);
-        sc_skank_keys(&k, kc, 127); sc_skank_chord(&k, am, 127); skank_run(&k, 2, &peak, &step, 0);
-        sc_skank_release(&k); int rb = skank_run(&k, 400, &peak, &step, 0);
-        CHECK("keys: a stop releases the keys too, no click", rb && (uint32_t)rb * SC_BLOCK <= 4u * SC_RAMP_LEN + 2u * SC_BLOCK && step < 1600);
-        sc_skank_keys(&k, kc, 127); skank_run(&k, 2, &peak, &step, 0); sc_skank_silence(&k);
-        CHECK("keys: silence is immediate", sc_skank_quiet(&k) && skank_run(&k, 1, &peak, &step, 0) == 1 && !peak);
-    }
-
-    // timing and pattern follow off the groove's clock: one drop stabs 2 and 4, steppers every offbeat eighth
-    sc_groove_init(&g, sy.inc_tab, 44100);
-    uint32_t at[8], n = 0, last = 0, bub = 0, kat[8], nk = 0, lastk = 0;
-    sc_groove_start(&g, 1000);
-    for (uint32_t t = 1000; t < 1000 + SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
-        sc_groove_tick(&g, t);
-        if (g.organ.hits[SC_KEYS_LANE] != lastk && nk < 8) { kat[nk++] = (t - 1000) / SC_GROOVE_STEP_TICKS; lastk = g.organ.hits[SC_KEYS_LANE]; }
-        if (g.organ.hits[0] != last && n < 8) { at[n++] = (t - 1000) / SC_GROOVE_STEP_TICKS; last = g.organ.hits[0];
-            if (at[n - 1] == 4) CHECK("skank: one drop, Am in the first half", g.organ.tone[0].inc == sc_pitch_inc(sy.inc_tab, 57));
-            if (at[n - 1] == 12) CHECK("skank: one drop, G in the second half", g.organ.tone[0].inc == sc_pitch_inc(sy.inc_tab, 55)); }
-    }
-    bub = g.organ.hits[1];
-    CHECK("skank: one drop on steps 4 and 12, bubble x4", n == 2 && at[0] == 4 && at[1] == 12 && bub == 4);
-    CHECK("keys: one drop comps the offbeat eighths 2, 6, 10, 14 (C over A, then G voicing)", nk == 4 && kat[0] == 2
-          && kat[1] == 6 && kat[2] == 10 && kat[3] == 14 && g.organ.tone[SC_KEYS_TONE].inc == sc_pitch_inc(sy.inc_tab, 71));
-    sc_groove_set_pat(&g, SC_GROOVE_STEPPERS); sc_groove_start(&g, 5000); n = 0; last = g.organ.hits[0]; bub = g.organ.hits[1];
-    nk = 0; lastk = g.organ.hits[SC_KEYS_LANE];
-    for (uint32_t t = 5000; t < 5000 + SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
-        sc_groove_tick(&g, t);
-        if (g.organ.hits[SC_KEYS_LANE] != lastk && nk < 8) { kat[nk++] = (t - 5000) / SC_GROOVE_STEP_TICKS; lastk = g.organ.hits[SC_KEYS_LANE]; }
-        if (g.organ.hits[0] != last && n < 8) { at[n++] = (t - 5000) / SC_GROOVE_STEP_TICKS; last = g.organ.hits[0]; }
-    }
-    CHECK("skank: steppers on 2, 6, 10, 14, bubble x8", n == 4 && at[0] == 2 && at[1] == 6 && at[2] == 10 && at[3] == 14
-          && g.organ.hits[1] - bub == 8);
-    CHECK("keys: steppers on the backbeats 4 and 12, never with an organ stab", nk == 2 && kat[0] == 4 && kat[1] == 12);
-    sc_groove_silence(&g);
-    CHECK("skank: groove silence takes the organ too", sc_groove_quiet(&g) && sc_skank_quiet(&g.organ));
-
-    // percussion and fills: shaker / woodblock per pattern, a timbale roll on the last beat of every 4-bar phrase
-    for (uint8_t pat = 0; pat < SC_GROOVE_PATS; pat++) {
-        sc_groove_init(&g, sy.inc_tab, 44100); sc_groove_set_pat(&g, pat); sc_groove_start(&g, 0);
-        uint32_t fill_at[8], nf = 0, shk = 0, blk = 0, lastf = 0;
-        for (uint32_t t = 0; t < SC_GROOVE_FILL_BARS * 2u * SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
-            for (uint32_t l = 0; l < SC_DRUM_LANES; l++) g.drums.d[l].amp = 0;   // no render here: mark each hit afresh
-            sc_groove_tick(&g, t);
-            shk += !!g.drums.d[SC_DRUM_SHAKER].amp; blk += !!g.drums.d[SC_DRUM_BLOCK].amp;
-            if (g.drums.d[SC_DRUM_TIMBALE].amp && nf < 8) fill_at[nf++] = t / SC_GROOVE_STEP_TICKS;
-            if (g.fills != lastf) lastf = g.fills;
-        }
-        uint32_t bar = SC_GROOVE_STEPS, ph = SC_GROOVE_FILL_BARS * bar;   // fills: steps 60..63 and 124..127
-        CHECK(pat ? "perc: steppers, fills on the last beat of each phrase" : "perc: one drop, fills on the last beat of each phrase",
-              g.fills == 2 && nf == 8 && fill_at[0] == ph - 4u && fill_at[3] == ph - 1u && fill_at[4] == 2u * ph - 4u
-              && fill_at[7] == 2u * ph - 1u);
-        CHECK(pat ? "perc: steppers shaker x12 a bar, no woodblock" : "perc: one drop shaker x8, woodblock x2 a bar",
-              pat ? shk == 12u * 8u && !blk : shk == 8u * 8u && blk == 2u * 8u);
-        sc_groove_silence(&g);
-        CHECK("perc: groove silence takes the percussion too", sc_drums_quiet(&g.drums) && sc_groove_quiet(&g));
-    }
 }
 
 static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 Hz, 333 ms each), declicked, -17 dBFS
@@ -1426,9 +810,9 @@ static int siren_run(sc_siren *s, uint32_t blocks, int *peak, int *step, uint32_
     return 0;
 }
 
-static void test_siren(void)   // Layer 2: the groove's dub siren
+static void test_siren(void)   // the dub siren (CC 102 / the stage's trick)
 {
-    static sc_synth sy; static sc_siren s; static sc_groove g;
+    static sc_synth sy; static sc_siren s;
     int peak, step; uint32_t z0, z1;
     sc_synth_init(&sy, 44100); sc_siren_init(&s, sy.inc_tab, 44100);
     CHECK("siren: idle quiet", sc_siren_quiet(&s) && siren_run(&s, 1, &peak, &step, &z0, &z1) == 1 && !peak);
@@ -1450,230 +834,6 @@ CHECK("siren: a downbeat releases it, no click", r && (uint32_t)r * SC_BLOCK <= 
     sc_ramp_set(&s.level, SC_Q15_ONE); sc_siren_fire(&s, 127); siren_run(&s, 5, &peak, &step, &z0, &z1); sc_siren_silence(&s);
     CHECK("siren: silence is immediate", sc_siren_quiet(&s) && siren_run(&s, 1, &peak, &step, &z0, &z1) == 1 && !peak);
 
-    // in the groove: once every 2 phrases (bars 8 and 16), from beat 3 of the last bar, released at the downbeat;
-    // 17 bars rendered through the mix at 120 BPM: nothing clipped, under the soft clip's knee
-    for (uint8_t pat = 0; pat < SC_GROOVE_PATS; pat++) {
-        static int16_t dry[SC_BLOCK]; uint32_t clips = 0, fired[4], nf = 0, last = 0, rel = 0; int gp = 0;
-        sc_groove_init(&g, sy.inc_tab, 44100); sc_groove_set_pat(&g, pat); sc_groove_start(&g, 0);
-        uint32_t bars = 17, nblk = (uint32_t)((uint64_t)bars * 2u * 44100u / SC_BLOCK);
-        for (uint32_t b = 0; b < nblk; b++) {
-            uint32_t tick = (uint32_t)((uint64_t)b * SC_BLOCK * 48u / 44100u);   // 120 BPM: 48 ticks a second
-            sc_groove_tick(&g, tick);
-            if (g.siren.hits != last && nf < 4) { fired[nf++] = tick / SC_GROOVE_STEP_TICKS; last = g.siren.hits; }
-            if (nf && g.siren.stage == SC_SIREN_REL && !rel) rel = tick / SC_GROOVE_STEP_TICKS;
-            memset(dry, 0, sizeof dry); sc_groove_mix(&g, dry, SC_BLOCK, &clips);
-            for (unsigned i = 0; i < SC_BLOCK; i++) { int a = dry[i] < 0 ? -dry[i] : dry[i]; if (a > gp) gp = a; }
-        }
-        CHECK(pat ? "siren: steppers fires on bars 8 and 16, beat 3" : "siren: one drop fires on bars 8 and 16, beat 3",
-              nf == 2 && fired[0] == 7u * 16u + 8u && fired[1] == 15u * 16u + 8u && g.siren.hits == 2);
-        CHECK("siren: the next downbeat releases it", rel == 8u * 16u);
-        CHECK("siren: 17 bars with the siren, no dry clip, under the knee", !clips && gp < SC_SOFT_KNEE);
-        sc_groove_stop(&g); sc_siren_fire(&g.siren, 127);
-        sc_groove_silence(&g);
-        CHECK("siren: groove silence (panic) takes the siren too", sc_siren_quiet(&g.siren) && sc_groove_quiet(&g));
-    }
-}
-
-static void test_groove(void)   // after test_bank: the engine groove, driven by the clash cues
-{
-    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
-    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
-    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
-    CHECK("groove: idle, quiet, AUTO", sc_groove_quiet(&e.groove) && e.groove.mode == SC_GROOVE_AUTO && sc_engine_quiet(&e));
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
-    CHECK("groove: empty bank, round start plays it", e.groove.playing && e.groove.starts == 1 && e.riddim.missing == 1);
-    int peak = 0;
-    for (int b = 0; b < 2756; b++) {                    // 2 s at 120 BPM: one bar of sixteenths
-        sc_engine_render(&e, out, SC_BLOCK);
-        for (unsigned i = 0; i < SC_BLOCK; i++) { int a = out[i] < 0 ? -out[i] : out[i]; if (a > peak) peak = a; }
-    }
-    CHECK("groove: a bar of steps, audible, nothing clipped", e.groove.steps >= 16 && e.groove.steps <= 17 && peak > 4000
-          && !e.dry_clips && !e.bus.clips && e.groove.drums.hits > 0 && e.groove.bass.notes > 0 && !sc_engine_quiet(&e));
-    CHECK("groove: the organ skanks and the keys comp in the bar, peak < -2 dBFS", e.groove.organ.hits[0] == 2 && e.groove.organ.hits[1] == 4 && e.groove.organ.hits[SC_KEYS_LANE] == 4
-          && peak < 26000 && !e.bus.soft);
-    CC10(SC_CC_GROOVE_ORGAN, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: CC112 organ level", e.groove.organ.level.target == 0);
-    CC10(SC_CC_GROOVE_KEYS, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: CC113 keys level, organ's untouched", e.groove.organ.keys.target == 0 && e.groove.organ.level.target == 0);
-    CC10(SC_CC_GROOVE_KEYS, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: CC113 back to unity", e.groove.organ.keys.target == SC_Q15_ONE);
-    CC10(SC_CC_GROOVE_SIREN, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: CC114 siren level, keys' untouched", e.groove.siren.level.target == 0 && e.groove.organ.keys.target == SC_Q15_ONE);
-    CC10(SC_CC_GROOVE_SIREN, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: CC114 back to unity", e.groove.siren.level.target == SC_Q15_ONE);
-    CC10(SC_CC_GROOVE_ORGAN, 127);
-    CC10(SC_CC_GROOVE_PAT, 127); CC10(SC_CC_GROOVE_LEVEL, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: CC110 pattern, CC109 level", e.groove.pat == SC_GROOVE_STEPPERS && e.groove.level.target == 0);
-    CC10(SC_CC_GROOVE_LEVEL, 127); CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: reload pulls it", !e.groove.playing && e.groove.fader.target == 0);
-    for (int b = 0; b < 160; b++) sc_engine_render(&e, out, SC_BLOCK);   // past the fade, inside the reload's beat
-    CHECK("groove: pulled -> faded, silent", sc_groove_quiet(&e.groove));
-    play_until(&e, SC_CLASH_PLAYING, out);
-    CHECK("groove: restarts with the round", e.groove.playing && e.groove.starts == 2);
-    for (int b = 0; b < 300; b++) sc_engine_render(&e, out, SC_BLOCK);   // into the round: the organ sounding
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: panic silences it, organ too, at once", sc_groove_quiet(&e.groove) && sc_skank_quiet(&e.groove.organ)
-          && panic_settled(&e, out));
-    // a bank with a riddim: AUTO leaves the round to it; CC111 >= 64 plays the groove alongside
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: AUTO yields to the bank's riddim", !e.groove.starts && e.riddim.state == SC_RID_PLAY);
-    CHECK("groove duck: off while AUTO yields", e.riddim.duck.target == SC_Q15_ONE && sc_ramp_gain(&e.riddim.duck) == SC_Q15_ONE);
-    CC10(SC_CC_GROOVE_MODE, 127); CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: CC111 ON, abort fades the riddim", e.groove.mode == SC_GROOVE_ON && e.clash.state == SC_CLASH_IDLE);
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: ON plays with the riddim", e.groove.playing && e.groove.starts == 1 && e.riddim.state == SC_RID_PLAY);
-    for (int b = 0; b < 16; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove duck: ON over the riddim caps it, CC107 kept", sc_ramp_gain(&e.riddim.duck) == SC_RIDDIM_DUCK_Q15
-          && e.riddim.pre.target == SC_RIDDIM_PRE_Q15);
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_NOTES_OFF, 0);
-    for (int b = 0; b < 1000; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove: all-notes-off fades it, quiet", sc_groove_quiet(&e.groove) && !e.groove.playing);
-    CHECK("groove duck: released after the groove stops", e.riddim.duck.target == SC_Q15_ONE && sc_ramp_gain(&e.riddim.duck) == SC_Q15_ONE);
-    CC10(SC_CC_CLASH_ABORT, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
-    for (int b = 0; b < 16; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove duck: back on with the next round", e.groove.playing && sc_ramp_gain(&e.riddim.duck) == SC_RIDDIM_DUCK_Q15);
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("groove duck: panic reopens it at once", !e.groove.playing && sc_ramp_gain(&e.riddim.duck) == SC_Q15_ONE
-          && e.riddim.duck.target == SC_Q15_ONE && panic_settled(&e, out));
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
-    CHECK("groove duck: init open", e.riddim.duck.target == SC_Q15_ONE && sc_ramp_gain(&e.riddim.duck) == SC_Q15_ONE);
-    #undef CC10
-}
-
-static int gtr_run(sc_guitar *g, uint32_t blocks, int *peak, int *step)   // blocks until quiet (0: still sounding)
-{
-    static int32_t acc[SC_BLOCK]; int prev = 0; *peak = *step = 0;
-    for (uint32_t b = 0; b < blocks; b++) {
-        memset(acc, 0, sizeof acc); sc_guitar_render(g, acc, SC_BLOCK);
-        for (unsigned i = 0; i < SC_BLOCK; i++) {
-            int a = acc[i] < 0 ? -acc[i] : acc[i], d = acc[i] - prev; d = d < 0 ? -d : d;
-            if (a > *peak) *peak = a;
-            if (d > *step) *step = d;
-            prev = acc[i];
-        }
-        if (sc_guitar_quiet(g)) return (int)b + 1;
-    }
-    return 0;
-}
-
-static void test_guitar(void)   // Slice 7: the groove's skank / stuck-line guitar chop
-{
-    static sc_synth sy; static sc_guitar k; static sc_groove g;
-    static const uint8_t am[SC_GUITAR_NOTES] = { 64, 69, 72 }, rest[SC_GUITAR_NOTES] = { 0, 0, 0 };
-    int peak, step, r;
-    sc_synth_init(&sy, 44100); sc_guitar_init(&k, sy.inc_tab);
-    CHECK("guitar: idle quiet", sc_guitar_quiet(&k) && gtr_run(&k, 1, &peak, &step) == 1 && !peak);
-    sc_guitar_chop(&k, am, 0); sc_guitar_chop(&k, rest, 100); sc_guitar_line(&k, 0, 100);
-    CHECK("guitar: velocity 0, rests ignored", sc_guitar_quiet(&k) && !k.hits[SC_GTR_CHOP] && !k.hits[SC_GTR_LINE]);
-    sc_guitar_chop(&k, am, 127); r = gtr_run(&k, 400, &peak, &step);
-    printf("   guitar chop: peak %d, step %d\n", peak, step);
-    CHECK("guitar: chop -24..-17 dBFS, staccato, ramped", r && (uint32_t)r * SC_BLOCK <= SC_GUITAR_DECAY + 4u * SC_BLOCK
-          && peak > 2000 && peak <= 4600 && step < 4000 && k.hits[SC_GTR_CHOP] == 1);
-    sc_guitar_line(&k, 57, 127); r = gtr_run(&k, 400, &peak, &step);
-    printf("   guitar line: peak %d, step %d\n", peak, step);
-    CHECK("guitar: stuck line <= -22 dBFS, muted", r && (uint32_t)r * SC_BLOCK <= SC_LINE_DECAY + 4u * SC_BLOCK
-          && peak > 800 && peak <= 2600 && k.hits[SC_GTR_LINE] == 1);
-    sc_guitar_chop(&k, am, 127); gtr_run(&k, 2, &peak, &step); sc_guitar_release(&k); r = gtr_run(&k, 400, &peak, &step);
-    CHECK("guitar: a groove stop chokes it in ~6 ms", r && (uint32_t)r * SC_BLOCK <= 4u * SC_RAMP_LEN + 3u * SC_BLOCK);
-    sc_ramp_set(&k.level, 0); sc_guitar_chop(&k, am, 127); gtr_run(&k, 200, &peak, &step);
-    CHECK("guitar: CC115 level 0 mutes it", !peak);
-    sc_ramp_set(&k.level, SC_Q15_ONE); sc_guitar_chop(&k, am, 127); sc_guitar_line(&k, 57, 127); gtr_run(&k, 3, &peak, &step);
-    sc_guitar_silence(&k);
-    CHECK("guitar: silence is immediate", sc_guitar_quiet(&k) && gtr_run(&k, 1, &peak, &step) == 1 && !peak);
-    // in the groove: chop / line steps per pattern, never on the organ's skank; 17 bars with and without it
-    static const uint16_t want_chop[SC_GROOVE_PATS] = { 0x2020, 0x2020 }, want_line[SC_GROOVE_PATS] = { 0x0202, 0x0808 };
-    for (uint8_t pat = 0; pat < SC_GROOVE_PATS; pat++) {
-        int gp[2] = { 0, 0 }; uint32_t clips = 0;
-        for (int with = 0; with < 2; with++) {
-            static int16_t dry[SC_BLOCK]; uint16_t chop = 0, line = 0, skank = 0; uint32_t lc = 0, ll = 0, lk = 0;
-            sc_groove_init(&g, sy.inc_tab, 44100); sc_groove_set_pat(&g, pat); sc_groove_start(&g, 0);
-            if (!with) sc_ramp_set(&g.guitar.level, 0);
-            uint32_t nblk = (uint32_t)((uint64_t)17u * 2u * 44100u / SC_BLOCK);
-            for (uint32_t b = 0; b < nblk; b++) {
-                uint32_t tick = (uint32_t)((uint64_t)b * SC_BLOCK * 48u / 44100u);
-                sc_groove_tick(&g, tick);
-                uint32_t st = (g.steps - 1u) % SC_GROOVE_STEPS;
-                if (g.steps <= SC_GROOVE_STEPS) {      // the first bar: which steps each lane fired on
-                    if (g.guitar.hits[SC_GTR_CHOP] != lc) { chop |= (uint16_t)(1u << st); lc = g.guitar.hits[SC_GTR_CHOP]; }
-                    if (g.guitar.hits[SC_GTR_LINE] != ll) { line |= (uint16_t)(1u << st); ll = g.guitar.hits[SC_GTR_LINE]; }
-                    if (g.organ.hits[SC_SKANK_LANE] != lk) { skank |= (uint16_t)(1u << st); lk = g.organ.hits[SC_SKANK_LANE]; }
-                }
-                memset(dry, 0, sizeof dry); sc_groove_mix(&g, dry, SC_BLOCK, &clips);
-                for (unsigned i = 0; i < SC_BLOCK; i++) { int a = dry[i] < 0 ? -dry[i] : dry[i]; if (a > gp[with]) gp[with] = a; }
-            }
-            if (with) {
-                CHECK(pat ? "guitar: steppers chops a 16th after 2 and 4, line on 3 / 11" : "guitar: one drop chops a 16th after 2 and 4, line on 1 / 9",
-                      chop == want_chop[pat] && line == want_line[pat] && g.guitar.hits[SC_GTR_CHOP] == 34 && g.guitar.hits[SC_GTR_LINE] == 34);
-                CHECK("guitar: never on the organ's skank", !(chop & skank) && skank);
-                sc_groove_stop(&g); for (int b = 0; b < 400; b++) { memset(dry, 0, sizeof dry); sc_groove_mix(&g, dry, SC_BLOCK, &clips); }
-                CHECK("guitar: groove stop chokes it, groove quiet", sc_guitar_quiet(&g.guitar) && sc_groove_quiet(&g));
-                sc_groove_start(&g, 0); sc_groove_tick(&g, 48); sc_groove_silence(&g);
-                CHECK("guitar: groove silence (panic) takes it", sc_guitar_quiet(&g.guitar) && sc_groove_quiet(&g));
-            }
-        }
-        printf("   guitar pat %u: groove peak %d without, %d with (%d LSB)\n", pat, gp[0], gp[1], gp[1] - gp[0]);
-        CHECK(pat ? "guitar: steppers 17 bars, no dry clip, under the knee, +< 0.5 dB" : "guitar: one drop 17 bars, no dry clip, <= -5.3 dBFS, +< 0.5 dB",
-              !clips && gp[1] < (pat ? SC_SOFT_KNEE : 17760) && gp[1] * 100 < gp[0] * 106);
-    }
-}
-
-static void test_section(void)   // after test_bank: round-section callouts / stabs from the fixture bank
-{
-    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
-    sc_bank ok, none; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES); sc_bank_load(&none, 0, 0);
-    sc_section_bank(&e.section, &ok);
-    CHECK("section: slots are the bank's non-loop entries (the kick twice)", e.section.callout == 0 && e.section.stab == 0);
-    sc_section_bank(&e.section, &none);
-    CHECK("section: empty bank, no slots", e.section.callout == SC_SECTION_NONE && e.section.stab == SC_SECTION_NONE);
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
-    #define PHRASE_BLOCKS 11025                     // 4 bars at 120 BPM: 8 s of blocks
-    // absent bank: cues counted, silent; the groove (AUTO) still plays the round
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: no bank, the callout is missing, silent", !e.section.callouts && e.section.missing == 1 && sc_section_quiet(&e.section));
-    for (int b = 0; b < PHRASE_BLOCKS + 8; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: no bank, the phrase stab is missing, silent", !e.section.stabs && e.section.missing == 2 && sc_section_quiet(&e.section) && e.groove.playing);
-    // the fixture bank: a callout on the round start, a stab on each phrase downbeat after it
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok);
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
-    uint32_t t0 = e.clash.t0; sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: round start fires the callout", e.section.callouts == 1 && !e.section.stabs && e.section.shot.played == 1 && e.section.on);
-    uint32_t at = 0; int peak = 0;
-    for (int b = 0; b < 2 * PHRASE_BLOCKS + 8; b++) {
-        uint32_t was = e.section.stabs; sc_engine_render(&e, out, SC_BLOCK);
-        if (e.section.stabs != was && !at) at = e.clock.tick - t0;
-        for (unsigned i = 0; i < SC_BLOCK; i++) { int a = out[i] < 0 ? -out[i] : out[i]; if (a > peak) peak = a; }
-    }
-    CHECK("section: a stab on each phrase downbeat (bars 5, 9)", e.section.stabs == 2 && at >= SC_SECTION_PHRASE && at <= SC_SECTION_PHRASE + 1u);
-    CHECK("section: cues with the riddim, nothing clipped", !e.dry_clips && !e.bus.clips && e.riddim.state == SC_RID_PLAY);
-    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
-    uint32_t sp = e.shot.played;
-    for (int b = 0; b < PHRASE_BLOCKS + 8; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: stabs never steal the stamp's player", e.section.stabs == 3 && e.shot.played == sp && sp >= 1);
-    play_until(&e, SC_CLASH_JUDGE, out);
-    CHECK("section: round end stops the timer", !e.section.on);
-    uint32_t miss = e.section.missing, pl = e.section.shot.played;
-    CC10(SC_CC_SECTION_LEVEL, 0); CC10(SC_CC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: CC116 level 0, the callout skipped (counted)", e.section.level.target == 0 && e.section.callouts == 1
-          && e.section.missing == miss + 1u && e.section.shot.played == pl);
-    CC10(SC_CC_SECTION_LEVEL, 127);
-    for (int b = 0; b < PHRASE_BLOCKS + 8; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: CC116 unity, the phrase stab again", e.section.level.target == SC_Q15_ONE && e.section.stabs == 4);
-    CC10(SC_CC_CLASH_RELOAD, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: reload stops it (timer off, ramped)", !e.section.on);
-    play_until(&e, SC_CLASH_PLAYING, out); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: the pull-up's restart calls out again", e.section.callouts == 2 && e.section.on);
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ALL_SOUND_OFF, 0); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("section: panic silences it at once", sc_section_quiet(&e.section) && !e.section.on && panic_settled(&e, out));
-    sc_engine_bank(&e, &none); sc_section_start(&e.section, e.clock.tick);
-    CHECK("section: bank pulled, start falls back silent", sc_section_quiet(&e.section) && e.section.callouts == 2);
-    #undef PHRASE_BLOCKS
-    #undef CC10
 }
 
 // Bluetooth audio in (btin.h): a writer fills the ring, the reader mixes into a dry block
@@ -1714,10 +874,10 @@ static void test_btin(void)
     CHECK("btin fold: negative full scale, no wrap", d[99] == sc_mul_q15(sc_mul_q15(-32768, SC_Q15_ONE), SC_BTIN_Q15) && d[99] <= -16383 && clips == 0);
     bt_fill(&b, 32767, 32767, 32); for (unsigned i = 0; i < 32; i++) d[i] = 30000; sc_btin_mix(&b, d, 32, &clips);
     CHECK("btin saturation: hot dry block clips at full scale, counted", d[31] == 32767 && clips > 0);
-    // CC 107 ceiling: the groove duck caps -6 dB nominal at the CC 107 = 32 level (-12 dB)
-    sc_btin_duck(&b, 1); bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips);
-    CHECK("btin duck: capped at the CC 107 = 32 ceiling", sc_ramp_gain(&b.duck) == SC_RIDDIM_DUCK_Q15 && d[255] == sc_mul_q15(20000, SC_RIDDIM_DUCK_Q15));
-    sc_btin_duck(&b, 0); for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    // HOLD (the dropout's silence): shut within its ramp
+    sc_btin_duck(&b, SC_BTIN_HOLD); for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
+    CHECK("btin duck: HOLD shuts it", sc_ramp_gain(&b.duck) == 0 && !d[255]);
+    sc_btin_duck(&b, SC_BTIN_OPEN); for (int k = 0; k < 40; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
     CHECK("btin duck: reopens to nominal", d[255] == sc_mul_q15(20000, SC_BTIN_Q15));
     // panic: buffered frames dropped, gain to 0 over SC_RAMP_LEN even with new frames coming
     bt_fill(&b, 20000, 20000, 200); sc_btin_panic(&b);
@@ -1728,11 +888,10 @@ static void test_btin(void)
     sc_btin_open(&b); bt_fill(&b, 20000, 20000, 128); bt_mix0(&b, d, 128, &clips);
     CHECK("btin open: back to nominal", d[127] == sc_mul_q15(20000, SC_BTIN_Q15));
 
-    // engine: mixed into dry after the section; MASTER, mute, CC 120 and the groove duck all reach it
+    // engine: mixed into dry; MASTER, mute and CC 120 all reach it
     static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK]; uint32_t ph = 0; int pk = 0;
-    sc_bank none; sc_bank_load(&none, 0, 0);
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
     sc_btin_init(&b, ring, 256); sc_engine_attach_btin(&e, &b);
     for (int k = 0; k < 64; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
     pk = bt_peak(out, SC_BLOCK);   // 4000 nominal. Upper bound 4450 (was 4100, before the drift filter): asrc.h's 16-tap
@@ -1762,10 +921,6 @@ static void test_btin(void)
     CHECK("btin CC 120: silent, BT gain 0 through the hold", shut && !e.hold && sc_ramp_done(&e.tail));
     for (int k = 0; k < 16; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
     CHECK("btin CC 120: reopens with the master", !e.hold && b.gain.target == SC_BTIN_Q15 && bt_peak(out, SC_BLOCK) >= 3900);
-    sc_groove_start(&e.groove, e.clock.tick);
-    for (int k = 0; k < 16; k++) { bt_square(&b, SC_BLOCK, &ph); sc_engine_render(&e, out, SC_BLOCK); }
-    CHECK("btin engine: groove ducks it with the riddim", e.groove.playing && sc_ramp_gain(&b.duck) == SC_RIDDIM_DUCK_Q15
-          && b.duck.target == e.riddim.duck.target);
     sc_engine_panic(&e); sc_engine_attach_btin(&e, 0);
 }
 
@@ -2164,9 +1319,8 @@ static void test_clocksrc(void)
 static void test_clash_mode(void)
 {
     static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
-    sc_bank none; sc_bank_load(&none, 0, 0);
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
     CC10X(SC_CC_CLASH_MODE, 127); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("clash mode: CC 118 turns it on while idle", e.clash.cfg.chain == 1);
     for (int b = 0; b < 1000; b++) sc_engine_render(&e, out, SC_BLOCK);   // off the bar line: tick 21
@@ -2177,10 +1331,9 @@ static void test_clash_mode(void)
           && v0 >= go + e.clash.cfg.arm_ticks && v0 < go + e.clash.cfg.arm_ticks + SC_CLASH_BAR && e.clash.side == 0 && e.clash.round == 0);
     CC10X(SC_CC_CLASH_MODE, 0); sc_engine_render(&e, out, SC_BLOCK);
     CHECK("clash mode: CC 118 refused mid-clash (counted)", e.clash.cfg.chain == 1 && e.clash.rejected == 1);
-    uint32_t starts = e.groove.starts;
     for (int b = 0; b < 100000 && e.clash.round == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
     CHECK("clash mode: 16 bars on, side B's volley, no JUDGE between", e.clash.state == SC_CLASH_PLAYING && e.clash.side == 1
-          && e.clash.round == 1 && last_go(&e.clash) == v0 + 16u * SC_CLASH_BAR && e.groove.starts == starts + 1);
+          && e.clash.round == 1 && last_go(&e.clash) == v0 + 16u * SC_CLASH_BAR);
     for (int b = 0; b < 400; b++) sc_engine_render(&e, out, SC_BLOCK);
     CC10X(SC_CC_CLASH_RELOAD, 127); play_until(&e, SC_CLASH_RELOAD, out); play_until(&e, SC_CLASH_PLAYING, out);
     const uint32_t pu = last_go(&e.clash);
@@ -2216,60 +1369,6 @@ static void test_clash_mode(void)
     sc_engine_panic(&e);
     CHECK("clash mode: a panic ends it, Clash mode and the source kept", e.clash.state == SC_CLASH_IDLE && e.clash.cfg.chain && e.csrc.src == SC_CLK_USB);
     #undef RT
-}
-
-static void test_crate(void)
-{
-    static sc_crate c, d;
-    sc_crate_fill(&c, 0, 1);
-    CHECK("patrec crate: no bank, empty: NONE", c.n == 0 && sc_crate_pull(&c) == SC_CRATE_NONE);
-    c.n = 5; for (uint8_t i = 0; i < 5; i++) c.idx[i] = (uint8_t)(10 + i);
-    c.last = SC_CRATE_NONE; sc_crate_seed(&c, 1234);
-    d = c; const uint32_t deals = c.deals;
-    uint32_t seen = 0; uint8_t first[5]; int ok = 1;
-    for (int i = 0; i < 5; i++) { uint8_t x = sc_crate_pull(&c); first[i] = x; ok &= x >= 10 && x < 15 && !(seen >> (x - 10) & 1u); seen |= 1u << (x - 10); }
-    CHECK("patrec crate: a deal pulls every riddim once, none repeated", ok && seen == 0x1Fu && sc_crate_left(&c) == 0 && c.deals == deals);
-    int same = 1; for (int i = 0; i < 5; i++) same &= sc_crate_pull(&d) == first[i];
-    CHECK("patrec crate: the same seed deals the same order (deterministic)", same);
-    int back2back = 0, full = 1; uint8_t prev = first[4];
-    for (int deal = 0; deal < 50; deal++) {
-        seen = 0;
-        for (int i = 0; i < 5; i++) { uint8_t x = sc_crate_pull(&c); if (i == 0 && x == prev) back2back++; seen |= 1u << (x - 10); prev = x; }
-        full &= seen == 0x1Fu;
-    }
-    CHECK("patrec crate: exhausted, it reshuffles: 50 deals, each complete, never a repeat across the seam", full && !back2back && c.deals == deals + 50u);
-    sc_crate_seed(&d, 99); int diff = 0; sc_crate e2 = d; sc_crate_seed(&e2, 1234);
-    for (int i = 0; i < 5; i++) diff |= sc_crate_pull(&d) != sc_crate_pull(&e2);
-    CHECK("patrec crate: another seed, another order", diff);
-    c.n = 1; c.idx[0] = 7; c.last = 7; sc_crate_seed(&c, 5);
-    CHECK("patrec crate: a crate of one plays it every time", sc_crate_pull(&c) == 7 && sc_crate_pull(&c) == 7);
-    sc_bank ok2; sc_bank_load(&ok2, bank_raw, SC_RIDDIM_BYTES); sc_crate_fill(&c, &ok2, 3);
-    unsigned loops = 0; sc_sample x;
-    for (uint32_t i = 0; i < ok2.count; i++) loops += sc_bank_get(&ok2, i, &x) && (x.flags & SC_BANK_LOOP);
-    CHECK("patrec crate: filled with the bank's loops only", c.n == loops && loops >= 1 && !c.skipped);
-    // the engine: a pull before each volley's start, so the start plays and tracks it
-    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok2); e.clash.cfg.chain = 1;
-    CC10X(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
-    CHECK("round lock: round 1's A volley plays deal slot 0", e.crate.idx[0] == e.riddim.idx && e.clash.cfg.riddim == e.crate.idx[0]
-          && e.crate.last == e.crate.idx[0] && e.riddim.missing == 0 && !e.clash.repeats);
-    for (int b = 0; b < 100000 && e.clash.round == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("round lock: side B answers on slot 0, no repeat penalty", e.clash.side == 1 && e.clash.state == SC_CLASH_PLAYING
-          && e.clash.cfg.riddim == e.crate.idx[0] && !e.clash.repeats && !e.clash.pen[1]);
-    play_until(&e, SC_CLASH_JUDGE, out); CC10X(SC_CC_CLASH_VERDICT, 2); play_until(&e, SC_CLASH_PLAYING, out);
-    CHECK("round lock: round 2 plays slot 1 (wrapping)", e.clash.round == 2 && e.clash.side == 0 && e.clash.cfg.riddim == e.crate.idx[1u % e.crate.n]
-          && e.clash.repeats == (e.crate.n == 1u));
-    { static sc_engine z; sc_bank none; sc_bank_load(&none, 0, 0);
-      sc_engine_init(&z, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&z, &none); z.clash.cfg.chain = 1;
-      sc_crate zc = z.crate; CHECK("round lock: an empty crate slots NONE", sc_crate_slot(&zc, 3) == SC_CRATE_NONE); }
-    // live DAW MIDI in: the round-locked deal and the A-to-B NEXT are held (counted), the riddim playing stays
-    sc_engine_live(&e, 1); const uint8_t keep = e.riddim.idx; const uint32_t lh = e.handoff.held[SC_HO_LIVE];
-    play_until(&e, SC_CLASH_JUDGE, out); CC10X(SC_CC_CLASH_VERDICT, 2); play_until(&e, SC_CLASH_PLAYING, out);
-    for (int b = 0; b < 100000 && e.clash.side == 0; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("live: the crate deal held, the riddim stays, the side handoff held as LIVE", e.live_held >= 1u && e.riddim.idx == keep
-          && e.handoff.held[SC_HO_LIVE] > lh && e.handoff.why == SC_HO_LIVE);
-    sc_engine_live(&e, 0);
 }
 
 static void bt_feed(sc_btin *b, uint32_t n) { bt_fill(b, 8000, 8000, n); }
@@ -2331,51 +1430,47 @@ static void test_live_bt(void)   // hw 2026-12-21: a paused phone's silent frame
           && e.live_muted == 1 && act == 1);
 }
 
-static void test_tune(void)   // Clash mode: the Bluetooth stream as the volley's tune, the synth groove's fallback
+static void test_tune(void)   // Clash mode: the Bluetooth stream as the volley's tune; a dropout held silent, faded back
 {
     static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
-    sc_bank none; sc_bank_load(&none, 0, 0);
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); e.clash.cfg.chain = 1;
     sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
     bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);   // ~0.7 s clean
+    CHECK("tune: no clash: NONE", e.tune == SC_TUNE_NONE);
     CC10X(SC_CC_CLASH_START, 127); tune_run(&e, out, 1, 1);
     CHECK("tune: GO with the stream running clean: it is the tune", e.tune == SC_TUNE_BT);
     while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 100, 1);
-    CHECK("tune: the volley starts with no groove (the stream plays it)", !e.groove.playing && !e.groove.starts && !b.starved);
+    CHECK("tune: the volley plays the stream, open", b.duck.target == SC_Q15_ONE && !b.starved);
     tune_run(&e, out, 64, 0);         // the ring drains (~46 ms) ...
     for (int i = 0; i < 2000 && e.tune == SC_TUNE_BT; i++) tune_run(&e, out, 1, 0);
-    CHECK("tune: the fallback waits out the grace (250 ms starved)", e.bt_dry >= SC_TUNE_GRACE(44100u) && e.bt_dry < SC_TUNE_GRACE(44100u) + SC_BLOCK);
-    const uint32_t at = e.tune_at;
-    CHECK("tune: starved past the grace: the synth falls back, on the next beat", e.tune == SC_TUNE_SYNTH && e.tune_falls == 1
-          && e.tune_pending == 1 && at % SC_PPQN == 0);
-    tune_run(&e, out, 1400, 0);       // a beat at 120 BPM
-    CHECK("tune: the groove comes in on the beat, the stream held silent", e.groove.playing && e.groove.t0 == at && b.duck.target == 0 && !e.tune_pending);
-    int max = 0; for (int i = 0; i < 2000; i++) { tune_run(&e, out, 1, 0); for (unsigned j = 0; j < SC_BLOCK; j++) { int a = out[j] < 0 ? -out[j] : out[j]; if (a > max) max = a; } }
-    CHECK("tune: the fallback is audible and clean", max > 4000 && !e.dry_clips && !e.bus.clips);
+    CHECK("tune: the drop waits out the grace (250 ms starved)", e.bt_dry >= SC_TUNE_GRACE(44100u) && e.bt_dry < SC_TUNE_GRACE(44100u) + SC_BLOCK);
+    CHECK("tune: starved past the grace: DROP, held silent, the round runs on", e.tune == SC_TUNE_DROP && e.tune_falls == 1
+          && e.clash.state == SC_CLASH_PLAYING);
+    tune_run(&e, out, 2, 0);
+    CHECK("tune: the stream's duck shut (HOLD)", b.duck.target == 0);
     bt_feed(&b, 2048); tune_run(&e, out, 700, 1);   // back: ~0.5 s clean
-    CHECK("tune: the stream back clean: a hand-back pending on the next bar", e.tune == SC_TUNE_SYNTH && e.tune_pending == 2 && e.tune_at % SC_CLASH_BAR == 0);
+    CHECK("tune: the stream back clean: a fade back pending on the next bar", e.tune == SC_TUNE_DROP && e.tune_pending == 2
+          && e.tune_at % SC_CLASH_BAR == 0 && b.duck.target == 0);
     tune_run(&e, out, 30, 0); tune_run(&e, out, 2756 / 8 + 30, 0);
-    CHECK("tune: it drops again before the bar: the synth carries on", e.tune == SC_TUNE_SYNTH && !e.tune_pending && e.groove.playing);
+    CHECK("tune: it drops again before the bar: still held", e.tune == SC_TUNE_DROP && !e.tune_pending && b.duck.target == 0);
     bt_feed(&b, 2048);
     for (int i = 0; i < 6000 && e.tune != SC_TUNE_BT; i++) tune_run(&e, out, 1, 1);
-    CHECK("tune: on the bar line the stream takes the tune back, the groove fades", e.tune == SC_TUNE_BT && e.tune_backs == 1 && !e.groove.playing
-          && e.clock.tick % SC_CLASH_BAR < 2u);
+    CHECK("tune: on the bar line the stream fades back in", e.tune == SC_TUNE_BT && e.tune_backs == 1 && e.clock.tick % SC_CLASH_BAR < 2u);
     tune_run(&e, out, 200, 1);
-    CHECK("tune: the stream fades back in (unducked)", b.duck.target == SC_Q15_ONE && !b.starved);
+    CHECK("tune: the stream back open (ramped)", b.duck.target == SC_Q15_ONE && sc_ramp_gain(&b.duck) == SC_Q15_ONE && !b.starved);
     const uint32_t r0 = e.clash.round;
     for (int i = 0; i < 100000 && e.clash.round == r0; i++) tune_run(&e, out, 1, 1);
-    CHECK("tune: the next volley keeps the stream as its tune", e.tune == SC_TUNE_BT && !e.groove.playing && e.tune_falls == 1);
+    CHECK("tune: the next volley keeps the stream as its tune", e.tune == SC_TUNE_BT && e.tune_falls == 1);
     for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 2, 0);
-    CHECK("tune: the clash over: back to BANK, the stream released", e.tune == SC_TUNE_BANK && b.duck.target != 0);
-    // with the stream absent from GO: v0.2's riddim / groove, no fallback counted
-    CC10X(SC_CC_CLASH_VERDICT, 2); tune_run(&e, out, 1, 0);
+    CHECK("tune: the clash over: NONE, the stream released", e.tune == SC_TUNE_NONE && b.duck.target != 0);
+    CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 1, 0);
     tune_run(&e, out, 3000, 0); CC10X(SC_CC_CLASH_START, 127); tune_run(&e, out, 1, 0);
     while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 0);
     tune_run(&e, out, 1, 0);
-    CHECK("tune: no stream at GO: BANK, the groove plays (empty bank)", e.tune == SC_TUNE_BANK && e.groove.playing && e.tune_falls == 1);
+    CHECK("tune: no stream at GO: NONE, the round on the clock, no drop counted", e.tune == SC_TUNE_NONE && e.tune_falls == 1);
 }
 
 // ---- Clash mode v2 slice 1: turn-handoff crate pulls (AVRCP NEXT gated to volley boundaries / re-pulls) ----
@@ -2387,9 +1482,9 @@ static void ho_cmd(sc_midi_router *r, const sc_engine *e, uint8_t cmd)
 // the Space Echo's tail rings on; the bus HPF is the preamp's other half, still a bus insert
 static void test_kill_pre_fx(void)
 {
-    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK]; sc_bank none; sc_bank_load(&none, 0, 0);
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
     sc_event n = { 0, SC_EV_NOTE_ON, 0, SC_PORT_LOCAL, 48, 110, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &n);
     CC10X(SC_CC_ECHO_SEND, 127); tune_run(&e, out, 300, 0);
     int32_t pk = 0, ret = 0; for (uint32_t i = 0; i < SC_BLOCK; i++) { pk |= e.dry[i]; ret |= e.fx_ret[i]; }
@@ -2457,12 +1552,11 @@ static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fade
     sc_midi_init(&r, 0x07, 0, 0xFFFF); sc_midi_set_track_chan(&r, SC_TRACK_FX, 3); sc_evq_pop(&r.in, &ev);
     CHECK("stage c: siren / phaser CCs gated to the FX channel", sc_midi_tracks_of(&r, 3, SC_EV_CC, SC_CC_DSIREN) == 1u << SC_TRACK_FX
           && !sc_midi_tracks_of(&r, 9, SC_EV_CC, SC_CC_DSIREN) && sc_midi_tracks_of(&r, 3, SC_EV_CC, SC_CC_PHASER_DEPTH) == 1u << SC_TRACK_FX
-          && !sc_midi_tracks_of(&r, 9, SC_EV_CC, SC_CC_PHASER_RATE) && sc_cc_fx(SC_CC_DSIREN_LEVEL) && !sc_cc_fx(SC_CC_RIDDIM_PRE));
+          && !sc_midi_tracks_of(&r, 9, SC_EV_CC, SC_CC_PHASER_RATE) && sc_cc_fx(SC_CC_DSIREN_LEVEL) && !sc_cc_fx(SC_CC_SLAM));
     // the engine: the siren into the sends, the combo (BT the source, as test_handoff)
     static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin bt; int16_t out[SC_BLOCK];
-    sc_bank none; sc_bank_load(&none, 0, 0);
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); e.clash.cfg.chain = 1;
     sc_btin_init(&bt, ring, 4096); sc_engine_attach_btin(&e, &bt); bt_feed(&bt, 2048); tune_run(&e, out, 1000, 1);
     CC10X(SC_CC_ECHO_SEND, 127); CC10X(SC_CC_DSIREN, 127); tune_run(&e, out, 200, 1);
     int ret = 0; for (uint32_t i = 0; i < SC_BLOCK; i++) ret |= e.fx_ret[i] != 0;
@@ -2475,17 +1569,17 @@ static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fade
     CHECK("sfx: CC 42 at 0 stops it", sc_sfx_quiet(&e.sfx));
     const uint32_t rq = e.handoff.req;
     CC10X(SC_CC_REWIND, 127); CC10X(SC_CC_REWIND, 0); tune_run(&e, out, 2, 1);   // CC 92 (FX CCs follow the shots)
-    CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
+    CC10X(SC_CC_SLAM, 0); CC10X(SC_CC_SLAM, 127); tune_run(&e, out, 2, 1);
     CHECK("combo: CC 92 REWIND then a fader slam between volleys: one NEXT now", e.scrub.rewinds == 1 && e.combos == 1 && !e.combo_pending
           && e.handoff.req == rq + 1u);
     ho_cmd(&r, &e, SC_CLASH_REWIND); tune_run(&e, out, 2, 1); sc_engine_live(&e, 1);
     const uint32_t hl = e.handoff.held[SC_HO_LIVE];
-    CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1); sc_engine_live(&e, 0);
+    CC10X(SC_CC_SLAM, 0); CC10X(SC_CC_SLAM, 127); tune_run(&e, out, 2, 1); sc_engine_live(&e, 0);
     CHECK("combo: under live MIDI the NEXT is held (LIVE, counted)", e.combos == 2 && e.handoff.req == rq + 1u && e.handoff.held[SC_HO_LIVE] == hl + 1u);
-    CC10X(SC_CC_RIDDIM_PRE, 0); tune_run(&e, out, 2, 1); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
+    CC10X(SC_CC_SLAM, 0); tune_run(&e, out, 2, 1); CC10X(SC_CC_SLAM, 127); tune_run(&e, out, 2, 1);
     CHECK("combo: a slam with no REWIND before it: nothing", e.combos == 2 && e.handoff.req == rq + 1u);
     ho_cmd(&r, &e, SC_CLASH_REWIND); tune_run(&e, out, 2, 1); while (e.clock.tick - e.combo_rw_at <= SC_COMBO_TICKS) tune_run(&e, out, 1, 1);   // > a bar later
-    CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
+    CC10X(SC_CC_SLAM, 0); CC10X(SC_CC_SLAM, 127); tune_run(&e, out, 2, 1);
     CHECK("combo: a slam past the bar after the REWIND: nothing", e.combos == 2 && e.handoff.req == rq + 1u);
     CC10X(SC_CC_CLASH_START, 127); while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 50, 1); const uint32_t r2 = e.handoff.req; e.combo_pending = 1; tune_run(&e, out, 50, 1);
@@ -2499,7 +1593,7 @@ static void test_stage_c(void)   // the phaser, the dub siren, the REWIND + fade
     CHECK("combo: CC 92 REWIND in a reload: held (RELOAD), not armed", e.clash.state == SC_CLASH_RELOAD && e.combo_rw_at == rw0
           && e.scrub.held[SC_HO_RELOAD] == sr + 1u);
     e.combo_armed = 1; e.combo_rw_at = e.clock.tick;   // as if accepted just before the reload
-    CC10X(SC_CC_RIDDIM_PRE, 0); CC10X(SC_CC_RIDDIM_PRE, 127); tune_run(&e, out, 2, 1);
+    CC10X(SC_CC_SLAM, 0); CC10X(SC_CC_SLAM, 127); tune_run(&e, out, 2, 1);
     CHECK("combo: slam in a reload: the NEXT held (RELOAD, counted), the combo dropped", e.clash.state == SC_CLASH_RELOAD
           && e.combos == c3 + 1u && !e.combo_pending && !e.combo_armed && e.handoff.req == r3 && e.handoff.held[SC_HO_RELOAD] == hr + 1u);
     tune_run(&e, out, 4, 1);
@@ -2528,9 +1622,8 @@ static void test_handoff(void)
           && sc_handoff_gate(0, 0, 1, SC_SRC_USB) == SC_HO_NOT_BT && sc_handoff_gate(0, 0, 1, SC_SRC_SYNTH) == SC_HO_NOT_BT
           && sc_handoff_gate(0, 0, 1, SC_SRC_BT) == SC_HO_OK);
     static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
-    sc_bank none; sc_bank_load(&none, 0, 0);
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); e.clash.cfg.chain = 1;
     sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
     static sc_bpm hb; sc_engine_attach_bpm(&e, &hb);   // (no CPU2: held, so only a skip restarts it)
     CHECK("handoff: nothing asked at boot, no USB in", e.handoff.req == 0 && !e.usb_live && sc_engine_source(&e) == SC_SRC_SYNTH);
@@ -2565,16 +1658,16 @@ static void test_handoff(void)
     for (int i = 0; i < 100000 && e.clash.state != SC_CLASH_PLAYING; i++) tune_run(&e, out, 1, 1);
     tune_run(&e, out, 500, 1);
     CHECK("handoff: ... and nothing more inside the volley", e.handoff.req == 1);
-    // synth fallback: the stream starves; the next boundary is no handoff
-    for (int i = 0; i < 4000 && e.tune != SC_TUNE_SYNTH; i++) tune_run(&e, out, 1, 0);
-    CHECK("handoff: the stream starved: the synth is the source", e.tune == SC_TUNE_SYNTH && sc_engine_source(&e) == SC_SRC_SYNTH);
+    // a dropout: the stream starves, held silent; the next boundary is no handoff
+    for (int i = 0; i < 4000 && e.tune != SC_TUNE_DROP; i++) tune_run(&e, out, 1, 0);
+    CHECK("handoff: the stream starved: dropped, no stream the source", e.tune == SC_TUNE_DROP && sc_engine_source(&e) == SC_SRC_SYNTH);
     uint32_t held = e.handoff.held[SC_HO_NOT_BT] + e.handoff.held[SC_HO_FADE];
     // (a pair is judged after side B's volley: a tie, and the next pair's start is the next handoff)
     for (int i = 0; i < 300000 && e.clash.round < 4; i++) {
         if (e.clash.state == SC_CLASH_JUDGE) CC10X(SC_CC_CLASH_VERDICT, 2);
         tune_run(&e, out, 1, 0);
     }
-    CHECK("handoff: the round's end on the synth fallback asks no NEXT (held back)", e.clash.round == 4 && e.handoff.req == 1
+    CHECK("handoff: the round's end in a dropout asks no NEXT (held back)", e.clash.round == 4 && e.handoff.req == 1
           && e.handoff.held[SC_HO_NOT_BT] + e.handoff.held[SC_HO_FADE] == held + 1u);
     // the stream back, but USB audio in present: USB has priority, no NEXT to the phone
     bt_feed(&b, 2048);
@@ -2631,7 +1724,7 @@ static void test_scrub(void)
     CHECK("scrub: BACK is one tap, once", hstep(&h, &s, 0, 0, 1) == SC_ACT_BACK && hstep(&h, &s, 5, 0, 1) == SC_ACT_NONE && h.st == SC_HOLD_IDLE);
     sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, 4);
     CHECK("scrub: REWIND presses, the duck window opens, the SFX hook counted",
-          hstep(&h, &s, 100, 1000, 1) == SC_ACT_PRESS && h.ticks == 96 && h.cap_ms == 4250 && sc_hold_duck(&h) && s.sfx == 1);
+          hstep(&h, &s, 100, 1000, 1) == SC_ACT_PRESS && h.ticks == 96 && h.cap_ms == 4250 && sc_hold_duck(&h) && s.pulls == 1);
     for (uint32_t t = 1; t < 96; t++) { uint8_t a = hstep(&h, &s, 100 + t * 21u, 1000 + t, 1); n += a == SC_ACT_REFRESH; ok &= a == SC_ACT_NONE || a == SC_ACT_REFRESH; }
     CHECK("scrub: 95 ticks held: one refresh at 1 s, no per-tick presses, no release", ok && n == 1 && h.refreshes == 1 && h.st == SC_HOLD_ON);
     CHECK("scrub: the 96th tick releases (TICKS)", hstep(&h, &s, 2116, 1096, 1) == SC_ACT_RELEASE && h.why == SC_REL_TICKS && sc_hold_duck(&h));
@@ -2666,9 +1759,8 @@ static void test_scrub(void)
     CHECK("scrub: every press taken has exactly one release (none lost)", h.presses == h.rel[SC_REL_TICKS] + h.rel[SC_REL_CAP] + h.rel[SC_REL_CANCEL] + h.rel[SC_REL_LINK]);
     // the engine's gate: between volleys only, never in a reload, the source BT; its own counters, not NEXT's
     static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
-    sc_bank none; sc_bank_load(&none, 0, 0);
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none); e.clash.cfg.chain = 1;
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); e.clash.cfg.chain = 1;
     sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
     sc_event ev = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_BACK, 0, SC_TRACK_GLOBAL };
     sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 0);
@@ -2679,7 +1771,7 @@ static void test_scrub(void)
           && e.scrub.backs == 1 && e.handoff.req == 0);
     ev.d1 = SC_CLASH_REWIND; ev.d2 = 4; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
     CHECK("scrub: REWIND idle: 4 beats = 96 ticks, the SFX hook", (e.scrub.req & 0xFFFFFFu) == ((uint32_t)SC_SCRUB_REWIND << 16 | 96u)
-          && e.scrub.rewinds == 1 && e.scrub.sfx == 1);
+          && e.scrub.rewinds == 1 && e.scrub.pulls == 1);
     uint32_t c0 = e.scrub.cancel, rq = e.scrub.req, rej = e.clash.rejected, tf = e.tune_falls;
     CC10X(SC_CC_CLASH_START, 127); tune_run(&e, out, 1, 1);
     CHECK("scrub: GO cancels a hold (START)", e.scrub.cancel == c0 + 1u);
@@ -2713,7 +1805,7 @@ static void test_scrub(void)
     #undef RT
 }
 // ---- Clash mode v2 slice 4: the A2DP duck while scrubbed, the record-rewind SFX ----
-static void test_scrub_duck(void)   // after test_bank: bank_raw holds the baked fixture (index 0: KICK, a one-shot)
+static void test_scrub_duck(void)   // the A2DP stream ducked while scrubbed; the pull-ups counted
 {
     // btin alone: down to -18 dB and back up, ramped (no step bigger than the DC's own ramp slope), the groove ceiling kept
     static int16_t ring[2 * 4096]; static sc_btin b; int16_t d[256], prev = 0; uint32_t clips = 0; int st = 0;
@@ -2726,21 +1818,17 @@ static void test_scrub_duck(void)   // after test_bank: bank_raw holds the baked
     for (int k = 0; k < 20; k++) { sc_btin_duck(&b, SC_BTIN_OPEN); bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); int m = max_step(d, 256, prev); prev = d[255]; st = m > st ? m : st; }
     CHECK("scrub duck: release ramps back to nominal", sc_ramp_gain(&b.duck) == SC_Q15_ONE && d[255] == open);
     CHECK("scrub duck: no click either way (each step under 1/16 of the level)", st > 0 && st < open / 16);
-    sc_btin_duck(&b, SC_BTIN_SCRUB); for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
-    sc_btin_duck(&b, SC_BTIN_CEIL);  for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
-    CHECK("scrub duck: released under a groove: up to the CC 107 = 32 ceiling, no further", sc_ramp_gain(&b.duck) == SC_RIDDIM_DUCK_Q15);
     sc_btin_duck(&b, SC_BTIN_HOLD);  for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
     sc_btin_duck(&b, SC_BTIN_SCRUB); for (int k = 0; k < 20; k++) { bt_fill(&b, 20000, 20000, 256); bt_mix0(&b, d, 256, &clips); }
     CHECK("scrub duck: from held silent, up to -18 dB (ramped)", sc_ramp_gain(&b.duck) == SC_SCRUB_DUCK_Q15 && b.duck.target == SC_SCRUB_DUCK_Q15);
 
-    // the engine reads scrub.duck each block: onset, release, USB in, the synth fallback's hold wins
+    // the engine reads scrub.duck each block: onset, release, USB in, a dropout's hold wins
     static sc_midi_router r; static sc_engine e; static sc_btin eb; static int16_t ering[2 * 4096]; int16_t out[SC_BLOCK];
-    sc_bank ok; sc_bank_load(&ok, bank_raw, SC_RIDDIM_BYTES);
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &ok); e.clash.cfg.chain = 1;
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); e.clash.cfg.chain = 1;
     sc_btin_init(&eb, ering, 4096); sc_engine_attach_btin(&e, &eb);
     bt_feed(&eb, 2048); tune_run(&e, out, 1000, 1);
-    CHECK("scrub duck: engine: open with no window", eb.duck.target == SC_Q15_ONE && e.scrub.sfx_idx == SC_SCRUB_SFX_NONE);
+    CHECK("scrub duck: engine: open with no window", eb.duck.target == SC_Q15_ONE);
     e.scrub.duck = 1; tune_run(&e, out, 1, 1);
     CHECK("scrub duck: engine: the window opens the duck on the next block", eb.duck.target == SC_SCRUB_DUCK_Q15);
     tune_run(&e, out, 50, 1);
@@ -2750,170 +1838,21 @@ static void test_scrub_duck(void)   // after test_bank: bank_raw holds the baked
     sc_engine_usb_in(&e, 0); tune_run(&e, out, 1, 1);
     e.scrub.duck = 0; tune_run(&e, out, 1, 1);
     CHECK("scrub duck: engine: the window cleared: released at once (ramped)", eb.duck.target == SC_Q15_ONE);
-    tune_run(&e, out, 200, 1);   // SC_RIDDIM_DUCK_OUT: 4096 samples
+    tune_run(&e, out, 200, 1);   // SC_BTIN_DUCK_IN
     CHECK("scrub duck: engine: back to nominal", sc_ramp_gain(&eb.duck) == SC_Q15_ONE);
-    e.scrub.duck = 1; e.tune = SC_TUNE_SYNTH; sc_engine_render(&e, out, SC_BLOCK);   // tune_block resets it after the duck
-    CHECK("scrub duck: engine: the synth fallback's hold wins over the window", eb.duck.target == 0);
-    e.tune = SC_TUNE_BANK; e.scrub.duck = 0; tune_run(&e, out, 200, 1);   // out of the hold's fade
-
-    // the SFX: one per REWIND accepted, none for BACK or a refusal; no slot / not in the bank: counted, silent
-    sc_event ev = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_REWIND, 2, SC_TRACK_GLOBAL };
-    uint32_t p0 = e.shot.played;
-    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("scrub sfx: no slot set: the cue counted missed, nothing played", e.scrub.sfx == 1 && e.scrub.sfx_miss == 1 && e.shot.played == p0);
-    CHECK("scrub sfx: a slot not in the bank refused, NONE taken", !sc_engine_scrub_sfx_slot(&e, 200, 100) && e.scrub.sfx_idx == SC_SCRUB_SFX_NONE
-          && sc_engine_scrub_sfx_slot(&e, SC_SCRUB_SFX_NONE, 0) && e.scrub.sfx_vel == 1);
-    CHECK("scrub sfx: slot 0 (KICK) set", sc_engine_scrub_sfx_slot(&e, 0, 200) && e.scrub.sfx_idx == 0 && e.scrub.sfx_vel == 127);
-    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("scrub sfx: an accepted REWIND fires it once", e.scrub.sfx == 2 && e.scrub.sfx_miss == 1 && e.shot.played == p0 + 1u && e.shot.idx == 0);
-    ev.d1 = SC_CLASH_BACK; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("scrub sfx: BACK fires none", e.scrub.backs == 1 && e.scrub.sfx == 2 && e.shot.played == p0 + 1u);
     CC10X(SC_CC_CLASH_START, 127); while (e.clash.state != SC_CLASH_PLAYING) tune_run(&e, out, 1, 1);
-    tune_run(&e, out, 50, 1); uint32_t p1 = e.shot.played;
-    ev.d1 = SC_CLASH_REWIND; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("scrub sfx: a mid-volley REWIND (the pull-up) fires it too", e.scrub.sfx == 3 && e.shot.played == p1 + 1u && e.scrub.held[SC_HO_MIDVOLLEY] == 0);
-    sc_bank none; sc_bank_load(&none, 0, 0); sc_engine_bank(&e, &none);
-    CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 600, 1); sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("scrub sfx: the slot gone with the bank: counted missed, nothing played", e.scrub.sfx == 4 && e.scrub.sfx_miss == 2 && e.shot.played == p1 + 1u);
-}
-// v2 slice 5: a bank shaped like the baked one (BASS, SKANK loops, HORN, then REWIND last: a 16 kHz one-shot), so the
-// boot rule and the SFX can be checked without .staging/ (the real rewind.wav is local only)
-static uint32_t sfx_raw[(12u + 12u * 4u + 4u * 2u * 3u + 2u * 1600u) / 4u + 4u];
-static uint32_t sfx_bank(uint16_t count)   // count 3: the bank without REWIND; 4: with it (index 3)
-{
-    static const uint32_t fr[4] = { 4, 4, 4, 1600 };   // REWIND: 0.1 s of a 400 Hz square at 17000 (-5.7 dBFS)
-    static const uint16_t fl[4] = { SC_BANK_LOOP, SC_BANK_LOOP, 0, 0 };
-    uint8_t *b = (uint8_t *)sfx_raw; uint32_t off = SC_BANK_HEAD + SC_BANK_ENTRY * count;
-    memset(sfx_raw, 0, sizeof sfx_raw); memcpy(b, "SCRB", 4); b[4] = 1; b[6] = (uint8_t)count;
-    for (uint16_t i = 0; i < count; i++) {
-        uint8_t *en = b + SC_BANK_HEAD + SC_BANK_ENTRY * i; uint32_t o = off;
-        en[0] = (uint8_t)o; en[1] = (uint8_t)(o >> 8); en[4] = (uint8_t)fr[i]; en[5] = (uint8_t)(fr[i] >> 8);
-        en[8] = 0x80; en[9] = 0x3E; en[10] = (uint8_t)fl[i];   // 16000 Hz
-        int16_t *pcm = (int16_t *)(b + o);
-        for (uint32_t k = 0; k < fr[i]; k++) pcm[k] = i == 3u ? ((k / 20u) & 1u ? -17000 : 17000) : 1000;
-        off += (fr[i] * 2u + 3u) & ~3u;
-    }
-    b[8] = (uint8_t)off; b[9] = (uint8_t)(off >> 8);
-    return off;
-}
-static void test_bank_pcm8(void)   // flags bit1: signed 8-bit frames, a byte each, played as v * 256
-{
-    static uint32_t raw[(SC_BANK_HEAD + SC_BANK_ENTRY + 2000u) / 4u + 1u]; uint8_t *b = (uint8_t *)raw;
-    const uint32_t fr = 2000u, off = SC_BANK_HEAD + SC_BANK_ENTRY, len = off + fr;
-    memset(raw, 0, sizeof raw); memcpy(b, "SCRB", 4); b[4] = 1; b[6] = 1; b[8] = (uint8_t)len; b[9] = (uint8_t)(len >> 8);
-    uint8_t *en = b + SC_BANK_HEAD; en[0] = (uint8_t)off; en[4] = (uint8_t)fr; en[5] = (uint8_t)(fr >> 8);
-    en[8] = 0x80; en[9] = 0x3E; en[10] = SC_BANK_PCM8;                                   // 16000 Hz, 8-bit
-    for (uint32_t k = 0; k < fr; k++) ((int8_t *)(b + off))[k] = k & 1u ? -100 : 64;
-    sc_bank bk; sc_sample x;
-    CHECK("bank pcm8: an 8-bit entry (a byte a frame) loads", sc_bank_load(&bk, raw, len) == SC_BANK_OK
-          && sc_bank_get(&bk, 0, &x) && x.frames == fr && (x.flags & SC_BANK_PCM8));
-    en[10] = 0;
-    CHECK("bank pcm8: the same frames as 16-bit run past the end: refused", sc_bank_load(&bk, raw, len) == SC_BANK_BAD_ENTRY);
-    en[10] = SC_BANK_PCM8; sc_bank_load(&bk, raw, len);
-    static sc_shot s; int16_t out[1200]; sc_shot_init(&s, 16000, &bk); sc_shot_trigger(&s, 0, 127);
-    sc_shot_render(&s, out, 1200);
-    const int16_t g = (int16_t)(127 << 8);
-    CHECK("bank pcm8: plays v * 256 (64 -> 16384, -100 -> -25600) at the velocity's gain",
-          s.pcm8 && out[1000] == sc_mul_q15(16384, g) && out[1001] == sc_mul_q15(-25600, g));
-    sc_shot_render(&s, out, 1200);
-    CHECK("bank pcm8: it ends on its frames (one play)", !s.active && s.played == 1u);
-}
-static void test_scrub_sfx(void)
-{
-    static sc_midi_router r; static sc_engine e; static sc_btin eb; static int16_t ering[2 * 4096]; int16_t out[SC_BLOCK];
-    sc_bank b3, b4; sc_sample x;
-    CHECK("sfx bank: without REWIND loads (3)", sc_bank_load(&b3, sfx_raw, sfx_bank(3)) == SC_BANK_OK && b3.count == 3);
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &b3); e.clash.cfg.chain = 1;
-    // the boot rule (app.c): the baked REWIND index, taken only if the bank loaded holds it
-    CHECK("sfx boot: REWIND index absent from the bank: refused, stays NONE",
-          !sc_engine_scrub_sfx_slot(&e, 3, SC_SCRUB_SFX_VEL) && e.scrub.sfx_idx == SC_SCRUB_SFX_NONE);
-    CHECK("sfx boot: no REWIND baked (NONE): taken, off", sc_engine_scrub_sfx_slot(&e, SC_SCRUB_SFX_NONE, SC_SCRUB_SFX_VEL)
-          && e.scrub.sfx_idx == SC_SCRUB_SFX_NONE);
-    CHECK("sfx bank: with REWIND loads (4)", sc_bank_load(&b4, sfx_raw, sfx_bank(4)) == SC_BANK_OK && b4.count == 4
-          && sc_bank_get(&b4, 3, &x) && x.frames == 1600 && x.rate == 16000 && !(x.flags & SC_BANK_LOOP));
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &b4); e.clash.cfg.chain = 1;
-    sc_btin_init(&eb, ering, 4096); sc_engine_attach_btin(&e, &eb);
-    CHECK("sfx boot: REWIND in the bank: slot 3 at the default velocity",
-          sc_engine_scrub_sfx_slot(&e, 3, SC_SCRUB_SFX_VEL) && e.scrub.sfx_idx == 3 && e.scrub.sfx_vel == SC_SCRUB_SFX_VEL);
-    bt_feed(&eb, 2048); tune_run(&e, out, 1000, 1);
-    // an accepted REWIND: one one-shot of slot 3, under the bus's -6 dB shot gain, done once its frames run out
+    e.scrub.duck = 1; e.tune = SC_TUNE_DROP; tune_run(&e, out, 1, 0);
+    CHECK("scrub duck: engine: a dropout's hold wins over the window", eb.duck.target == 0);
+    CC10X(SC_CC_CLASH_ABORT, 127); e.scrub.duck = 0; tune_run(&e, out, 600, 1);   // out of the hold's fade
+
+
+    // the pull-ups: one per REWIND accepted, none for BACK
     sc_event ev = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_REWIND, 2, SC_TRACK_GLOBAL };
-    uint32_t p0 = e.shot.played, rj = e.shot.rejected; int pk = 0;
+    const uint32_t p0 = e.scrub.pulls;
     sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("sfx: an accepted REWIND plays slot 3 once, as a one-shot", e.scrub.sfx == 1 && !e.scrub.sfx_miss
-          && e.shot.played == p0 + 1u && e.shot.idx == 3 && !e.shot.loop && e.shot.rejected == rj);
-    for (uint32_t i = 0; i < 4410u / SC_BLOCK + 4u; i++) {   // 0.1 s at 16 kHz -> 4410 output samples, plus slack
-        bt_feed(&eb, SC_BLOCK); sc_engine_render(&e, out, SC_BLOCK);
-        for (uint32_t k = 0; k < SC_BLOCK; k++) { int a = out[k] < 0 ? -out[k] : out[k]; if (a > pk) pk = a; }
-    }
-    CHECK("sfx: heard, and under its -6 dB bus gain (headroom)", pk > 1000 && pk <= 17000 * SC_SHOT_BUS_Q15 / 32768 + 64);
-    CHECK("sfx: the one-shot ends on its own", !e.shot.active && sc_shot_quiet(&e.shot));
-    tune_run(&e, out, 1200, 1);   // well past the 2-beat hold and its tail
-    CHECK("sfx: the hold's release fires nothing more", e.scrub.sfx == 1 && e.shot.played == p0 + 1u && !e.scrub.duck);
-    // a second REWIND while the first still plays: one more cue, the voice stolen through its ramp (not stacked)
-    sc_evq_push(&r.in, &ev); tune_run(&e, out, 5, 1);
-    uint32_t p1 = e.shot.played;
-    sc_evq_push(&r.in, &ev); tune_run(&e, out, 4, 1);   // the steal's ramp, then the new start
-    CHECK("sfx: a REWIND over a playing SFX: the one voice retriggered",
-          e.scrub.sfx == 3 && e.shot.played == p1 + 1u && e.shot.idx == 3 && e.shot.active);
-    // BACK plays nothing; the bank swapped for one without REWIND: the slot is gone, cues counted missed, silent
-    ev.d1 = SC_CLASH_BACK; tune_run(&e, out, 1200, 1); p1 = e.shot.played;
-    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("sfx: BACK plays no SFX", e.shot.played == p1 && e.scrub.sfx == 3);
-    sc_engine_bank(&e, &b3); tune_run(&e, out, 1200, 1); ev.d1 = SC_CLASH_REWIND;
-    sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
-    CHECK("sfx: slot 3 gone with the bank: missed, nothing played", e.scrub.sfx_miss == 1 && e.shot.played == p1);
-}
-// Guards (after the slice-5 bake): the record-rewind SFX is never the section's phrase stab; a stamp is a one-shot
-// (a loop slot refused, the default the first one-shot); the stamp player stops at judging and on an abort, so a
-// loop started on it (a ch-10 note-on with no note-off) cannot run on through JUDGE
-static void test_guards(void)
-{
-    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
-    sc_bank b3, b4;                              // both built in sfx_raw: one at a time
-    sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    // the section stab: the second non-loop entry, unless it is the SFX's slot
-    CHECK("guard bank: 4 entries, loops at 0 and 1", sc_bank_load(&b4, sfx_raw, sfx_bank(4)) == SC_BANK_OK && b4.count == 4);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &b4);
-    CHECK("guard section: no SFX slot, callout 2 and stab 3", e.section.callout == 2 && e.section.stab == 3);
-    CHECK("guard section: the SFX slot 3 is no stab, it falls back to the callout",
-          sc_engine_scrub_sfx_slot(&e, 3, SC_SCRUB_SFX_VEL) && e.section.callout == 2 && e.section.stab == 2);
-    sc_engine_bank(&e, &b4);
-    CHECK("guard section: a bank reload keeps the SFX off the stab", e.scrub.sfx_idx == 3 && e.section.stab == 2);
-    CHECK("guard section: the SFX slot off (NONE), the stab is 3 again",
-          sc_engine_scrub_sfx_slot(&e, SC_SCRUB_SFX_NONE, SC_SCRUB_SFX_VEL) && e.section.stab == 3);
-    sc_section_avoid(&e.section, 2);
-    CHECK("guard section: the avoided slot is no callout either: the next one-shot takes both", e.section.callout == 3 && e.section.stab == 3);
-    // the stamp slot: one-shots only, the default the first one-shot (index 0 is a loop here)
-    CHECK("guard stamp: the default slot is the first one-shot, not loop 0", e.clash.cfg.stamp_idx == 2);
-    CHECK("guard stamp: loop slots refused, the slot kept", !sc_engine_clash_stamp_slot(&e, 0, 127)
-          && !sc_engine_clash_stamp_slot(&e, 1, 127) && e.clash.cfg.stamp_idx == 2);
-    CHECK("guard stamp: a one-shot slot taken", sc_engine_clash_stamp_slot(&e, 3, 127) && e.clash.cfg.stamp_idx == 3);
-    #define CC10(cc, v) sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, (cc), (v))
-    #define SETTLE() do { for (int k = 0; k < 16; k++) sc_engine_render(&e, out, SC_BLOCK); } while (0)   // > SC_RAMP_LEN
-    e.clash.cfg.stamp_idx = 0;                                   // a loop slot set behind the engine's back
-    CC10(SC_CC_CLASH_START, 127); play_until(&e, SC_CLASH_PLAYING, out);
-    uint32_t p0 = e.shot.played;
-    CC10(SC_CC_CLASH_STAMP, 127); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("guard stamp: a loop slot at stamp time: NO SLOT, nothing played", e.clash.no_slot == 1 && !e.clash.stamps
-          && e.shot.played == p0 && sc_shot_quiet(&e.shot));
-    // a loop on the stamp player (ch-10 note 36 = index 0, no note-off) stops at judging
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x99, SC_SHOT_NOTE0, 100); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("guard judge: a ch-10 loop plays on the stamp player", e.shot.active && e.shot.loop && e.shot.idx == 0);
-    play_until(&e, SC_CLASH_JUDGE, out); SETTLE();
-    CHECK("guard judge: the round end into JUDGE stops it (ramped)", e.clash.state == SC_CLASH_JUDGE && sc_shot_quiet(&e.shot));
-    // ...and on an abort
-    CC10(SC_CC_CLASH_VERDICT, 0); play_until(&e, SC_CLASH_PLAYING, out);
-    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x99, SC_SHOT_NOTE0, 100); sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("guard abort: a loop plays in round 2", e.clash.round == 1 && e.shot.active && e.shot.loop);
-    CC10(SC_CC_CLASH_ABORT, 127); SETTLE();
-    CHECK("guard abort: the abort stops it (ramped)", e.clash.state == SC_CLASH_IDLE && sc_shot_quiet(&e.shot));
-    // only one non-loop, and it is the SFX's: no stab at all (never the SFX)
-    sc_bank_load(&b3, sfx_raw, sfx_bank(3)); sc_engine_bank(&e, &b3); sc_section_avoid(&e.section, 2);
-    CHECK("guard section: the only one-shot is the SFX's (the scratch-only bank): no callout, no stab", e.section.callout == SC_SECTION_NONE && e.section.stab == SC_SECTION_NONE);
-    #undef SETTLE
-    #undef CC10
+    CHECK("scrub pulls: an accepted REWIND counts one", e.scrub.pulls == p0 + 1u);
+    ev.d1 = SC_CLASH_BACK; sc_evq_push(&r.in, &ev); tune_run(&e, out, 1, 1);
+    CHECK("scrub pulls: BACK counts none", e.scrub.backs == 1 && e.scrub.pulls == p0 + 1u);
 }
 // ---- Stage A preamp (preamp.h): HPF + 4-band isolator on the bus insert, meters, the tail's clip count
 static double pre_sine(sc_preamp *p, double f, double amp, int16_t *max_dy)   // RMS gain in dB after 0.5 s of settling
@@ -4115,10 +3054,9 @@ static void test_art_cam(void)
     CHECK("art cam: Player1 is out of the crew's shot", off);
     CHECK("art cam: side A wide, side B crew; side B's losses knock out Speaker, Selector, MC (dim, dither, hidden)", seq);
     {                                             // the crew's groove: always on side B and with no clash; side A's hype unlocks it
-        int g = sc_art_crew_groove(0, 0, 0, 0, 0) && sc_art_crew_groove(1, 1, 0, 0, 0) && !sc_art_crew_groove(1, 0, 0, 0, 0)
-                && !sc_art_crew_groove(1, 0, 1, 0, 0) && sc_art_crew_groove(1, 0, 1, 1, 0) && sc_art_crew_groove(1, 0, 2, 0, 0)
-                && !sc_art_crew_groove(1, 0, 2, 0, 1) && sc_art_crew_groove(1, 0, 2, 1, 1) && !sc_art_crew_groove(1, 0, 0, 1, 0);
-        CHECK("art cam: crew groove on side B; side A holds frame 0 until stamps + pull-ups - penalty >= 2", g);
+        int g = sc_art_crew_groove(0, 0, 0) && sc_art_crew_groove(1, 1, 0) && !sc_art_crew_groove(1, 0, 0)
+                && !sc_art_crew_groove(1, 0, 1) && sc_art_crew_groove(1, 0, 2) && sc_art_crew_groove(1, 0, 9);
+        CHECK("art cam: crew groove on side B; side A holds frame 0 until its pull-ups >= 2", g);
     }
     {                                             // Player1's walk-in: from off the screen to its place, each step in <= 7 bands
         sc_art_rect p0 = sc_art_idle_box(SC_ART_PLAYER1);
@@ -4200,98 +3138,6 @@ static void test_art_cam(void)
               ok && bands <= 7u);
     }
     CHECK("art cam: the KO dither keeps about half at 8, its grain finer than a 2x pixel", n8 * 10u > n16 * 4u && n8 * 10u < n16 * 6u && grain > 50);
-}
-
-static void test_patrec_crate(void)   // the record crate (patrec.h): fill, the oldest overwritten, slot, clear
-{
-    static sc_patrec_crate c; static sc_patrec a, b; static uint8_t r[SC_PATREC_MAX]; uint32_t n = 0;
-    memset(&a, 0, sizeof a); a.bars = 1, a.bpm = 80;
-    for (uint32_t s = 0; s < SC_GROOVE_STEPS; s++) a.bar[0].bass[s] = SC_GB_REST;
-    sc_patrec_crate_init(&c);
-    CHECK("patrec crate: empty at start; RAM fixed", !sc_patrec_crate_used(&c) && !sc_patrec_crate_get(&c, 0, &n)
-          && sizeof c <= 2304u && SC_PATREC_CRATE == 4u);
-    int ok = 1;
-    for (uint8_t i = 0; i < SC_PATREC_CRATE; i++) {
-        a.bpm = (uint8_t)(80 + i); n = sc_patrec_encode(&a, r, sizeof r);
-        ok &= sc_patrec_crate_put(&c, SC_PATREC_ANY, r, n) == i;
-    }
-    CHECK("patrec crate: ANY fills the empty slots in turn", ok && sc_patrec_crate_used(&c) == 0x0Fu);
-    a.bpm = 99; n = sc_patrec_encode(&a, r, sizeof r);
-    CHECK("patrec crate: full: ANY overwrites the oldest", sc_patrec_crate_put(&c, SC_PATREC_ANY, r, n) == 0);
-    CHECK("patrec crate: then the next oldest", sc_patrec_crate_put(&c, SC_PATREC_ANY, r, n) == 1);
-    a.bpm = 120; n = sc_patrec_encode(&a, r, sizeof r);
-    CHECK("patrec crate: a slot named is overwritten", sc_patrec_crate_put(&c, 2, r, n) == 2);
-    const uint8_t *g = sc_patrec_crate_get(&c, 2, &n);
-    CHECK("patrec crate: recall decodes what was kept", g && sc_patrec_decode(g, n, &b) == SC_PATREC_OK && b.bpm == 120u && b.bars == 1u);
-    CHECK("patrec crate: bad slot or size refused", sc_patrec_crate_put(&c, 4, r, n) < 0 && sc_patrec_crate_put(&c, 0, r, 0) < 0
-          && sc_patrec_crate_put(&c, 0, r, SC_PATREC_MAX + 1u) < 0 && !sc_patrec_crate_get(&c, 9, &n));
-    sc_patrec_crate_clear(&c, 1);
-    CHECK("patrec crate: clear one", sc_patrec_crate_used(&c) == 0x0Du && !sc_patrec_crate_get(&c, 1, &n));
-    CHECK("patrec crate: ANY after a clear fills the hole", sc_patrec_crate_put(&c, SC_PATREC_ANY, r, n ? n : 1u) == 1);
-    sc_patrec_crate_clear(&c, SC_PATREC_ANY);
-    CHECK("patrec crate: clear all", !sc_patrec_crate_used(&c));
-}
-
-static void test_plate(void)   // dub plates (patrec.h): the record, its checks, SysEx packing, the groove's handoff
-{
-    static sc_synth sy; static sc_groove g; static sc_patrec a, b; static uint8_t rec[SC_PATREC_MAX + 8], pk[700], un[SC_PATREC_MAX];
-    memset(&a, 0, sizeof a);
-    a.bars = 4, a.bpm = 76;
-    for (uint32_t i = 0; i < a.bars; i++) {           // an original test plate: a minor i - VII - VI - VII, one drop
-        static const uint8_t root[4] = { 33, 31, 29, 31 };
-        sc_groove_pat *p = &a.bar[i];
-        p->lane[SC_DRUM_KICK] = 0x0100, p->lane[SC_DRUM_SNARE] = 0x0100, p->lane[SC_DRUM_HAT] = 0x5555;
-        p->wave = SC_WAVE_SINE, p->skank = 0x1010, p->keys = 0x4444, p->keys_vel = 92, p->gtr = 0x2020;
-        for (uint32_t s = 0; s < SC_GROOVE_STEPS; s++) p->bass[s] = SC_GB_REST;
-        p->bass[2] = root[i], p->bass[3] = SC_GB_TIE, p->bass[6] = (uint8_t)(root[i] + 7), p->bass[10] = (uint8_t)(SC_GB_SLIDE | (root[i] + 12));
-        for (uint32_t h = 0; h < 2u; h++)
-            for (uint32_t k = 0; k < 3u; k++)
-                p->chord[h][k] = (uint8_t)(root[i] + 24 + 3 * k + (k > 0)), p->keys_chord[h][k] = (uint8_t)(p->chord[h][k] + 12),
-                p->gtr_chord[h][k] = (uint8_t)(p->chord[h][k] + 7);
-        p->bubble[3] = (uint8_t)(root[i] + 12), p->line[9] = (uint8_t)(root[i] + 24);
-    }
-    uint32_t n = sc_patrec_encode(&a, rec, sizeof rec);
-    CHECK("plate: a 4-bar record is 26 + 4 x 66 + 4 bytes", n == sc_patrec_size(4) && n == 294u && sc_patrec_size(8) == SC_PATREC_MAX && SC_PATREC_MAX == 558u);
-    memset(&b, 0, sizeof b);   // (padding alike, for the compare)
-    CHECK("plate: decodes back to what was encoded", sc_patrec_decode(rec, n, &b) == SC_PATREC_OK && b.bars == 4u && b.bpm == 76u
-          && !memcmp(b.bar, a.bar, 4 * sizeof a.bar[0]));
-    CHECK("plate: CRC-32 as zlib's", sc_patrec_crc((const uint8_t *)"123456789", 9) == 0xCBF43926u);
-    rec[40] ^= 1u;
-    CHECK("plate: a byte changed: refused by the CRC, nothing written", sc_patrec_decode(rec, n, &b) == SC_PATREC_E_CRC && b.bpm == 76u);
-    rec[40] ^= 1u;
-    CHECK("plate: a short or long record refused", sc_patrec_decode(rec, n - 1, &b) == SC_PATREC_E_SIZE && sc_patrec_decode(rec, 10, &b) == SC_PATREC_E_SIZE);
-    a.bar[2].bass[5] = 12;                            // a bass note under 24: refused whole
-    n = sc_patrec_encode(&a, rec, sizeof rec);
-    CHECK("plate: a field out of range refused, nothing written", sc_patrec_decode(rec, n, &b) == SC_PATREC_E_FIELD && b.bar[2].bass[5] == SC_GB_REST);
-    a.bar[2].bass[5] = SC_GB_REST, a.bar[1].chord[1][2] = 0;   // a chord missing a note while the organ plays
-    n = sc_patrec_encode(&a, rec, sizeof rec);
-    CHECK("plate: a chord short of notes refused", sc_patrec_decode(rec, n, &b) == SC_PATREC_E_FIELD);
-    a.bar[1].chord[1][2] = b.bar[1].chord[1][2];
-    n = sc_patrec_encode(&a, rec, sizeof rec);
-    uint32_t m = sc_patrec_pack7(rec, n, pk), ok7 = 1;
-    for (uint32_t i = 0; i < m; i++) ok7 &= pk[i] < 128u;
-    CHECK("plate: 7-in-8 packing round trips, every byte under 128", ok7 && m == n + (n + 6u) / 7u
-          && sc_patrec_unpack7(pk, m, un, sizeof un) == n && !memcmp(un, rec, n) && !sc_patrec_unpack7(pk, m, un, n - 1));
-    sc_synth_init(&sy, 44100); sc_groove_init(&g, sy.inc_tab, 44100);
-    CHECK("plate: none in: the plate pattern not taken", (sc_groove_set_pat(&g, SC_GROOVE_REC), g.pat == SC_GROOVE_PATS - 1u));
-    sc_groove_set_pat(&g, SC_GROOVE_ONE_DROP);
-    CHECK("plate: the groove still: taken at once, selected", sc_groove_rec(&g, b.bar, b.bars) && (sc_groove_tick(&g, 0), g.rec == b.bar)
-          && g.rec_bars == 4u && g.pat == SC_GROOVE_REC && !g.rec_req);
-    sc_groove_start(&g, 1000);
-    uint32_t t, bass_at_bar[4] = {0}, ok = 1;
-    for (t = 1000; t < 1000 + 4u * SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS; t++) {
-        sc_groove_tick(&g, t);
-        const uint32_t st = (t - 1000) / SC_GROOVE_STEP_TICKS;
-        if (st % SC_GROOVE_STEPS == 2u && (t - 1000) % SC_GROOVE_STEP_TICKS == 0u) bass_at_bar[st / SC_GROOVE_STEPS] = g.bass.note;
-    }
-    for (uint32_t i = 0; i < 4u; i++) ok &= bass_at_bar[i] == b.bar[i].bass[2];
-    CHECK("plate: its bars in turn (each bar's own bass)", ok);
-    CHECK("plate: a second request while one waits is refused", sc_groove_rec(&g, a.bar, 2) && !sc_groove_rec(&g, b.bar, 4));
-    for (; (t - 1000) % (SC_GROOVE_STEPS * SC_GROOVE_STEP_TICKS) != SC_GROOVE_STEP_TICKS; t++) sc_groove_tick(&g, t);
-    CHECK("plate: playing, taken at the bar line", g.rec == a.bar && g.rec_bars == 2u && !g.rec_req);
-    sc_groove_set_pat(&g, SC_GROOVE_STEPPERS);
-    CHECK("plate: the pattern CC chooses a built-in; the plate is kept", g.pat == SC_GROOVE_STEPPERS && g.rec == a.bar
-          && (sc_groove_set_pat(&g, SC_GROOVE_REC), g.pat == SC_GROOVE_REC));
 }
 
 static void space_wash(uint8_t space, int32_t pk[3], uint32_t *clips)   // a chord through every send at full, then its tail
@@ -4533,9 +3379,8 @@ static void test_gest_catalog(void)   /* gesture.h: the 46-technique catalog, th
 static void test_callouts(void)
 {
     static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin bt; int16_t out[SC_BLOCK];
-    sc_bank none; sc_bank_load(&none, 0, 0);
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
-    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); sc_engine_bank(&e, &none);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
     sc_btin_init(&bt, ring, 4096); sc_engine_attach_btin(&e, &bt); bt_feed(&bt, 2048); tune_run(&e, out, 200, 1);
     sc_speech_test_table(sc_test_calls);
 #define CO(id, f) do { sc_event ev_ = { e.clock.tick, SC_EV_CALLOUT, 0, 0, (id), (f), SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &ev_); } while (0)
@@ -4549,12 +3394,12 @@ static void test_callouts(void)
     UNTIL(e.co_said, 4000u);
     CHECK("callout: a round's start says FORWARD on a beat", e.co_last == SC_CALL_FORWARD && e.co_last_at % SC_PPQN == 0u && !sc_speech_quiet(&e.speech));
     ho_cmd(&r, &e, SC_CLASH_ABORT); tune_run(&e, out, 4, 1); UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 40, 1);
-    const int16_t d0 = bt.duck.target;   /* (the groove stopped: BT undocked) */
+    const int16_t d0 = bt.duck.target;
     CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 20, 1);   /* (the duck down: 16 blocks) */
     const int16_t dk = bt.duck.target, dmix = sc_ramp_gain(&e.co_duck);
     UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 400, 1);
     CHECK("callout: the whole mix ducked -12 dB while it talks (BT not twice), back to unity after",
-          !e.groove.playing && d0 == SC_Q15_ONE && dk == SC_Q15_ONE && bt.duck.target == SC_Q15_ONE
+          d0 == SC_Q15_ONE && dk == SC_Q15_ONE && bt.duck.target == SC_Q15_ONE
           && dmix == SC_CALL_DUCK_Q15 && e.co_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_duck));
     // queued mid-beat: said on the next one, not before
     UNTIL(e.clock.tick % SC_PPQN == 3u, 4000u);
@@ -4570,27 +3415,20 @@ static void test_callouts(void)
     CHECK("callout: forced, the same line is said again", e.co_said == said + 2u);
     // the cooldown: two beats asked, the next one waits for it
     UNTIL(sc_speech_quiet(&e.speech), 4000u);
-    e.clash.cfg.stamp_cooldown = 2u * SC_PPQN; const uint32_t last = e.co_last_at;
+    e.clash.cfg.call_cooldown = 2u * SC_PPQN; const uint32_t last = e.co_last_at;
     CO(SC_CALL_FORWARD, 0); UNTIL(e.co_said == said + 3u, 8000u);
     CHECK("callout: the cooldown holds the next one", e.co_said == said + 3u && e.co_last_at - last >= 2u * SC_PPQN);
-    e.clash.cfg.stamp_cooldown = SC_PPQN;
+    e.clash.cfg.call_cooldown = SC_PPQN;
     // a pull-up: a callout talking fades, nothing said through its duck, its own (PULL UP) after the rest
     UNTIL(sc_speech_quiet(&e.speech), 4000u);
     CO(SC_CALL_KNOCKOUT, 1); UNTIL(!sc_speech_quiet(&e.speech), 4000u);
-    e.co_pull = 1; e.co_pull_duck = 0; e.co_pull_sfx = 0; e.co_pull_at = e.clock.tick; e.scrub.duck = 1;   /* (the REWIND's arming, as clash_cmd's; no backspin) */
+    e.co_pull = 1; e.co_pull_duck = 0; e.co_pull_at = e.clock.tick; e.scrub.duck = 1;   /* (the REWIND's arming, as clash_cmd's) */
     sc_speech_stop(&e.speech); CO(SC_CALL_FORWARD, 0);
     const uint32_t s0 = e.co_said; tune_run(&e, out, 600, 1);
     CHECK("callout: nothing said through a pull-up's duck", e.co_said == s0 && sc_speech_quiet(&e.speech));
     e.scrub.duck = 0; UNTIL(e.co_said > s0, 8000u);
-    CHECK("callout: no backspin: the pull-up's own after its rest (it wins the queue)", e.co_last == SC_CALL_PULL_UP && !e.co_pull);
+    CHECK("callout: the pull-up's own after its rest (it wins the queue)", e.co_last == SC_CALL_PULL_UP && !e.co_pull);
     UNTIL(sc_speech_quiet(&e.speech), 4000u); UNTIL(e.clock.tick - e.co_last_at >= 2u * SC_PPQN, 40000u);   /* past the cooldown */
-    {   /* a backspin playing (the shot busy): PULL UP the moment it ends, inside the duck, off the beat grid */
-        e.co_pull = 1; e.co_pull_duck = 0; e.co_pull_sfx = 1; e.co_pull_at = e.clock.tick; e.scrub.duck = 1;
-        const uint32_t s1 = e.co_said; tune_run(&e, out, 3, 1);
-        CHECK("callout: the backspin's shot quiet (none here): PULL UP now, in the duck", e.co_said == s1 + 1u && e.co_last == SC_CALL_PULL_UP
-              && !sc_speech_quiet(&e.speech) && e.scrub.duck);
-        e.scrub.duck = 0;
-    }
     {   /* a callout's phrases: one at random, never the same twice running, all of them in time */
         const sc_speech_clip *was = 0; int twice = 0; uint32_t seen = 0;
         for (int i = 0; i < 12; i++) {
@@ -4664,7 +3502,7 @@ static void test_callouts(void)
 #undef UNTIL
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
     test_midi_guards(); test_cpu2_edges(); test_bus_counters();
@@ -4674,15 +3512,10 @@ int main(int argc, char **argv)
     test_wave();
     test_status();
     test_clash();
-    test_bank(argc > 1 ? argv[1] : "app/build/riddims/riddims.bin");
-    test_clash_stamp();
-    test_riddim();
-    test_guard(); test_bass(); test_drums(); test_skank(); test_siren(); test_sfx(); test_callouts(); test_groove(); test_guitar(); test_section(); test_btin(); test_btin_feed(); test_asrc();
-    test_clash_rules();
-    test_clash_select();
+    test_guard(); test_siren(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_crate(); test_tune(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck(); test_bank_pcm8(); test_scrub_sfx(); test_guards();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck();
     test_preamp();
     test_echo();
     test_reverb();
@@ -4693,12 +3526,10 @@ int main(int argc, char **argv)
     test_vcancel();
     test_fx_c2();
     test_art();
-    test_plate();
     test_gesture(); test_gest_catalog();
     test_home_art();
     test_home_clips();
     test_space_wash();
-    test_patrec_crate();
     test_art_cam();
     return fails ? 1 : 0;
 }
