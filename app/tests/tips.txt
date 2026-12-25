@@ -1,4 +1,4 @@
-# The tutorial (BOOT TIPS, GLO's last subpage, default ON): once a boot, on HOME after Player1's one STANDING loop
+# The tutorial (BOOT TIPS, GLO GLOBAL's K1, default ON): once a boot, on HOME after Player1's one STANDING loop
 # (held on its first frame), a footer slides up over the scene's bottom rows (the clash HUD's band, the scene dimmed).
 # Its stage reads the context, only forward: CONNECT until a link (BT, or USB audio here), MUSIC until the stream is
 # heard, DUB (the tricks, the combos, the arena) after. OCT+ the stage's next page (round), OCT- closes it (slid
@@ -74,7 +74,7 @@ tap OCT-
 wait 30
 expect sc_tips 0
 expect octave 0
-said BOOT TIPS OFF IN GLO
+said BOOT TIPS OFF IN GLOBAL
 wait 90
 expect sc_tips_vis >0
 expect sc_tips_vis <42
@@ -97,19 +97,16 @@ expect sc_tips_vis 0
 expect sc_page 1
 tap SEQ
 wait 60
-# BOOT TIPS OFF, saved (SAVE held): none after a reboot either
-tap GLO
-tap GLO
+# BOOT TIPS OFF (GLO GLOBAL's K1), saved (SAVE held): none after a reboot either
 tap GLO
 tap GLO
 tap GLO
 wait 30
-expect sc_glo 5
-turn SELECT 1
+expect sc_glo 3
+turn K1 1
 wait 30
 expect set_tips_off 1
-tap GLO
-tap GLO
+tap FX
 wait 30
 press SAVE
 wait 1100

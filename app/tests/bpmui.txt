@@ -97,12 +97,7 @@ wait 40
 release REC
 wait 40
 unsaid TAP
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
+tap FX
 wait 40
 # MIXER SENDS (EDIT twice): SELECT the WOBBLE DEPTH, PRESET the WOW, ALGO the FLUTTER (64 x 1 each)
 tap EDIT

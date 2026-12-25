@@ -180,12 +180,8 @@ wait 100
 expect ble_dev 0
 unsaid LOST
 unsaid TAP
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
+# (GLO left: FX takes the knobs; GLO has no closed step)
+tap FX
 wait 30
 # each port's messages counted (plat_midi_count): this is the tenth from USB in this script
 midi USB 90 40 50
@@ -240,56 +236,56 @@ tap REC
 wait 100
 expect ble_dev 0
 expect room_ble_dev 0
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
+tap FX
 wait 30
 # the header's dropout count (beside both cores' load)
 expect sc_drops 0
-# GLO's MIDI-channel subpages (main page): a tap each, SELECT sets the value (OFF, OMNI, 1..16); the router follows
+# GLO's subpages (either page), a tap each: SPEAKER, MIDI, GLOBAL; MIDI's K1..K3 a track's channel each (OFF, OMNI,
+# 1..16), K4 GROUP's; the router follows
 tap GLO
 wait 30
 expect sc_glo 1
 tap GLO
-tap GLO
 wait 30
-expect sc_glo 3
-# (FX CH: OFF -> OMNI -> 1 -> 2 -> 3)
-turn SELECT 4
+expect sc_glo 2
+said MIDI K1-K4 CHANNELS
+# (K3 FX CH: OFF -> OMNI -> 1 -> 2 -> 3)
+turn K3 4
 wait 30
 expect sc_chan3 2
 expect dirty 1
-tap GLO
-wait 30
-expect sc_glo 4
-turn SELECT 2
-# (two detents: OFF -> CH 1 -> CH 2; GROUP skips OMNI; the bass track's slot stays OFF)
+turn K4 2
+# (K4 GROUP CH, two detents: OFF -> CH 1 -> CH 2; GROUP skips OMNI; the bass track's slot stays OFF)
 wait 30
 expect sc_chan0 1
 expect sc_chan1 1
 expect sc_chan2 255
 expect sc_chan3 2
-# BOOT TIPS (the last subpage): a detent flips it, kept with the settings; the boot popup's card fits its lines
+# GLOBAL: K1 BOOT TIPS, a detent flips it, kept with the settings; SELECT and K2..K4 nothing; the boot popup's card
+# fits its lines
 tap GLO
 wait 30
-expect sc_glo 5
+expect sc_glo 3
+said BOOT TIPS ON
 expect set_tips_off 0
 turn SELECT 1
+turn K2 1
+wait 30
+expect set_tips_off 0
+turn K1 1
 wait 30
 expect set_tips_off 1
 said BOOT TIPS OFF
-turn SELECT 1
+turn K1 1
 wait 30
 expect set_tips_off 0
 expect sc_tips_fit 1
-# SPEAKER EQ (the last subpage, Bass Something 2's): FLAT, BASS+, OFF, held at the ends; the speaker alone (no
-# headphones: the speaker plays; headphones in: they are left as they are), kept with the settings
+# SPEAKER (GLO's first subpage): SELECT the EQ (Bass Something 2's), FLAT, BASS+, OFF, held at the ends; the speaker
+# alone (no headphones: the speaker plays; headphones in: they are left as they are), kept with the settings
+# (GLOBAL -> SPEAKER: round, no closed step)
 tap GLO
 wait 30
-expect sc_glo 6
+expect sc_glo 1
 expect set_spk 0
 said SPEAKER EQ FLAT
 # BASS+'s knobs (K1..K4): LEVEL 10, DRIVE 8, TUNE 280 Hz, KICK 3 as made, a step a turn, held at the ends
@@ -365,6 +361,6 @@ turn SELECT -1
 turn SELECT -1
 wait 30
 expect set_spk 0
-tap GLO
+tap FX
 wait 30
 expect sc_glo 0

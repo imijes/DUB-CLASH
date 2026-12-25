@@ -141,12 +141,7 @@ expect pb_used 5
 tap GLO
 wait 30
 expect pb_mode 0
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
+tap FX
 # --- CLASH: side A beats TUBBY-BOT (per-round verdicts), its preset unlocked; side B's SAVE locked
 midi B9 76 00
 wait 30
@@ -268,14 +263,6 @@ tap SAVE
 wait 500
 expect pb_mode 0
 expect store_writes <99
-# (GLO round to closed: the bank under it back on the knobs, FX's)
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
-tap GLO
 wait 30
 expect sc_fx 1
 expect sc_glo 0
@@ -285,7 +272,8 @@ tap EDIT
 tap OCT+
 turn PRESET 1
 tap GLO
-turn SELECT 1
+tap GLO
+turn K1 1
 wait 30
 expect octave 1
 expect wave 1

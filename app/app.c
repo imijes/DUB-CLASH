@@ -23,12 +23,13 @@
 #define SET_SCS1_BYTES 12
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
-#define GLO_PAGES 6u                     /* GLO's subpages: a channel per live track (GLO_TRACK), GROUP, BOOT TIPS, SPEAKER EQ */
+#define GLO_PAGES 3u                     /* GLO's subpages: SPEAKER, MIDI, GLOBAL */
 
-#define GLO_CHANS 3u                     /* ...the channel subpages (the bass track is gone: v2-slim) */
-#define GLO_TIPS 5u                      /* ...the tutorial ON / OFF (settings_t.tips_off) */
-#define GLO_SPK 6u                       /* ...SPEAKER: SELECT its EQ, FLAT / BASS+ / OFF (settings_t.spk; speaker.h) */
-/* (GLO_SPK's K1..K4: BASS+ LEVEL 1..30, DRIVE 1..30, TUNE 120..400 Hz, KICK 0..10 (settings_t.bassp: spk_knob)) */
+#define GLO_SPK 1u                       /* ...SPEAKER: SELECT its EQ, FLAT / BASS+ / OFF (settings_t.spk; speaker.h); K1..K4
+                                          * BASS+ LEVEL 1..30, DRIVE 1..30, TUNE 120..400 Hz, KICK 0..10 (settings_t.bassp) */
+#define GLO_MIDI 2u                      /* ...MIDI: K1..K3 a live track's channel each (GLO_TRACK), K4 GROUP's */
+#define GLO_GLOBAL 3u                    /* ...GLOBAL: K1 BOOT TIPS ON / OFF (settings_t.tips_off) */
+#define GLO_CHANS 3u                     /* (MIDI's track channels: the bass track is gone, v2-slim) */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 #define FX_CTLS 16u                      /* ...their controls, K1..K4 each at most */
@@ -464,7 +465,7 @@ static struct {
     int32_t turns[NE];                   /* detents since boot, per encoder */
     uint32_t turned_at[NE];              /* when each was last turned: it shows lit for a moment */
     uint8_t page;                        /* SEQ: 1, the clash page (its HUD, the buttons bound to the clash) */
-    uint8_t glo;                         /* GLO on the main page: 0 closed, 1..GLO_PAGES a MIDI-channel subpage (SELECT sets) */
+    uint8_t glo;                         /* GLO: 0 closed, 1..GLO_PAGES its subpage (GLO_SPK, GLO_MIDI, GLO_GLOBAL) */
     uint8_t fx;                          /* FX on the main page: 0 closed, 1..FX_PAGES a dub FX subpage (K1..K3 turn it) */
     uint8_t fxv[FX_CTLS];                /* ...its knobs' last values, CC scale (the engine's own shown beside them) */
     uint8_t se_mode, se_send, se_push;   /* the ECHO subpage's SELECT, its send (MIXER SENDS K1), OCT- held */
@@ -472,7 +473,7 @@ static struct {
     uint8_t mute_mode, vc;               /* PREAMP: the mutes' mode (CC 24 only now: stays 0, held), OCT- vocal cancel */
     uint8_t se_tilt;                     /* ECHO VOICE SELECT: the tape's TILT (0 all bass .. 64 flat .. 127 all treble) */
     uint8_t se_in, se_sp;                /* ECHO VOICE PRESET / ALGO: the echo's INPUT drive, its spring's level */
-    uint8_t se_wow, se_sync, space;      /* MIXER SENDS SELECT / K3 / K4: the echo's WOBBLE DEPTH, TEMPO SYNC (0..6), SPACE */
+    uint8_t se_wow, se_sync, space;      /* MIXER SENDS SELECT / K3: the echo's WOBBLE DEPTH, TEMPO SYNC (0..6); ENV's SELECT: SPACE */
     uint8_t se_wowa, se_flut;            /* MIXER SENDS PRESET / ALGO: the echo's WOW and FLUTTER (64 x 1) */
     uint32_t tap_t, tap_last, lit_t, say_at;   /* REC: down (TAP / ARM), the last tap; its LED's confirm; app_say's last */
     uint8_t taps, bpm_wait;              /* REC's taps in a run (said); a TAP / ARM waiting for its bar (said when set) */
@@ -773,11 +774,12 @@ static void octave_step(int32_t d)
 
 int template_ble_off(void) { return set.ble_off; }
 
-/* GLO's subpages (main page; the clash page keeps GLO for its stage view): one track's MIDI channel each (the synth,
- * the clash CCs, the FX CCs), then GROUP, the synth and the clash CCs on one channel together (both hear it:
- * midi_route.h). SELECT turns the value: OFF, OMNI (not GROUP), channels 1..16. Kept with the settings (SAVE); the
- * router follows at once (route_post). */
-static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH CH", "CLASH CH", "FX CH", "GROUP CH", "BOOT TIPS", "SPEAKER"};
+/* GLO's subpages (either page: no screen of their own, the settings' bank on the knobs), each kept with the settings
+ * (SAVE): SPEAKER (SELECT the EQ, K1..K4 BASS+), MIDI (K1..K3 one track's channel each: the synth, the clash CCs, the FX
+ * CCs; K4 GROUP, the synth and the clash CCs on one channel together, both hear it: midi_route.h; OFF, OMNI (not
+ * GROUP), 1..16; the router follows at once: route_post), GLOBAL (K1 BOOT TIPS) */
+static const char *const GLO_NAME[GLO_PAGES] = {"SPEAKER", "MIDI", "GLOBAL"};
+static const char *const CHAN_NAME[4] = {"SYNTH CH", "CLASH CH", "FX CH", "GROUP CH"};
 static const char *const SPK_NAME[NSPK] = {"FLAT", "BASS+", "OFF"};
 static const uint8_t GLO_TRACK[GLO_CHANS] = {SC_TRACK_SYNTH, SC_TRACK_CLASH, SC_TRACK_FX};
 static void chan_text(uint8_t c, char *t)
@@ -800,15 +802,21 @@ static uint8_t chan_step(uint8_t c, int32_t d, int omni)   /* the order: OFF, OM
     while (!omni && i == 1);
     return i == 0 ? SC_CHAN_OFF : i == 1 ? SC_CHAN_OMNI : (uint8_t)(i - 2);
 }
-static void glo_say(void)
+static void chan_say(uint32_t i)         /* MIDI's knob i: its channel (GROUP skips OMNI: shown OFF) */
 {
     char t[8];
-    const uint8_t p = (uint8_t)(ui.glo - 1u);
-    const uint8_t c = set.chan[p < GLO_CHANS ? GLO_TRACK[p] : SC_TRACK_SYNTH];
-    if (ui.glo == GLO_TIPS) { app_say(GLO_NAME[p], set.tips_off ? "OFF" : "ON"); return; }
-    if (ui.glo == GLO_SPK) { app_say("SPEAKER EQ", SPK_NAME[set.spk < NSPK ? set.spk : 0]); return; }
-    chan_text(p >= GLO_CHANS && c == SC_CHAN_OMNI ? SC_CHAN_OFF : c, t);   /* GROUP skips OMNI: shown OFF */
-    app_say(GLO_NAME[p], t);
+    const uint8_t c = set.chan[i < GLO_CHANS ? GLO_TRACK[i] : SC_TRACK_SYNTH];
+    chan_text(i >= GLO_CHANS && c == SC_CHAN_OMNI ? SC_CHAN_OFF : c, t);
+    app_say(CHAN_NAME[i], t);
+}
+static void glo_say(void)                /* a subpage opened, or its SELECT turned */
+{
+    if (ui.glo == GLO_SPK)
+        app_say("SPEAKER EQ", SPK_NAME[set.spk < NSPK ? set.spk : 0]);
+    else if (ui.glo == GLO_MIDI)
+        app_say("MIDI", "K1-K4 CHANNELS");
+    else
+        app_say("BOOT TIPS", set.tips_off ? "OFF" : "ON");
 }
 static void spk_knob(uint32_t i, int32_t d)   /* GLO SPEAKER's K1..K4: BASS+ LEVEL, DRIVE, TUNE, KICK (kept with SAVE) */
 {
@@ -822,22 +830,33 @@ static void spk_knob(uint32_t i, int32_t d)   /* GLO SPEAKER's K1..K4: BASS+ LEV
     app_say(N[i], t);
     set_dirty = 1;
 }
-static void glo_turn(int32_t d)
+static void glo_turn(int32_t d)          /* SELECT: SPEAKER's EQ (FLAT, BASS+, OFF, held at the ends; the speaker alone, at
+                                          * once); on MIDI and GLOBAL nothing but the page said again */
 {
-    const uint8_t p = (uint8_t)(ui.glo - 1u);
-    if (ui.glo == GLO_TIPS) {                /* BOOT TIPS: any detent flips it (kept with the settings: SAVE) */
-        set.tips_off ^= 1u;
-    } else if (ui.glo == GLO_SPK) {          /* SPEAKER EQ: FLAT, BASS+, OFF (held at the ends; the speaker alone, at once) */
+    if (ui.glo == GLO_SPK) {
         set.spk = (uint8_t)sc_art_clamp((int32_t)set.spk + (d > 0 ? 1 : -1), 0, NSPK - 1);
-    } else if (p < GLO_CHANS) {
-        set.chan[GLO_TRACK[p]] = chan_step(set.chan[GLO_TRACK[p]], d, 1);
-    } else {
+        set_dirty = 1;
+    }
+    glo_say();
+}
+static void glo_knob(uint32_t i, int32_t d)   /* K1..K4 on MIDI and GLOBAL */
+{
+    if (ui.glo == GLO_GLOBAL) {
+        if (i != 0u)
+            return;
+        set.tips_off ^= 1u;                  /* BOOT TIPS: any detent flips it */
+        app_say("BOOT TIPS", set.tips_off ? "OFF" : "ON");
+    } else if (i < GLO_CHANS) {
+        set.chan[GLO_TRACK[i]] = chan_step(set.chan[GLO_TRACK[i]], d, 1);
+        route_post();
+        chan_say(i);
+    } else {                                 /* GROUP: the synth and the clash CCs together */
         const uint8_t c = chan_step(set.chan[SC_TRACK_SYNTH] == SC_CHAN_OMNI ? SC_CHAN_OFF : set.chan[SC_TRACK_SYNTH], d, 0);
         set.chan[SC_TRACK_SYNTH] = set.chan[SC_TRACK_CLASH] = c;
+        route_post();
+        chan_say(i);
     }
     set_dirty = 1;
-    route_post();
-    glo_say();
 }
 
 /* FX's subpages (the top row's FX, either page): the preamp and dub FX, K1..K3 posting their CCs on the FX track
@@ -1024,7 +1043,6 @@ static void mix_turn(uint32_t k, int32_t d)
             ui.redraw = 1;
             return;
         }
-        if (k == EN_K4) { val_turn(&ui.space, SC_CC_SPACE, "SPACE", d); return; }
         if (k == EN_SELECT) { val_turn(&ui.se_wow, SC_CC_ECHO_DEPTH, "WOBBLE DEPTH", d); return; }
         if (k == EN_PRESET) { val_turn(&ui.se_wowa, SC_CC_ECHO_WOW_AMT, "WOW", d); return; }   /* the wobble's parts */
         if (k == EN_ALGO) { val_turn(&ui.se_flut, SC_CC_ECHO_FLUT_AMT, "FLUTTER", d); return; }
@@ -1414,17 +1432,12 @@ static void input(void)
                 continue;
             }
         }
-        if (k == B_GLO) {                    /* either page, no screen of its own: the settings' bank on the knobs, round */
-            static uint8_t was[3] = {0, 1u, 0};   /* the bank under GLO (FX, ENV, EDIT's): back on the knobs when it closes */
-            if (!ui.glo) { was[0] = ui.fx; was[1] = ui.kill; was[2] = ui.mix; }
-            ui.glo = (uint8_t)((ui.glo + 1u) % (GLO_PAGES + 1u));
-            if (ui.glo) ui.fx = ui.kill = ui.mix = 0;
-            else { ui.fx = was[0]; ui.kill = was[1]; ui.mix = was[2]; }
+        if (k == B_GLO) {                    /* either page, no screen of its own: the settings' bank on the knobs, its
+                                              * subpages round (no closed step: FX, ENV or EDIT take the knobs away) */
+            ui.glo = (uint8_t)(ui.glo % GLO_PAGES + 1u);
+            ui.fx = ui.kill = ui.mix = 0;
             ui.redraw = 1;
-            if (ui.glo)
-                glo_say();
-            else
-                app_say("GLO", "DONE");
+            glo_say();
         } else if (k == B_OCTDN)
             octave_step(-1);
         else if (k == B_OCTUP)
@@ -1555,6 +1568,8 @@ static void input(void)
             else kill_turn(k - EN_K1, e);
         } else if (ui.kill && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* ...PRESET, ALGO its HPFs */
             hpf_turn(k == EN_ALGO, e);
+        } else if (ui.kill && !ui.glo && k == EN_SELECT) {   /* ...SELECT SPACE (either ENV page, as the HPFs) */
+            val_turn(&ui.space, SC_CC_SPACE, "SPACE", e);
         } else if (ui.mix && !ui.glo && (k == EN_SELECT || (k >= EN_K1 && k <= EN_K4) || (ui.mix == 2u && (k == EN_PRESET || k == EN_ALGO)))) {   /* the MIXER page */
             mix_turn(k, e);
         } else if (ui.fx == FX_PHASER && !ui.glo && (k == EN_SELECT || k == EN_PRESET || k == EN_ALGO)) {
@@ -1591,6 +1606,8 @@ static void input(void)
             glo_turn(e);
         } else if (ui.glo == GLO_SPK && k >= EN_K1 && k <= EN_K4) {   /* GLO SPEAKER: BASS+'s knobs */
             spk_knob(k - EN_K1, e);
+        } else if (ui.glo && k >= EN_K1 && k <= EN_K4) {   /* GLO MIDI: the channels; GLOBAL: K1 BOOT TIPS */
+            glo_knob(k - EN_K1, e);
         } else if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
             btdev_choose(btdev_pick() + e);
             ble_device_say();
@@ -3172,7 +3189,7 @@ static void pb_draw(void)                /* the bank: 8 slots round the cursor, 
     cv_blit(0, 180);
 }
 
-/* The tutorial (BOOT TIPS, GLO's last subpage, default ON): once a boot, on HOME after Player1's one STANDING loop
+/* The tutorial (BOOT TIPS, GLO GLOBAL's K1, default ON): once a boot, on HOME after Player1's one STANDING loop
  * (held on its first frame; or sat, the music already on), no round on: a footer slides up over the scene's bottom
  * rows (the clash page's HUD band, the scene dimmed under it as there). It reads the context, never the player: its
  * stage only goes forward, CONNECT (pair a phone as a speaker) until the BT link is up, MUSIC (a playlist, then play)
@@ -3215,7 +3232,7 @@ static const struct { const tips_page *p; uint8_t n; } TIPS_ST[TIPS_STAGES] = {
 };
 _Static_assert(sizeof TIPS_P2 / sizeof TIPS_P2[0] <= 99u, "the footer's count is two digits");
 static const tips_page *tips_cur(void) { return &TIPS_ST[ui.tips_stage].p[ui.tips_pg]; }
-static void hint_off(void) { if (!set.tips_off) app_say("BOOT TIPS", "OFF IN GLO"); }
+static void hint_off(void) { if (!set.tips_off) app_say("BOOT TIPS", "OFF IN GLOBAL"); }
 static void tips_show(uint32_t pg, uint32_t now)   /* the stage's page pg up: typed on from now; to a screen reader, whole */
 {
     ui.tips_pg = (uint8_t)pg;

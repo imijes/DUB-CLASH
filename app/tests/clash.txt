@@ -341,10 +341,10 @@ said TEMPO SYNC 1/16
 turn K3 -1
 wait 30
 said TEMPO SYNC FREE
+# (K4 free now: SPACE is ENV's SELECT)
 turn K4 1
 wait 30
-said SPACE 4
-turn K4 -1
+unsaid SPACE
 turn SELECT 1
 wait 30
 said WOBBLE DEPTH 17
@@ -357,6 +357,21 @@ wait 60
 said REVERB SEND 20
 expect sc_fx_echo 31
 expect sc_fx_rvsend 15
+# SPACE: SELECT on either ENV page (PREAMP MUTES, EQ LEVELS), as the HPFs are PRESET and ALGO
+tap ENV
+wait 30
+turn SELECT 1
+wait 30
+said SPACE 4
+tap ENV
+wait 30
+turn SELECT 1
+wait 30
+said SPACE 8
+turn SELECT -2
+tap EDIT
+tap EDIT
+wait 30
 turn K1 -10
 turn K2 -5
 tap EDIT
