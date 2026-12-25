@@ -60,7 +60,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->master, SC_Q15_ONE);
     sc_ramp_set(&e->ext, SC_Q15_ONE); sc_ramp_set(&e->intl, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
-    e->overdub.line.buf = 0;
+    e->overdub.line.buf = 0; e->bass_tap = 0;   // (BASS+: none until the app lends one)
     e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; e->bpm_hp[0] = e->bpm_hp[1] = 0; e->bpm_say = 0; sc_clkauto_init(&e->cauto); e->hold = e->fallback_blocks = e->dry_clips = 0;
     fx_clear(e); e->fx_n = 0; e->fx_jobs = e->fx_drops = 0;
     e->starts = 0;
@@ -488,6 +488,7 @@ static void tune_block(sc_engine *e, uint32_t k)
 
 void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
 {
+    int16_t *tap = e->bass_tap;           // (BASS+'s source: the dry music and synth after the kills, before the FX)
     while (n) {
         uint32_t k = n < SC_BLOCK ? n : SC_BLOCK;
         sc_clocksrc_block(&e->csrc, &e->clock, k);   // INT: the sample clock; external: its ticks come as events
@@ -541,6 +542,10 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             const int16_t g = sc_sfx_quiet(&e->cue_sfx) && !talk ? SC_Q15_ONE : SC_CALL_DUCK_Q15;
             if (e->co_dry_duck.target != g) sc_ramp_to(&e->co_dry_duck, g, g == SC_Q15_ONE ? SC_CALL_DUCK_OUT : SC_CALL_DUCK_IN);
             if (g != SC_Q15_ONE || !sc_ramp_done(&e->co_dry_duck)) sc_ramp_apply(&e->co_dry_duck, e->dry, k);
+        }
+        if (tap) {                    // BASS+'s copy: before the siren, sfx and callouts join (no bass to follow in them)
+            for (uint32_t i = 0; i < k; i++) tap[i] = e->dry[i];
+            tap += k;
         }
         if (!sc_siren_quiet(&e->dsiren) || !sc_sfx_quiet(&e->sfx) || !sc_sfx_quiet(&e->cue_sfx) || !sc_speech_quiet(&e->speech)) {
                                              // the dub siren (Stage C), the one-shot sfx, a cue's and a callout's phrase: after

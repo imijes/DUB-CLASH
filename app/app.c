@@ -8,7 +8,11 @@
 #include "fastmath.h"
 #include <stddef.h>
 
-#define SET_MAGIC 0x35534353u            /* "SCS5": the settings record, version 5 (SCS4 + SPEAKER EQ); another magic loads defaults */
+#define SET_MAGIC 0x37534353u            /* "SCS7": the settings record, version 7 (BASS+'s knobs); another magic loads defaults */
+#define SET_MAGIC_SCS6 0x36534353u       /* "SCS6": version 6's 88 bytes (a dev build's), migrated (every field kept, BASS+ as made) */
+#define SET_SCS6_BYTES 88
+#define SET_MAGIC_SCS5 0x35534353u       /* "SCS5": version 5's 84 bytes (SPEAKER EQ alone), migrated (every field kept, BASS+ as made) */
+#define SET_SCS5_BYTES 84
 #define SET_MAGIC_SCS4 0x34534353u       /* "SCS4": version 4's 80 bytes (no SPEAKER EQ), migrated (every field kept, FLAT) */
 #define SET_SCS4_BYTES 80
 #define SET_MAGIC_SCS3 0x33534353u       /* "SCS3": version 3's 48 bytes (fewer knobs), migrated (the knobs defaulted) */
@@ -20,9 +24,11 @@
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 6u                     /* GLO's subpages: a channel per live track (GLO_TRACK), GROUP, BOOT TIPS, SPEAKER EQ */
+
 #define GLO_CHANS 3u                     /* ...the channel subpages (the bass track is gone: v2-slim) */
 #define GLO_TIPS 5u                      /* ...the tutorial ON / OFF (settings_t.tips_off) */
-#define GLO_SPK 6u                       /* ...the last: SPEAKER EQ, FLAT / BASS+ / OFF (settings_t.spk; speaker.h) */
+#define GLO_SPK 6u                       /* ...SPEAKER: SELECT its EQ, FLAT / BASS+ / OFF (settings_t.spk; speaker.h) */
+/* (GLO_SPK's K1..K4: BASS+ LEVEL 1..30, DRIVE 1..30, TUNE 120..400 Hz, KICK 0..10 (settings_t.bassp: spk_knob)) */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 #define FX_CTLS 16u                      /* ...their controls, K1..K4 each at most */
@@ -63,7 +69,9 @@ typedef struct {
         uint8_t rsv[4];                  /* (room for more knobs: 0 until used; store a non-zero default XORed, as above) */
     } fx;
     uint8_t spk;                         /* GLO SPEAKER EQ (speaker.h SPK_*): 0 FLAT, the default; 1 BASS+; 2 OFF (SCS5) */
-    uint8_t rsv5[3];                     /* (0 until used) */
+    uint8_t bassp[4];                    /* GLO SPEAKER K1..K4: BASS+ LEVEL, DRIVE, TUNE, KICK, each XOR its default
+                                          * (SPK_K_DEF: a spare 0 reads as made) (SCS7) */
+    uint8_t rsv7[3];                     /* (0 until used) */
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
 static settings_t set;
@@ -91,7 +99,8 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/status.h"
 #include "ui/meter.h"
 #include "ui/art.h"
-_Static_assert(sizeof(settings_t) == SET_SCS4_BYTES + 4 && SC_TRACK_COUNT == 4, "settings record SCS5: SCS2's 16 bytes, the knobs' 64, then SPEAKER EQ's 4");
+_Static_assert(sizeof(settings_t) == SET_SCS6_BYTES && SET_SCS6_BYTES == SET_SCS5_BYTES + 4 && SET_SCS5_BYTES == SET_SCS4_BYTES + 4
+               && SC_TRACK_COUNT == 4, "settings record SCS7: SCS2's 16 bytes, the knobs' 64, SPEAKER EQ's 8");
 _Static_assert(sizeof(settings1_t) == SET_SCS1_BYTES, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (44.1 kHz, 743 ms) */
 #define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
@@ -158,6 +167,8 @@ static sc_clip_counts mtr_counts(void)
     return (sc_clip_counts){sc_eng.bus.clips, sc_eng.bus.post_clips, sc_eng.dry_clips, sc_eng.pre.clamps};
 }
 static sc_ramp sc_master;                /* MASTER, glided across each block */
+static sc_ramp sc_master_b;              /* ...the same on BASS+'s dry source (spk_src) */
+static int16_t spk_src[APP_BLOCK] PLAT_POOL;   /* BASS+'s source: the engine's dry block after the band kills */
 static int16_t sc_out[APP_BLOCK];
 static volatile uint8_t sc_panic_req;    /* app_panic -> the render (the engine belongs to the audio interrupt) */
 static uint8_t sc_ok;                    /* the engine started */
@@ -258,6 +269,16 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
 
 #include "speaker.h"                     /* GLO SPEAKER EQ: FLAT, BASS+, OFF for the speaker (Bass Something 2's) */
 static volatile uint8_t spk_jack;        /* headphones in (plat_headphones 1), set by the main loop: the speaker cut */
+#define SPK_NK 4u                        /* BASS+'s knobs (GLO SPEAKER K1..K4): LEVEL, DRIVE, TUNE, KICK */
+static const uint8_t SPK_K_DEF[SPK_NK] = {SPK_LVL_DEF, SPK_DRV_DEF, SPK_TUNE_DEF, SPK_KICK_DEF};
+static const uint8_t SPK_K_LO[SPK_NK] = {1, 1, 0, 0}, SPK_K_HI[SPK_NK] = {30, 30, SPK_NTUNE - 1u, 10};
+static uint32_t spk_k(uint32_t i)        /* a knob's value (settings_t.bassp[i] XOR its default: 0 reads as made) */
+{
+    const uint32_t v = (uint32_t)(set.bassp[i] ^ SPK_K_DEF[i]);
+    return v >= SPK_K_LO[i] && v <= SPK_K_HI[i] ? v : SPK_K_DEF[i];
+}
+static int32_t spk_dry[2u * APP_BLOCK] PLAT_POOL;   /* the last render before SPEAKER EQ (the USB recording's) */
+static uint32_t spk_n;                   /* ...its frames */
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t i, c2_t0 = sc_c2_ticks;
@@ -290,15 +311,46 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             sc_usbroute_fold(&sc_eng.usbr, u, usb_mono, n);   /* B6's vocal cancel in the fold (off: as before) */
         sc_engine_usb_block(&sc_eng, u ? usb_mono : 0);
     }
+    sc_eng.bass_tap = spk_src;               /* BASS+ follows the dry bass (no echo or reverb in it), MASTER on it too */
     sc_engine_render(&sc_eng, sc_out, n);    /* (every job is back: sc_c2_ticks is still) */
     sc_c2_q12 = (sc_c2_q12 * 15u + (sc_c2_ticks - c2_t0) * 4096u / (n * 544u) + 8u) / 16u;   /* 24 MHz / 44.1 kHz: 544 ticks a frame */
     sc_ramp_master(&sc_master, sc_out, n, master_q12);
+    sc_ramp_master(&sc_master_b, spk_src, n, master_q12);
     for (i = 0; i < n; i++)                  /* int16 -> the platform's 24 bits */
         lr[2 * i] = lr[2 * i + 1] = (int32_t)sc_out[i] * 256;
-    {                                        /* GLO SPEAKER EQ: the speaker alone (headphones as they are) */
+    {                                        /* GLO SPEAKER EQ: the speaker alone (headphones as they are; the USB
+                                              * recording takes the render before it: app_usb_capture) */
         static spk_t spk PLAT_POOL;
-        spk_process(&spk, lr, n, set.spk, spk_jack);
+        memcpy(spk_dry, lr, 2u * n * sizeof lr[0]);
+        spk_n = n;
+        spk.lvl = (float)spk_k(0) * 0.1f;
+        spk.drive = (float)spk_k(1) * 0.1f;
+        spk.tune = spk_k(2);
+        spk.hit = (float)spk_k(3) * 0.1f;
+        spk_process(&spk, lr, n, set.spk, spk_jack, spk_src);
+#ifdef APP_SPK_USB_TEST
+        {                                    /* dev builds (tools/rx_build.sh RX_SPK_USB=1): the USB recording gets
+                                              * SPEAKER EQ as the speaker would on its left channel, headphones in or
+                                              * not, the dry mix on its right, to record and compare (a second state:
+                                              * its own filters, the speaker's untouched) */
+            static spk_t spk_usb PLAT_POOL;
+            static int32_t wet[2u * APP_BLOCK] PLAT_POOL;
+            uint32_t k;
+            memcpy(wet, spk_dry, 2u * n * sizeof wet[0]);
+            spk_usb.lvl = spk.lvl;
+            spk_usb.drive = spk.drive;
+            spk_usb.tune = spk.tune;
+            spk_usb.hit = spk.hit;
+            spk_process(&spk_usb, wet, n, set.spk, 0, spk_src);
+            for (k = 0; k < n; k++)          /* left: SPEAKER EQ's, right: the dry mix, the same moment */
+                spk_dry[2u * k] = wet[2u * k];
+        }
+#endif
     }
+}
+const int32_t *app_usb_capture(const int32_t *lr, uint32_t n)   /* the USB recording: the render as SPEAKER EQ found it */
+{
+    return n == spk_n ? spk_dry : lr;    /* (another block's size: the output as it is) */
 }
 
 void app_panic(void)
@@ -339,16 +391,24 @@ static void settings_defaults(void)
     set.follow_chan = SC_CHAN_OFF;
     set.follow_track = SC_TRACK_SYNTH;
     set.sync3 = 0; set.npc_unlock = set.tips_off = 0;   /* (sync3 0: AUTO; the unlocks kept in RAM: pb_unlock) */
-    set.spk = 0; set.rsv5[0] = set.rsv5[1] = set.rsv5[2] = 0;   /* (SPEAKER EQ FLAT) */
+    set.spk = 0;                         /* (SPEAKER EQ FLAT, BASS+ as made) */
+    memset(set.bassp, 0, sizeof set.bassp);
+    memset(set.rsv7, 0, sizeof set.rsv7);
     fx_defaults();
 }
 
 static void settings_load(void)          /* the saved settings, or the defaults when there are none or they are wrong */
 {
     int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set), reset = 0, bad = 0, t;
-    if (n == SET_SCS4_BYTES && set.magic == SET_MAGIC_SCS4) {   /* version 4: every field kept, SPEAKER EQ FLAT */
+    if ((n == SET_SCS6_BYTES && set.magic == SET_MAGIC_SCS6) || (n == SET_SCS5_BYTES && set.magic == SET_MAGIC_SCS5)) {
+        set.magic = SET_MAGIC;               /* versions 5, 6: every field kept, BASS+'s knobs as made */
+        memset(set.bassp, 0, sizeof set.bassp);
+        memset(set.rsv7, 0, sizeof set.rsv7);
+    } else if (n == SET_SCS4_BYTES && set.magic == SET_MAGIC_SCS4) {   /* version 4: every field kept, SPEAKER EQ FLAT */
         set.magic = SET_MAGIC;
-        set.spk = 0; set.rsv5[0] = set.rsv5[1] = set.rsv5[2] = 0;
+        set.spk = 0;
+        memset(set.bassp, 0, sizeof set.bassp);
+        memset(set.rsv7, 0, sizeof set.rsv7);
     } else if (n == SET_SCS1_BYTES && set.magic == SET_MAGIC_SCS1) {   /* version 1: its fields kept, bass / FX OFF */
         settings1_t o;
         memcpy(&o, &set, sizeof o);
@@ -717,7 +777,7 @@ int template_ble_off(void) { return set.ble_off; }
  * the clash CCs, the FX CCs), then GROUP, the synth and the clash CCs on one channel together (both hear it:
  * midi_route.h). SELECT turns the value: OFF, OMNI (not GROUP), channels 1..16. Kept with the settings (SAVE); the
  * router follows at once (route_post). */
-static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH CH", "CLASH CH", "FX CH", "GROUP CH", "BOOT TIPS", "SPEAKER EQ"};
+static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH CH", "CLASH CH", "FX CH", "GROUP CH", "BOOT TIPS", "SPEAKER"};
 static const char *const SPK_NAME[NSPK] = {"FLAT", "BASS+", "OFF"};
 static const uint8_t GLO_TRACK[GLO_CHANS] = {SC_TRACK_SYNTH, SC_TRACK_CLASH, SC_TRACK_FX};
 static void chan_text(uint8_t c, char *t)
@@ -746,9 +806,21 @@ static void glo_say(void)
     const uint8_t p = (uint8_t)(ui.glo - 1u);
     const uint8_t c = set.chan[p < GLO_CHANS ? GLO_TRACK[p] : SC_TRACK_SYNTH];
     if (ui.glo == GLO_TIPS) { app_say(GLO_NAME[p], set.tips_off ? "OFF" : "ON"); return; }
-    if (ui.glo == GLO_SPK) { app_say(GLO_NAME[p], SPK_NAME[set.spk < NSPK ? set.spk : 0]); return; }
+    if (ui.glo == GLO_SPK) { app_say("SPEAKER EQ", SPK_NAME[set.spk < NSPK ? set.spk : 0]); return; }
     chan_text(p >= GLO_CHANS && c == SC_CHAN_OMNI ? SC_CHAN_OFF : c, t);   /* GROUP skips OMNI: shown OFF */
     app_say(GLO_NAME[p], t);
+}
+static void spk_knob(uint32_t i, int32_t d)   /* GLO SPEAKER's K1..K4: BASS+ LEVEL, DRIVE, TUNE, KICK (kept with SAVE) */
+{
+    static const char *const N[SPK_NK] = {"BASS+ LEVEL", "DRIVE", "TUNE", "KICK"};
+    char t[12];
+    set.bassp[i] = (uint8_t)((uint32_t)sc_art_clamp((int32_t)spk_k(i) + (d > 0 ? 1 : -1), SPK_K_LO[i], SPK_K_HI[i])
+                             ^ SPK_K_DEF[i]);
+    int_text(i == 2u ? (int32_t)SPK_TUNE_HZ[spk_k(i)] : (int32_t)spk_k(i), t);
+    if (i == 2u)
+        text_cat(t, " HZ");
+    app_say(N[i], t);
+    set_dirty = 1;
 }
 static void glo_turn(int32_t d)
 {
@@ -1517,6 +1589,8 @@ static void input(void)
             bp_turn(1, k == EN_ALGO, e);
         } else if (k == EN_SELECT && ui.glo) {
             glo_turn(e);
+        } else if (ui.glo == GLO_SPK && k >= EN_K1 && k <= EN_K4) {   /* GLO SPEAKER: BASS+'s knobs */
+            spk_knob(k - EN_K1, e);
         } else if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
             btdev_choose(btdev_pick() + e);
             ble_device_say();
@@ -1948,6 +2022,7 @@ static int home_on(void) { return !ui.page; }   /* the top row's banks never lea
 #define POP_COUNT_MS 400u
 #define POP_FLASH_MS 120u
 #define POP_ANIM_MS 40u
+#define POP_COOL 0xFFu                   /* ui.pop.timing: a move cooling down (pop_cool), no grade */
 static uint8_t pop_ban_home;            /* the banner painted whole at rest since it was shown (a busy loop skips frames) */
 #define RASTA_RED RGB(214, 24, 40)          /* reggae's red, gold and green */
 #define RASTA_GOLD RGB(252, 206, 22)
@@ -2038,9 +2113,12 @@ static void pop_paint(uint32_t which, uint32_t now, const sc_art_rect *band)
                     pop_rect(dx + 14 + 2 * x, 4 + 2 * y, 2, 2, C_WHITE);
         pop_text(dx + 34, 3, &FONT_B, sc_gest_name(ui.pop.move), C_WHITE, ui.pop.combo ? RASTA_RED : C_BLACK);
         if (!dx && !band) pop_ban_home = 1;  /* a whole frame at rest: no slide frame left under a band's repaint */
-        x = text_w(&FONT_B, GRADE[ui.pop.timing % 3u]);
-        pop_text(dx + w - 12 - x, 19, &FONT_B, GRADE[ui.pop.timing % 3u],
-                 ui.pop.timing == SC_GT_PERFECT ? RASTA_GOLD : ui.pop.timing == SC_GT_GOOD ? RASTA_GREEN : RGB(170, 170, 180), RASTA_RED);
+        {
+            const char *g = ui.pop.timing == POP_COOL ? "COOL DOWN" : GRADE[ui.pop.timing % 3u];
+            x = text_w(&FONT_B, g);
+            pop_text(dx + w - 12 - x, 19, &FONT_B, g,
+                     ui.pop.timing == SC_GT_PERFECT ? RASTA_GOLD : ui.pop.timing == SC_GT_GOOD ? RASTA_GREEN : RGB(170, 170, 180), RASTA_RED);
+        }
         if (!band) cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
     }
 next1:
@@ -2164,6 +2242,26 @@ static void hud_into(sc_art_rect band)   /* a stage band in the canvas: the VS b
 {
     if (ui.vs_up) vs_draw(&band);
     if (ui.final_up) final_draw(&band);
+}
+static void pop_cool(uint8_t move, uint32_t now)   /* the banner: the move, COOL DOWN in grey where its grade goes */
+{
+    ui.pop.move = move;                      /* (the chain's HITS and points as they were: those parts may still be up) */
+    ui.pop.block = sc_gest_block(move);
+    ui.pop.timing = POP_COOL;
+    ui.pop.combo = 0;
+    ui.pop_until = now + POP_MS;
+    ui.pop_up |= POP_BAN;
+    ui.pop_t = now;
+    ui.score_from = ui.score_to;             /* (a score still up: no count again) */
+    pop_ban_home = 0;
+    if (pop_scene())
+        pop_paint(POP_BAN, now, 0);
+    if (ann_on()) {
+        char t[40] = "";
+        text_cat(t, sc_gest_name(move));
+        text_cat(t, " COOL DOWN");
+        ann_say(t, 0, ANN_NOW);
+    }
 }
 static void pop_show(const sc_gest_hit *h, uint32_t now)
 {
@@ -2309,8 +2407,8 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         pop_show(&h, now);
         callout_post(sc_gest_callout(h.move), h.move >= SC_GM_SINGLES);   /* a combo's line every time (forced) */
     }
-    if (sc_gest_st.cooled) {                 /* a move repeated too often: not scored for 15 s (said once) */
-        app_say(sc_gest_name(sc_gest_st.cooled), "COOL DOWN");
+    if (sc_gest_st.cooled) {                 /* a move repeated too often: not scored for 15 s (said once, in the banner) */
+        pop_cool(sc_gest_st.cooled, now);
         sc_gest_st.cooled = 0;
     }
     if (!ui.pop_up || !pop_scene())
@@ -3911,6 +4009,8 @@ int app_expect(const char *what, int *got)
         *got = ui.tips_vis;
     else if (!strcmp(what, "set_spk"))       /* SPEAKER EQ as set (0 FLAT, 1 BASS+, 2 OFF) */
         *got = set.spk;
+    else if (!strncmp(what, "set_spk_k", 9) && what[9] >= '1' && what[9] <= '4' && !what[10])   /* BASS+'s K1..K4 as set */
+        *got = (int)spk_k((uint32_t)(what[9] - '1'));
     else if (!strcmp(what, "set_tips_off"))  /* BOOT TIPS as kept (1 off) */
         *got = set.tips_off;
     else if (!strcmp(what, "sc_tips_fit"))   /* the hints' lines all inside the footer (4 px spare): 1 */

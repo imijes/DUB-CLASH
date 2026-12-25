@@ -292,6 +292,48 @@ wait 30
 expect sc_glo 6
 expect set_spk 0
 said SPEAKER EQ FLAT
+# BASS+'s knobs (K1..K4): LEVEL 10, DRIVE 8, TUNE 280 Hz, KICK 3 as made, a step a turn, held at the ends
+expect set_spk_k1 10
+expect set_spk_k2 8
+expect set_spk_k3 4
+expect set_spk_k4 3
+turn K1 1
+wait 30
+expect set_spk_k1 11
+said BASS+ LEVEL 11
+turn K1 -1
+wait 30
+expect set_spk_k1 10
+turn K2 1
+wait 30
+expect set_spk_k2 9
+said DRIVE 9
+turn K2 -1
+wait 30
+turn K3 -1
+wait 30
+expect set_spk_k3 3
+said TUNE 220 HZ
+turn K3 1
+wait 30
+expect set_spk_k3 4
+turn K4 -1
+wait 30
+turn K4 -1
+wait 30
+turn K4 -1
+wait 30
+turn K4 -1
+wait 30
+expect set_spk_k4 0
+said KICK 0
+turn K4 -1
+wait 30
+expect set_spk_k4 0
+turn K4 3
+wait 30
+expect set_spk_k4 3
+expect set_spk_k2 8
 turn SELECT 1
 wait 30
 expect set_spk 1

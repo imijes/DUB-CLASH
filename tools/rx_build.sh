@@ -7,6 +7,8 @@
 # build.py. The committed app/ stays receiver-off, so ./build.sh and ./tests/run_tests.sh are unchanged.
 #   tools/rx_build.sh [build.py flags]     e.g. --host, or nothing for the device image
 #   tools/rx_build.sh --export-only        stop after the export (for patch work: diff against base/)
+#   RX_SPK_USB=1 tools/rx_build.sh         a dev image: the USB recording left SPEAKER EQ (BASS+), right dry, headphones in or not,
+#                                          to record and measure it (app.h APP_SPK_USB_TEST); never for a release
 #   RX_SPEECH_HDR=FILE tools/rx_build.sh   embed FILE's speech callouts (a local, untracked bake; the CC 43 audition
 #                                          only with RX_SPEECH_AUDITION=1, for QA images)
 set -eu
@@ -41,6 +43,15 @@ if sys.argv[2] == "1": s = s.replace(aud, aud[3:-3])
 p.write_text(s)
 EOF
     echo "rx: callouts from $RX_SPEECH_HDR (audition CC 43: ${a})"
+fi
+if [ "${RX_SPK_USB:-0}" = "1" ]; then           # dev: SPEAKER EQ on the USB recording (app.h's switch line, this copy only)
+    "${PYTHON:-python3}" - "$rx/app/app.h" <<'EOF'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text(); on = "#define APP_SPK_USB_TEST"
+assert s.count("/* " + on + " */") == 1, "app.h: the APP_SPK_USB_TEST switch line is missing"
+p.write_text(s.replace("/* " + on + " */", on))
+EOF
+    echo "rx: DEV IMAGE: SPEAKER EQ on the USB recording (RX_SPK_USB=1)"
 fi
 "${PYTHON:-python3}" - "$rx/app" <<'EOF'
 import pathlib, re, sys

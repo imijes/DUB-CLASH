@@ -79,6 +79,7 @@ typedef struct {
     sc_ramp  tail;                // panic declick: the last output sample, ramped to 0 over SC_RAMP_LEN (no step)
     int16_t  last;                // the last output sample rendered (the tail's start)
     int16_t  dry[SC_BLOCK];
+    int16_t *bass_tap;           // the app's (SPEAKER EQ BASS+): each render's dry block after the band kills, n frames (0: none)
     uint32_t hold;                // after a panic: samples the master stays shut while the lines empty
     uint32_t fallback_blocks;     // blocks whose FX job ran on CPU0 (CPU2 not running, refused it, or dropped it)
     // The FX bus (the echo, and the reverb beside it) one block late: each block's job reads fx_in, the dry signal exactly

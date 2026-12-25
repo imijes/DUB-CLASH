@@ -1,0 +1,28 @@
+# a move repeated past SC_GEST_REPEAT_MAX (4, each past the 800 ms debounce): COOL DOWN in the trick banner
+# (each kill also a release: the 5th SLAM BACK, sc_pop 10, cools last; sc_pop_timing 255: no grade), never as a header message (sc_msg 0)
+wait 600
+expect sc_home 1
+midi B9 14 7F
+wait 400
+midi B9 14 00
+wait 600
+midi B9 14 7F
+wait 400
+midi B9 14 00
+wait 600
+midi B9 14 7F
+wait 400
+midi B9 14 00
+wait 600
+midi B9 14 7F
+wait 400
+midi B9 14 00
+wait 600
+midi B9 14 7F
+wait 400
+midi B9 14 00
+wait 600
+expect sc_pop 10
+expect sc_pop_timing 255
+expect sc_msg 0
+shot gesture-cool.png
