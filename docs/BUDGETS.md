@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 84813BE3, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech FB17067C, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,9 +16,9 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 545,496 B | 581,564 B | 36,068 B | 93.8 % | 6.2 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 546,872 B | 581,564 B | 34,692 B | 94.0 % | 6.0 % |
 | Fast-RAM code (`.ram_text`) | 25,536 B | 32,768 B | 7,232 B | 77.9 % | 22.1 % |
-| RAM variables (`.data` + `.bss`) | 65,972 B | 98,304 B | 32,332 B | 67.1 % | 32.9 % |
+| RAM variables (`.data` + `.bss`) | 66,004 B | 98,304 B | 32,300 B | 67.1 % | 32.9 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
@@ -145,6 +145,9 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 0AE47E0D | Smooth HOME/BOOT: HOME's step box drawn whole in one pass (no half-drawn frame); both walk-ins slide by the clock (HOME's frames stored at the anchor, sc_home_walk_dx) | +576 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 1BB51A7C | READY PLAYER 1 on plain black (its faint red, gold, green gradient removed; the stripe under the name kept) | -272 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 84813BE3 | The melodica's bob played by the notes (art.h sc_bob): BOOT's theme and HOME's keys dip the head on each note-on, the rise spread over the gap, rest between | +720 | +48 | ±0 | ±0 |
+| 2026-12-26 | 46A3BEBC | High score on READY PLAYER 1 (top left): Player1's best clash total, saved as a clash ends (settings SCS8, +4 B record; SCS7 migrated), never lowered | +384 | +32 | ±0 | ±0 |
+| 2026-12-26 | 93B8B8A0 | 10-round cap: CONTINUE? (clash.h SC_CLASH_CONT, a 10 s count; PLAY 10 more rounds, SEL or time-out ends it); the high score only from a won or ended clash or at CONTINUE?, never an aborted one | +992 | ±0 | ±0 | ±0 |
+| 2026-12-26 | FB17067C | MIDI at CONTINUE?: CC 104 (was STAMP, retired) a press ends the clash, CC 102 START continues | ±0 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

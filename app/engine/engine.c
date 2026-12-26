@@ -264,6 +264,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
         }
         return;
     }
+    if (cmd == SC_CLASH_START && e->clash.state == SC_CLASH_CONT) cmd = SC_CLASH_CONTINUE;   // (PLAY at CONTINUE?: on)
     if (!sc_clash_cmd(&e->clash, cmd, arg, e->clock.tick)) return;
     if (cmd == SC_CLASH_VERDICT && arg == 0u)   // side A wins the round: an NPC knocked out (all: the clash is A's)
         callout_queue(e, e->clash.state == SC_CLASH_DONE ? SC_CALL_MURDER : SC_CALL_KNOCKOUT, 1);
@@ -348,7 +349,8 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     }
     if (cc == SC_CC_CLASH_REPULL) { if (v >= 64u) clash_cmd(e, SC_CLASH_REPULL, 0); return; }   // a release: nothing
     if (cc < SC_CC_CLASH_START || cc > SC_CC_CLASH_ABORT || v < 64u) return;   // releases and other CCs: nothing
-    static const uint8_t cmd[] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, 0, 0, SC_CLASH_ABORT };   // (CC 104: was STAMP)
+    static const uint8_t cmd[] = { SC_CLASH_START, SC_CLASH_CMD_RELOAD, SC_CLASH_END, 0, SC_CLASH_ABORT };   // CC 104 END
+                                             // (CONTINUE?'s no: START is its yes; was STAMP, retired)
     clash_cmd(e, cmd[cc - SC_CC_CLASH_START], 0);
 }
 

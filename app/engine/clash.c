@@ -4,13 +4,13 @@
 void sc_clash_defaults(sc_clash_cfg *cfg)
 {
     cfg->arm_ticks = 96u; cfg->round_ticks = 16u * 96u; cfg->reload_ticks = 24u; cfg->call_cooldown = 24u;
-    cfg->crew = SC_CLASH_CREW; cfg->max_reloads = 3u; cfg->chain = 0u;
+    cfg->crew = SC_CLASH_CREW; cfg->max_reloads = 3u; cfg->chain = 0u; cfg->max_rounds = SC_CLASH_MAX_ROUNDS;
 }
 
 void sc_clash_reset(sc_clash *c)
 {
     c->state = SC_CLASH_IDLE; c->side = c->round = c->reloads = c->cues = 0;
-    c->t0 = c->lead = 0; c->wins[0] = c->wins[1] = c->draws = 0; c->rejected = 0;
+    c->t0 = c->lead = 0; c->wins[0] = c->wins[1] = c->draws = 0; c->rejected = 0; c->cap = c->over = 0;
     for (uint32_t i = 0; i < SC_CLASH_LOG; i++) c->log[i] = (sc_clash_step_log){0, 0, 0};
     c->nlog = 0;
 }
@@ -51,8 +51,9 @@ int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
     sc_clash_step(c, tick);               // timed transitions first: commands see the state at their tick
     switch (cmd) {
     case SC_CLASH_START:
+        if (c->state == SC_CLASH_CONT) return sc_clash_cmd(c, SC_CLASH_CONTINUE, 0, tick);   // (PLAY at the CONTINUE? prompt)
         if (c->state != SC_CLASH_IDLE && c->state != SC_CLASH_DONE) return refuse(c);
-        c->side = c->round = 0; c->wins[0] = c->wins[1] = c->draws = 0;
+        c->side = c->round = 0; c->wins[0] = c->wins[1] = c->draws = 0; c->over = 0; c->cap = c->cfg.max_rounds;
         arm(c, tick); return 1;
     case SC_CLASH_CMD_RELOAD:
         if (c->state != SC_CLASH_PLAYING || c->reloads >= c->cfg.max_reloads) return refuse(c);
@@ -61,12 +62,21 @@ int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
     case SC_CLASH_VERDICT:
         if (c->state != SC_CLASH_JUDGE || arg > SC_CLASH_SIDES) return refuse(c);
         if (arg < SC_CLASH_SIDES) c->wins[arg]++; else c->draws++;
-        if (c->wins[0] >= c->cfg.crew) go(c, SC_CLASH_DONE, tick);   // the crew all knocked out: side A's clash
+        if (c->wins[0] >= c->cfg.crew) { c->over = 1; go(c, SC_CLASH_DONE, tick); }   // the crew all knocked out: side A's clash
+        else if (c->cfg.max_rounds && c->round + 1u >= c->cap) go(c, SC_CLASH_CONT, tick);   // the cap: CONTINUE?
         else { if (c->round < 254u) c->round++; c->side ^= 1u; arm(c, tick); }   // a tie, a side's win: on (chain: a pair)
         return 1;
     case SC_CLASH_ABORT:
         if (c->state == SC_CLASH_IDLE) return refuse(c);
-        c->cues = 0; go(c, SC_CLASH_IDLE, tick); return 1;
+        c->cues = 0; c->over = 0; go(c, SC_CLASH_IDLE, tick); return 1;
+    case SC_CLASH_CONTINUE:                 // max_rounds more, from the next round on (its side next), knock-outs kept
+        if (c->state != SC_CLASH_CONT) return refuse(c);
+        if (c->round < 254u) c->round++;
+        c->cap = (uint8_t)(c->round + c->cfg.max_rounds < 254u ? c->round + c->cfg.max_rounds : 254u);
+        c->side ^= 1u; arm(c, tick); return 1;
+    case SC_CLASH_END:                      // not continued: the clash over, ended (DONE, not won)
+        if (c->state != SC_CLASH_CONT) return refuse(c);
+        c->over = 2; go(c, SC_CLASH_DONE, tick); return 1;
     default: return refuse(c);
     }
 }

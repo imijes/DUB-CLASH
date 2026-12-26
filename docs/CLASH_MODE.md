@@ -279,7 +279,7 @@ What each would need:
 - `SC_CLASH_REWIND` (10, d2 beats: 0 means 2, max 8): a hold, AVRCP REWIND 0x48.
 - Both are refused mid-volley, in a reload (pull-up), during a fade, or when the source is not BT.
 - A clash ABORT, a volley START, and a MIDI Stop on the chosen clock port each bump `scrub.cancel`.
-- There are no MIDI/UI bindings yet (all CCs 102..119 are taken). The host sim posts them with `clash CMD ARG`.
+- There are no MIDI/UI bindings yet (CCs 102..119 are taken; 104, once STAMP, is now END at CONTINUE?). The host sim posts them with `clash CMD ARG`.
 
 **The hold** (main loop, `sc_hold` in app.c `bt_scrub_sync`):
 - One press. A refresh each 1 s (`SC_SCRUB_REFRESH_MS`), never one per tick.

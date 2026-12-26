@@ -38,7 +38,7 @@ static inline void sc_status_channels(char *o, const sc_midi_router *r)
 // "CLASH -" idle; "R1A ARM" / "R1A PLAY" / "R1A RELD" / "R1A JUDG" (round, side); "DONE 2-1" (wins A-B)
 static inline void sc_status_clash(char *o, const sc_clash *c)
 {
-    static const char *const ST[] = { "-", "ARM", "PLAY", "RELD", "JUDG", "DONE" };
+    static const char *const ST[] = { "-", "ARM", "PLAY", "RELD", "JUDG", "DONE", "CONT" };
     if (c->state == SC_CLASH_IDLE) { sc_st_put(o, "CLASH -"); return; }
     if (c->state == SC_CLASH_DONE) { o = sc_st_put(o, "DONE "); o = sc_st_num(o, c->wins[0]); o = sc_st_put(o, "-"); sc_st_num(o, c->wins[1]); return; }
     o = sc_st_put(o, "R"); o = sc_st_num(o, c->round + 1u); o = sc_st_put(o, c->side ? "B " : "A ");
@@ -81,6 +81,7 @@ static inline uint32_t sc_hud_allowed(const sc_clash *c)
     switch (c->state) {
     case SC_CLASH_IDLE: return 1u << SC_HUD_START;
     case SC_CLASH_DONE: return 1u << SC_HUD_START | 1u << SC_HUD_ABORT | 1u << SC_HUD_REPULL;
+    case SC_CLASH_CONT: return 1u << SC_HUD_START | 1u << SC_HUD_ABORT;   // (PLAY: CONTINUE; SEL ends it, app.c)
     case SC_CLASH_PLAYING:
         return (c->reloads < c->cfg.max_reloads ? 1u << SC_HUD_RELOAD : 0u) | 1u << SC_HUD_ABORT;
     case SC_CLASH_JUDGE: return 1u << SC_HUD_WIN_A | 1u << SC_HUD_WIN_B | 1u << SC_HUD_DRAW | 1u << SC_HUD_ABORT | 1u << SC_HUD_REPULL;
@@ -109,7 +110,8 @@ static inline void sc_hud_title(char *o, const sc_clash *c)
         if (c->draws) { o = sc_st_put(o, " D"); sc_st_num(o, c->draws); }
         return;
     }
-    o = sc_st_put(o, "ROUND "); o = sc_st_num(o, c->round + 1u);   /* (rounds are open: until the crew is knocked out) */
+    if (c->state == SC_CLASH_CONT) { sc_st_put(o, "CONTINUE?"); return; }
+    o = sc_st_put(o, "ROUND "); o = sc_st_num(o, c->round + 1u);   /* (capped: cfg.max_rounds, then CONTINUE?) */
     o = sc_st_put(o, "  "); sc_hud_side(o, &c->cfg, c->side);
 }
 // the state's line: "ARMING", "BAR 3/16", "PULL UP", "JUDGE", "PLAY: START" ...
@@ -125,6 +127,7 @@ static inline void sc_hud_phase(char *o, const sc_clash *c, uint32_t tick)
     case SC_CLASH_RELOAD: sc_st_put(o, "PULL UP"); return;
     case SC_CLASH_JUDGE:  sc_st_put(o, "JUDGE"); return;
     case SC_CLASH_DONE:   sc_st_put(o, "CLASH OVER"); return;
+    case SC_CLASH_CONT:   sc_st_put(o, "PLAY YES  SEL NO"); return;
     default:              sc_st_put(o, "IDLE"); return;
     }
 }

@@ -8,7 +8,9 @@
 #include "fastmath.h"
 #include <stddef.h>
 
-#define SET_MAGIC 0x37534353u            /* "SCS7": the settings record, version 7 (BASS+'s knobs); another magic loads defaults */
+#define SET_MAGIC 0x38534353u            /* "SCS8": the settings record, version 8 (the high score); another magic loads defaults */
+#define SET_MAGIC_SCS7 0x37534353u       /* "SCS7": version 7's 88 bytes (BASS+'s knobs), migrated (every field kept, no high score) */
+#define SET_SCS7_BYTES 88
 #define SET_MAGIC_SCS6 0x36534353u       /* "SCS6": version 6's 88 bytes (a dev build's), migrated (every field kept, BASS+ as made) */
 #define SET_SCS6_BYTES 88
 #define SET_MAGIC_SCS5 0x35534353u       /* "SCS5": version 5's 84 bytes (SPEAKER EQ alone), migrated (every field kept, BASS+ as made) */
@@ -82,6 +84,8 @@ typedef struct {
     uint8_t usb_off;                     /* GLO GLOBAL K2 USB AUDIO IN off: 1 (the computer's audio ignored, Bluetooth the
                                           * source); 0, the default (a spare 0 in an older record): ON, through the preamp + FX */
     uint8_t rsv7;                        /* (0 until used) */
+    uint32_t hiscore;                    /* the high score: Player1's best clash total (the VS bar's, as a clash ended);
+                                          * only ever raised (hi_score in RAM: a reset or a computer's record keeps it) (SCS8) */
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
 static settings_t set;
@@ -89,6 +93,7 @@ static uint32_t save_refused, knob_locked;   /* side B: SAVE presses refused, kn
 static uint8_t set_dirty;                /* changed since the last save: SAVE is lit */
 static uint8_t set_reset;                /* the last load found a record it could not use: defaults instead */
 static uint8_t set_reset_say;            /* ...said once, by the next frame (SETTINGS RESET) */
+static uint32_t hi_score;                /* the high score (settings_t.hiscore), only ever raised */
 
 /* the controls by their names in plat.h, in its order */
 static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ",
@@ -110,8 +115,8 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/meter.h"
 #define SC_HOME_FLIP 0           /* 1: Player1 mirrored on HOME (art.h sc_art_mirror_x) */
 #include "ui/art.h"
-_Static_assert(sizeof(settings_t) == SET_SCS6_BYTES && SET_SCS6_BYTES == SET_SCS5_BYTES + 4 && SET_SCS5_BYTES == SET_SCS4_BYTES + 4
-               && SC_TRACK_COUNT == 4, "settings record SCS7: SCS2's 16 bytes, the knobs' 64, SPEAKER EQ's 8");
+_Static_assert(sizeof(settings_t) == SET_SCS7_BYTES + 4 && SET_SCS7_BYTES == SET_SCS6_BYTES && SET_SCS6_BYTES == SET_SCS5_BYTES + 4 && SET_SCS5_BYTES == SET_SCS4_BYTES + 4
+               && SC_TRACK_COUNT == 4, "settings record SCS8: SCS2's 16 bytes, the knobs' 64, SPEAKER EQ's 8, the high score's 4");
 _Static_assert(sizeof(settings1_t) == SET_SCS1_BYTES, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (44.1 kHz, 743 ms) */
 _Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES, "pool caps");
@@ -434,21 +439,27 @@ static void settings_defaults(void)
     set.vel1 = 0;                        /* (VELOCITY NORMAL) */
     memset(set.bassp, 0, sizeof set.bassp);
     set.usb_off = set.rsv7 = 0;
+    set.hiscore = 0;                     /* (kept in RAM: hi_score) */
     fx_defaults();
 }
 
 static void settings_load(void)          /* the saved settings, or the defaults when there are none or they are wrong */
 {
     int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set), reset = 0, bad = 0, t;
-    if ((n == SET_SCS6_BYTES && set.magic == SET_MAGIC_SCS6) || (n == SET_SCS5_BYTES && set.magic == SET_MAGIC_SCS5)) {
+    if (n == SET_SCS7_BYTES && set.magic == SET_MAGIC_SCS7) {   /* version 7: every field kept, no high score yet */
+        set.magic = SET_MAGIC;
+        set.hiscore = 0;
+    } else if ((n == SET_SCS6_BYTES && set.magic == SET_MAGIC_SCS6) || (n == SET_SCS5_BYTES && set.magic == SET_MAGIC_SCS5)) {
         set.magic = SET_MAGIC;               /* versions 5, 6: every field kept, BASS+'s knobs as made */
         memset(set.bassp, 0, sizeof set.bassp);
         set.usb_off = set.rsv7 = 0;
+        set.hiscore = 0;
     } else if (n == SET_SCS4_BYTES && set.magic == SET_MAGIC_SCS4) {   /* version 4: every field kept, SPEAKER EQ FLAT */
         set.magic = SET_MAGIC;
         set.spk = 0;
         memset(set.bassp, 0, sizeof set.bassp);
         set.usb_off = set.rsv7 = 0;
+        set.hiscore = 0;
     } else if (n == SET_SCS1_BYTES && set.magic == SET_MAGIC_SCS1) {   /* version 1: its fields kept, bass / FX OFF */
         settings1_t o;
         memcpy(&o, &set, sizeof o);
@@ -479,6 +490,8 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     set_reset_say |= (uint8_t)reset;
     pb_unlock |= set.npc_unlock;             /* (an unlock never lost: a reset or a computer's record keeps them) */
     set.npc_unlock = pb_unlock;
+    if (set.hiscore > hi_score) hi_score = set.hiscore;   /* (nor the high score) */
+    set.hiscore = hi_score;
     if (!set.fx.g_have) glob_snap_to(&set.fx);   /* (an older record: its globals are the settings', SAVE unlit) */
 }
 
@@ -563,6 +576,8 @@ static struct {
     uint32_t match_score[2];             /* ...and over the whole clash (the VS bar's) */
     uint32_t final_t;                    /* ...its end: the winner's card from then, FINAL_MS */
     uint8_t vs_up, final_up, final_who;  /* the VS bar up; the final card up, its winner (a character, FINAL_DRAW none) */
+    uint8_t cont_up, cont_n, cont_sent;  /* CONTINUE? (the round cap, clash.h SC_CLASH_CONT): its card up, the count shown, END sent */
+    uint32_t cont_t;                     /* ...when it was asked (CONT_MS to answer, then the clash ends) */
     uint8_t battler;                     /* side B's NPC dubbing this volley (SC_ART_SPEAKER..MC) */
     uint8_t npc_ko;                      /* the NPCs knocked out this clash (the ones who lost a round), a bit each */
     uint32_t pop_t, pop_until, chain_until, pop_anim, score_from, score_to;   /* the banner's end, the chain's; the count */
@@ -600,6 +615,7 @@ static void clash_send(sc_event e)       /* main loop: a clash command to the en
     sc_evq_push(&sc_keys_q, &e);
 }
 static void clash_post(uint8_t act) { clash_send(sc_hud_event(act)); }   /* a page action */
+static void cont_answer(int yes);
 static void callout_post(uint8_t id, int forced)   /* main loop: a move's speech callout to the engine (0: none) */
 {
     sc_event e = {0, SC_EV_CALLOUT, 0, SC_PORT_LOCAL, id, (uint8_t)(forced ? 1u : 0u), SC_TRACK_GLOBAL};
@@ -1438,6 +1454,10 @@ static void input(void)
             continue;
         if (intro_on() && intro_button())   /* the opening scene: any button its own (on to the title, READY, HOME) */
             continue;
+        if (sc_ok && sc_eng.clash.state == SC_CLASH_CONT && (k == B_PLAY || k == B_SEL)) {   /* CONTINUE?: PLAY yes, SEL no */
+            cont_answer(k == B_PLAY);
+            continue;
+        }
         ui.touch_t = plat_ms() | 1u;         /* HOME: Player1 pushes a button */
         if (k == B_SAVE) {                   /* any screen: a second's hold saves; a tap (at release) the preset bank */
             ui.save_t = plat_ms() | 1u;
@@ -2341,13 +2361,69 @@ static void vs_paint(void)               /* the bar repainted (a score, the side
         cv_blit((uint32_t)VS_R.x0, (uint32_t)VS_R.y0);
     }
 }
+static void hi_score_save(void);
+static void hi_record(uint32_t pts)      /* a clash's score at its end (won, ended, or at CONTINUE?): the high score raised */
+{
+    if (pts > hi_score) {
+        hi_score = set.hiscore = pts;
+        hi_score_save();                     /* written now, between rounds */
+    }
+}
+#define CONT_MS 10000u                    /* CONTINUE?: this long to answer (a count from 9), then the clash ends */
+static void cont_draw(const sc_art_rect *band)   /* CONTINUE? and its count; PLAY YES  SEL NO */
+{
+    char t[16] = "CONTINUE? ";
+    t[10] = (char)('0' + ui.cont_n % 10u), t[11] = 0;
+    const felucca_font_t *f = text_w(&FONT_L, t) <= 232 ? &FONT_L : &FONT_B;
+    if (!pop_part(FIN_R, band))
+        return;
+    pop_text(120 - text_w(f, t) / 2, 0, f, t, RASTA_GOLD, RASTA_RED);
+    pop_text(120 - text_w(&FONT_B, "PLAY YES   SEL NO") / 2, 36, &FONT_B, "PLAY YES   SEL NO", C_WHITE, RASTA_GREEN);
+    if (!band) cv_blit((uint32_t)FIN_R.x0, (uint32_t)FIN_R.y0);
+}
+static void cont_show(void)              /* the card (re)drawn, or taken off */
+{
+    if (!(ui.page && ui.stage_up)) return;
+    if (ui.cont_up) { pop_clear(POP_BAN | POP_HITS | POP_SCORE); cont_draw(0); }
+    else { pop_bg(FIN_R); cv_blit((uint32_t)FIN_R.x0, (uint32_t)FIN_R.y0); }
+}
+static void cont_answer(int yes)         /* CONTINUE? answered: 10 more rounds (the knock-outs kept), or the clash ended */
+{
+    sc_event e = sc_hud_event(SC_HUD_START);
+    if (ui.cont_sent) return;
+    ui.cont_sent = 1;
+    if (!yes) e.d1 = SC_CLASH_END, e.d2 = 0;
+    clash_send(e);
+    app_say("CLASH", yes ? "CONTINUE" : "OVER");
+}
+static void cont_turn(const sc_clash *cl, uint8_t seen, uint32_t now)   /* each pass: asked, counted down, answered */
+{
+    if (cl->state == SC_CLASH_CONT && seen != SC_CLASH_CONT) {   /* asked: the score so far counts (a game over's) */
+        hi_record(ui.match_score[0]);
+        ui.cont_up = 1, ui.cont_t = now, ui.cont_n = 9, ui.cont_sent = 0;
+        cont_show();
+    } else if (cl->state != SC_CLASH_CONT && seen == SC_CLASH_CONT) {   /* answered (or abandoned) */
+        ui.cont_up = 0;
+        cont_show();
+        if (cl->state == SC_CLASH_ARMED) {   /* continued: the VS bar from 0 (the score counted already), knock-outs kept */
+            ui.match_score[0] = ui.match_score[1] = 0;
+            vs_paint();
+        }
+    } else if (cl->state == SC_CLASH_CONT) {
+        const uint32_t el = now - ui.cont_t, n = el >= CONT_MS ? 0u : 9u - el / 1000u;
+        if (n != ui.cont_n) { ui.cont_n = (uint8_t)n; cont_show(); }
+        if (el >= CONT_MS) cont_answer(0);   /* (no answer: the clash over) */
+    }
+}
 static void final_begin(const sc_clash *cl, uint32_t now)   /* the clash over: won (DONE), or stopped with points on the bar */
 {
     if (cl->state != SC_CLASH_DONE && !ui.match_score[0] && !ui.match_score[1])
         return;
-    ui.final_who = (uint8_t)(cl->state == SC_CLASH_DONE || ui.match_score[0] > ui.match_score[1] ? SC_ART_PLAYER1
+    ui.final_who = (uint8_t)(cl->over == 1u || ui.match_score[0] > ui.match_score[1] ? SC_ART_PLAYER1
                              : ui.match_score[1] > ui.match_score[0] ? ui.battler : FINAL_DRAW);
     ui.final_up = 1, ui.final_t = now | 1u;
+    if (cl->state == SC_CLASH_DONE)          /* won or ended: the high score (an abandoned clash, IDLE: never) */
+        hi_record(ui.match_score[0]);
     if (ui.page && ui.stage_up) {
         pop_clear(POP_BAN | POP_HITS | POP_SCORE);   /* (the last trick's popup off the card) */
         final_draw(0);
@@ -2369,6 +2445,7 @@ static void hud_into(sc_art_rect band)   /* a stage band in the canvas: the VS b
 {
     if (ui.vs_up) vs_draw(&band);
     if (ui.final_up) final_draw(&band);
+    if (ui.cont_up) cont_draw(&band);
 }
 static void pop_cool(uint8_t move, uint32_t now)   /* the banner: the move, COOL DOWN in grey where its grade goes */
 {
@@ -2483,6 +2560,7 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
         ui.battler = (uint8_t)npc_battler(cl);   /* the next NPC up: the bar's name */
         vs_paint();
     }
+    cont_turn(cl, seen, now);
     if (cl->state != seen) {
         if ((cl->state == SC_CLASH_ARMED || cl->state == SC_CLASH_PLAYING) && !cl->side && seen != SC_CLASH_RELOAD && seen != SC_CLASH_PLAYING)
             ui.clash_score[0] = ui.clash_score[1] = 0;
@@ -2867,6 +2945,10 @@ static void title_paint(uint32_t t, uint32_t shine, int32_t y0, int32_t y1)
             cv_rect(50, sy + 2, 140, 2, RGB(240, 190, 20));
             cv_rect(50, sy + 4, 140, 2, RGB(20, 150, 60));
             static const char READY[] = "READY PLAYER 1", PRESS[] = "PRESS ANY BUTTON";
+            char hs[16];                     /* the high score, top left (arcade style): its label over it */
+            num_text(hi_score, hs);
+            title_text(6, 4 - y, &FONT_XS, "HI SCORE", RASTA_GOLD);
+            title_text(6, 4 + FONT_XS.h + 1 - y, &FONT_B, hs, C_WHITE);
             title_text((240 - text_w(&FONT_B, READY)) / 2, in.ready_y - y, &FONT_B, READY, C_WHITE);
             if (!(in.ph == IN_READY && in.k)) title_text((240 - text_w(&FONT_B, PRESS)) / 2, in.press_y - y, &FONT_B, PRESS, RGB(255, 210, 40));
         }
@@ -3432,6 +3514,10 @@ static int pb_commit(uint32_t what)      /* the bank and / or the settings writt
     }
     pb_owe = bad ? (uint8_t)what : 0u;       /* (a failed write still owed: tried again later) */
     return bad ? -1 : 0;
+}
+static void hi_score_save(void)          /* the high score written now (the clash over) */
+{
+    if (pb_commit(PB_OWE_SET)) app_say("SAVE", "FAILED");   /* (failed: still owed, tried again later) */
 }
 static const char PB_LOCKED[] = "LOCKED";   /* a locked slot's refusal: its line already says it (pb_say_slot) */
 static void pb_say_slot(const char *a, uint32_t s)   /* "05 NAME" after a */
@@ -4372,7 +4458,7 @@ void app_file_changed(uint32_t obj)      /* the computer replaced the settings (
     if (obj != OBJ_SETTINGS)
         return;
     settings_load();
-    if (pb_unlock)                           /* (the record's unlocks merged in RAM: written back, none ever lost) */
+    if (pb_unlock || hi_score)               /* (the record's unlocks and high score merged in RAM: written back, none lost) */
         pb_owe |= PB_OWE_SET;
     file_restored = set_reset ? 2u : 1u;
     app_say("RESTORED", set_reset ? "SETTINGS RESET" : "SETTINGS");
@@ -4728,6 +4814,12 @@ int app_expect(const char *what, int *got)
         *got = (int)ui.match_score[0];
     else if (!strcmp(what, "sc_match_b"))
         *got = (int)ui.match_score[1];
+    else if (!strcmp(what, "cont"))          /* CONTINUE?: 1 + the count shown while asked, else 0 */
+        *got = ui.cont_up ? 1 + ui.cont_n : 0;
+    else if (!strcmp(what, "sc_clash_over")) /* how it ended: 0 on / abandoned, 1 won, 2 ended at the cap */
+        *got = sc_eng.clash.over;
+    else if (!strcmp(what, "hiscore"))       /* the high score: RAM's, and the settings record's must agree */
+        *got = set.hiscore == hi_score ? (int)hi_score : -1;
     else if (!strcmp(what, "sc_knob_locked")) /* knob turns spent while side B's NPC plays (locked) */
         *got = (int)knob_locked;
     else if (!strcmp(what, "sc_save_refused")) /* SAVE pressed during side B (the NPC's preset up): refused */
@@ -4820,6 +4912,10 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
 #endif
+    if (!strcmp(cmd, "clash_pts")) {         /* clash_pts N: Player1's points on the VS bar (the high score's tests) */
+        ui.match_score[0] = (uint32_t)atoi(a);
+        return 1;
+    }
     if (!strcmp(cmd, "intro")) {             /* intro: the opening scene from its start, as at power-on (the tests boot to HOME) */
         intro_start(plat_ms());
         return 1;

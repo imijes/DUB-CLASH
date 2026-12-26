@@ -424,3 +424,5 @@ wait 30
 expect sc_fx 1
 expect sc_clash 0
 expect sc_drops 0
+# (the clash abandoned, not won or ended: no high score)
+expect hiscore 0

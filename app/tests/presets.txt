@@ -185,7 +185,9 @@ expect sc_fxv1 72
 expect pb_active 2
 wait 3000
 expect pb_owe 0
+# (an aborted clash: no high score, nothing more written)
 expect store_writes 13
+expect hiscore 0
 reboot
 wait 600
 expect pb_unlock 1

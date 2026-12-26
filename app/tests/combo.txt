@@ -85,3 +85,5 @@ expect sc_stage_shot 9
 shot final-face.png
 expect sc_drops 0
 expect sc_dry_clips 0
+# (the clash abandoned: no high score)
+expect hiscore 0

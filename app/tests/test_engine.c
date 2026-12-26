@@ -592,6 +592,39 @@ static void test_clash(void)
     sc_engine_render(&e, out, SC_BLOCK);
     CHECK("clash: panic resets to idle, drains, silent", e.clash.state == SC_CLASH_IDLE && !e.clash.rejected
           && !sc_evq_count(&q) && sc_synth_quiet(&e.synth) && panic_settled(&e, out));
+    {   // the round cap: 10 rounds with the crew standing, CONTINUE? (CONT); continue: 10 more, knock-outs kept; end: DONE, over 2
+        static sc_clash k; uint32_t t = 0, r;
+        sc_clash_init(&k, 0);
+        sc_clash_cmd(&k, SC_CLASH_START, 0, t);
+        for (r = 0; r < 10u; r++) {          // side B wins every round but one of side A's (a knock-out): the crew stands
+            t += k.cfg.arm_ticks + k.lead + k.cfg.round_ticks; sc_clash_step(&k, t);
+            if (k.state != SC_CLASH_JUDGE) break;
+            sc_clash_cmd(&k, SC_CLASH_VERDICT, r == 2u ? 0u : 1u, t);
+            if (r < 9u && k.state != SC_CLASH_ARMED) break;
+        }
+        int ok = r == 10u && k.state == SC_CLASH_CONT && k.round == 9u && k.wins[0] == 1u && k.over == 0u;
+        ok &= !sc_clash_cmd(&k, SC_CLASH_CMD_RELOAD, 0, t) && k.state == SC_CLASH_CONT;   // asked: nothing else
+        t += 50000u; sc_clash_step(&k, t); ok &= k.state == SC_CLASH_CONT;              // (it waits: the app counts down)
+        ok &= sc_clash_cmd(&k, SC_CLASH_START, 0, t) && k.state == SC_CLASH_ARMED && k.round == 10u && k.cap == 20u && k.wins[0] == 1u;
+        for (r = 0; r < 10u; r++) {
+            t += k.cfg.arm_ticks + k.lead + k.cfg.round_ticks; sc_clash_step(&k, t);
+            sc_clash_cmd(&k, SC_CLASH_VERDICT, 1u, t);
+        }
+        ok &= k.state == SC_CLASH_CONT && k.round == 19u;
+        ok &= sc_clash_cmd(&k, SC_CLASH_END, 0, t) && k.state == SC_CLASH_DONE && k.over == 2u;
+        ok &= !sc_clash_cmd(&k, SC_CLASH_CONTINUE, 0, t) && !sc_clash_cmd(&k, SC_CLASH_END, 0, t);   // (only when asked)
+        sc_clash_cmd(&k, SC_CLASH_START, 0, t);
+        ok &= k.over == 0u && k.cap == 10u && k.round == 0u;
+        for (r = 0; r < 3u; r++) {           // three knock-outs inside the cap: won (over 1)
+            t += k.cfg.arm_ticks + k.lead + k.cfg.round_ticks; sc_clash_step(&k, t);
+            sc_clash_cmd(&k, SC_CLASH_VERDICT, 0u, t);
+        }
+        ok &= k.state == SC_CLASH_DONE && k.over == 1u;
+        sc_clash_cmd(&k, SC_CLASH_START, 0, t);
+        sc_clash_cmd(&k, SC_CLASH_ABORT, 0, t);
+        ok &= k.state == SC_CLASH_IDLE && k.over == 0u;
+        CHECK("clash: 10 rounds with the crew standing ask CONTINUE?; continue 10 more (knock-outs kept), end DONE (over 2); won over 1, abort 0", ok);
+    }
 }
 
 static void play_until(sc_engine *e, uint8_t state, int16_t *out)   // bounded: at most ~72 s of blocks (a 16-bar round is 32 s)

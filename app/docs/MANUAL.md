@@ -161,6 +161,12 @@ audio plays: the riddims, the synth, or a Bluetooth or USB stream that isn't sil
 below). SEQ goes straight to the clash page's stage view, and back. HOME goes back to the Home scene from any screen
 when no round is on. In a round, a tap does nothing, and holding HOME for a second aborts the clash.
 
+**Rounds, CONTINUE? and the high score.** A clash lasts until you knock out all three NPCs, or 10 rounds at most.
+After round 10 with an NPC still standing it asks CONTINUE? with a count from 9: PLAY plays 10 more rounds (your
+knock-outs kept, the VS bar back to 0); SEL, or the count running out, ends the clash. Your score at CONTINUE? and
+when a clash is won or ended counts toward the high score, shown at the top left of READY PLAYER 1 and kept through
+power-off. An aborted clash (HOME held) never counts.
+
 **The top row.** FX, SEL, ENV and LFO never change the screen. They only change what K1 to K4 control, and the
 header shows it: the knobs' bank on top (the FX page's name, PRE with the bands killed, or SIREN), SEL's deck
 trick under it, and each knob's turn with its value for a moment. GLO is the exception: its settings subpages fill
@@ -188,8 +194,8 @@ K1 to K3 turn the shown controls, over the clash page's knobs while a page is op
 engine's own value beside it, or the knob's value where the engine keeps none. Tap SEL to step through the deck
 tricks: REWIND, NEXT, BACK and PULL-UP. Hold SEL for half a second to fire the one shown. The clash's usual rules
 apply: no trick mid-volley (PULL-UP only in one), NEXT held back under live MIDI, and nothing during a reload. On the
-clash page, FX, SEL, ENV and LFO no longer reload, stamp or judge: PULL-UP reloads, CC 104 stamps, and CC 105
-judges (0 gives side A the round, 1 side B).
+clash page, FX, SEL, ENV and LFO no longer reload or judge: PULL-UP reloads, and CC 105 judges (0 gives side A the
+round, 1 side B). At CONTINUE?, CC 102 (START) continues and CC 104 ends the clash, as PLAY and SEL do.
 
 **MIXER (EDIT, either page).** Tap EDIT for LEVELS, again for SENDS (K1 the echo send, K2 the reverb send, K3 the echo's TEMPO SYNC: FREE, 1/16, 1/8, 1/8D, 1/4, 1/4D or 1/2 at the
 engine's tempo, the internal clock's or an external MIDI clock's (a later BT / USB audio BPM will set the internal one);

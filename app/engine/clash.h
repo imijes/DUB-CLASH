@@ -6,7 +6,9 @@
 #ifndef SC_CLASH_H
 #define SC_CLASH_H
 #include <stdint.h>
-enum { SC_CLASH_IDLE, SC_CLASH_ARMED, SC_CLASH_PLAYING, SC_CLASH_RELOAD, SC_CLASH_JUDGE, SC_CLASH_DONE };
+// CONT: the round cap reached with the crew still standing (an arcade's CONTINUE?): CONTINUE (or START) plays on, END
+// ends it (DONE, over 2), ABORT abandons it
+enum { SC_CLASH_IDLE, SC_CLASH_ARMED, SC_CLASH_PLAYING, SC_CLASH_RELOAD, SC_CLASH_JUDGE, SC_CLASH_DONE, SC_CLASH_CONT };
 // commands (SC_EV_CLASH d1; d2 is the verdict's winner: 0 or 1, 2 a draw)
 // (3, 6 and 7 were the dub stamp and the riddim / stamp-slot picks: retired, refused if sent)
 enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_RSVD3, SC_CLASH_VERDICT, SC_CLASH_ABORT,
@@ -16,24 +18,30 @@ enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_RSVD3, SC_CLASH_VERDICT
        SC_CLASH_REPULL,
        // v2 slice 3 (scrub.h): the source's previous track (a tap), and a REWIND hold of d2 beats (0: 2, max 8),
        // counted on the active clock; between volleys only, never in a reload; the engine handles them
-       SC_CLASH_BACK, SC_CLASH_REWIND };
+       SC_CLASH_BACK, SC_CLASH_REWIND,
+       // the round cap (cfg.max_rounds): in CONT, play on for max_rounds more (the knock-outs kept), or end the clash
+       SC_CLASH_CONTINUE, SC_CLASH_END };
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_ROUND_END = 8u };
 #define SC_CLASH_BAR 96u           // a 4/4 bar in ticks (SC_PPQN 24): chained volleys start on multiples of it
 #define SC_CC_CLASH_MODE 118       // >= 64: chain on (Clash mode), else off; taken only while IDLE or DONE
 // MIDI: CCs on the clash track's channel (they follow its channel, midi_route.h); undefined CCs 102..106.
-// START/RELOAD/ABORT fire on a value >= 64 (a press); VERDICT's value is the winner (0, 1, 2 a draw). (104: was STAMP)
-enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_VERDICT = 105, SC_CC_CLASH_ABORT };
+// START/RELOAD/END/ABORT fire on a value >= 64 (a press); VERDICT's value is the winner (0, 1, 2 a draw). END (104, was
+// STAMP): CONTINUE?'s no (START its yes), refused at any other time
+enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_END, SC_CC_CLASH_VERDICT, SC_CC_CLASH_ABORT };
 // v2: CC 119 (the last undefined CC), a press (>= 64) is SC_CLASH_REPULL; the engine's handoff gate decides (handoff.h)
 #define SC_CC_CLASH_REPULL 119
 #define SC_CLASH_SIDES 2u
 #define SC_CLASH_CREW  3u    // the rival crew (the stage's NPCs): side A wins the clash by knocking out all of them
+#define SC_CLASH_MAX_ROUNDS 10u   // the default cap (rounds shown 1..10), CONT asked after it with an NPC standing
 #define SC_CLASH_LOG   8u    // last transitions, a ring
 typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 bar is 96)
     uint32_t arm_ticks, round_ticks, reload_ticks;
     uint32_t call_cooldown;  // the least between two callouts (engine.c's queue)
     uint8_t  crew, max_reloads;   // crew: the rival crew's size, side A's round wins (knock-outs) that end the
                              // clash; rounds are open (ties, side B's wins: more)
+    uint8_t  max_rounds;     // the cap: after this many rounds (each side's volley a round) with the crew standing,
+                             // CONT (asked); 0: open
     uint8_t  chain;          // Clash mode: volleys (rounds) back to back on bar lines, side A's then side B's,
                              // judged after each pair (CC 118); 0: a verdict after each round (v0.2)
 } sc_clash_cfg;
@@ -44,6 +52,8 @@ typedef struct {
     uint32_t t0;                       // state entry tick
     uint32_t lead;                     // chain: ticks an arm or a pull-up waits on top, to land on a bar line
     uint8_t  wins[SC_CLASH_SIDES], draws;
+    uint8_t  cap;                      // the round index CONT is asked at (max_rounds on, a continue's more)
+    uint8_t  over;                     // how it ended: 0 (on, or abandoned), 1 won (DONE), 2 ended at the cap (DONE)
     uint32_t rejected;                 // commands refused (wrong state, over a limit)
     sc_clash_step_log log[SC_CLASH_LOG];
     uint32_t nlog;
