@@ -59,7 +59,7 @@ wait 10500
 expect sc_clash 5
 expect sc_clash_over 2
 expect hiscore 1200
-# the match setup: 1 V 1 (one NPC drawn), 1 song (a pair of rounds: the cap 2), 32-bar volleys
+# the match setup: 1 V 1 (one NPC drawn), 1 song (a pair of rounds: the cap 2), 16-bar volleys (the only length)
 tap PLAY
 wait 30
 expect setup 1
@@ -79,19 +79,14 @@ wait 30
 tap OCT-
 wait 30
 expect setup_pick 10116
-tap SEL
-wait 30
-tap OCT+
-wait 30
-expect setup_pick 10132
 tap PLAY
 wait 30
 expect setup 0
-expect clash_cfg 10232
+expect clash_cfg 10216
 expect npc_n 1
 expect sc_clash 1
-# one song: side A's 32 bars, side B's (64 s each at 120 BPM), 0 - 0 a draw: CONTINUE? at the cap, round 2 of 2
-wait 133000
+# one song: side A's 16 bars, side B's (32 s each at 120 BPM), 0 - 0 a draw: CONTINUE? at the cap, round 2 of 2
+wait 69000
 expect sc_clash 6
 expect sc_clash_round 1
 expect cont >1
@@ -100,7 +95,7 @@ tap PLAY
 wait 30
 expect sc_clash 1
 expect sc_clash_round 2
-wait 133000
+wait 69000
 expect sc_clash 6
 expect sc_clash_round 3
 tap SEL
@@ -114,11 +109,11 @@ wait 30
 wait 400
 tap OCT+
 wait 30
-expect setup_pick 20132
+expect setup_pick 20116
 tap PLAY
 wait 30
 expect npc_n 2
-expect clash_cfg 20232
+expect clash_cfg 20216
 clash_pts 5000
 wait 3000
 press HOME

@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 88370BF3, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech 31CBF490, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,9 +16,9 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 555,492 B | 581,564 B | 26,072 B | 95.5 % | 4.5 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 556,376 B | 581,564 B | 25,188 B | 95.7 % | 4.3 % |
 | Fast-RAM code (`.ram_text`) | 25,956 B | 32,768 B | 6,812 B | 79.2 % | 20.8 % |
-| RAM variables (`.data` + `.bss`) | 66,340 B | 98,304 B | 31,964 B | 67.5 % | 32.5 % |
+| RAM variables (`.data` + `.bss`) | 66,388 B | 98,304 B | 31,916 B | 67.5 % | 32.5 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
@@ -157,6 +157,9 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 02C7037E | Effect objects: `fx_art.h` (tools/convert_fx.py: PNG frames in the stage palette, run-length coded as its sprites; a 367 B placeholder FIREBALL), 4 slots (`efx_fire`: eased point to point, looped frames, mirrored; world effects in the stage through the camera, screen ones an `OVERLAY[]` row); SAVE's header the HOME / CLASH bar (SAVE / SLOT / ACTIVE over the stage's backdrop dimmed, 40 rows; the bank under it) | +1,952 | ±0 | +192 | ±0 |
 | 2026-12-26 | 627444AE | CLASH match setup card (app.c `setup_*`: FORMAT 1-3 V 1, the NPCs drawn without repeats; SONGS 1-10, the cap songs x 2; ROUND 16/32/64 bars; code-drawn over the stage dimmed in place, art.h `sc_art_dim1`; an `OVERLAY[]` row, a 400 ms key guard); clash.h `SC_CLASH_SETUP` (IDLE/DONE only); SEL unlocked at CONTINUE? | +2,080 | ±0 | +16 | ±0 |
 | 2026-12-26 | 88370BF3 | Dub siren rebuilt as a hardware one (siren.c: TUNE LOW/MID/HIGH, MODE A SINE 1 / B SINE 2 / C TEST / D SQUARE, LFO RATE SLOW/MEDIUM/FAST/MANUAL with the OCT- / OCT+ manual envelope, a tone change through silence; no 2 s limit; CC 108-112); LFO a tap momentary / a 0.5 s hold latched, its SIREN bank on K1-K4; kept in presets (the record's spare byte, no layout change) | +1,928 | +420 | +48 | ±0 |
+| 2026-12-26 | 3D1AE84D | SIREN CHOP combo (gesture.c's own detector: 3 LFO taps <= 250 ms, <= 450 ms apart, a bending MANUAL switch held; the last tap's stab replaced; `chain_on` / `land_combo` shared); its callout SC_CALL_SIREN_CHOP, "SIREN CHOP" baked 441 B and spliced in (rx images only; SC_CALL_BYTES 5,642 -> 6,083). Plain image 85492FAC: 509,736 B (71,828 free), fast-RAM 25,956 | +1,172 (rx; 441 the voice) | ±0 | +48 | ±0 |
+| 2026-12-26 | 3DAE4D2E | Match setup: ROUND row removed, volleys fixed at 16 bars (longer, a song could turn over inside side B's turn); `SC_CLASH_SETUP` refuses a length bit, `sc_clash_setup_arg(crew, songs)`; the card two rows (SET_R 81 high). Plain image 55020611: 509,624 B | -288 | ±0 | ±0 | ±0 |
+| 2026-12-26 | 31CBF490 | SIREN bank: K3 LFO RATE, K4 VOLUME (swapped). Plain image 8816E587 | ±0 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

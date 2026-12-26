@@ -109,3 +109,49 @@ expect sc_drops 0
 expect sc_dry_clips 0
 # (the clash abandoned: no high score)
 expect hiscore 0
+# SIREN CHOP (gesture.h) in a clash: the siren's bank (LFO), LFO RATE MANUAL (K3 twice), OCT+ held, three quick LFO
+# taps: its banner (sc_pop: SC_GM_SIREN_CHOP 24), side A's points; then abandoned (HOME held): still no high score
+# (the page still up: PLAY opens the match setup card, PLAY past its guard starts)
+expect sc_page 1
+tap LFO
+wait 100
+tap PLAY
+wait 30
+expect setup 1
+wait 400
+# the card open: OCT- / OCT+ its own, the SIREN bank on the knobs or not (no manual switch held)
+tap OCT-
+wait 30
+expect setup_pick 20516
+expect sc_siren_ui 1010
+tap OCT+
+wait 30
+expect setup_pick 30516
+tap PLAY
+wait 2300
+expect sc_clash 2
+tap LFO
+wait 100
+turn K3 1
+wait 30
+turn K3 1
+wait 30
+expect sc_siren_ui 1030
+press OCT+
+wait 30
+tap LFO
+wait 100
+tap LFO
+wait 100
+tap LFO
+wait 60
+expect sc_pop 24
+expect sc_clash_score_a >0
+release OCT+
+wait 300
+press HOME
+wait 1100
+release HOME
+wait 30
+expect sc_clash 0
+expect hiscore 0

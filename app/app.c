@@ -587,7 +587,7 @@ static struct {
     uint32_t cont_t;                     /* ...when it was asked (CONT_MS to answer, then the clash ends) */
     uint8_t battler;                     /* side B's NPC dubbing this volley (SC_ART_SPEAKER..MC) */
     uint8_t setup_up, setup_row;         /* the match setup card (CLASH, between clashes): up; its row (SETUP_*) */
-    uint8_t setup_crew, setup_songs, setup_len;   /* ...its picks: 1..3 NPCs, 1..10 songs, the bars (sc_clash_len_bars) */
+    uint8_t setup_crew, setup_songs;     /* ...its picks: 1..3 NPCs, 1..10 songs (volleys 16 bars, fixed) */
     uint8_t npc_in;                      /* the clash's NPCs (drawn at its setup, no repeats), a bit each */
     uint32_t setup_t;                    /* ...when it came up (its keys ignored SETUP_GUARD_MS: the air horn's press) */
     uint8_t npc_ko;                      /* the NPCs knocked out this clash (the ones who lost a round), a bit each */
@@ -1320,15 +1320,15 @@ static void siren_turn(uint32_t i, int32_t e)
         ui.sr_mode = step_in(ui.sr_mode, e, SC_SIREN_MODES);
         fx_cc(SC_CC_SIREN_MODE, sir_cc4(ui.sr_mode));
         app_say("SIREN MODE", SR_MODE[ui.sr_mode]);
-    } else if (i == 2u) {
+    } else if (i == 2u) {                   /* K3 LFO RATE, K4 VOLUME */
+        ui.sr_rate = step_in(ui.sr_rate, e, SC_SIREN_RATES);
+        fx_cc(SC_CC_SIREN_RATE, sir_cc4(ui.sr_rate));
+        app_say("LFO RATE", SR_RATE[ui.sr_rate]);
+    } else {
         ui.siren_lvl = (uint8_t)sc_art_clamp((int32_t)ui.siren_lvl + e * 4, 0, 127);
         fx_cc(SC_CC_DSIREN_LEVEL, ui.siren_lvl);
         int_text(ui.siren_lvl, t);
         app_say("SIREN VOLUME", t);
-    } else {
-        ui.sr_rate = step_in(ui.sr_rate, e, SC_SIREN_RATES);
-        fx_cc(SC_CC_SIREN_RATE, sir_cc4(ui.sr_rate));
-        app_say("LFO RATE", SR_RATE[ui.sr_rate]);
     }
     ui.redraw = 1;
 }
@@ -1792,7 +1792,7 @@ static void input(void)
         ui.redraw = 1;
         if (ui.pb && pb_turn(k, e))          /* the bank up: SELECT / PRESET / ALGO its cursor (NAME: K1, K2 too) */
             continue;
-        if (ui.sir && k >= EN_K1 && k <= EN_K4) {   /* SIREN: K1 TUNE, K2 MODE, K3 VOLUME, K4 LFO RATE */
+        if (ui.sir && k >= EN_K1 && k <= EN_K4) {   /* SIREN: K1 TUNE, K2 MODE, K3 LFO RATE, K4 VOLUME */
             siren_turn(k - EN_K1, e);
         } else if (ui.kill && k >= EN_K1 && k < EN_K1 + SC_ISO_BANDS) {   /* the PREAMP page (either page) */
             if (ui.kill == 2u) eq_turn(k - EN_K1, e);
@@ -2643,15 +2643,15 @@ static void cont_turn(const sc_clash *cl, uint8_t seen, uint32_t now)   /* each 
         if (el >= CONT_MS) cont_answer(0);   /* (no answer: the clash over) */
     }
 }
-/* The match setup (CLASH, between clashes; an arcade's): a card over the stage, dimmed under it, three rows: FORMAT
- * (1 V 1 .. 3 V 1: Player1 alone against that many NPCs, drawn at random, none twice), SONGS (1..10: a song a pair of
- * rounds, the cap CONTINUE? is asked at) and ROUND (16, 32 or 64 bars a volley). SEL the next row, OCT- / OCT+ its
+/* The match setup (CLASH, between clashes; an arcade's): a card over the stage, dimmed under it, two rows: FORMAT
+ * (1 V 1 .. 3 V 1: Player1 alone against that many NPCs, drawn at random, none twice) and SONGS (1..10: a song a pair
+ * of rounds, the cap CONTINUE? is asked at). Volleys stay 16 bars (longer, a song can turn over in side B's turn). SEL the next row, OCT- / OCT+ its
  * value, PLAY the clash on with them (clash.h SC_CLASH_SETUP, then START). Up on the page's entry (the air horn's) and
  * at PLAY between clashes; its keys ignored at first, so the press that came in (or cut the horn) never starts it */
-enum { SETUP_FORMAT, SETUP_SONGS, SETUP_LEN, SETUP_ROWS };
+enum { SETUP_FORMAT, SETUP_SONGS, SETUP_ROWS };
 #define SETUP_GUARD_MS 400u
-static const sc_art_rect SET_R = {12, 98, 228, 196};
-static const char *const SETUP_ROW[SETUP_ROWS] = {"FORMAT", "SONGS", "ROUND"};
+static const sc_art_rect SET_R = {12, 106, 228, 187};   /* (two rows)  */
+static const char *const SETUP_ROW[SETUP_ROWS] = {"FORMAT", "SONGS"};
 static void pop_dim(sc_art_rect r, const sc_art_rect *band)   /* the canvas under part r dimmed as under the bars */
 {
     const sc_art_rect c = band ? *band : r;
@@ -2667,8 +2667,7 @@ static void setup_val(uint32_t row, char *v)   /* a row's value as shown */
 {
     v[0] = 0;
     if (row == SETUP_FORMAT) { v[0] = (char)('0' + ui.setup_crew); v[1] = 0; text_cat(v, " V 1"); return; }
-    int_text((int32_t)(row == SETUP_SONGS ? ui.setup_songs : sc_clash_len_bars(ui.setup_len)), v);
-    if (row == SETUP_LEN) text_cat(v, " BARS");
+    int_text((int32_t)ui.setup_songs, v);
 }
 static void setup_draw(const sc_art_rect *band)
 {
@@ -2721,7 +2720,7 @@ static void setup_go(void)               /* PLAY: the NPCs drawn, the setup to t
         mask |= (uint8_t)(1u << pick[i]);
     }
     ui.npc_in = mask;                        /* (they battle in the stage's order: the Speaker, the Selector, the MC) */
-    e.d1 = SC_CLASH_SETUP, e.d2 = sc_clash_setup_arg(ui.setup_crew, ui.setup_songs, ui.setup_len);
+    e.d1 = SC_CLASH_SETUP, e.d2 = sc_clash_setup_arg(ui.setup_crew, ui.setup_songs);
     clash_send(e);
     clash_post(SC_HUD_START);
     ui.setup_up = 0;
@@ -2738,11 +2737,10 @@ static int setup_button(uint32_t k, uint32_t now)   /* 1: the card's key (taken,
     if (k == B_PLAY) { setup_go(); return 1; }
     if (k == B_SEL) ui.setup_row = (uint8_t)((ui.setup_row + 1u) % SETUP_ROWS);
     else {
-        uint8_t *p = ui.setup_row == SETUP_FORMAT ? &ui.setup_crew : ui.setup_row == SETUP_SONGS ? &ui.setup_songs : &ui.setup_len;
-        const int lo = ui.setup_row == SETUP_LEN ? 0 : 1, n = (int)*p + (k == B_OCTUP ? 1 : -1);
-        const int hi = ui.setup_row == SETUP_FORMAT ? (int)SC_CLASH_CREW : ui.setup_row == SETUP_SONGS ? (int)SC_CLASH_SONGS_MAX
-                     : (int)SC_CLASH_LENS - 1;
-        *p = (uint8_t)(n < lo ? lo : n > hi ? hi : n);
+        uint8_t *p = ui.setup_row == SETUP_FORMAT ? &ui.setup_crew : &ui.setup_songs;
+        const int n = (int)*p + (k == B_OCTUP ? 1 : -1);
+        const int hi = ui.setup_row == SETUP_FORMAT ? (int)SC_CLASH_CREW : (int)SC_CLASH_SONGS_MAX;
+        *p = (uint8_t)(n < 1 ? 1 : n > hi ? hi : n);
     }
     setup_val(ui.setup_row, v);
     app_say(SETUP_ROW[ui.setup_row], v);
@@ -2964,6 +2962,8 @@ static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC (its tick: the cloc
 {
     if (gest_on() && !fx_applying) {         /* (the player's moves only: a saved kill posted at boot is no DROP-OUT) */
         gest_echo();
+        sc_gest_siren(&sc_gest_st, ui.sr_rate != SC_SIREN_MANUAL ? 0u   /* SIREN CHOP: the switches that bend it now */
+                      : sc_siren_both_switches(ui.sr_mode) ? SC_SIREN_MAN_DOWN | SC_SIREN_MAN_UP : SC_SIREN_MAN_UP);
         sc_gest_bar(&sc_gest_st, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
         sc_gest_cc(&sc_gest_st, cc, v, plat_ms(), sc_eng.cauto.tick_in_beat);
     }
@@ -5257,7 +5257,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "setup"))         /* the match setup: 1 + its row while up, else 0 */
         *got = ui.setup_up ? 1 + ui.setup_row : 0;
     else if (!strcmp(what, "setup_pick"))    /* ...its picks: NPCs * 10000 + songs * 100 + bars */
-        *got = (int)(ui.setup_crew * 10000u + ui.setup_songs * 100u + sc_clash_len_bars(ui.setup_len));
+        *got = (int)(ui.setup_crew * 10000u + ui.setup_songs * 100u + 16u);
     else if (!strcmp(what, "npc_in"))        /* the clash's NPCs, a bit each (its setup's draw) */
         *got = ui.npc_in;
     else if (!strcmp(what, "npc_n"))         /* ...how many (no NPC drawn twice: the format's count) */

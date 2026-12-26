@@ -51,7 +51,7 @@ static const struct { const char *name, *tag; uint8_t block; uint16_t base; } MO
     {"TUBBY QA", "KING TUBBY", SC_GB_THROW, 900},         {"METRIC FLIP", "DUB WISE", SC_GB_WARP, 700},
     {"BLACK ARK SWELL", "LEE PERRY", SC_GB_THROW, 700},   {"HALF-TIME ANCHOR", "STEPPERS", SC_GB_WARP, 800},
     {"BERLIN DUB CLOUD", "DUB TECHNO", SC_GB_RESET, 900}, {"ONE-DROP HAMMER", "SOUND SYSTEM", SC_GB_RESET, 800},
-    {"CHOP THROW", "DUB WISE", SC_GB_THROW, 700},
+    {"CHOP THROW", "DUB WISE", SC_GB_THROW, 700},         {"SIREN CHOP", "SOUND SYSTEM", SC_GB_RESET, 700},
 };
 // The catalog (gesture.h SC_GT_N): name, block | status << 2, the target phase (SC_GP_*, 0 sustained)
 #define TK SC_GB_TAKEAWAY
@@ -161,7 +161,8 @@ static const uint8_t CALLOUT[SC_GM_N] = {
     [SC_GM_TUBBY] = SC_CALL_TUBBY, [SC_GM_BLACK_ARK] = SC_CALL_BLACK_ARK, [SC_GM_WHEEL] = SC_CALL_WHEEL,
     [SC_GM_VERSION] = SC_CALL_BIG_TUNE, [SC_GM_DEAD_AIR] = SC_CALL_BIG_TUNE, [SC_GM_TUBBY_QA] = SC_CALL_BIG_TUNE,
     [SC_GM_METRIC_FLIP] = SC_CALL_BIG_TUNE, [SC_GM_ARK_SWELL] = SC_CALL_BIG_TUNE, [SC_GM_HALF_TIME] = SC_CALL_BIG_TUNE,
-    [SC_GM_BERLIN] = SC_CALL_BIG_TUNE, [SC_GM_ONE_DROP] = SC_CALL_BIG_TUNE, [SC_GM_CHOP_THROW] = SC_CALL_CHOP_THROW };
+    [SC_GM_BERLIN] = SC_CALL_BIG_TUNE, [SC_GM_ONE_DROP] = SC_CALL_BIG_TUNE, [SC_GM_CHOP_THROW] = SC_CALL_CHOP_THROW,
+    [SC_GM_SIREN_CHOP] = SC_CALL_SIREN_CHOP };
 uint8_t sc_gest_callout(uint8_t m) { return m < SC_GM_N ? CALLOUT[m] : 0u; }
 uint8_t sc_gest_block(uint8_t m) { return MOVE[m < SC_GM_N ? m : 0].block; }
 const char *sc_gest_tech_name(uint8_t t) { return TECH[t <= SC_GT_N ? t : 0].name; }
@@ -226,6 +227,50 @@ static uint8_t combo_of(sc_gest *g, uint32_t ms)
     return 0;
 }
 
+static uint8_t chain_on(sc_gest *g, uint32_t ms)   // a scored landing: the chain on (or a new one), its multiplier
+{
+    g->chain = g->chain && ms - g->chain_t <= SC_GEST_CHAIN_MS && g->chain < 255u ? g->chain + 1u : 1u;
+    if (g->chain == 1u) g->score = 0;                // a new trick, combo or chain: its own score
+    g->chain_t = ms;
+    return (uint8_t)(4u + g->chain - 1u < SC_GEST_MULT_MAX ? 4u + g->chain - 1u : SC_GEST_MULT_MAX);
+}
+static int combo_ok(sc_gest *g, uint8_t c, uint32_t ms)   // past the combos' cooldown, under CLASH's cap (else counted)
+{
+    if (g->last_t[c] && ms - g->last_t[c] < SC_GEST_COMBO_COOL_MS) { g->spam++; return 0; }
+    if (g->rules && g->uses[c] >= SC_GEST_ROUND_MAX) { g->refused++; return 0; }
+    return 1;
+}
+// a combo its own detector read whole (SIREN CHOP): as land()'s combo branch, with the combos' cooldown and CLASH's cap
+static int land_combo(sc_gest *g, uint8_t c, uint8_t tick, uint8_t beat, uint32_t ms)
+{
+    const uint8_t t = sc_gest_timing(tick), lp = sc_gest_phase(beat, tick, g->grace);
+    uint32_t i;
+    if (!ms) ms = 1u;
+    if (!combo_ok(g, c, ms)) return 0;
+    const uint8_t m = chain_on(g, ms);
+    const sc_gest_hit h = {c, MOVE[c].block, t, 1, g->chain, m, 0, (uint8_t)(lp != 0u), (uint16_t)(pts(c, t, m, lp != 0u) >> (g->rules ? g->uses[c] : 0u))};
+    if (g->rules) g->uses[c]++;
+    g->last_t[c] = ms; g->combos++; g->hits++;
+    for (i = 1; i < SC_GEST_HIST; i++) g->hist[i] = 0;
+    g->hist[0] = c; g->hist_t[0] = ms; g->hist_cc[0] = g->cc;   // (a step of an upgrade, as the table's combos)
+    g->score += h.points;
+    g->out = h;                                      // (it preempts the stab its last tap landed)
+    return 1;
+}
+static int siren_tap(sc_gest *g, uint8_t v, uint32_t ms, uint8_t tick)   // SIREN CHOP's taps: 1 when the run is complete
+{
+    const int on = v >= 64u, bend = (g->sman & g->smask) != 0u;
+    if (on == g->st_on) return 0;
+    g->st_on = (uint8_t)on;
+    if (on) { g->st_press = ms; g->st_mod = (uint8_t)bend; if (!g->st_n) g->st_tick = tick, g->st_beat = g->beat; return 0; }
+    if (!(g->st_mod && bend && ms - g->st_press <= SC_GEST_SCHOP_TAP_MS)) { g->st_n = 0; return 0; }   // held, unbent: no run
+    if (g->st_n && g->st_press - g->st_last > SC_GEST_SCHOP_GAP_MS) { g->st_n = 0; g->st_tick = tick; g->st_beat = g->beat; }
+    g->st_last = g->st_press;
+    if (++g->st_n < SC_GEST_SCHOP_TAPS) return 0;
+    g->st_n = 0;
+    return 1;
+}
+
 static int land(sc_gest *g, uint8_t move, uint8_t tick, uint8_t beat, uint32_t ms)
 {
     const uint8_t t = sc_gest_timing(tick), lp = sc_gest_phase(beat, tick, g->grace);
@@ -245,10 +290,7 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint8_t beat, uint32_t m
     if (g->rules && g->uses[move] >= SC_GEST_ROUND_MAX) { g->refused++; return 0; }   // CLASH: over its cap this round
     g->last_t[move] = ms;
     g->reps[move]++;
-    g->chain = g->chain && ms - g->chain_t <= SC_GEST_CHAIN_MS && g->chain < 255u ? g->chain + 1u : 1u;
-    if (g->chain == 1u) g->score = 0;                // a new trick, combo or chain: its own score
-    g->chain_t = ms;
-    const uint8_t m = (uint8_t)(4u + g->chain - 1u < SC_GEST_MULT_MAX ? 4u + g->chain - 1u : SC_GEST_MULT_MAX);
+    const uint8_t m = chain_on(g, ms);
     for (c = SC_GEST_HIST - 1u; c; c--) { g->hist[c] = g->hist[c - 1u]; g->hist_t[c] = g->hist_t[c - 1u]; g->hist_cc[c] = g->hist_cc[c - 1u]; }
     g->hist[0] = move; g->hist_t[0] = ms; g->hist_cc[0] = g->cc;
     g->hits++;
@@ -272,7 +314,26 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint8_t beat, uint32_t m
     return 1;
 }
 
+static int slot_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick);
 int sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
+{
+    if (cc == SC_CC_SIREN_DOWN || cc == SC_CC_SIREN_UP) {   // SIREN CHOP's switches (no move of their own)
+        const uint8_t b = cc == SC_CC_SIREN_UP ? 2u : 1u;
+        g->sman = (uint8_t)(v >= 64u ? g->sman | b : g->sman & ~b);
+        return 0;
+    }
+    if (cc == SC_CC_DSIREN && siren_tap(g, v, ms, tick) && combo_ok(g, SC_GM_SIREN_CHOP, ms ? ms : 1u)) {
+        uint32_t i;                                  // the run's last tap: the combo, in place of its stab
+        for (i = 0; i < SC_GEST_SLOTS && SLOT[i].cc != cc; i++) {}
+        if (i < SC_GEST_SLOTS) { g->s[i].v = v; g->s[i].armed = 0; }
+        g->cc = cc;
+        return land_combo(g, SC_GM_SIREN_CHOP, g->st_tick, g->st_beat, ms);
+    }
+    return slot_cc(g, cc, v, ms, tick);
+}
+void sc_gest_siren(sc_gest *g, uint8_t mask) { g->smask = mask & 3u; }
+
+static int slot_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
 {
     uint32_t i;
     for (i = 0; i < SC_GEST_SLOTS && SLOT[i].cc != cc; i++) {}

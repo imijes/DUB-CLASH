@@ -1,6 +1,6 @@
 # The dub siren (siren.h): LFO its trigger (a tap momentary, held 0.5 s latched on until the next press) and its
 # panel on the knobs, the SIREN bank: K1 TUNE (LOW MID HIGH), K2 MODE (A SINE 1, B SINE 2, C TEST TONE, D SQUARE),
-# K3 VOLUME, K4 LFO RATE (SLOW MEDIUM FAST MANUAL); OCT- / OCT+ the MANUAL MODULATION switches (A and D both, B and C
+# K3 LFO RATE (SLOW MEDIUM FAST MANUAL), K4 VOLUME; OCT- / OCT+ the MANUAL MODULATION switches (A and D both, B and C
 # OCT+ alone). sc_siren_ui / sc_siren_eng: TUNE * 1000 + MODE * 100 + RATE * 10 + the switches held (1 OCT-, 2 OCT+).
 wait 600
 # (BOOT TIPS off, GLO GLOBAL K1: its card would take OCT- / OCT+ while it's up)
@@ -41,14 +41,14 @@ turn K2 1
 wait 30
 expect sc_siren_ui 2310
 said SIREN MODE D SQUARE
-turn K4 1
+turn K3 1
 wait 30
-turn K4 1
+turn K3 1
 wait 30
 expect sc_siren_ui 2330
 expect sc_siren_eng 2330
 said LFO RATE MANUAL
-turn K3 -2
+turn K4 -2
 wait 30
 expect sc_siren_lvl 119
 said SIREN VOLUME 119
@@ -92,6 +92,28 @@ wait 150
 expect sc_siren 10
 expect sc_fx_siren 0
 said SIREN OFF
+# SIREN CHOP (gesture.h): B in MANUAL; three quick LFO taps with no switch held: stabs, no chop; with OCT+ held (B's
+# bending switch): SIREN CHOP (sc_pop 24), said as its banner
+tap LFO
+wait 100
+tap LFO
+wait 100
+tap LFO
+wait 60
+expect sc_pop 8
+wait 1000
+press OCT+
+wait 30
+tap LFO
+wait 100
+tap LFO
+wait 100
+tap LFO
+wait 60
+expect sc_pop 24
+release OCT+
+wait 30
+expect sc_siren 10
 # another bank takes the knobs: OCT is no longer the siren's (FX ECHO's OCT+: HOLD, on and back off)
 tap FX
 wait 30

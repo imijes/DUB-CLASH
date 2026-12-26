@@ -168,12 +168,12 @@ MATCH SETUP card over the stage. SEL moves to the next row, OCT- / OCT+ change i
 |---|---|---|
 | FORMAT | 1 V 1, 2 V 1, 3 V 1: you alone against that many NPCs, drawn at random (never the same one twice) | 3 V 1 |
 | SONGS | 1 to 10; a song is one full round, your volley then the NPC's (2 turns) | 5 (10 rounds) |
-| ROUND | 16, 32 or 64 bars a volley | 16 |
 
 For the first moment after the card opens its buttons do nothing, so the press that opened the page (or cut the air
 horn short) can't start a clash by accident. The card keeps your picks until power-off. MIDI START (CC 102) skips
-the card and plays with the last picks. Combos and their windows (CHOP THROW included) and the judging stay timed in
-bars and beats, whatever the round's length.
+the card and plays with the last picks. A volley is always 16 bars: any longer and a song could end, and the next
+start, in the middle of the NPC's turn. Combos and their windows (CHOP THROW included) and the judging are timed in
+bars and beats.
 
 **The dub siren.** LFO is its trigger, and pressing it puts the siren's own panel on the knobs (the header shows
 SIREN and the tone's letter; FX, ENV, EDIT or GLO take the knobs back). Tap LFO and the siren sounds while you hold
@@ -184,8 +184,8 @@ press LFO again.
 |---|---|
 | K1 TUNE | the oscillator's base pitch: LOW, MID (default), HIGH |
 | K2 MODE | the tone: A SINE 1 (the classic tone, round and fat), B SINE 2 (rawer and thinner, with more bite), C TEST TONE (the beep, keyed on and off by the LFO), D SQUARE (high-low: the pitch switched up and back) |
-| K3 VOLUME | its level (the same as the MIXER's siren level, CC 19) |
-| K4 LFO RATE | SLOW, MEDIUM (default), FAST, or MANUAL: the LFO stops and the two manual switches play the pitch |
+| K3 LFO RATE | SLOW, MEDIUM (default), FAST, or MANUAL: the LFO stops and the two manual switches play the pitch |
+| K4 VOLUME | its level (the same as the MIXER's siren level, CC 19) |
 | OCT- / OCT+ | the MANUAL MODULATION switches (in MANUAL). A and D take both: OCT+ held takes the pitch up (an octave on A, gliding; a fifth on D), OCT- down (an octave or a fifth under), neither back to the base. B and C take OCT+ alone: held, B jumps an octave up, C beeps |
 
 The siren holds for as long as it's triggered (latched, with no time limit). SAVE keeps TUNE, MODE, LFO RATE and
@@ -204,6 +204,13 @@ echo is set long and intense: the longest head playing at least 300 ms late (a M
 a TEMPO SYNC) and INTENSITY at 80 or more (or PUSH held). It scores 700 base points (DUB WISE, a THROW), says
 "CHOP THROW" in receiver images, and follows the clash's rules: 3 a round, each worth less, and a DROP-OUT's cap
 counts both kills, which must be at least 0.8 s apart (a DROP-OUT's cooldown).
+
+**SIREN CHOP (combo).** With the siren's LFO RATE on MANUAL, hold a manual modulation switch that bends the tone
+(OCT- or OCT+ on A and D, OCT+ on B and C) and tap LFO three times quickly: each tap held under 0.25 s, each within
+0.45 s of the last. The siren is chopped while its pitch bends. Slow taps, held or latched sirens, taps with no switch
+held, or a switch that bends nothing don't count. It scores 700 base points (SOUND SYSTEM, a RESET), takes the place
+of the last tap's SIREN STAB, says "SIREN CHOP" in receiver images, and follows the clash's rules: 3 a round, each
+worth less, and at most one every 4 s (the combos' cooldown).
 
 **The top row.** FX, SEL, ENV and LFO never change the screen. They only change what K1 to K4 control, and the
 header shows it: the knobs' bank on top (the FX page's name, PRE with the bands killed, or SIREN), SEL's deck

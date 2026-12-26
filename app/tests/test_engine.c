@@ -577,30 +577,30 @@ static void test_clash(void)
         sc_clash_init(&m, &mc);
         CHECK("clash setup: the defaults are 3 V 1, 5 songs (the 10-round cap), 16 bars", m.cfg.crew == 3u
               && m.cfg.max_rounds == 2u * SC_CLASH_SONGS_DEF && SC_CLASH_MAX_ROUNDS == 10u && m.cfg.round_ticks == 16u * SC_CLASH_BAR);
-        CHECK("clash setup: out of range refused (0 or 4 NPCs, 11 songs, a 4th length), the cfg kept",
-              !sc_clash_cmd(&m, SC_CLASH_SETUP, 3u, 0) && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 11, 0), 0)
-              && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1, 3), 0) && m.rejected == 3u && m.cfg.crew == 3u);
-        CHECK("clash setup: 1 V 1, 1 song, 32 bars", sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1, 1), 0)
-              && m.cfg.crew == 1u && m.cfg.max_rounds == 2u && m.cfg.round_ticks == 32u * SC_CLASH_BAR
-              && sc_clash_len_bars(2) == 64u && sc_clash_setup_arg(3, 10, 2) == (2u | 9u << 2 | 2u << 6));
+        CHECK("clash setup: out of range refused (0 or 4 NPCs, 11 songs, a length bit), the cfg kept",
+              !sc_clash_cmd(&m, SC_CLASH_SETUP, 3u, 0) && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 11), 0)
+              && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1) | 1u << 6, 0) && m.rejected == 3u && m.cfg.crew == 3u);
+        CHECK("clash setup: 1 V 1, 1 song, still 16 bars (no other length)", sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1), 0)
+              && m.cfg.crew == 1u && m.cfg.max_rounds == 2u && m.cfg.round_ticks == 16u * SC_CLASH_BAR
+              && sc_clash_setup_arg(3, 10) == (2u | 9u << 2));
         sc_clash_cmd(&m, SC_CLASH_START, 0, 0);
-        CHECK("clash setup: refused mid-clash", !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(3, 5, 0), 1) && m.cfg.crew == 1u);
+        CHECK("clash setup: refused mid-clash", !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(3, 5), 1) && m.cfg.crew == 1u);
         uint32_t t = 0;
         sc_clash_step(&m, t = m.t0 + m.cfg.arm_ticks + m.lead);
-        sc_clash_step(&m, t += 32u * SC_CLASH_BAR);
-        CHECK("clash setup: side A's 32 bars hand over to side B (bar-based, not 16)", m.state == SC_CLASH_PLAYING && m.side == 1u && m.t0 == t);
-        sc_clash_step(&m, t += 32u * SC_CLASH_BAR);
+        sc_clash_step(&m, t += 16u * SC_CLASH_BAR);
+        CHECK("clash setup: side A's 16 bars hand over to side B (bar-based)", m.state == SC_CLASH_PLAYING && m.side == 1u && m.t0 == t);
+        sc_clash_step(&m, t += 16u * SC_CLASH_BAR);
         sc_clash_cmd(&m, SC_CLASH_VERDICT, 2, t);
         CHECK("clash setup: one song drawn -> CONTINUE? at round 2 of 2", m.state == SC_CLASH_CONT && m.round == 1u && m.cap == 2u);
         sc_clash_cmd(&m, SC_CLASH_CONTINUE, 0, t);
         CHECK("clash setup: continued, one song more", m.state == SC_CLASH_ARMED && m.round == 2u && m.cap == 4u);
         sc_clash_step(&m, t = m.t0 + m.cfg.arm_ticks + m.lead);
-        sc_clash_step(&m, t += 32u * SC_CLASH_BAR);
-        sc_clash_step(&m, t += 32u * SC_CLASH_BAR);
+        sc_clash_step(&m, t += 16u * SC_CLASH_BAR);
+        sc_clash_step(&m, t += 16u * SC_CLASH_BAR);
         sc_clash_cmd(&m, SC_CLASH_VERDICT, 0, t);
         CHECK("clash setup: 1 V 1, side A's one win knocks the crew out", m.state == SC_CLASH_DONE && m.over == 1u
-              && sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(2, 3, 2), t + 1) && m.cfg.crew == 2u
-              && m.cfg.max_rounds == 6u && m.cfg.round_ticks == 64u * SC_CLASH_BAR);
+              && sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(2, 3), t + 1) && m.cfg.crew == 2u
+              && m.cfg.max_rounds == 6u && m.cfg.round_ticks == 16u * SC_CLASH_BAR);
     }
     static sc_clash r1, r2;
     uint32_t d1 = clash_replay(&r1), d2 = clash_replay(&r2);
@@ -3616,6 +3616,51 @@ static void test_gest_catalog(void)   /* gesture.h: the 46-technique catalog, th
     CHECK("cat: the new combos' names", !strcmp(sc_gest_name(SC_GM_ONE_DROP), "ONE-DROP HAMMER") && !strcmp(sc_gest_name(SC_GM_WHEEL), "SOUND SYSTEM WHEEL") && SC_GM_TUBBY == 12 && SC_GM_WHEEL == 14);
 }
 
+// SIREN CHOP (gesture.h): SC_GEST_SCHOP_TAPS quick taps of the siren's trigger with a bending manual switch held
+static int schop(sc_gest *g, uint32_t n, uint32_t t, uint32_t hold, uint32_t gap, sc_gest_hit *h)
+{   // n taps from t (each held hold ms, gap ms press to press): 1 if the last one put SIREN CHOP out
+    int got = 0;
+    for (uint32_t k = 0; k < n; k++, t += gap) {
+        sc_gest_cc(g, SC_CC_DSIREN, 127, t, 0);
+        got = sc_gest_cc(g, SC_CC_DSIREN, 0, t + hold, 0) && sc_gest_take(g, h) && h->move == SC_GM_SIREN_CHOP;
+    }
+    return got;
+}
+static void test_siren_chop(void)
+{
+    static sc_gest g; sc_gest_hit h;
+    sc_gest_init(&g); sc_gest_siren(&g, 3); sc_gest_cc(&g, SC_CC_SIREN_UP, 127, 900, 0);
+    CHECK("schop: OCT+ held, 3 quick taps: SIREN CHOP (a combo, the last tap's stab not scored)",
+          schop(&g, 3, 1000, 100, 300, &h) && h.combo && h.block == SC_GB_RESET && g.combos == 1u && h.chain == 2u);
+    CHECK("schop: its name, tag and own callout", !strcmp(sc_gest_name(SC_GM_SIREN_CHOP), "SIREN CHOP") && !strcmp(sc_gest_tag(SC_GM_SIREN_CHOP), "SOUND SYSTEM")
+          && sc_gest_callout(SC_GM_SIREN_CHOP) == SC_CALL_SIREN_CHOP && SC_CALL_SIREN_CHOP == SC_CALL_CHOP_THROW + 1 && SC_GM_SIREN_CHOP == SC_GM_CHOP_THROW + 1);
+    CHECK("schop: again inside the combos' cooldown: no second one", !schop(&g, 3, 2200, 100, 300, &h) && g.combos == 1u);
+    sc_gest_init(&g); sc_gest_siren(&g, 3); sc_gest_cc(&g, SC_CC_SIREN_DOWN, 127, 900, 0);
+    CHECK("schop: OCT- held (A or D: both bend): SIREN CHOP", schop(&g, 3, 1000, 100, 300, &h));
+    sc_gest_init(&g); sc_gest_siren(&g, 3);
+    CHECK("schop: no switch held (unmodulated taps): none", !schop(&g, 3, 1000, 100, 300, &h) && !g.combos);
+    sc_gest_init(&g); sc_gest_siren(&g, 0); sc_gest_cc(&g, SC_CC_SIREN_UP, 127, 900, 0);
+    CHECK("schop: a switch held, the RATE not MANUAL (it bends nothing): none", !schop(&g, 3, 1000, 100, 300, &h) && !g.combos);
+    sc_gest_init(&g); sc_gest_siren(&g, 2); sc_gest_cc(&g, SC_CC_SIREN_DOWN, 127, 900, 0);
+    CHECK("schop: B or C with OCT- (it bends nothing there): none", !schop(&g, 3, 1000, 100, 300, &h) && !g.combos);
+    sc_gest_init(&g); sc_gest_siren(&g, 2); sc_gest_cc(&g, SC_CC_SIREN_UP, 127, 900, 0);
+    CHECK("schop: B or C with OCT+: SIREN CHOP", schop(&g, 3, 1000, 100, 300, &h));
+    sc_gest_init(&g); sc_gest_siren(&g, 3); sc_gest_cc(&g, SC_CC_SIREN_UP, 127, 900, 0);
+    CHECK("schop: slow taps (past the gap): none", !schop(&g, 3, 1000, 100, SC_GEST_SCHOP_GAP_MS + 50u, &h) && !g.combos);
+    CHECK("schop: long holds (a wail each, past the tap): none", !schop(&g, 3, 5000, SC_GEST_SCHOP_TAP_MS + 50u, 400, &h) && !g.combos);
+    CHECK("schop: two taps: none", !schop(&g, 2, 9000, 100, 300, &h) && !g.combos);
+    sc_gest_cc(&g, SC_CC_DSIREN, 127, 12000, 0); sc_gest_cc(&g, SC_CC_DSIREN, 0, 15000, 0);   // latched, then a press off
+    CHECK("schop: a latched siren then two taps: none (the latch no tap)", !schop(&g, 2, 15200, 100, 300, &h) && !g.combos);
+    sc_gest_cc(&g, SC_CC_DSIREN, 127, 20000, 0); sc_gest_cc(&g, SC_CC_DSIREN, 0, 20100, 0);
+    sc_gest_cc(&g, SC_CC_SIREN_UP, 0, 20200, 0);
+    CHECK("schop: the switch let go mid-run: none", !schop(&g, 2, 20300, 100, 300, &h) && !g.combos);
+    sc_gest_init(&g); sc_gest_round(&g, 1); sc_gest_siren(&g, 3); sc_gest_cc(&g, SC_CC_SIREN_UP, 127, 900, 0);
+    { uint32_t k, c = 0, p[3] = {0};
+      for (k = 0; k < 5u; k++) if (schop(&g, 3, 1000u + k * 16000u, 100, 300, &h)) { p[c < 3u ? c : 2u] = h.points; c++; }
+      CHECK("schop: CLASH: capped at 3 a round, each scored less than the last", c == 3u && g.uses[SC_GM_SIREN_CHOP] == 3u
+            && g.refused >= 2u && p[1] < p[0] && p[2] < p[1]); }
+}
+
 // CHOP THROW (gesture.h): the MIDS kill let go and back on inside SC_GEST_CHOP_WIN_MS, only while the echo is long
 // (its longest head SC_GEST_CHOP_MS) and intense (SC_GEST_CHOP_FB); a kill, its release, the kill again from t
 static int chop(sc_gest *g, uint8_t cc1, uint8_t cc2, uint32_t t, uint32_t open, sc_gest_hit *h)
@@ -3814,7 +3859,7 @@ int main(void)
     test_vcancel();
     test_fx_c2();
     test_art();
-    test_gesture(); test_gest_catalog(); test_chop_throw();
+    test_gesture(); test_gest_catalog(); test_chop_throw(); test_siren_chop();
     test_home_art();
     test_home_clips();
     test_space_wash();

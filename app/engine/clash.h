@@ -21,8 +21,8 @@ enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_RSVD3, SC_CLASH_VERDICT
        SC_CLASH_BACK, SC_CLASH_REWIND,
        // the round cap (cfg.max_rounds): in CONT, play on for max_rounds more (the knock-outs kept), or end the clash
        SC_CLASH_CONTINUE, SC_CLASH_END,
-       // the match setup (app.c's pop-over), d2 sc_clash_setup_arg's: the crew's size (1 V 1 .. 3 V 1), the songs (a song
-       // a pair of rounds: the cap, max_rounds, is songs * 2) and the bars a volley; IDLE or DONE only, the next START's
+       // the match setup (app.c's pop-over), d2 sc_clash_setup_arg's: the crew's size (1 V 1 .. 3 V 1) and the songs (a
+       // song a pair of rounds: the cap, max_rounds, is songs * 2); volleys stay 16 bars; IDLE or DONE only, the next START's
        SC_CLASH_SETUP };
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_ROUND_END = 8u };
@@ -39,12 +39,11 @@ enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_END, SC_CC_CLASH
 #define SC_CLASH_SONGS_MAX 10u    // the match setup's songs: 1..10, a song a pair of rounds (side A's volley, side B's)
 #define SC_CLASH_SONGS_DEF 5u
 #define SC_CLASH_MAX_ROUNDS (2u * SC_CLASH_SONGS_DEF)   // the default cap (rounds shown 1..10), CONT asked after it with an NPC standing
-#define SC_CLASH_LENS 3u          // the setup's volley lengths: 16 (the default), 32 or 64 bars
-static inline uint32_t sc_clash_len_bars(uint32_t i) { return 16u << (i < SC_CLASH_LENS ? i : 0u); }
-// SC_CLASH_SETUP's d2: crew 1..SC_CLASH_CREW, songs 1..SC_CLASH_SONGS_MAX, len 0..SC_CLASH_LENS - 1 (out of range: refused)
-static inline uint8_t sc_clash_setup_arg(uint32_t crew, uint32_t songs, uint32_t len)
+// SC_CLASH_SETUP's d2: crew 1..SC_CLASH_CREW, songs 1..SC_CLASH_SONGS_MAX (out of range, or bits 6-7 set: refused).
+// A volley is always 16 bars: longer, a song could end (and the next start) inside side B's turn
+static inline uint8_t sc_clash_setup_arg(uint32_t crew, uint32_t songs)
 {
-    return (uint8_t)(((crew - 1u) & 3u) | ((songs - 1u) & 15u) << 2 | (len & 3u) << 6);
+    return (uint8_t)(((crew - 1u) & 3u) | ((songs - 1u) & 15u) << 2);
 }
 #define SC_CLASH_LOG   8u    // last transitions, a ring
 typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 bar is 96)

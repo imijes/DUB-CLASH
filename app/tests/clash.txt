@@ -19,7 +19,7 @@ expect sc_clash 0
 expect setup 1
 # (waited so PLAY lands two bars on from where it did before the card: the trick timings below as they were)
 wait 2460
-# the defaults: 3 V 1, 5 songs (the 10-round cap), 16 bars; SEL the next row, OCT- / OCT+ its value, clamped
+# the defaults: 3 V 1, 5 songs (the 10-round cap), 16 bars (fixed); SEL the next row (two: it wraps), OCT- / OCT+ its value, clamped
 expect setup_pick 30516
 tap OCT+
 wait 30
@@ -37,31 +37,17 @@ expect setup_pick 20616
 said SONGS 6
 tap SEL
 wait 30
-expect setup 3
-tap OCT+
-wait 30
-tap OCT+
-wait 30
-tap OCT+
-wait 30
-expect setup_pick 20664
-said ROUND 64 BARS
-tap SEL
-wait 30
 expect setup 1
 tap OCT+
 wait 30
 tap SEL
 wait 30
-tap OCT-
-wait 30
-tap SEL
-wait 30
-tap OCT-
-wait 30
+expect setup 2
 tap OCT-
 wait 30
 expect setup_pick 30516
+# (the taps the ROUND row took, waited out: PLAY lands where it did)
+wait 770
 # PLAY starts: the setup to the clash, the card off; armed, a bar later (2 s at 120 BPM) the round plays
 tap PLAY
 wait 30
@@ -437,14 +423,14 @@ expect sc_mix 1
 tap HOME
 wait 60
 expect sc_mix 1
-# LFO: the dub siren's trigger, and its panel on the knobs (the SIREN bank: K3 its VOLUME); a tap's let go, it
+# LFO: the dub siren's trigger, and its panel on the knobs (the SIREN bank: K4 its VOLUME); a tap's let go, it
 # releases (siren.txt: the rest)
 press LFO
 wait 60
 expect sc_fx_siren 1
 expect sc_siren 11
 said SIREN ON
-turn K3 -3
+turn K4 -3
 wait 30
 expect sc_siren_lvl 115
 release LFO

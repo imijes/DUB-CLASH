@@ -15,7 +15,7 @@ enum { SC_GM_NONE,                                                // the moves: 
        SC_GM_SINGLES,
        SC_GM_TUBBY = SC_GM_SINGLES, SC_GM_BLACK_ARK, SC_GM_WHEEL,   // (3 the first: their ids kept)
        SC_GM_VERSION, SC_GM_DEAD_AIR, SC_GM_TUBBY_QA, SC_GM_METRIC_FLIP, SC_GM_ARK_SWELL, SC_GM_HALF_TIME,
-       SC_GM_BERLIN, SC_GM_ONE_DROP, SC_GM_CHOP_THROW,
+       SC_GM_BERLIN, SC_GM_ONE_DROP, SC_GM_CHOP_THROW, SC_GM_SIREN_CHOP,
        SC_GM_N };
 // CHOP THROW: the MIDS kill let go (SLAM BACK) and back on (DROP-OUT) inside SC_GEST_CHOP_WIN_MS, a vocal chop caught in
 // the echo: only while its longest head is at least SC_GEST_CHOP_MS late and INTENSITY at least SC_GEST_CHOP_FB (Q14;
@@ -23,6 +23,13 @@ enum { SC_GM_NONE,                                                // the moves: 
 #define SC_GEST_CHOP_WIN_MS 1500u
 #define SC_GEST_CHOP_MS     300u
 #define SC_GEST_CHOP_FB     14449u
+// SIREN CHOP: the dub siren chopped while its pitch bends: SC_GEST_SCHOP_TAPS taps of its trigger (CC 18, each held at
+// most SC_GEST_SCHOP_TAP_MS, each press inside SC_GEST_SCHOP_GAP_MS of the last) with a MANUAL MODULATION switch held
+// (CC 111 / 112) through every one, and only a switch that bends the tone (sc_gest_siren's mask: MANUAL's LFO RATE;
+// A and D both, B and C OCT+ alone). Its own detector (a stab's cooldown keeps repeats out of the combo table)
+#define SC_GEST_SCHOP_TAPS   3u
+#define SC_GEST_SCHOP_TAP_MS 250u
+#define SC_GEST_SCHOP_GAP_MS 450u
 // The Dub Clash catalog (1-46): each a named technique the landing single resolves to (gesture.c TECH / RES), from its
 // primitive move (above), the control, the move before it and the beat it lands on. No detector of its own: the 4
 // blocks and the 11 primitives do the reading. SC_GT_ST_*: LIVE its own control / phase signature; ALIAS resolved by
@@ -66,6 +73,10 @@ typedef struct {
     uint32_t hist_t[SC_GEST_HIST];
     uint8_t  hist_cc[SC_GEST_HIST];      // ...the CC each landed on
     uint8_t  echo;                       // the echo long and intense enough for CHOP THROW (sc_gest_echo)
+    uint8_t  sman, smask;                // SIREN CHOP: the manual switches held (1 DOWN, 2 UP); those that bend (sc_gest_siren)
+    uint8_t  st_on, st_mod, st_n, st_tick, st_beat;   // ...the trigger down; a bending switch held at its press; the
+                                         // taps so far; the run's first press (its tick, beat)
+    uint32_t st_press, st_last;          // ...this press (ms); the last tap's press
     uint32_t last_t[SC_GM_N];            // each move's last scored landing (0: never)
     uint32_t cool_t[SC_GM_N];            // ...its cooldown's start (0: none): too many repeats
     uint8_t  reps[SC_GM_N];              // ...its scored landings this run
@@ -89,6 +100,8 @@ int     sc_gest_take(sc_gest *g, sc_gest_hit *h);  // the newest hit, once (a co
 void    sc_gest_round(sc_gest *g, int rules);       // a new round: the uses cleared; CLASH's rules on or off (HOME)
 // before sc_gest_cc: the echo's longest active head (ms, 0: none) and its INTENSITY (Q14, PUSH's included)
 void    sc_gest_echo(sc_gest *g, uint32_t delay_ms, uint32_t fb_q14);
+// before sc_gest_cc: the siren's manual switches that bend its pitch now (SIREN CHOP): 1 DOWN | 2 UP, 0 none (not MANUAL)
+void    sc_gest_siren(sc_gest *g, uint8_t mask);
 const char *sc_gest_name(uint8_t move);
 const char *sc_gest_tag(uint8_t move);             // the lineage tag (combos) or the block (singles)
 uint8_t sc_gest_callout(uint8_t move);             // its speech callout (speech_cfg.h SC_CALL_*), 0 none; a combo's forced

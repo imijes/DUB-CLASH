@@ -77,12 +77,11 @@ int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
     case SC_CLASH_END:                      // not continued: the clash over, ended (DONE, not won)
         if (c->state != SC_CLASH_CONT) return refuse(c);
         c->over = 2; go(c, SC_CLASH_DONE, tick); return 1;
-    case SC_CLASH_SETUP: {                  // the next clash's crew, songs and volley length; between clashes only
-        const uint32_t crew = (arg & 3u) + 1u, songs = (arg >> 2 & 15u) + 1u, len = arg >> 6;
+    case SC_CLASH_SETUP: {                  // the next clash's crew and songs; between clashes only
+        const uint32_t crew = (arg & 3u) + 1u, songs = (arg >> 2 & 15u) + 1u;
         if ((c->state != SC_CLASH_IDLE && c->state != SC_CLASH_DONE) || crew > SC_CLASH_CREW
-            || songs > SC_CLASH_SONGS_MAX || len >= SC_CLASH_LENS) return refuse(c);
-        c->cfg.crew = (uint8_t)crew; c->cfg.max_rounds = (uint8_t)(2u * songs);
-        c->cfg.round_ticks = sc_clash_len_bars(len) * SC_CLASH_BAR; return 1;
+            || songs > SC_CLASH_SONGS_MAX || (arg >> 6)) return refuse(c);
+        c->cfg.crew = (uint8_t)crew; c->cfg.max_rounds = (uint8_t)(2u * songs); return 1;
     }
     default: return refuse(c);
     }
