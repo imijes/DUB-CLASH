@@ -581,6 +581,33 @@ static inline uint32_t sc_home_clip(uint32_t pos)
  * and the turn at their own pace (SC_HOME_WALK_MS: the stride 8 or 9 px) */
 #define SC_HOME_LOOP_TICKS (2u * 24u)
 #define SC_HOME_WALK_MS 120u
+/* ---- the melodica's bob, played by the notes (BOOT's theme, HOME's keys), not a clock. PLAY's 9 frames: 0 at rest,
+ * the head dipping in 1 and 2 (its lowest), rising and swaying back through 3..8 into 0. A note-on starts the dip at
+ * once (at rest, or rising from 3 on: a note mid-dip rides it); the dip takes SC_BOB_DIP_MS a frame, the rise the gap
+ * since the last note shared over its 7 steps (SC_BOB_MIN_MS..SC_BOB_MAX_MS a frame: a fast run rides the dips, a
+ * slow one sways), then it rests on 0 until the next note. 12 B. */
+#define SC_BOB_FRAMES 9u
+#define SC_BOB_DIP_MS 70u
+#define SC_BOB_MIN_MS 45u
+#define SC_BOB_MAX_MS 150u
+typedef struct { uint32_t due, last; uint16_t gap; uint8_t f, run; } sc_bob;
+static inline int sc_bob_note(sc_bob *b, uint32_t now)   // a note-on: 1 if the frame changed
+{
+    uint32_t g = b->last ? now - b->last : 600u;
+    b->gap = (uint16_t)(g < 200u ? 200u : g > 1200u ? 1200u : g), b->last = now | 1u;
+    if (b->f != 0u && b->f < 3u) return 0;   /* (mid-dip: it rides it) */
+    b->f = 1u, b->run = 1u, b->due = now + SC_BOB_DIP_MS;
+    return 1;
+}
+static inline int sc_bob_tick(sc_bob *b, uint32_t now)   // each pass: 1 if the frame changed
+{
+    if (!b->run || (int32_t)(now - b->due) < 0) return 0;
+    b->f = (uint8_t)((b->f + 1u) % SC_BOB_FRAMES);
+    if (b->f == 0u) { b->run = 0u; return 1; }   /* at rest till the next note */
+    uint32_t ms = b->f < 3u ? SC_BOB_DIP_MS : (b->gap - 2u * SC_BOB_DIP_MS) / 7u;
+    b->due = now + (ms < SC_BOB_MIN_MS ? SC_BOB_MIN_MS : ms > SC_BOB_MAX_MS ? SC_BOB_MAX_MS : ms);
+    return 1;
+}
 // the walk-in's slide: how far right of its place Player1 is at step pos, ms into it. Smooth (a pixel at a time, by the
 // clock), not a stride a step: SC_HOME_WALK_DX0 at its start, 0 as the turn starts
 static inline int32_t sc_home_walk_dx(uint32_t pos, uint32_t ms)

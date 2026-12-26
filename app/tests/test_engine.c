@@ -3233,6 +3233,18 @@ static void test_home_art(void)   // the Home scene's and the opening scene's pa
             ok &= sc_art_mirror_x(10, 20, 240, 1) == 210 && sc_art_mirror_x(10, 20, 240, 0) == 10 && sc_art_mirror_x(130, 4, 2 * 120, 1) == 106;
             ok &= sc_art_frame_chr(SC_ART_SEQ[SC_ART_CLIP[SC_ART_PLAYER1_IDLE].seq]) == SC_ART_PLAYER1 && sc_art_frame_chr(0) == SC_ART_SPEAKER;
         }
+        {   // the melodica's bob: a note dips it at once, the rise spread over the gap, rest on 0; mid-dip notes ride it
+            sc_bob b; uint32_t t, ch = 0, last_ch = 0;
+            memset(&b, 0, sizeof b);
+            ok &= sc_bob_tick(&b, 100) == 0 && b.f == 0u;             // no note: no motion, whatever the clock
+            ok &= sc_bob_note(&b, 1000) == 1 && b.f == 1u;
+            ok &= sc_bob_note(&b, 1010) == 0 && b.f == 1u;            // (mid-dip)
+            for (t = 1010; t < 3000; t++) if (sc_bob_tick(&b, t)) ch++, last_ch = t;
+            ok &= b.f == 0u && b.run == 0u && ch == 8u && last_ch < 1000u + 2u * SC_BOB_DIP_MS + 7u * SC_BOB_MAX_MS + 2u;
+            sc_bob_note(&b, 3000);                                    // a 600 ms gap: the rise ~66 ms a frame
+            for (t = 3000; t < 3500 && b.f != 3u; t++) sc_bob_tick(&b, t);
+            ok &= b.f == 3u && t >= 3000u + 2u * SC_BOB_DIP_MS && sc_bob_note(&b, t) == 1 && b.f == 1u;   // a note on the rise: dips again
+        }
         sc_home_draw(h, px, (sc_art_rect){0, SC_ART_TOP, 240, 240}, 0, SC_ART_PAL);
         ok &= h->img_ok == 1u && h->bad == 0u;
     }

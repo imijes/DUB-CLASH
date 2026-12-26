@@ -534,6 +534,7 @@ static struct {
     uint32_t home_due;                   /* ...when its next step is due (it steps only while audio plays) */
     uint32_t home_step_t;                /* ...when its step began (the walk-in's slide, by the clock) */
     int16_t home_dx;                     /* ...the walk-in's slide: drawn this far right of its frame's place */
+    sc_bob home_bob;                     /* ...its melodica's bob, by the keys' notes (art.h sc_bob) */
     sc_art_rect home_pend;               /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX */
     uint8_t stage;                       /* the clash page (SEQ): 1, its stage view (the art, the sound man turning) */
     uint8_t stage_up;                    /* ...its art is on the screen (0: paint it all, then only what changes) */
@@ -1729,6 +1730,8 @@ static void input(void)
         ui.redraw = 1;
     if (keys != ui.keys)                     /* HOME: Player1 plays the melodica while they play */
         ui.keys_t = plat_ms() | 1u;
+    if (keys & ~ui.keys)                     /* ...a key down: a note-on, the head's bob */
+        sc_bob_note(&ui.home_bob, plat_ms());
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);                            /* the unlit buttons glow, readable in the dark */
@@ -2588,6 +2591,11 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or Player
         const int aud = sc_ok && sc_engine_audible(&sc_eng), tch = ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS;
         const int kys = ui.keys || (ui.keys_t && now - ui.keys_t < HOME_KEYS_MS);   /* the keys played: the melodica */
         const uint32_t loop = sc_home_loop_at(ui.home_pos, sc_eng.clock.tick, aud, tch || kys);
+        sc_bob_tick(&ui.home_bob, now);
+        if (ui.home_pos >= SC_HOME_PLAYING && kys) {   /* playing: the frame the notes' bob is on (not a clock) */
+            if (SC_HOME_PLAYING + ui.home_bob.f != ui.home_pos) home_step(SC_HOME_PLAYING + ui.home_bob.f, now);
+            return;
+        }
         if (ui.home_pos < SC_HOME_TURNAROUND && (int32_t)(now - ui.home_due) < 0) {   /* the walk-in: slid a pixel or so a pass */
             const int32_t dx = sc_home_walk_dx(ui.home_pos, now - ui.home_step_t);
             if (dx != ui.home_dx) {
@@ -2670,6 +2678,7 @@ static struct {
     uint8_t held[16];            /* the theme's notes sounding */
     uint16_t th_i;               /* the theme's next event */
     int32_t ax, ay, edge, iris;  /* the anchor; the wipe's edge (HOME right of it); the iris's radius */
+    sc_bob bob;                  /* PLAY's bob, on the theme's notes (art.h) */
     uint32_t t0, due, th_t, drawn;   /* the phase's start; the next step; the next event's time; the last full frame */
     tl_word w[2];
     uint16_t lut[2][80];         /* a word's fill colour by mask row (panel order) */
@@ -2682,12 +2691,23 @@ static void intro_notes_off(void)
         if (in.held[n >> 3] >> (n & 7u) & 1u) key_post(SC_EV_NOTE_OFF, (int32_t)n, 0);
     memset(in.held, 0, sizeof in.held);
 }
+static void intro_paint(sc_art_rect r, int iris, const uint16_t *pal);
+static void intro_bob(uint32_t now)     /* PLAY's frame to the bob's, its box redrawn */
+{
+    (void)now;
+    const sc_art_rect was = sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP);
+    in.k = in.bob.f, in.f = (uint8_t)(SC_BOOT_PLAY + in.bob.f);
+    intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
+}
 static void intro_theme(uint32_t now)   /* the theme's events that are due, to the melodica (as its keys post them) */
 {
     while (in.th_i < SC_THEME_LEN && (int32_t)(now - in.th_t) >= 0) {
         const sc_theme_ev *e = &SC_THEME[in.th_i];
         const uint8_t n = e->note & 127u, bit = (uint8_t)(1u << (n & 7u));
-        if (e->type == 0x90u) { key_post(SC_EV_NOTE_ON, n, e->val); in.held[n >> 3] |= bit; }
+        if (e->type == 0x90u) {
+            key_post(SC_EV_NOTE_ON, n, e->val); in.held[n >> 3] |= bit;
+            if (sc_bob_note(&in.bob, now)) intro_bob(now);   /* the head bobs on the note */
+        }
         else if (e->type == 0x80u) { key_post(SC_EV_NOTE_OFF, n, 0); in.held[n >> 3] &= (uint8_t)~bit; }
         else if (e->type == 0xA0u) key_post(SC_EV_POLY_AT, n, e->val);
         if (++in.th_i < SC_THEME_LEN) in.th_t += SC_THEME[in.th_i].dt;
@@ -2862,7 +2882,7 @@ static void intro_go(uint32_t ph, uint32_t now)
         intro_pose(now);
         intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
     }
-    if (ph == IN_PLAY) { in.th_i = 0; in.th_t = now + SC_THEME[0].dt; }
+    if (ph == IN_PLAY) { in.th_i = 0; in.th_t = now + SC_THEME[0].dt; memset(&in.bob, 0, sizeof in.bob); }
     if (ph == IN_BLACK) { intro_notes_off(); lcd_fill(0, 0, 240, 240, C_BLACK); }
     if (ph == IN_TITLE) title_init();
     if (ph == IN_WIPE) in.edge = 240;
@@ -2917,7 +2937,7 @@ static void intro_frame(uint32_t now)
         intro_fade(e * e >> 8);
         return;
     }
-    if (in.ph >= IN_WALK && in.ph <= IN_PLAY && (int32_t)(now - in.due) >= 0) {   /* the scene: Player1's next step, its box redrawn */
+    if (in.ph >= IN_WALK && in.ph < IN_PLAY && (int32_t)(now - in.due) >= 0) {   /* the scene: Player1's next step, its box redrawn */
         const sc_art_rect was = sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP);
         in.due = now + IN_STEP_MS[in.ph];
         if (in.ph < IN_PLAY && in.k + 1u >= IN_STEPS[in.ph]) { intro_go(in.ph + 1u, now); return; }
@@ -2931,8 +2951,9 @@ static void intro_frame(uint32_t now)
         intro_pose(now);
         if (in.ax != ax || in.ay != ay) intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
     }
-    if (in.ph == IN_PLAY) {
+    if (in.ph == IN_PLAY) {                  /* the theme's notes, the head bobbing on them (art.h sc_bob) */
         intro_theme(now);
+        if (sc_bob_tick(&in.bob, now)) intro_bob(now);
         if (in.th_i >= SC_THEME_LEN && (int32_t)(now - in.th_t) >= (int32_t)IN_TAIL_MS) { in.ph = IN_IRIS; in.t0 = now; }
         return;
     }
@@ -2942,7 +2963,7 @@ static void intro_frame(uint32_t now)
         if (t >= IN_IRIS_MS) { intro_go(IN_BLACK, now); return; }
         const int32_t q = 256 - (int32_t)(t * 256u / IN_IRIS_MS);
         in.iris = 176 * (q * q >> 8) >> 8;   /* fast, then slowing onto Player1 */
-        if ((int32_t)(now - in.due) >= 0) { in.due = now + IN_STEP_MS[IN_PLAY]; in.k = (uint8_t)((in.k + 1u) % 9u); in.f = (uint8_t)(SC_BOOT_PLAY + in.k); }
+        if (sc_bob_tick(&in.bob, now)) in.k = in.bob.f, in.f = (uint8_t)(SC_BOOT_PLAY + in.bob.f);   /* (the last note's bob, settling) */
         intro_paint((sc_art_rect){0, 0, 240, 240}, 1, SC_ART_PAL);
     } else if (in.ph == IN_BLACK) {
         if (t >= IN_BLACK_MS) intro_go(IN_TITLE, now);
