@@ -150,7 +150,7 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | FB17067C | MIDI at CONTINUE?: CC 104 (was STAMP, retired) a press ends the clash, CC 102 START continues | ±0 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 32F5EA72 | ECHO MODE said by name after its number ("11 HEADS 1+2+3 SPRING", "12 REVERB ONLY"), as BS2's header | +272 | ±0 | ±0 | ±0 |
 | 2026-12-26 | C76F181E | CHOP THROW combo (gesture.h SC_GM_CHOP_THROW: MIDS SLAM BACK -> DROP-OUT inside 1.5 s, the echo's longest head >= 300 ms and INTENSITY >= 80); its callout SC_CALL_CHOP_THROW, "CHOP THROW" baked 427 B (rx images only; SC_CALL_BYTES 5,215 -> 5,642) | +772 (rx; 427 the voice) | ±0 | +48 | ±0 |
-| 2026-12-26 | 19E61A4B | Arcade header: a score bar in the trick banner's lettering (pop_text: FONT_XS labels in the rasta colours over FONT_B values), over the scene dimmed: 40 rows over HOME / the stage (the meter its last 6; the scenes' blits start under it; the banner and VS bar 8 rows down), 32 elsewhere; HOME HI-SCORE / bank over trick / BPM, CLASH 1UP / ROUND n/cap SIDE / HI (PRESS PLAY, CONTINUE? blinking); a changed number flashes | +1,952 | ±0 | ±0 | ±0 |
+| 2026-12-26 | 19E61A4B | Arcade header: a score bar in the trick banner's lettering (pop_text: FONT_XS labels in the rasta colours over FONT_B values), over the scene dimmed: 40 rows over HOME / the stage (the meter its last 6; the scenes' blits start under it; the banner and VS bar 8 rows down), 32 elsewhere; HOME HIGH SCORE / bank over trick / BPM, CLASH 1UP / ROUND n/cap SIDE / HIGH (PRESS PLAY, CONTINUE? blinking); a changed number flashes | +1,952 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

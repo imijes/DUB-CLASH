@@ -1856,8 +1856,8 @@ static void meter_strip(uint32_t now)
 
 /* The arcade header: a cabinet's score bar in the trick banner's lettering (pop_text: FONT_XS labels in the rasta
  * colours over FONT_B values, outlined, a drop shadow), over the scene dimmed. Three columns, by the scene: HOME
- * HI-SCORE | the open bank (or DUB CLASH) over SEL's trick or the note held | BPM; the clash page 1UP | ROUND n/cap and
- * the side (PRESS PLAY or CONTINUE? blinking when no round is on) | HI. A number changed: it flashes. A message
+ * HIGH SCORE | the open bank (or DUB CLASH) over SEL's trick or the note held | BPM; the clash page 1UP | ROUND n/cap and
+ * the side (PRESS PLAY or CONTINUE? blinking when no round is on) | HIGH. A number changed: it flashes. A message
  * (app_say) for a moment: its label over its value, across the bar. The cores' load, past CPU_SHOW_PCT, on the right.
  * Over a scene it is HDR_SCENE_H rows (the scene's rows SC_ART_TOP.. under it, dimmed: the scene's own blits start
  * below it), the meter its last 6; else HDR_H */
@@ -1915,7 +1915,7 @@ static void header(uint32_t now)
             }
         } else {                             /* HOME: HI-SCORE | the bank over the trick (or the note) | BPM */
             num_text(hi_score, v);
-            arc_col(ARC_L, "HI-SCORE", RASTA_RED, v, fl);
+            arc_col(ARC_L, "HIGH SCORE", RASTA_RED, v, fl);
             bank_text(t);
             if (!t[0]) text_cat(t, APP_NAME);
             if (note >= 0) {                 /* the note (or the keys' chord), and the last key's velocity and pressure */
@@ -1943,7 +1943,7 @@ static void header(uint32_t now)
             cv_text(234 - text_w(&FONT_XS, t), 11, &FONT_XS, t, sc_cpu.x ? C_HI : C_GRAY);
         } else if (right == 1) {
             num_text(hi_score > ui.match_score[0] ? hi_score : ui.match_score[0], v);   /* (beaten: the new one) */
-            arc_col(ARC_R, "HI", RASTA_GREEN, v, fl);
+            arc_col(ARC_R, "HIGH", RASTA_GREEN, v, fl);
         } else {
             if (hdr_bpm_x100()) int_text((int32_t)((hdr_bpm_x100() + 50u) / 100u), v);
             else { v[0] = '-'; v[1] = '-'; v[2] = 0; }
