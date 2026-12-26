@@ -108,6 +108,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "midi/chord.h"
 #include "ui/status.h"
 #include "ui/meter.h"
+#define SC_HOME_FLIP 0           /* 1: Player1 mirrored on HOME (art.h sc_art_mirror_x) */
 #include "ui/art.h"
 _Static_assert(sizeof(settings_t) == SET_SCS6_BYTES && SET_SCS6_BYTES == SET_SCS5_BYTES + 4 && SET_SCS5_BYTES == SET_SCS4_BYTES + 4
                && SC_TRACK_COUNT == 4, "settings record SCS7: SCS2's 16 bytes, the knobs' 64, SPEAKER EQ's 8");
@@ -2622,6 +2623,10 @@ enum { IN_OFF, IN_FADE, IN_WALK, IN_TURN, IN_IDLE, IN_RAISE, IN_PLAY, IN_IRIS, I
 #define IN_AX0 (-62)             /* ...and off the screen at the bottom left, the walk's first */
 #define IN_AY0 256
 #define IN_WALK_STEPS 24u
+#ifndef IN_FLIP
+#define IN_FLIP 0                /* 1: Player1 mirrored in the whole scene (art.h sc_art_mirror_x), his path too */
+#endif
+#define IN_X(x) (IN_FLIP ? 240 - (x) : (x))   /* an anchor's column, mirrored with him */
 #define IN_FADE_MS 900u
 #define IN_IRIS_MS 900u
 #define IN_BLACK_MS 450u
@@ -2691,7 +2696,7 @@ static void intro_paint(sc_art_rect r, int iris, const uint16_t *pal)   /* the s
     for (int32_t y = r.y0; y < r.y1; y += hb) {
         const sc_art_rect b = {r.x0, y, r.x1, y + hb < r.y1 ? y + hb : r.y1};
         cv_begin((uint32_t)w, (uint32_t)(b.y1 - b.y0), C_BLACK);
-        sc_boot_draw(&home_mem, cv_px, b, in.f, in.ax, in.ay, pal);
+        sc_boot_draw_f(&home_mem, cv_px, b, in.f, in.ax, in.ay, pal, IN_FLIP);
         if (iris) intro_iris_rows(b);
         cv_blit((uint32_t)b.x0, (uint32_t)b.y0);
     }
@@ -2700,10 +2705,10 @@ static void intro_pose(void)            /* the step's frame and anchor */
 {
     in.f = (uint8_t)(IN_FIRST[in.ph] + in.k % IN_LOOP[in.ph]);
     if (in.ph <= IN_WALK) {              /* (the fade: the walk's first, off the screen) */
-        in.ax = IN_AX0 + (IN_AX - IN_AX0) * in.k / (int32_t)(IN_WALK_STEPS - 1u);
+        in.ax = IN_X(IN_AX0 + (IN_AX - IN_AX0) * in.k / (int32_t)(IN_WALK_STEPS - 1u));
         in.ay = IN_AY0 + (IN_AY - IN_AY0) * in.k / (int32_t)(IN_WALK_STEPS - 1u);
     } else
-        in.ax = IN_AX, in.ay = IN_AY;
+        in.ax = IN_X(IN_AX), in.ay = IN_AY;
 }
 
 /* the title: each word FONT_L's, as a mask (0 clear, 1 the red ring, 2 the black outline, 3 the fill, 4 its top
@@ -2841,9 +2846,9 @@ static void intro_go(uint32_t ph, uint32_t now)
 {
     in.ph = (uint8_t)ph, in.k = 0, in.t0 = now, in.due = now + (ph <= IN_PLAY ? IN_STEP_MS[ph] : 0u), in.drawn = now - IN_FRAME_MS;
     if (ph >= IN_WALK && ph <= IN_PLAY) {
-        const sc_art_rect was = sc_boot_box(in.f, in.ax, in.ay);
+        const sc_art_rect was = sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP);
         intro_pose();
-        intro_paint(sc_art_join(was, sc_boot_box(in.f, in.ax, in.ay)), 0, SC_ART_PAL);
+        intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
     }
     if (ph == IN_PLAY) { in.th_i = 0; in.th_t = now + SC_THEME[0].dt; }
     if (ph == IN_BLACK) { intro_notes_off(); lcd_fill(0, 0, 240, 240, C_BLACK); }
@@ -2901,12 +2906,12 @@ static void intro_frame(uint32_t now)
         return;
     }
     if (in.ph >= IN_WALK && in.ph <= IN_PLAY && (int32_t)(now - in.due) >= 0) {   /* the scene: Player1's next step, its box redrawn */
-        const sc_art_rect was = sc_boot_box(in.f, in.ax, in.ay);
+        const sc_art_rect was = sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP);
         in.due = now + IN_STEP_MS[in.ph];
         if (in.ph < IN_PLAY && in.k + 1u >= IN_STEPS[in.ph]) { intro_go(in.ph + 1u, now); return; }
         in.k = (uint8_t)(in.ph == IN_PLAY ? (in.k + 1u) % IN_STEPS[IN_PLAY] : in.k + 1u);
         intro_pose();
-        intro_paint(sc_art_join(was, sc_boot_box(in.f, in.ax, in.ay)), 0, SC_ART_PAL);
+        intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
     }
     if (in.ph == IN_PLAY) {
         intro_theme(now);

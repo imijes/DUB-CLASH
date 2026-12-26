@@ -3198,6 +3198,41 @@ static void test_home_art(void)   // the Home scene's and the opening scene's pa
             }
         ok &= h->img_ok == 2u && h->clip_at == 1u + pf->clip && h->bad == 0u
               && bb.x0 >= 0 && bb.x1 <= 240 && bb.y0 >= 0 && bb.y1 <= 240 && blit > 1000u && bdiff == 0u;
+        {   // mirrored: the same frame, each row read from its right end, its box mirrored about the anchor's column
+            static uint16_t fx[240 * 240];
+            sc_boot_draw_f(h, fx, (sc_art_rect){0, 0, 240, 240}, SC_BOOT_PLAY, 120, 150, SC_ART_PAL, 1);
+            const sc_art_rect fb = sc_boot_box_f(SC_BOOT_PLAY, 120, 150, 1);
+            uint32_t fdiff = 0, flit = 0;
+            for (by = 0; by < pf->h; by++)
+                for (bx = 0; bx < pf->w; bx++) {
+                    const uint32_t c = sc_art_px(h->clip + pf->off + by * ((pf->w + 1u) / 2u), bx);
+                    flit += c != 0u;
+                    fdiff += c && fx[(uint32_t)(fb.y0 + (int32_t)by) * 240u + (uint32_t)(fb.x1 - 1 - (int32_t)bx)] != SC_ART_PAL[c];
+                }
+            ok &= flit == blit && fdiff == 0u && fb.x0 == 120 - bb.x1 + 120 && fb.x1 - fb.x0 == bb.x1 - bb.x0 && fb.y0 == bb.y0;
+            sc_art_px4_vf(fx, (sc_art_rect){0, 0, 240, 1}, 0, 0, 3, 1, (const uint8_t[]){0x12, 0x30}, SC_ART_PAL, 1, 1);
+            ok &= fx[0] == SC_ART_PAL[3] && fx[1] == SC_ART_PAL[2] && fx[2] == SC_ART_PAL[1];   // (an odd width: its pad nibble never read)
+        }
+        {   // CLASH's runs mirrored: every frame drawn in its box with flip, against the same frame without, read backwards
+            static uint16_t ra[240 * 240], rb[240 * 240];
+            uint32_t f, rdiff = 0, rlit = 0;
+            for (f = 0; f < SC_ART_FRAMES; f++) {
+                const sc_art_frame *a = &SC_ART_FRAME[f];
+                memset(ra, 0, sizeof ra), memset(rb, 0, sizeof rb);
+                sc_art_rle_vf(ra, (sc_art_rect){0, 0, 240, 240}, a, SC_ART_SPR + a->off, a->x, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u, 0);
+                sc_art_rle_vf(rb, (sc_art_rect){0, 0, 240, 240}, a, SC_ART_SPR + a->off, a->x, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u, 1);
+                for (by = 0; by < a->h; by++)
+                    for (bx = 0; bx < a->w; bx++) {
+                        const uint32_t y = SC_ART_TOP + a->y + by;
+                        if (y >= 240u) continue;
+                        rlit += ra[y * 240u + a->x + bx] != 0u;
+                        rdiff += ra[y * 240u + a->x + bx] != rb[y * 240u + a->x + a->w - 1u - bx];
+                    }
+            }
+            ok &= rlit > 1000u && rdiff == 0u;
+            ok &= sc_art_mirror_x(10, 20, 240, 1) == 210 && sc_art_mirror_x(10, 20, 240, 0) == 10 && sc_art_mirror_x(130, 4, 2 * 120, 1) == 106;
+            ok &= sc_art_frame_chr(SC_ART_SEQ[SC_ART_CLIP[SC_ART_PLAYER1_IDLE].seq]) == SC_ART_PLAYER1 && sc_art_frame_chr(0) == SC_ART_SPEAKER;
+        }
         sc_home_draw(h, px, (sc_art_rect){0, SC_ART_TOP, 240, 240}, 0, SC_ART_PAL);
         ok &= h->img_ok == 1u && h->bad == 0u;
     }

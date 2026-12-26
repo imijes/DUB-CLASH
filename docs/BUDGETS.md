@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 2512BCB0, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech A18436D6, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,7 +16,7 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 545,704 B | 581,564 B | 35,860 B | 93.8 % | 6.2 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 544,472 B | 581,564 B | 37,092 B | 93.6 % | 6.4 % |
 | Fast-RAM code (`.ram_text`) | 25,536 B | 32,768 B | 7,232 B | 77.9 % | 22.1 % |
 | RAM variables (`.data` + `.bss`) | 65,924 B | 98,304 B | 32,380 B | 67.1 % | 32.9 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
@@ -141,6 +141,7 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 735751AC | Opening theme: the player's take 12 (9 notes, 8.1 s) in place of the placeholder | +96 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 27958A3C | PLAY wears STANDING IDLE SOUTH's backpack + vertical melodica; HOME holds the FM-1; BOOT's own IDLE; HOME's keys-driven RAISE / PLAYING (BOOT's streams) | +9,776 | ±0 | ±0 | +400 |
 | 2026-12-26 | 2512BCB0 | Art: PLAY's melodica at the mouth per frame; the backpack's holes filled on every south clip (PLAY, RAISE, IDLE, STANDING, SITDOWN, SITTING, SIT_PUSHBUTTON) | -176 | ±0 | ±0 | ±0 |
+| 2026-12-26 | A18436D6 | Mirroring for every scene (art.h sc_art_mirror_x; flip in sc_art_px4_vf and sc_art_rle_vf; switches IN_FLIP, SC_HOME_FLIP, SC_ART_FLIP, all off) | -1,232 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

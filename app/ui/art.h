@@ -25,6 +25,45 @@ typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
 
 static inline uint32_t sc_art_px(const uint8_t *row, uint32_t x) { return x & 1u ? row[x >> 1] & 15u : row[x >> 1] >> 4; }
 
+/* ---- mirroring, one scheme for every scene (BOOT, HOME, CLASH): a sprite turned to face the other way costs no art.
+ * Its pixels: the drawers below take a flip and read each row from its right end (sc_art_px4_vf for 4 bpp boxes, BOOT
+ * and HOME; sc_art_rle_vf for the stage's runs). Its place: sc_art_mirror_x, its box mirrored about a column, given
+ * doubled (axis2) so a half-pixel axis works: the screen's centre is SC_ART_W, an anchor ax is 2 * ax, a box's own
+ * centre x0 + x1. Each scene's switch: BOOT a flip per draw (app.c IN_FLIP), HOME SC_HOME_FLIP, CLASH SC_ART_FLIP (a
+ * bit a character, each about its idle's centre). */
+// a 4 bpp box (rows of (w + 1) / 2 bytes, even x high) with its top left at screen (bx, by), over dst (screen rect r):
+// clipped to r, index 0 transparent unless opaque, in pal; flip: mirrored left to right in its box (each row read from
+// its right end: the same pixels, no other copy stored)
+static inline void sc_art_px4_vf(uint16_t *dst, sc_art_rect r, int32_t bx, int32_t by, int32_t w, int32_t h,
+                                 const uint8_t *px, const uint16_t *pal, int opaque, int flip)
+{
+    const int32_t stride = (w + 1) / 2;
+    int32_t x0 = bx > r.x0 ? bx : r.x0, x1 = bx + w < r.x1 ? bx + w : r.x1, y0 = by > r.y0 ? by : r.y0, y1 = by + h < r.y1 ? by + h : r.y1;
+    for (int32_t y = y0; y < y1; y++) {
+        const uint8_t *row = px + (uint32_t)((y - by) * stride);
+        uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
+        if (flip)
+            for (int32_t x = x0; x < x1; x++) {
+                const uint32_t c = sc_art_px(row, (uint32_t)(bx + w - 1 - x));
+                if (c || opaque) d[x] = pal[c];
+            }
+        else
+            for (int32_t x = x0; x < x1; x++) {
+                const uint32_t c = sc_art_px(row, (uint32_t)(x - bx));
+                if (c || opaque) d[x] = pal[c];
+            }
+    }
+}
+static inline void sc_art_px4_v(uint16_t *dst, sc_art_rect r, int32_t bx, int32_t by, int32_t w, int32_t h,
+                                const uint8_t *px, const uint16_t *pal, int opaque)
+{
+    sc_art_px4_vf(dst, r, bx, by, w, h, px, pal, opaque, 0);
+}
+static inline int32_t sc_art_mirror_x(int32_t x, int32_t w, int32_t axis2, int flip) { return flip ? axis2 - x - w : x; }
+#ifndef SC_ART_FLIP
+#define SC_ART_FLIP 0u           // CLASH: a bit a character (1u << SC_ART_PLAYER1 ...): mirrored on the stage
+#endif
+
 // the stage: screen rows SC_ART_TOP .. SC_ART_HUD_Y - 1, each a view of the world (the 240 x 240 art). An integer
 // view: world (ox, oy) at screen (0, SC_ART_TOP), each world px a 2^s square (s 0 or 1); s 0 at (0, SC_ART_TOP) is
 // the world itself, every row of it (the sky's rows above the stage too)
@@ -54,10 +93,32 @@ static inline uint32_t sc_art_frame_of(uint32_t chr, uint32_t clip, uint32_t pos
     const sc_art_clip *c = sc_art_clip_of(chr, clip);
     return SC_ART_SEQ[c->seq + pos % c->frame_count];
 }
+static inline uint32_t sc_art_frame_chr(uint32_t f)   // whose frame f is (its clips': a frame is one character's)
+{
+    uint32_t c, k;
+    for (c = 0; c < SC_ART_CLIPS; c++)
+        if (SC_ART_CLIP[c].baked)
+            for (k = 0; k < SC_ART_CLIP[c].frame_count; k++)
+                if (SC_ART_SEQ[SC_ART_CLIP[c].seq + k] == f % SC_ART_FRAMES) return SC_ART_CLIP[c].chr;
+    return 0u;
+}
+static inline int32_t sc_art_axis2(uint32_t chr)   // a character's mirror axis, doubled: its idle's first frame's centre
+{
+    const sc_art_frame *a = &SC_ART_FRAME[SC_ART_SEQ[SC_ART_CLIP[SC_ART_IDLE[chr % SC_ART_CHARS]].seq]];
+    return 2 * (int32_t)a->x + (int32_t)a->w;
+}
+static inline int sc_art_flipped(uint32_t f) { return SC_ART_FLIP ? (int)(SC_ART_FLIP >> sc_art_frame_chr(f) & 1u) : 0; }
+static inline int32_t sc_art_frame_x(uint32_t f)   // frame f's left column in the world (mirrored, by SC_ART_FLIP)
+{
+    const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
+    const int fl = sc_art_flipped(f);
+    return sc_art_mirror_x(a->x, a->w, fl ? sc_art_axis2(sc_art_frame_chr(f)) : 0, fl);
+}
 static inline sc_art_rect sc_art_box(uint32_t f)   // frame f on the screen
 {
     const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
-    sc_art_rect r = { a->x, a->y, a->x + a->w, a->y + a->h };
+    const int32_t x = sc_art_frame_x(f);
+    sc_art_rect r = { x, a->y, x + a->w, a->y + a->h };
     return r;
 }
 static inline sc_art_rect sc_art_join(sc_art_rect a, sc_art_rect b)   // the box around both
@@ -75,12 +136,13 @@ static const uint8_t SC_ART_BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9
 // frame f over dst, which holds screen rect r, through view (ox, oy, s): clipped to it, index 0 transparent, in pal,
 // dithered by keep. Its rows are runs (clash_art.h); each run is one span of a screen row, 2^s px a world px (after
 // FM-Dub's runs drawn through its camera: ideas only, no code). Each world row goes to 2^s screen rows
-// a run-length coded frame a (its box in world coordinates, its bytes at blob) over dst, as sc_art_sprite_v
-static inline void sc_art_rle_v(uint16_t *dst, sc_art_rect r, const sc_art_frame *a, const uint8_t *blob, int32_t ox,
-                                int32_t oy, uint32_t s, const uint16_t *pal, uint32_t keep)
+// a run-length coded frame a (its bytes at blob) with its left at world column wx over dst, as sc_art_sprite_v; flip:
+// mirrored in its box (a run's span [x, e) of the box drawn at [left + right - e, left + right - x))
+static inline void sc_art_rle_vf(uint16_t *dst, sc_art_rect r, const sc_art_frame *a, const uint8_t *blob, int32_t wx,
+                                 int32_t ox, int32_t oy, uint32_t s, const uint16_t *pal, uint32_t keep, int flip)
 {
-    const int32_t k = 1 << s, bx0 = (a->x - ox) * k, by0 = SC_ART_TOP + (a->y - oy) * k;
-    int32_t x, y, x0 = bx0 > r.x0 ? bx0 : r.x0, x1 = bx0 + a->w * k, y0 = by0 > r.y0 ? by0 : r.y0, y1 = by0 + a->h * k;
+    const int32_t k = 1 << s, bx0 = (wx - ox) * k, bxe = bx0 + a->w * k, by0 = SC_ART_TOP + (a->y - oy) * k;
+    int32_t x, y, x0 = bx0 > r.x0 ? bx0 : r.x0, x1 = bxe, y0 = by0 > r.y0 ? by0 : r.y0, y1 = by0 + a->h * k;
     if (x1 > r.x1) x1 = r.x1;
     if (y1 > r.y1) y1 = r.y1;
     if (x0 >= x1 || keep == 0u)
@@ -89,11 +151,12 @@ static inline void sc_art_rle_v(uint16_t *dst, sc_art_rect r, const sc_art_frame
         uint32_t i2 = (uint32_t)((y - by0) >> s) * 2u;
         const uint8_t *run = blob + (blob[i2] | (uint32_t)blob[i2 + 1u] << 8), *bay = SC_ART_BAYER + (y & 3) * 4;
         uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
-        for (x = bx0; x < x1; run++) {          // runs never cross the row's end: x reaches the box's right >= x1
+        for (x = bx0; x < (flip ? bxe : x1); run++) {   // runs never cross the row's end: x reaches the box's right
             int32_t e = x + (((int32_t)(*run >> 4) + 1) << s), c = *run & 15;
-            if (c && e > x0) {
+            const int32_t sx = flip ? bx0 + bxe - e : x, se = flip ? bx0 + bxe - x : e;   // the span on the screen
+            if (c && se > x0 && sx < x1) {
                 uint16_t v = pal[c];
-                int32_t i = x > x0 ? x : x0, j = e < x1 ? e : x1;
+                int32_t i = sx > x0 ? sx : x0, j = se < x1 ? se : x1;
                 if (keep >= 16u)
                     for (; i < j; i++) d[i] = v;
                 else
@@ -103,11 +166,16 @@ static inline void sc_art_rle_v(uint16_t *dst, sc_art_rect r, const sc_art_frame
         }
     }
 }
+static inline void sc_art_rle_v(uint16_t *dst, sc_art_rect r, const sc_art_frame *a, const uint8_t *blob, int32_t ox,
+                                int32_t oy, uint32_t s, const uint16_t *pal, uint32_t keep)
+{
+    sc_art_rle_vf(dst, r, a, blob, a->x, ox, oy, s, pal, keep, 0);
+}
 static inline void sc_art_sprite_v(uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ox, int32_t oy, uint32_t s,
-                                   const uint16_t *pal, uint32_t keep)
+                                   const uint16_t *pal, uint32_t keep)   // mirrored by SC_ART_FLIP, about its idle
 {
     const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
-    sc_art_rle_v(dst, r, a, SC_ART_SPR + a->off, ox, oy, s, pal, keep);
+    sc_art_rle_vf(dst, r, a, SC_ART_SPR + a->off, sc_art_frame_x(f), ox, oy, s, pal, keep, sc_art_flipped(f));
 }
 static inline void sc_art_sprite(uint16_t *dst, sc_art_rect r, uint32_t f) { sc_art_sprite_v(dst, r, f, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u); }
 // the next band of a step's dirty rect r from row y: as many rows as keep it within SC_ART_REDRAW_PX (one at least)
@@ -424,36 +492,33 @@ static inline void sc_boot_load(sc_home_mem *m, uint32_t clip)
         m->clip_at = (uint8_t)(clip + 1u);
     }
 }
-static inline sc_art_rect sc_boot_box(uint32_t f, int32_t ax, int32_t ay)   // frame f's box at anchor (ax, ay), unclipped
+// frame f's box at anchor (ax, ay), unclipped; flip: mirrored about the anchor's column (a box dx..dx + w right of it
+// lands -dx - w..-dx: the figure facing the other way where it stood)
+static inline sc_art_rect sc_boot_box_f(uint32_t f, int32_t ax, int32_t ay, int flip)
 {
     const sc_boot_frame *b = &SC_BOOT_FRAME[f % SC_BOOT_FRAMES];
-    sc_art_rect r = { ax + b->dx, ay + b->dy, ax + b->dx + b->w, ay + b->dy + b->h };
+    const int32_t x0 = sc_art_mirror_x(ax + b->dx, b->w, 2 * ax, flip);
+    sc_art_rect r = { x0, ay + b->dy, x0 + b->w, ay + b->dy + b->h };
     return r;
 }
-// a 4 bpp box (rows of (w + 1) / 2 bytes, even x high) with its top left at screen (bx, by), over dst (screen rect r):
-// clipped to r, index 0 transparent unless opaque, in pal
-static inline void sc_art_px4_v(uint16_t *dst, sc_art_rect r, int32_t bx, int32_t by, int32_t w, int32_t h,
-                                const uint8_t *px, const uint16_t *pal, int opaque)
-{
-    const int32_t stride = (w + 1) / 2;
-    int32_t x0 = bx > r.x0 ? bx : r.x0, x1 = bx + w < r.x1 ? bx + w : r.x1, y0 = by > r.y0 ? by : r.y0, y1 = by + h < r.y1 ? by + h : r.y1;
-    for (int32_t y = y0; y < y1; y++) {
-        const uint8_t *row = px + (uint32_t)((y - by) * stride);
-        uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
-        for (int32_t x = x0; x < x1; x++) {
-            const uint32_t c = sc_art_px(row, (uint32_t)(x - bx));
-            if (c || opaque) d[x] = pal[c];
-        }
-    }
-}
+static inline sc_art_rect sc_boot_box(uint32_t f, int32_t ax, int32_t ay) { return sc_boot_box_f(f, ax, ay, 0); }
 _Static_assert(SC_ART_TOP + SC_HOME_BG_H == 240u && SC_HOME_SKY_H == (uint32_t)SC_ART_TOP
                && SC_HOME_IMG_BYTES == 240u * 240u / 2u,
                "the Home backdrop and the boot screen: the whole screen, the sky's rows under the header");
-static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen (the walk-in's right edge clipped)
+#ifndef SC_HOME_FLIP
+#define SC_HOME_FLIP 0           // 1: Player1 mirrored at home, about the screen's centre column (the walk-in from the left)
+#endif
+static inline int32_t sc_home_x(const sc_art_frame *a)   // a frame's left column on the screen (mirrored: may be < 0)
+{
+    return sc_art_mirror_x(a->x, a->w, SC_ART_W, SC_HOME_FLIP);
+}
+static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen (the walk-in's edge clipped)
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
-    sc_art_rect b = { a->x, a->y, a->x + a->w, a->y + a->h };
+    const int32_t x = sc_home_x(a);
+    sc_art_rect b = { x, a->y, x + a->w, a->y + a->h };
     if (b.x1 > (int32_t)SC_ART_W) b.x1 = SC_ART_W;
+    if (b.x0 < 0) b.x0 = 0;
     return b;
 }
 /* Player1's clips (home_art.h SC_HOME_SEQ, in order): WALKING_NW (in from the screen's right to its centre), TURNAROUND,
@@ -550,15 +615,21 @@ static inline void sc_home_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, ui
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
     sc_home_load(m, sc_home_clip(pos % SC_HOME_SEQ_LEN));
     sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
-    sc_art_px4_v(dst, r, a->x, a->y, a->w, a->h, m->clip + a->off, pal, 0);
+    sc_art_px4_vf(dst, r, sc_home_x(a), a->y, a->w, a->h, m->clip + a->off, pal, 0, SC_HOME_FLIP);
 }
-static inline void sc_boot_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ax, int32_t ay,
-                                const uint16_t *pal)   // r: screen rows; pal: SC_ART_PAL, or faded
+static inline void sc_boot_draw_f(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ax, int32_t ay,
+                                  const uint16_t *pal, int flip)   // r: screen rows; pal: SC_ART_PAL, or faded; flip: mirrored
 {
     const sc_boot_frame *b = &SC_BOOT_FRAME[f % SC_BOOT_FRAMES];
+    const sc_art_rect bx = sc_boot_box_f(f, ax, ay, flip);
     sc_boot_load(m, b->clip);
     sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
-    sc_art_px4_v(dst, r, ax + b->dx, ay + b->dy, b->w, b->h, m->clip + b->off, pal, 0);
+    sc_art_px4_vf(dst, r, bx.x0, bx.y0, b->w, b->h, m->clip + b->off, pal, 0, flip);
+}
+static inline void sc_boot_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ax, int32_t ay,
+                                const uint16_t *pal)
+{
+    sc_boot_draw_f(m, dst, r, f, ax, ay, pal, 0);
 }
 static inline void sc_home_sky(sc_home_mem *m, uint16_t *dst, sc_art_rect r, const uint16_t *pal)   // r: screen rows 0..SC_HOME_SKY_H - 1
 {
