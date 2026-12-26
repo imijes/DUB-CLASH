@@ -532,6 +532,8 @@ static struct {
     uint8_t home_walked, home_whole;     /* ...Player1's walk-in played this boot (HOME back up: STANDING at once); painted whole since up */
     uint32_t touch_t;                    /* a knob, button or MIDI FX CC last touched (HOME: SIT_PUSHBUTTON within 1 s) */
     uint32_t home_due;                   /* ...when its next step is due (it steps only while audio plays) */
+    uint32_t home_step_t;                /* ...when its step began (the walk-in's slide, by the clock) */
+    int16_t home_dx;                     /* ...the walk-in's slide: drawn this far right of its frame's place */
     sc_art_rect home_pend;               /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX */
     uint8_t stage;                       /* the clash page (SEQ): 1, its stage view (the art, the sound man turning) */
     uint8_t stage_up;                    /* ...its art is on the screen (0: paint it all, then only what changes) */
@@ -2167,7 +2169,7 @@ static void pop_bg(sc_art_rect r)        /* the scene under it: the canvas start
         return;
     }
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
-    sc_home_draw(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL);
+    sc_home_draw_d(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL, ui.home_dx);
 }
 static int32_t pop_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c, uint16_t shadow)
 {
@@ -2545,9 +2547,13 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         ui.pop_anim = now + POP_ANIM_MS;
     }
 }
-static void home_band(void)              /* the next band of what is pending */
+#define HOME_WHOLE_PX 28800u             /* a step's box drawn whole in one pass, in canvas-sized bands (as BOOT's: no
+                                            half-drawn figure, the top of it the new frame and the rest the old: a jitter) */
+static void home_band_n(uint32_t px)     /* the next band of what is pending, at most px */
 {
-    sc_art_rect r = sc_art_band(ui.home_pend, ui.home_pend.y0);
+    sc_art_rect r = ui.home_pend;
+    const int32_t w = r.x1 - r.x0, n = w > 0 && (int32_t)px / w > 0 ? (int32_t)px / w : 1;
+    if (r.y1 > r.y0 + n) r.y1 = r.y0 + n;
     ui.home_pend.y0 = r.y1;
     if (r.y1 >= ui.home_pend.y1) ui.home_whole = 1;
     if (ui.tips_vis && r.y1 > 240 - ui.tips_vis) {   /* the footer's rows: its own (the scene dimmed under it), owed */
@@ -2556,16 +2562,19 @@ static void home_band(void)              /* the next band of what is pending */
         r.y1 = 240 - ui.tips_vis;
     }
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
-    sc_home_draw(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL);
+    sc_home_draw_d(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL, ui.home_dx);
     pop_into(r);                             /* the popup's parts stay on top of the scene's bands */
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
+static void home_band(void) { home_band_n(SC_ART_REDRAW_PX); }   /* (the whole scene: a band a pass) */
+static void home_whole(void) { while (ui.home_pend.y0 < ui.home_pend.y1) home_band_n(HOME_WHOLE_PX); }
 static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its dirty box, the first band now */
 {
-    ui.home_pend = sc_art_join(sc_home_box(ui.home_pos), sc_home_box(pos));
-    ui.home_pos = (uint8_t)(pos % SC_HOME_SEQ_LEN);
+    const int32_t dx = sc_home_walk_dx(pos, 0u);
+    ui.home_pend = sc_art_join(sc_home_box_d(ui.home_pos, ui.home_dx), sc_home_box_d(pos, dx));
+    ui.home_pos = (uint8_t)(pos % SC_HOME_SEQ_LEN), ui.home_dx = (int16_t)dx, ui.home_step_t = now;
     ui.home_due = now + SC_HOME_FRAME_MS;
-    home_band();
+    home_whole();
 }
 #define HOME_TOUCH_MS 1000u
 #define HOME_KEYS_MS 1000u                /* the keys let go this long: Player1 lowers the melodica */
@@ -2579,6 +2588,14 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or Player
         const int aud = sc_ok && sc_engine_audible(&sc_eng), tch = ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS;
         const int kys = ui.keys || (ui.keys_t && now - ui.keys_t < HOME_KEYS_MS);   /* the keys played: the melodica */
         const uint32_t loop = sc_home_loop_at(ui.home_pos, sc_eng.clock.tick, aud, tch || kys);
+        if (ui.home_pos < SC_HOME_TURNAROUND && (int32_t)(now - ui.home_due) < 0) {   /* the walk-in: slid a pixel or so a pass */
+            const int32_t dx = sc_home_walk_dx(ui.home_pos, now - ui.home_step_t);
+            if (dx != ui.home_dx) {
+                ui.home_pend = sc_art_join(sc_home_box_d(ui.home_pos, ui.home_dx), sc_home_box_d(ui.home_pos, dx));
+                ui.home_dx = (int16_t)dx;
+                home_whole();
+            }
+        }
         if (loop < SC_HOME_SEQ_LEN) {        /* a loop playing on: its step on the beat */
             if (loop != ui.home_pos)
                 home_step(loop, now);
@@ -2599,6 +2616,7 @@ static void home_draw(uint32_t now)       /* the scene fills the screen under th
         ui.home_walked = 1;
         ui.home_whole = 0;
         ui.home_due = now + SC_HOME_FRAME_MS;
+        ui.home_step_t = now, ui.home_dx = (int16_t)sc_home_walk_dx(ui.home_pos, 0u);
         ui.home_pend = (sc_art_rect){0, SC_ART_TOP, 240, SC_ART_TOP + (int32_t)SC_HOME_BG_H};
         header(now);                         /* (draw() drew it before the scene was up: black under it; now its sky) */
         home_band();
@@ -2612,7 +2630,7 @@ static void home_draw(uint32_t now)       /* the scene fills the screen under th
  * HOME's STANDING), raises the melodica (RAISE) and plays the theme facing the trees (PLAY looped; ui/boot_theme.h on
  * the melodica, as its keys play it). Its last note done: an iris closes on Player1, black, then the title: DUB and
  * CLASH slammed in (a flash, the screen shaken), a shine across them, READY PLAYER 1 (the clash page's callout) and
- * PRESS ANY BUTTON, waiting, the screen tinted in reggae's red, gold and green (faint) with a stripe of them under the name. A button: HOME wiped in from the right, its walk-in from there. A button during the scene
+ * PRESS ANY BUTTON, waiting, on black, with a stripe of reggae's red, gold and green under the name. A button: HOME wiped in from the right, its walk-in from there. A button during the scene
  * jumps to the title; during the title's slam, to READY. The keys play as ever. The host simulator starts it only on
  * "intro" (the tests' boot: HOME at once). Drawn from home_mem (BOOT's backdrop and clip; the title's masks in the
  * clip buffer), full-screen frames in bands of 120 rows. */
@@ -2632,6 +2650,7 @@ enum { IN_OFF, IN_FADE, IN_WALK, IN_TURN, IN_IDLE, IN_RAISE, IN_PLAY, IN_IRIS, I
 #define IN_BLACK_MS 450u
 #define IN_TAIL_MS 700u          /* the theme's last event to the iris (the melodica's release) */
 #define IN_WIPE_MS 480u
+#define IN_GLIDE_MS 16u          /* the walk's glide: its anchor moved at most this often */
 #define IN_FRAME_MS 30u          /* a full-screen frame at most this often (iris, title, wipe) */
 #define TL_P 3                   /* the title's outline: 2 px black, then 1 px red (mask px) */
 #define TL_LAND 260u             /* a word's slam: from 4x to its size, ms */
@@ -2701,12 +2720,16 @@ static void intro_paint(sc_art_rect r, int iris, const uint16_t *pal)   /* the s
         cv_blit((uint32_t)b.x0, (uint32_t)b.y0);
     }
 }
-static void intro_pose(void)            /* the step's frame and anchor */
+static void intro_pose(uint32_t now)    /* the step's frame and anchor (the walk's: by the clock, a pixel or so a pass) */
 {
     in.f = (uint8_t)(IN_FIRST[in.ph] + in.k % IN_LOOP[in.ph]);
     if (in.ph <= IN_WALK) {              /* (the fade: the walk's first, off the screen) */
-        in.ax = IN_X(IN_AX0 + (IN_AX - IN_AX0) * in.k / (int32_t)(IN_WALK_STEPS - 1u));
-        in.ay = IN_AY0 + (IN_AY - IN_AY0) * in.k / (int32_t)(IN_WALK_STEPS - 1u);
+        const int32_t len = (int32_t)((IN_WALK_STEPS - 1u) * IN_STEP_MS[IN_WALK]);
+        const uint32_t in_step = in.ph == IN_WALK ? now - (in.due - IN_STEP_MS[IN_WALK]) : 0u;
+        int32_t prog = (int32_t)(in.k * IN_STEP_MS[IN_WALK] + (in_step < IN_STEP_MS[IN_WALK] ? in_step : IN_STEP_MS[IN_WALK]));
+        if (prog > len) prog = len;
+        in.ax = IN_X(IN_AX0 + (IN_AX - IN_AX0) * prog / len);
+        in.ay = IN_AY0 + (IN_AY - IN_AY0) * prog / len;
     } else
         in.ax = IN_X(IN_AX), in.ay = IN_AY;
 }
@@ -2793,17 +2816,6 @@ static void title_paint(uint32_t t, uint32_t shine, int32_t y0, int32_t y1)
     for (int32_t y = y0; y < y1; y += 120) {
         const int32_t h = y + 120 < y1 ? 120 : y1 - y;
         cv_begin(240, (uint32_t)h, flash ? C_WHITE : C_BLACK);
-        if (!flash && t > TL_READY) {        /* READY: a faint red, gold, green from the top down, faded in */
-            static const uint8_t TINT[3][3] = {{34, 6, 9}, {30, 24, 4}, {4, 26, 11}};
-            const int32_t a = t >= TL_SETTLE ? 256 : (int32_t)((t - TL_READY) * 256u / (TL_SETTLE - TL_READY));
-            for (int32_t r = 0; r < h; r++) {
-                const int32_t u = (y + r) * 512 / 240, j = u < 256 ? 0 : 1, f = u - 256 * j;
-                int32_t c[3];
-                for (int32_t k = 0; k < 3; k++) c[k] = (TINT[j][k] * (256 - f) + TINT[j + 1][k] * f) >> 8, c[k] = c[k] * a >> 8;
-                const uint16_t v = swap16(RGB(c[0], c[1], c[2]));
-                for (int32_t x = 0; x < 240; x++) cv_px[r * 240 + x] = v;
-            }
-        }
         for (uint32_t i = 0; i < 2u; i++) {
             const tl_word *w = &in.w[i];
             const uint32_t t_in = i ? TL_IN1 : 0u;
@@ -2847,7 +2859,7 @@ static void intro_go(uint32_t ph, uint32_t now)
     in.ph = (uint8_t)ph, in.k = 0, in.t0 = now, in.due = now + (ph <= IN_PLAY ? IN_STEP_MS[ph] : 0u), in.drawn = now - IN_FRAME_MS;
     if (ph >= IN_WALK && ph <= IN_PLAY) {
         const sc_art_rect was = sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP);
-        intro_pose();
+        intro_pose(now);
         intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
     }
     if (ph == IN_PLAY) { in.th_i = 0; in.th_t = now + SC_THEME[0].dt; }
@@ -2859,7 +2871,7 @@ static void intro_start(uint32_t now)   /* from black: the backdrop fades in (in
 {
     in.ph = IN_FADE, in.k = 0, in.said = 0, in.t0 = now, in.drawn = now - IN_FRAME_MS;
     memset(in.held, 0, sizeof in.held);
-    intro_pose();
+    intro_pose(now);
     lcd_fill(0, 0, 240, 240, C_BLACK);
 }
 static void intro_fade(uint32_t a)      /* the scene whole, its colours at a / 256 of their own */
@@ -2879,7 +2891,7 @@ static void intro_wipe_strip(int32_t x0, int32_t x1)   /* HOME in columns x0..x1
     for (int32_t y = 0; y < 240; y += 120) {
         const sc_art_rect r = {x0, y, x1, y + 120};
         cv_begin((uint32_t)(x1 - x0), 120, C_BLACK);
-        sc_home_draw(&home_mem, cv_px, r, 0, SC_ART_PAL);
+        sc_home_draw_d(&home_mem, cv_px, r, 0, SC_ART_PAL, SC_HOME_WALK_DX0);   /* (the walk-in's first: at its edge) */
         if (!y) sc_home_sky(&home_mem, cv_px, (sc_art_rect){x0, 0, x1, (int32_t)SC_HOME_SKY_H}, SC_ART_PAL_DIM);
         if (x0 > 0) cv_rect(0, 0, 3, 120, RGB(255, 210, 40));
         cv_blit((uint32_t)x0, (uint32_t)y);
@@ -2910,8 +2922,14 @@ static void intro_frame(uint32_t now)
         in.due = now + IN_STEP_MS[in.ph];
         if (in.ph < IN_PLAY && in.k + 1u >= IN_STEPS[in.ph]) { intro_go(in.ph + 1u, now); return; }
         in.k = (uint8_t)(in.ph == IN_PLAY ? (in.k + 1u) % IN_STEPS[IN_PLAY] : in.k + 1u);
-        intro_pose();
+        intro_pose(now);
         intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
+    } else if (in.ph == IN_WALK && now - in.drawn >= IN_GLIDE_MS) {   /* between steps: the walk glides on */
+        const sc_art_rect was = sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP);
+        const int32_t ax = in.ax, ay = in.ay;
+        in.drawn = now;
+        intro_pose(now);
+        if (in.ax != ax || in.ay != ay) intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
     }
     if (in.ph == IN_PLAY) {
         intro_theme(now);
@@ -3750,7 +3768,7 @@ static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene d
     ui.tips_dirty = 0;
     if (!ui.tips_vis) return;
     cv_begin(240, ui.tips_vis, C_BLACK);
-    sc_home_draw(&home_mem, cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, SC_ART_PAL_DIM);
+    sc_home_draw_d(&home_mem, cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, SC_ART_PAL_DIM, ui.home_dx);
     cv_text(8, 2, &FONT_XS, h->title, C_HI);
     int_text((int32_t)ui.tips_pg + 1, n); text_cat(n, "/"); int_text((int32_t)TIPS_ST[ui.tips_stage].n, m); text_cat(n, m);
     cv_text(232 - text_w(&FONT_XS, n), 2, &FONT_XS, n, C_GRAY);

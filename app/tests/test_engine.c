@@ -3239,7 +3239,18 @@ static void test_home_art(void)   // the Home scene's and the opening scene's pa
     for (k = 0; k < SC_HOME_FRAMES; k++)   // on the screen under the header; only the walk-in's right edge off it
         ok &= SC_HOME_FRAME[k].y >= SC_ART_TOP && SC_HOME_FRAME[k].y + SC_HOME_FRAME[k].h <= 240u && SC_HOME_FRAME[k].x < SC_ART_W;
     for (k = SC_HOME_TURNAROUND; k < SC_HOME_SEQ_LEN; k++) ok &= sc_home_box(k).x1 <= (int32_t)SC_ART_W && SC_HOME_FRAME[SC_HOME_SEQ[k]].x + SC_HOME_FRAME[SC_HOME_SEQ[k]].w <= SC_ART_W;
-    ok &= sc_home_box(0).x1 == (int32_t)SC_ART_W && SC_HOME_FRAME[SC_HOME_SEQ[0]].x + SC_HOME_FRAME[SC_HOME_SEQ[0]].w > SC_ART_W;
+    ok &= sc_home_box_d(0, SC_HOME_WALK_DX0).x1 == (int32_t)SC_ART_W && SC_HOME_FRAME[SC_HOME_SEQ[0]].x + SC_HOME_FRAME[SC_HOME_SEQ[0]].w + SC_HOME_WALK_DX0 > SC_ART_W
+          && SC_HOME_FRAME[SC_HOME_SEQ[0]].x + SC_HOME_WALK_DX0 < SC_ART_W;   // the walk-in slid: its first only partly in
+    {   // the slide: from SC_HOME_WALK_DX0 to 0 as the turn starts, never back, a few px at most a pass of 10 ms
+        int32_t last = sc_home_walk_dx(0, 0), most = 0, d;
+        uint32_t st, ms;
+        ok &= last == SC_HOME_WALK_DX0 && sc_home_walk_dx(SC_HOME_TURNAROUND - 1u, SC_HOME_WALK_MS) == 0 && sc_home_walk_dx(SC_HOME_TURNAROUND, 0) == 0;
+        for (st = 0; st < SC_HOME_TURNAROUND; st++)
+            for (ms = 0; ms <= SC_HOME_WALK_MS; ms += 10u) {
+                d = last - sc_home_walk_dx(st, ms); ok &= d >= 0; if (d > most) most = d; last = sc_home_walk_dx(st, ms);
+            }
+        ok &= most <= 2;
+    }
     printf("   home art: %u streams, %u B unpacked from %u B packed; the art in all %u B of SC_ART_BYTES %u B\n", packs, raw, zsum,
            (unsigned)(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ + sizeof SC_ART_IDLE
                       + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM + sizeof SC_HOME_Z + sizeof SC_HOME_PACK + sizeof SC_BOOT_PACK

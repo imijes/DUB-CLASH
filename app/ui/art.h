@@ -508,19 +508,19 @@ _Static_assert(SC_ART_TOP + SC_HOME_BG_H == 240u && SC_HOME_SKY_H == (uint32_t)S
 #ifndef SC_HOME_FLIP
 #define SC_HOME_FLIP 0           // 1: Player1 mirrored at home, about the screen's centre column (the walk-in from the left)
 #endif
-static inline int32_t sc_home_x(const sc_art_frame *a)   // a frame's left column on the screen (mirrored: may be < 0)
+// a frame's left column on the screen, dx right of where it was drawn (the walk-in's slide; mirrored: dx to the left)
+static inline int32_t sc_home_x(const sc_art_frame *a, int32_t dx)
 {
-    return sc_art_mirror_x(a->x, a->w, SC_ART_W, SC_HOME_FLIP);
+    return sc_art_mirror_x(a->x, a->w, SC_ART_W, SC_HOME_FLIP) + (SC_HOME_FLIP ? -dx : dx);
 }
-static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen (the walk-in's edge clipped)
+static inline sc_art_rect sc_home_box_d(uint32_t pos, int32_t dx)   // Player1's frame at step pos, on the screen (clipped to it)
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
-    const int32_t x = sc_home_x(a);
-    sc_art_rect b = { x, a->y, x + a->w, a->y + a->h };
-    if (b.x1 > (int32_t)SC_ART_W) b.x1 = SC_ART_W;
-    if (b.x0 < 0) b.x0 = 0;
+    const int32_t x = sc_home_x(a, dx);
+    sc_art_rect b = { sc_art_clamp(x, 0, SC_ART_W), a->y, sc_art_clamp(x + a->w, 0, SC_ART_W), a->y + a->h };
     return b;
 }
+static inline sc_art_rect sc_home_box(uint32_t pos) { return sc_home_box_d(pos, 0); }
 /* Player1's clips (home_art.h SC_HOME_SEQ, in order): WALKING_NW (in from the screen's right to its centre), TURNAROUND,
  * STANDING (once: waiting for the music), SITDOWN, SITTING (looped while the music plays), SIT_PUSHBUTTON. A step each
  * frame. The walk-in and the turn play once, music or not; STANDING plays one loop, then holds its first frame (*held: 1)
@@ -581,6 +581,15 @@ static inline uint32_t sc_home_clip(uint32_t pos)
  * and the turn at their own pace (SC_HOME_WALK_MS: the stride 8 or 9 px) */
 #define SC_HOME_LOOP_TICKS (2u * 24u)
 #define SC_HOME_WALK_MS 120u
+// the walk-in's slide: how far right of its place Player1 is at step pos, ms into it. Smooth (a pixel at a time, by the
+// clock), not a stride a step: SC_HOME_WALK_DX0 at its start, 0 as the turn starts
+static inline int32_t sc_home_walk_dx(uint32_t pos, uint32_t ms)
+{
+    const int32_t len = (int32_t)(SC_HOME_TURNAROUND * SC_HOME_WALK_MS);
+    if (pos >= SC_HOME_TURNAROUND) return 0;
+    const int32_t prog = (int32_t)(pos * SC_HOME_WALK_MS + (ms < SC_HOME_WALK_MS ? ms : SC_HOME_WALK_MS));
+    return (int32_t)SC_HOME_WALK_DX0 * (len - prog) / len;
+}
 // a loop of frames once in beats at the tempo: one frame's ms (bpm_x100 > 0, frames > 0). Shared by HOME's clips and
 // the stage's idles and grooves (SC_ART_LOOP_BEATS)
 static inline uint32_t sc_art_beat_step_ms(uint32_t bpm_x100, uint32_t frames, uint32_t beats)
@@ -610,12 +619,16 @@ _Static_assert(SC_HOME_WALKING_NW == 0u && SC_HOME_WALKING_NW < SC_HOME_TURNAROU
                && SC_HOME_STANDING < SC_HOME_SITDOWN && SC_HOME_SITDOWN < SC_HOME_SITTING && SC_HOME_SITTING < SC_HOME_SIT_PUSHBUTTON
                && SC_HOME_SIT_PUSHBUTTON < SC_HOME_RAISE && SC_HOME_RAISE < SC_HOME_PLAYING && SC_HOME_PLAYING < SC_HOME_SEQ_LEN,
                "Player1's clips: the walk-in, the turn, STANDING, SITDOWN, SITTING, SIT_PUSHBUTTON, RAISE, PLAYING last");
-static inline void sc_home_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)   // r: stage rows
+static inline void sc_home_draw_d(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal, int32_t dx)   // r: stage rows; dx: the slide
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
     sc_home_load(m, sc_home_clip(pos % SC_HOME_SEQ_LEN));
     sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
-    sc_art_px4_vf(dst, r, sc_home_x(a), a->y, a->w, a->h, m->clip + a->off, pal, 0, SC_HOME_FLIP);
+    sc_art_px4_vf(dst, r, sc_home_x(a, dx), a->y, a->w, a->h, m->clip + a->off, pal, 0, SC_HOME_FLIP);
+}
+static inline void sc_home_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)
+{
+    sc_home_draw_d(m, dst, r, pos, pal, 0);
 }
 static inline void sc_boot_draw_f(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ax, int32_t ay,
                                   const uint16_t *pal, int flip)   // r: screen rows; pal: SC_ART_PAL, or faded; flip: mirrored
