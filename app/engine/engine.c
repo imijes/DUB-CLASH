@@ -34,7 +34,6 @@ static void fx_push(sc_engine *e, uint32_t k)   // after the wait: the dry block
     for (uint32_t j = 0; i < SC_BLOCK; i++, j++) e->fx_in[i] = e->dry[j];
 }
 static void vcancel(sc_engine *e, int on) { sc_vcancel_set(&e->usbr.vc, on); if (e->bt) sc_vcancel_set(&e->bt->vc, on); }   // B6: both stereo inputs
-static void src_overdub(void *ctx, int16_t *o, uint32_t n) { sc_engine *e = ctx; sc_dub_process(&e->overdub, e->dry, o, n); }
 
 int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, const sc_cpu2 *cpu2,
                    int16_t *dub_buf, uint32_t dub_len)
@@ -60,7 +59,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->master, SC_Q15_ONE);
     sc_ramp_set(&e->ext, SC_Q15_ONE); sc_ramp_set(&e->intl, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
-    e->overdub.line.buf = 0; e->bass_tap = 0;   // (BASS+: none until the app lends one)
+    e->bass_tap = 0;   // (BASS+: none until the app lends one)
     e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; e->bpm_hp[0] = e->bpm_hp[1] = 0; e->bpm_say = 0; sc_clkauto_init(&e->cauto); e->hold = e->fallback_blocks = e->dry_clips = 0;
     fx_clear(e); e->fx_n = 0; e->fx_jobs = e->fx_drops = 0;
     e->starts = 0;
@@ -77,22 +76,6 @@ int sc_engine_attach_reverb(sc_engine *e, float *f, int16_t *pre)
     return 1;
 }
 
-int sc_engine_attach_overdub(sc_engine *e, int16_t *buf, uint32_t len)
-{
-    if (e->overdub.line.buf || !sc_dub_init(&e->overdub, buf, len, SC_OVERDUB_RING_BYTES)) return 0;
-    if (sc_bus_add(&e->bus, src_overdub, e, SC_DUB_RETURN_Q15)) return 1;
-    e->overdub.line.buf = 0;
-    return 0;
-}
-
-void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15)
-{
-    if (!e->overdub.line.buf) return;
-    sc_dub_set_send(&e->overdub, send_q15);
-    sc_dub_set_feedback(&e->overdub, keep_q15);
-}
-
-static void dub_shut(sc_dub *d) { sc_ramp_set(&d->send, 0); d->fb = 0; }
 
 void sc_engine_panic(sc_engine *e)
 {
@@ -111,10 +94,6 @@ void sc_engine_panic(sc_engine *e)
     sc_sweep_panic(&e->sweep);     // B4 off now
     sc_vcancel_panic(&e->usbr.vc); if (e->bt) sc_vcancel_panic(&e->bt->vc);   // B6 off now
     sc_usbroute_panic(&e->usbr);   // B5: the route closes (the platform's playback fades back in)
-    if (e->overdub.line.buf) {
-        dub_shut(&e->overdub);
-        if (e->overdub.line.mask + 1u > e->hold) e->hold = e->overdub.line.mask + 1u;
-    }
     e->bus.dc = (sc_lp1){0};      // the DC blocker's tail goes too: the master is shut, no step heard
     sc_ramp_set(&e->master, 0);   // panic: the sound stops at once...
     sc_ramp_set(&e->tail, e->last); sc_ramp_to(&e->tail, 0, SC_RAMP_LEN);   // ...the output glides to 0 (~1.5 ms): no click
@@ -516,6 +495,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
         int on2 = e->bpm && !bpm_hold && sc_bpm_wants_work(e->bpm) ? sc_cpu2_run(e->cpu2, SC_FAR(fx_bpm_job), e)
                                                                     : sc_cpu2_run(e->cpu2, SC_FAR(sc_engine_fx_job), e);   // the FX bus on CPU2, beside the dry block
         uint32_t bpm_e = 0;           // the BPM tap: the BT / USB sum, dry and pre-FX (before its level, the kills, the HPF sends)
+        sc_synth_voice(&e->synth);   // XIP: a changed control worked out (beside CPU2's job), then the RAM render
         SC_FAR(sc_synth_render)(&e->synth, e->dry, k);
         if (!sc_ramp_done(&e->intl) || e->intl.target != SC_Q15_ONE)   // the internal stream's level (MIXER K4); unity: untouched
             for (uint32_t i = 0; i < k; i++) e->dry[i] = sc_mul_q15(e->dry[i], sc_ramp_next(&e->intl));

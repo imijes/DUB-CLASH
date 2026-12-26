@@ -101,8 +101,9 @@ wait 60
 tap GLO
 tap GLO
 tap GLO
+tap GLO
 wait 30
-expect sc_glo 3
+expect sc_glo 4
 turn K1 1
 wait 30
 expect set_tips_off 1

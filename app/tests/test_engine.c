@@ -12,6 +12,7 @@
 #include "../engine/gesture.h"
 #include <math.h>
 #include "../midi/midi_route.h"
+#include "../midi/chord.h"
 #include "../ui/status.h"
 #include "../ui/meter.h"
 #include "../ui/art.h"
@@ -191,7 +192,6 @@ static void test_ramp_dub(void)
     sc_dub d;
     CHECK("dub refuses over-cap line", !sc_dub_init(&d, dub_buf, SC_DUB_SEND_BYTES, SC_DUB_SEND_BYTES));
     CHECK("dub refuses non-pow2 / null", !sc_dub_init(&d, dub_buf, 1000, SC_DUB_SEND_BYTES) && !sc_dub_init(&d, 0, 1024, SC_DUB_SEND_BYTES));
-    CHECK("overdub ring refuses over cap", !sc_dub_init(&d, dub_buf, 65536, SC_OVERDUB_RING_BYTES));
     CHECK("dub accepts full cap", sc_dub_init(&d, dub_buf, SC_DUB_SEND_BYTES / 2, SC_DUB_SEND_BYTES));
     sc_dub_set_time(&d, 1u << 30); sc_dub_set_feedback(&d, 32767);
     CHECK("dub time/feedback clamped", d.time == d.line.mask && d.fb == SC_DUB_FB_MAX);
@@ -228,15 +228,15 @@ static void test_engine_slice(void)
     while (e.clock.tick < 2) sc_engine_render(&e, out, SC_BLOCK);
     sc_engine_render(&e, out, SC_BLOCK * 8);
     CHECK("engine plays due event", sc_evq_count(&q) == 0 && e.synth.v[0].active);
-    // steal: four held notes, a fifth steals the oldest. Per sample, the stolen voice's gain must
-    // move by at most one ramp step and the new note may only start from gain 0.
+    // steal: four held notes, a fifth steals the oldest. Per sample, the stolen voice's release gain must
+    // fall smoothly (~2 ms) and the new note may only start from (near) silence.
     for (uint8_t nt = 70; nt < 74; nt++) { sc_event o = { e.clock.tick, SC_EV_NOTE_ON, 0, 0, nt, 127, SC_TRACK_SYNTH }; sc_evq_push(&q, &o); }
-    sc_voice *v0 = &e.synth.v[0]; int16_t pg = sc_ramp_gain(&v0->amp); uint8_t pn = v0->note;
+    sc_voice *v0 = &e.synth.v[0]; float pg = v0->rel; uint8_t pn = v0->note;
     for (unsigned t = 0; t < SC_BLOCK * 40; t++) {
         sc_engine_render(&e, out, 1);
-        int16_t g = sc_ramp_gain(&v0->amp); int dg = g - pg; if (dg < 0) dg = -dg;
-        ok &= dg <= SC_Q15_ONE / (int)SC_RAMP_LEN + 1;
-        if (v0->note != pn) ok &= pg == 0;
+        float g = v0->rel; float dg = g - pg; if (dg < 0) dg = -dg;
+        if (v0->note == pn) ok &= dg <= 0.02f;
+        else ok &= pg < 2e-3f;   // (its last sample before the -60 dB snap)
         pg = g; pn = v0->note;
     }
     CHECK("engine steal: gain ramps, retrigger only from 0", ok);
@@ -252,8 +252,8 @@ static void test_engine_slice(void)
     // release: note-offs fade every voice; voices end idle at gain 0
     sc_engine_mute(&e, 0);
     for (uint8_t nt = 69; nt < 74; nt++) { sc_event o = { e.clock.tick, SC_EV_NOTE_OFF, 0, 0, nt, 0, SC_TRACK_SYNTH }; sc_evq_push(&q, &o); }
-    sc_engine_render(&e, out, SC_BLOCK * 4);
-    int idle = 1; for (unsigned i = 0; i < SC_VOICES; i++) idle &= !e.synth.v[i].active && !sc_ramp_gain(&e.synth.v[i].amp);
+    for (int b = 0; b < 32; b++) sc_engine_render(&e, out, SC_BLOCK * 4);   // (the melodica's release: gone in ~70 ms)
+    int idle = 1; for (unsigned i = 0; i < SC_VOICES; i++) idle &= !e.synth.v[i].active && e.synth.v[i].rel < 1e-5f;
     CHECK("engine note-offs release all voices", idle);
     CHECK("engine no CPU2 -> every block on CPU0", e.fallback_blocks > 0);
 }
@@ -282,16 +282,11 @@ static void test_engine_cpu2(void)
     CHECK("engine CPU2 barred: stays on CPU0", c.state == SC_CPU2_BARRED && e.fallback_blocks == 2);
 }
 
-static int16_t od_buf[SC_OVERDUB_RING_BYTES / 2];
-
 static void test_engine_lifecycle(void)
 {
     static sc_evq q; static sc_engine e; int16_t out[SC_BLOCK]; sc_evq_init(&q);
     sc_engine_init(&e, 44100, 12000, &q, 0, dub_buf, 1024);
-    CHECK("overdub refuses over cap", !sc_engine_attach_overdub(&e, od_buf, 65536));
-    CHECK("overdub attaches once", sc_engine_attach_overdub(&e, od_buf, 2048) && !sc_engine_attach_overdub(&e, od_buf, 2048));
-    sc_engine_overdub(&e, SC_Q15_ONE, 32767); sc_engine_dub_send(&e, SC_Q15_ONE);
-    CHECK("overdub keep clamped", e.overdub.fb == SC_DUB_FB_MAX);
+    sc_engine_dub_send(&e, SC_Q15_ONE);
     sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 127, SC_TRACK_SYNTH }; sc_evq_push(&q, &on);
     for (int b = 0; b < 100; b++) sc_engine_render(&e, out, SC_BLOCK);
     CHECK("engine not quiet while playing", !sc_engine_quiet(&e));
@@ -358,8 +353,8 @@ static void test_tracks(void)
     sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH }, cc = { 0, SC_EV_CC, 0, 0, 0, 0, SC_TRACK_GLOBAL };
     sc_evq_push(&q, &on); sc_engine_render(&en, out, SC_BLOCK);
     cc.d1 = SC_CC_ALL_NOTES_OFF; sc_evq_push(&q, &cc);
-    for (int b = 0; b < 4; b++) sc_engine_render(&en, out, SC_BLOCK);
-    CHECK("tracks: global all-notes-off releases (ramped), no panic", sc_synth_quiet(&en.synth) && !en.hold);
+    for (int b = 0; b < 128; b++) sc_engine_render(&en, out, SC_BLOCK);
+    CHECK("tracks: global all-notes-off releases (the melodica's ~70 ms), no panic", sc_synth_quiet(&en.synth) && !en.hold);
     sc_evq_push(&q, &on); sc_engine_render(&en, out, SC_BLOCK);
     cc.d1 = SC_CC_ALL_SOUND_OFF; sc_evq_push(&q, &cc); sc_evq_push(&q, &on);
     sc_engine_render(&en, out, SC_BLOCK);
@@ -432,51 +427,91 @@ static void test_pitch_tab(void)
     CHECK("pitch table: 32-bit division matches the 64-bit formula at 8 k-192 kHz", ok);
 }
 
-static void test_wave(void)
+static double rms16(const int16_t *x, uint32_t n) { double s = 0; for (uint32_t i = 0; i < n; i++) s += (double)x[i] * x[i]; return sqrt(s / n); }
+static void melo_note(sc_synth *s, uint8_t type, uint8_t note, uint8_t v) { sc_event e = { 0, type, 0, 0, note, v, SC_TRACK_SYNTH }; sc_synth_event(s, &e); }
+static int chord_is(uint32_t pcs, uint32_t bass, const char *want)
 {
-    static sc_synth s; static int16_t a[2048]; sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 127, SC_TRACK_SYNTH };
-    sc_synth_init(&s, 44100);
-    CHECK("wave: default saw, clamped above range", s.wave == SC_WAVE_SAW && sc_synth_set_wave(&s, 200) == SC_WAVE_SAW
-          && sc_synth_set_wave(&s, SC_WAVE_COUNT) == SC_WAVE_COUNT - 1 && !s.xfading);
-    sc_synth_set_wave(&s, SC_WAVE_SINE); sc_synth_render(&s, a, 128);
-    CHECK("wave: change crossfades over SC_RAMP_LEN", !s.xfading && s.wave == SC_WAVE_SINE);
-    sc_synth_event(&s, &on); sc_synth_render(&s, a, 512);                    // settled sine, note 60, vel 127
-    int sine = max_step(a + 256 + 1, 256 - 1, a[256]);
-    sc_synth_set_wave(&s, SC_WAVE_TRI);
-    sc_synth_render(&s, a, 512); int sw = max_step(a + 1, 128 - 1, a[0]); int tri = max_step(a + 256 + 1, 256 - 1, a[256]);
-    int lo = sine > tri ? sine : tri;
-    CHECK("wave: sine -> tri mid-note, no click", s.xfading == 0 && s.wave == SC_WAVE_TRI && sw <= lo + lo / 4 + 8);
-    sc_synth s2 = s; s2.from = SC_WAVE_SINE; s2.xfading = 0;                  // what an unramped switch would do
-    int16_t b[256]; sc_synth_render(&s2, b, 1);
-    s2.wave = SC_WAVE_SINE; sc_synth_render(&s2, b + 1, 64); s2.wave = SC_WAVE_TRI; sc_synth_render(&s2, b + 65, 64);
-    CHECK("wave: (an unramped switch would jump)", max_step(b + 60 + 1, 10 - 1, b[60]) > sw);
-    sc_synth_set_wave(&s, SC_WAVE_SINE); sc_synth_set_wave(&s, SC_WAVE_SAW);
-    CHECK("wave: change during a crossfade waits", s.xfading && s.wave == SC_WAVE_SINE && s.want == SC_WAVE_SAW);
-    sc_synth_render(&s, a, SC_RAMP_LEN); sc_synth_render(&s, a, SC_RAMP_LEN + 32);
-    CHECK("wave: ...then follows, last one wins", !s.xfading && s.wave == SC_WAVE_SAW);
-    sc_synth_set_wave(&s, SC_WAVE_TRI); sc_synth_silence(&s);
-    CHECK("wave: panic lands the crossfade at once", !s.xfading && s.wave == SC_WAVE_TRI && sc_synth_quiet(&s));
+    char b[SC_CHORD_LEN]; b[0] = 0;
+    int ok = sc_chord_name(pcs, bass, b);
+    return want ? ok && !strcmp(b, want) : !ok;
+}
+#define PC(a) (1u << (a))
+static void test_chord(void)
+{
+    CHECK("chord: C E G is C, E G C is C/E, G C E is C/G", chord_is(PC(0) | PC(4) | PC(7), 0, "C")
+          && chord_is(PC(0) | PC(4) | PC(7), 4, "C/E") && chord_is(PC(0) | PC(4) | PC(7), 7, "C/G"));
+    CHECK("chord: minor, dim, aug, sus, 7ths", chord_is(PC(9) | PC(0) | PC(4), 9, "Am") && chord_is(PC(11) | PC(2) | PC(5), 11, "Bdim")
+          && chord_is(PC(0) | PC(4) | PC(8), 0, "Caug") && chord_is(PC(2) | PC(7) | PC(9), 2, "Dsus4")
+          && chord_is(PC(7) | PC(11) | PC(2) | PC(5), 7, "G7") && chord_is(PC(5) | PC(9) | PC(0) | PC(4), 5, "Fmaj7")
+          && chord_is(PC(2) | PC(5) | PC(9) | PC(0), 2, "Dm7") && chord_is(PC(11) | PC(2) | PC(5) | PC(9), 11, "Bm7b5"));
+    CHECK("chord: the bass's root wins (A C E G: Am7; C E G A: C6)", chord_is(PC(9) | PC(0) | PC(4) | PC(7), 9, "Am7")
+          && chord_is(PC(9) | PC(0) | PC(4) | PC(7), 0, "C6"));
+    CHECK("chord: a fifth is a power chord; one note, a second or a cluster, none", chord_is(PC(0) | PC(7), 0, "C5")
+          && chord_is(PC(0), 0, 0) && chord_is(PC(0) | PC(2), 0, 0) && chord_is(PC(0) | PC(1) | PC(2), 0, 0));
+}
+#undef PC
 
-    int peak_ok = 1, sat = 0;                                   // headroom: 4 voices, full velocity, every wave
-    for (uint8_t w = 0; w < SC_WAVE_COUNT + 1; w++) {
-        sc_synth_init(&s, 44100); sc_synth_set_wave(&s, w % SC_WAVE_COUNT); sc_synth_render(&s, a, 128);
-        for (uint8_t nt = 0; nt < SC_VOICES; nt++) { sc_event o = { 0, SC_EV_NOTE_ON, 0, 0, (uint8_t)(48 + nt * 7), 127, SC_TRACK_SYNTH }; sc_synth_event(&s, &o); }
-        if (w == SC_WAVE_COUNT) sc_synth_set_wave(&s, SC_WAVE_SINE);   // and mid-crossfade (saw -> sine)
-        sc_synth_render(&s, a, 2048);
-        for (unsigned i = 0; i < 2048; i++) { sat += a[i] == 32767 || a[i] == -32768; if (a[i] > 32512 || a[i] < -32768 + 256) peak_ok = 0; }
-    }
-    CHECK("wave: 4-voice full-velocity headroom on every wave", peak_ok && !sat);
-    sc_synth_init(&s, 44100); sc_synth_set_wave(&s, SC_WAVE_SINE); sc_synth_render(&s, a, 128);
-    sc_event hi = { 0, SC_EV_NOTE_ON, 0, 0, 69, 127, SC_TRACK_SYNTH }; sc_synth_event(&s, &hi); sc_synth_render(&s, a, 2048);
-    int pk = 0; for (unsigned i = 1024; i < 2048; i++) if (a[i] > pk) pk = a[i];
-    CHECK("wave: sine peaks at 1/SC_VOICES of full velocity", pk > 7900 && pk <= 8128);
+static void test_melodica(void)
+{
+    static sc_synth s; static int16_t a[8192];
+    sc_synth_init(&s, 44100); sc_synth_render_voiced(&s, a, 256);
+    int z = 1; for (int i = 0; i < 256; i++) z &= a[i] == 0;
+    CHECK("melodica: quiet at rest, voiced as made", sc_synth_quiet(&s) && z && s.p[SC_MELO_FREQ] == SC_MELO_FREQ_DEF
+          && s.p[SC_MELO_Q] == SC_MELO_Q_DEF && s.p[SC_MELO_BREATH] == SC_MELO_BR_DEF && s.p[SC_MELO_LEVEL] == SC_MELO_LV_DEF);
+    sc_synth_set(&s, SC_MELO_Q, 0); sc_synth_set(&s, SC_MELO_FREQ, 200); sc_synth_set(&s, SC_MELO_LEVEL, 99);
+    CHECK("melodica: controls clamped", s.p[SC_MELO_Q] == SC_MELO_Q_LO && s.p[SC_MELO_FREQ] == SC_MELO_FREQ_N - 1u && s.p[SC_MELO_LEVEL] == SC_MELO_LV_HI);
+    CHECK("melodica: FREQ's Hz 200 .. 19 k, the default ~14 k", sc_melo_freq_hz(0) == 200u && sc_melo_freq_hz(SC_MELO_FREQ_N - 1u) > 18000u
+          && sc_melo_freq_hz(SC_MELO_FREQ_DEF) > 13000u && sc_melo_freq_hz(SC_MELO_FREQ_DEF) < 15000u);
+
+    sc_synth_init(&s, 44100); melo_note(&s, SC_EV_NOTE_ON, 69, 100); sc_synth_render_voiced(&s, a, 8192);
+    int pk = 0; for (int i = 0; i < 8192; i++) pk = a[i] > pk ? a[i] : -a[i] > pk ? -a[i] : pk;
+    const double cents = 1200.0 * log2(s.v[0].inc / (440.0 / 44100.0 * 4294967296.0));
+    CHECK("melodica: A4 at 440 Hz (its reed's scatter a few cents), under one voice's headroom", fabs(cents) < 5 && pk > 800 && pk < 32768 / (int)SC_VOICES);
+    const double r100 = rms16(a + 4096, 4096);
+    melo_note(&s, SC_EV_NOTE_OFF, 69, 0); sc_synth_render_voiced(&s, a, 4410);
+    CHECK("melodica: let go, it stops in ~70 ms (in 100)", sc_synth_quiet(&s) && a[4409] == 0);
+
+    sc_synth_init(&s, 44100); melo_note(&s, SC_EV_NOTE_ON, 69, 20); sc_synth_render_voiced(&s, a, 8192);
+    const double r20 = rms16(a + 4096, 4096);
+    CHECK("melodica: velocity is breath (20 far under 100)", 20 * log10(r100 / r20) > 8);
+    sc_event at = { 0, SC_EV_POLY_AT, 0, 0, 69, 127, SC_TRACK_SYNTH }; sc_synth_event(&s, &at); sc_synth_render_voiced(&s, a, 8192);
+    const double rp = rms16(a + 4096, 4096);
+    CHECK("melodica: the key's pressure blows harder (BREATH)", 20 * log10(rp / r20) > 6);
+    sc_synth_init(&s, 44100); sc_synth_set(&s, SC_MELO_BREATH, 0); melo_note(&s, SC_EV_NOTE_ON, 69, 20); sc_synth_event(&s, &at);
+    sc_synth_render_voiced(&s, a, 8192);
+    CHECK("melodica: BREATH 0, pressure adds nothing", fabs(20 * log10(rms16(a + 4096, 4096) / r20)) < 0.5);
+
+    sc_synth_init(&s, 44100); sc_synth_set(&s, SC_MELO_FREQ, 0); melo_note(&s, SC_EV_NOTE_ON, 69, 100); sc_synth_render_voiced(&s, a, 8192);
+    CHECK("melodica: FILTER FREQ down, the tone dark and quiet", 20 * log10(r100 / rms16(a + 4096, 4096)) > 10);
+
+    int sat = 0; pk = 0;                                       // headroom: a full chord, full breath, the Q up
+    sc_synth_init(&s, 44100); sc_synth_set(&s, SC_MELO_Q, 30);
+    { sc_event w = { 0, SC_EV_CC, 0, 0, 1, 127, SC_TRACK_SYNTH }; sc_synth_event(&s, &w); }
+    for (uint8_t nt = 0; nt < SC_VOICES; nt++) melo_note(&s, SC_EV_NOTE_ON, (uint8_t)(48 + nt * 7), 127);
+    sc_synth_render_voiced(&s, a, 8192);
+    for (int i = 0; i < 8192; i++) { sat += a[i] == 32767 || a[i] == -32768; pk = a[i] > pk ? a[i] : -a[i] > pk ? -a[i] : pk; }
+    CHECK("melodica: 4 voices at full breath, Q 3, under full scale", !sat && pk < 32000);
+
+    sc_synth_init(&s, 44100);                                  // a steal: out fast, then the new note; no click
+    for (uint8_t nt = 0; nt < SC_VOICES; nt++) melo_note(&s, SC_EV_NOTE_ON, (uint8_t)(60 + nt), 100);
+    sc_synth_render_voiced(&s, a, 4096);
+    melo_note(&s, SC_EV_NOTE_ON, 72, 100); sc_synth_render_voiced(&s, a, 4096);
+    int pend = 0, has72 = 0; for (uint32_t k = 0; k < SC_VOICES; k++) { pend += s.v[k].pending; has72 |= s.v[k].active && s.v[k].note == 72; }
+    CHECK("melodica: a fifth note steals the oldest, then plays", s.steals == 1 && !pend && has72 && max_step(a + 1, 4095, a[0]) < 6000);
+    melo_note(&s, SC_EV_NOTE_ON, 74, 100); sc_synth_silence(&s); sc_synth_render_voiced(&s, a, 64);
+    z = 1; for (int i = 0; i < 64; i++) z &= a[i] == 0;
+    CHECK("melodica: panic silences at once, the steal dropped", sc_synth_quiet(&s) && z);
+
+    { sc_event tr = { 0, SC_EV_CC, 0, 0, SC_MELO_CC_SEL, SC_MELO_T_GAIN, SC_TRACK_SYNTH }; sc_synth_event(&s, &tr);
+      tr.d1 = SC_MELO_CC_VAL; tr.d2 = 127; sc_synth_event(&s, &tr); }
+    const float g0 = s.gain; sc_synth_render_voiced(&s, a, 32);
+    CHECK("melodica: a trimmer (CC 44 picks, CC 45 sets) re-voices at the next block", s.t[SC_MELO_T_GAIN] == 127u && s.gain > g0 * 2 && !s.dirty);
 
     static sc_evq q; static sc_engine e; int16_t out[SC_BLOCK]; sc_evq_init(&q);     // the event path
     sc_engine_init(&e, 44100, 12000, &q, 0, dub_buf, 1024);
-    sc_event wv = { 0, SC_EV_WAVE, 0, 0, 9, 0, SC_TRACK_SYNTH }; sc_evq_push(&q, &wv);
+    sc_event mv = { 0, SC_EV_MELO, 0, 0, SC_MELO_Q, 45, SC_TRACK_SYNTH }; sc_evq_push(&q, &mv);
     sc_engine_render(&e, out, SC_BLOCK);
-    wv.d1 = SC_WAVE_TRI; sc_evq_push(&q, &wv); for (int k = 0; k < 4; k++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("wave: SC_EV_WAVE via the engine, clamped", e.synth.wave == SC_WAVE_TRI && !e.synth.xfading);
+    CHECK("melodica: SC_EV_MELO via the engine", e.synth.p[SC_MELO_Q] == 45u);
 }
 
 typedef struct { uint32_t tick; uint8_t cmd, arg; } clash_rec;
@@ -550,8 +585,8 @@ static void test_clash(void)
     sc_event on = { 0, SC_EV_NOTE_ON, 0, 0, 60, 100, SC_TRACK_SYNTH }; on.tick = e.clock.tick; sc_evq_push(&q, &on);
     sc_engine_render(&e, out, SC_BLOCK);
     sc_event rl = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_CMD_RELOAD, 0, SC_TRACK_GLOBAL }; sc_evq_push(&q, &rl);
-    for (int b = 0; b < 4; b++) sc_engine_render(&e, out, SC_BLOCK);
-    CHECK("clash: engine reload releases the voices (ramped)", e.clash.state == SC_CLASH_RELOAD && sc_synth_quiet(&e.synth) && !e.hold);
+    for (int b = 0; b < 128; b++) sc_engine_render(&e, out, SC_BLOCK);
+    CHECK("clash: engine reload releases the voices (the melodica's ~70 ms)", e.clash.state == SC_CLASH_RELOAD && sc_synth_quiet(&e.synth) && !e.hold);
     sc_evq_push(&q, &on); sc_evq_push(&q, &rl);
     sc_engine_panic(&e);
     sc_engine_render(&e, out, SC_BLOCK);
@@ -583,11 +618,11 @@ static void test_route_cmds(void)   // the settings/command path: main-loop queu
     RUN(4);
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x80, 60, 0); RUN(1);
     CHECK("route cmd: remap faded the held note, its late note-off is unrouted", r.filtered == 1 && voices_on(&e) == 1);
-    sc_event koff = key; koff.type = SC_EV_NOTE_OFF; sc_evq_push(&kq, &koff); RUN(4);
+    sc_event koff = key; koff.type = SC_EV_NOTE_OFF; sc_evq_push(&kq, &koff); RUN(128);
     CHECK("route cmd: no stuck notes", sc_synth_quiet(&e.synth));
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0x91, 62, 100); RUN(2);
     CHECK("route cmd: the new channel plays", voices_on(&e) == 1);
-    c = sc_midi_follow_cmd(5, SC_TRACK_CLASH); sc_evq_push(&kq, &c); RUN(4);
+    c = sc_midi_follow_cmd(5, SC_TRACK_CLASH); sc_evq_push(&kq, &c); RUN(128);
     CHECK("follow cmd: set, held note released", r.auto_chan == 5 && r.active == SC_TRACK_CLASH && sc_synth_quiet(&e.synth));
     sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB5, SC_CC_CLASH_START, 127); RUN(1);
     CHECK("follow cmd: clash CCs follow it too", e.clash.state == SC_CLASH_ARMED);
@@ -2604,70 +2639,6 @@ static void test_usbroute(void)
       CHECK("usb route CC 3 (>= 64 on) on the one-shot channel; not quiet while routed", ok && !en.usbr.want); }
 }
 
-// ---- the synth's silent-voice skip (synth.c render_chunk) against the voice loop as it was (every voice, every sample)
-static void ref_trigger(sc_synth *s, sc_voice *v, uint8_t note, uint8_t chan, uint8_t vel)
-{
-    v->note = note; v->chan = chan; v->active = 1; v->pending = 0; v->age = ++s->age;
-    v->phase = 0; v->inc = sc_pitch_inc(s->inc_tab, note);
-    sc_ramp_to(&v->amp, (int16_t)(vel << 8), SC_RAMP_LEN);
-}
-static int32_t ref_osc(uint8_t w, uint32_t p)
-{
-    int32_t x = w == SC_WAVE_TRI ? sc_osc_tri(p) : w == SC_WAVE_SINE ? sc_osc_sine(p) : sc_osc_saw(p);
-    return sc_clamp32(x, -32768, 32767) >> SC_VOICE_HEADROOM_SHIFT;
-}
-static void ref_xf_begin(sc_synth *s)
-{
-    if (s->want == s->wave) return;
-    s->from = s->wave; s->wave = s->want; s->xfading = 1;
-    sc_ramp_set(&s->xf, 0); sc_ramp_to(&s->xf, SC_Q15_ONE, SC_RAMP_LEN);
-}
-#define REF_CHUNK 32u   // synth.c SC_SYNTH_CHUNK (private there): the crossfade gain row, chunk by chunk
-static void ref_render(sc_synth *s, int16_t *out, uint32_t n)
-{
-    while (n) {
-        const uint32_t c = n < REF_CHUNK ? n : REF_CHUNK;
-        int16_t g[REF_CHUNK];
-        const int xf = s->xfading;
-        for (uint32_t i = 0; i < c; i++) { out[i] = 0; if (xf) g[i] = sc_ramp_next(&s->xf); }
-        for (uint32_t k = 0; k < SC_VOICES; k++) {
-            sc_voice *v = &s->v[k];
-            for (uint32_t i = 0; i < c; i++) {
-                if (v->pending && sc_ramp_done(&v->amp)) ref_trigger(s, v, v->p_note, v->p_chan, v->p_vel);
-                int32_t x = ref_osc(s->wave, v->phase);
-                if (xf) { int32_t b = ref_osc(s->from, v->phase); x = b + (((x - b) * g[i]) >> 15); }
-                out[i] = sc_sat16(out[i] + sc_mul_q15((int16_t)x, sc_ramp_next(&v->amp)));
-                v->phase += v->inc;
-            }
-        }
-        if (xf && sc_ramp_done(&s->xf)) { s->xfading = 0; ref_xf_begin(s); }
-        out += c; n -= c;
-    }
-}
-static void test_synth_skip(void)
-{
-    static sc_synth a, b; int16_t oa[256], ob[256]; int same = 1, skipped = 0;
-    sc_synth_init(&a, 44100); sc_synth_init(&b, 44100);
-    for (int blk = 0; blk < 400; blk++) {
-        sc_event e = { 0, SC_EV_NOTE_ON, 0, 0, 0, 0, SC_TRACK_SYNTH };
-        const int r = blk % 40;
-        if (r == 1 || r == 3 || r == 5) { e.d1 = (uint8_t)(48 + blk % 24 + r); e.d2 = (uint8_t)(40 + r * 15); }     // a chord
-        else if (r == 9 || r == 11) { e.type = SC_EV_NOTE_OFF; e.d1 = (uint8_t)(48 + blk % 24 + r - 8); }        // releases
-        else if (r == 13) { for (int q = 0; q < 6; q++) { sc_event o = e; o.d1 = (uint8_t)(60 + q); o.d2 = 100;    // steals:
-              sc_synth_event(&a, &o); sc_synth_event(&b, &o); } e.type = 0xFF; }                                  // pending
-        else if (r == 20) { sc_synth_set_wave(&a, (uint8_t)(blk / 40 % SC_WAVE_COUNT)); sc_synth_set_wave(&b, (uint8_t)(blk / 40 % SC_WAVE_COUNT)); e.type = 0xFF; }
-        else if (r == 30) { sc_synth_release_all(&a); sc_synth_release_all(&b); e.type = 0xFF; }
-        else e.type = 0xFF;
-        if (e.type != 0xFF) { sc_synth_event(&a, &e); sc_synth_event(&b, &e); }
-        const uint32_t n = 1u + (uint32_t)(blk * 37 % 256);                                                         // odd sizes too
-        sc_synth_render(&a, oa, n); ref_render(&b, ob, n);
-        for (uint32_t i = 0; i < n; i++) same &= oa[i] == ob[i];
-        for (uint32_t k = 0; k < SC_VOICES; k++) { same &= a.v[k].phase == b.v[k].phase && a.v[k].amp.cur == b.v[k].amp.cur;
-            skipped += !a.v[k].amp.cur && !a.v[k].amp.target && !a.v[k].amp.left && !a.v[k].pending; }
-    }
-    CHECK("synth: skipping silent voices is bit-exact (output, phases, ramps) through chords, releases, steals, wave changes", same && skipped > 100);
-}
-
 // ---- Stage B6: the L-R vocal cancel (vcancel.h) in the Bluetooth and USB folds
 static double vc_gain_db(int centre, double f, int on)   // steady level through a fresh cancel: centre (L = R) or side (L = -R)
 {
@@ -3171,39 +3142,75 @@ static void test_space_wash(void)   // SPACE 127 over every send at full: a long
     CHECK("SPACE 127: no bus clipping with every send at full", c1 == 0u);
 }
 
-static void test_home_art(void)   // the Home scene's run-length blobs (home_art.h): rows new in order, or an earlier row's runs
-{                                 // (a frame's pixels stored once: a box with an earlier box's blob has its size)
-    uint32_t k, j, y, ok = 1, off = 0, shared = 0, reused = 0;
-    for (k = 0; k <= SC_HOME_FRAMES; k++) {
-        const sc_art_frame *a = k < SC_HOME_FRAMES ? &SC_HOME_FRAME[k] : &SC_HOME_BG_FRAME;
-        const uint8_t *b = k < SC_HOME_FRAMES ? SC_HOME_SPR + a->off : SC_HOME_BG;
-        uint32_t end = 2u * a->h, again = 0;
-        if (k < SC_HOME_FRAMES && a->off != off) {
-            for (j = 0; j < k; j++) again |= SC_HOME_FRAME[j].off == a->off && SC_HOME_FRAME[j].w == a->w && SC_HOME_FRAME[j].h == a->h;
-            ok &= again && a->off < off;
-            reused++;
-            continue;
-        }
-        for (y = 0; y < a->h; y++) {
-            uint32_t p = b[2u * y] | (uint32_t)b[2u * y + 1u] << 8, x = 0, earlier = 0;
-            for (j = 0; j < y; j++) earlier |= p == (b[2u * j] | (uint32_t)b[2u * j + 1u] << 8);
-            if (p != end) { ok &= earlier; shared++; continue; }   // a repeat: the earlier row's runs
-            while (x < a->w) x += (b[p++] >> 4) + 1u;
-            ok &= x == a->w;
-            end = p;
-        }
-        if (k < SC_HOME_FRAMES) off += end; else ok &= end == sizeof SC_HOME_BG;
+static void test_home_art(void)   // the Home scene's and the opening scene's packed art (home_art.h): every stream unpacks whole,
+{                                 // as the converter packed it (its CRC-32); every frame's box inside its clip's buffer
+    static sc_home_mem m;
+    uint32_t k, ok = 1, zsum = 0, raw = 0, packs = 0;
+    for (k = 0; k <= SC_HOME_CLIPS + SC_BOOT_PACKS + 1u; k++) {   // HOME's backdrop, its clips, BOOT's clips, BOOT's backdrop
+        const uint32_t last = SC_HOME_CLIPS + SC_BOOT_PACKS;
+        const sc_art_pack *p = k <= last ? &SC_HOME_PACK[k] : &SC_BOOT_PACK;
+        uint8_t *dst = k == 0u || k > last ? m.img : m.clip;
+        const uint32_t cap = k == 0u || k > last ? sizeof m.img : sizeof m.clip;
+        const int whole = sc_art_unpack(dst, cap, p);
+        ok &= whole && sc_crc32(dst, p->len) == p->crc && p->z + p->zlen <= sizeof SC_HOME_Z;
+        zsum += p->zlen; raw += p->len; packs++;
+    }
+    ok &= zsum == sizeof SC_HOME_Z && SC_BOOT_PACK.len == SC_HOME_IMG_BYTES && SC_HOME_PACK[0].len == SC_HOME_IMG_BYTES;
+    for (k = 0; k < SC_HOME_SEQ_LEN; k++) {   // the step's frame in its clip (art.h sc_home_clip), within the bytes unpacked
+        const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[k]];
+        ok &= a->off + (a->w + 1u) / 2u * a->h <= SC_HOME_PACK[1u + sc_home_clip(k)].len;
+    }
+    for (k = 0; k < SC_BOOT_FRAMES; k++) {   // BOOT's frames: within their clip's bytes (IDLE: HOME's STANDING)
+        const sc_boot_frame *b = &SC_BOOT_FRAME[k];
+        ok &= b->clip < SC_HOME_CLIPS + SC_BOOT_PACKS && b->off + (b->w + 1u) / 2u * b->h <= SC_HOME_PACK[1u + b->clip].len;
+    }
+    ok &= SC_BOOT_FRAME[SC_BOOT_IDLE].clip == SC_HOME_CLIPS + 2u && SC_BOOT_WALK_NE == 0u && SC_BOOT_PLAY + 9u == SC_BOOT_FRAMES;
+    {   // a damaged stream: refused, drawn black (never a partial image), counted
+        sc_art_pack bad = SC_HOME_PACK[1];
+        bad.zlen /= 2u;
+        m.clip[0] = 0x55;
+        ok &= !sc_art_unpack(m.clip, sizeof m.clip, &bad) && m.clip[0] == 0u && m.clip[sizeof m.clip - 1u] == 0u;
+    }
+    {   // drawn: the backdrop opaque, Player1 over it (index 0 its transparency)
+        static uint16_t px[240 * 240];
+        sc_home_mem *h = &m;
+        h->img_ok = 0; h->clip_at = 0; h->bad = 0;
+        sc_home_draw(h, px, (sc_art_rect){0, SC_ART_TOP, 240, 240}, SC_HOME_SITTING, SC_ART_PAL);
+        const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[SC_HOME_SITTING]];
+        uint32_t lit = 0, diff = 0, x, y;
+        for (y = a->y; y < (uint32_t)a->y + a->h; y++)
+            for (x = a->x; x < (uint32_t)a->x + a->w && x < 240u; x++) {
+                const uint32_t c = sc_art_px(h->clip + a->off + (y - a->y) * ((a->w + 1u) / 2u), x - a->x);
+                lit += c != 0u;
+                diff += c && px[(y - SC_ART_TOP) * 240u + x] != SC_ART_PAL[c];
+            }
+        ok &= h->bad == 0u && h->img_ok == 1u && h->clip_at == 1u + sc_home_clip(SC_HOME_SITTING) && lit > 1000u && diff == 0u;
+        // BOOT: its backdrop and a PLAY frame at the centre; then HOME's backdrop back
+        sc_boot_draw(h, px, (sc_art_rect){0, 0, 240, 240}, SC_BOOT_PLAY, 120, 150, SC_ART_PAL);
+        const sc_art_rect bb = sc_boot_box(SC_BOOT_PLAY, 120, 150);
+        const sc_boot_frame *pf = &SC_BOOT_FRAME[SC_BOOT_PLAY];
+        uint32_t blit = 0, bdiff = 0, bx, by;
+        for (by = 0; by < pf->h; by++)       // its pixels drawn over the backdrop, as unpacked
+            for (bx = 0; bx < pf->w; bx++) {
+                const uint32_t c = sc_art_px(h->clip + pf->off + by * ((pf->w + 1u) / 2u), bx);
+                blit += c != 0u;
+                bdiff += c && px[(uint32_t)(bb.y0 + (int32_t)by) * 240u + (uint32_t)(bb.x0 + (int32_t)bx)] != SC_ART_PAL[c];
+            }
+        ok &= h->img_ok == 2u && h->clip_at == 1u + pf->clip && h->bad == 0u
+              && bb.x0 >= 0 && bb.x1 <= 240 && bb.y0 >= 0 && bb.y1 <= 240 && blit > 1000u && bdiff == 0u;
+        sc_home_draw(h, px, (sc_art_rect){0, SC_ART_TOP, 240, 240}, 0, SC_ART_PAL);
+        ok &= h->img_ok == 1u && h->bad == 0u;
     }
     for (k = 0; k < SC_HOME_FRAMES; k++)   // on the screen under the header; only the walk-in's right edge off it
         ok &= SC_HOME_FRAME[k].y >= SC_ART_TOP && SC_HOME_FRAME[k].y + SC_HOME_FRAME[k].h <= 240u && SC_HOME_FRAME[k].x < SC_ART_W;
     for (k = SC_HOME_TURNAROUND; k < SC_HOME_SEQ_LEN; k++) ok &= sc_home_box(k).x1 <= (int32_t)SC_ART_W && SC_HOME_FRAME[SC_HOME_SEQ[k]].x + SC_HOME_FRAME[SC_HOME_SEQ[k]].w <= SC_ART_W;
     ok &= sc_home_box(0).x1 == (int32_t)SC_ART_W && SC_HOME_FRAME[SC_HOME_SEQ[0]].x + SC_HOME_FRAME[SC_HOME_SEQ[0]].w > SC_ART_W;
-    printf("   home art: %u rows shared, %u boxes reusing a blob; the art in all %u B of SC_ART_BYTES %u B\n", shared, reused,
+    printf("   home art: %u streams, %u B unpacked from %u B packed; the art in all %u B of SC_ART_BYTES %u B\n", packs, raw, zsum,
            (unsigned)(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ + sizeof SC_ART_IDLE
-                      + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM + sizeof SC_HOME_BG + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME
-                      + sizeof SC_HOME_SEQ + sizeof SC_GEST_ICON + sizeof SC_HOME_SKY), (unsigned)SC_ART_BYTES);
-    CHECK("home art: rows in order or an earlier row's runs, each filling its row; blobs end to end (the walk's shared); boxes on the screen",
-          ok && off == sizeof SC_HOME_SPR && shared > 0u && reused > 0u);
+                      + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM + sizeof SC_HOME_Z + sizeof SC_HOME_PACK + sizeof SC_BOOT_PACK
+                      + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_BOOT_FRAME + sizeof SC_GEST_ICON), (unsigned)SC_ART_BYTES);
+    CHECK("home art: every stream unpacks whole, as packed (CRC-32), a damaged one refused black; frames in their clips; drawn; boxes on the screen",
+          ok && packs == SC_HOME_CLIPS + SC_BOOT_PACKS + 2u && SC_HOME_FRAMES <= SC_HOME_SEQ_LEN);
 }
 
 static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_next)
@@ -3213,7 +3220,7 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
     for (i = 0; i < SC_HOME_STANDING; i++) { ok &= sc_home_next(i, 0, 0, &h) == i + 1u && !h && sc_home_next(i, 1, 1, &h) == i + 1u; }
     CHECK("home clips: WALKING_NW, then TURNAROUND, into STANDING, music or not, touched or not", ok && sc_home_clip(0) == 0u
           && sc_home_clip(SC_HOME_TURNAROUND) == 1u && sc_home_clip(SC_HOME_STANDING) == 2u && sc_home_clip(SC_HOME_SITDOWN) == 3u
-          && sc_home_clip(SC_HOME_SITTING) == 4u && sc_home_clip(SC_HOME_SIT_PUSHBUTTON) == 5u && sc_home_clip(SC_HOME_SEQ_LEN - 1u) == 5u);
+          && sc_home_clip(SC_HOME_SITTING) == 4u && sc_home_clip(SC_HOME_SIT_PUSHBUTTON) == 5u && sc_home_clip(SC_HOME_RAISE - 1u) == 5u);
     for (h = 0, p = SC_HOME_STANDING, i = 0; p + 1u < SC_HOME_SITDOWN; i++) { uint32_t q = sc_home_next(p, 0, i & 1u, &h); ok &= q == p + 1u && !h; p = q; }
     ok &= sc_home_next(p, 0, 0, &h) == SC_HOME_STANDING && h;
     for (i = 0; i < 20u; i++) ok &= sc_home_next(SC_HOME_STANDING, 0, i & 1u, &h) == SC_HOME_STANDING && h;
@@ -3227,9 +3234,9 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
     for (p = SC_HOME_SITTING, i = 0; i < 3u * (SC_HOME_SIT_PUSHBUTTON - SC_HOME_SITTING); i++) { p = sc_home_next(p, 1, 0, &h); ok &= sc_home_clip(p) == 4u; }
     CHECK("home clips: SITTING loops while the music plays", ok && sc_home_next(SC_HOME_SIT_PUSHBUTTON - 1u, 1, 0, &h) == SC_HOME_SITTING);
     ok = sc_home_next(SC_HOME_SITTING + 2u, 1, 1, &h) == SC_HOME_SIT_PUSHBUTTON;
-    for (p = SC_HOME_SIT_PUSHBUTTON; p + 1u < SC_HOME_SEQ_LEN; p++) ok &= sc_home_next(p, 1, 0, &h) == p + 1u && sc_home_next(p, 0, 0, &h) == p + 1u;
-    ok &= sc_home_next(SC_HOME_SEQ_LEN - 1u, 1, 0, &h) == SC_HOME_SITTING && sc_home_next(SC_HOME_SEQ_LEN - 1u, 1, 1, &h) == SC_HOME_SIT_PUSHBUTTON
-          && sc_home_next(SC_HOME_SEQ_LEN - 1u, 0, 1, &h) == SC_HOME_SITTING;
+    for (p = SC_HOME_SIT_PUSHBUTTON; p + 1u < SC_HOME_RAISE; p++) ok &= sc_home_next(p, 1, 0, &h) == p + 1u && sc_home_next(p, 0, 0, &h) == p + 1u;
+    ok &= sc_home_next(SC_HOME_RAISE - 1u, 1, 0, &h) == SC_HOME_SITTING && sc_home_next(SC_HOME_RAISE - 1u, 1, 1, &h) == SC_HOME_SIT_PUSHBUTTON
+          && sc_home_next(SC_HOME_RAISE - 1u, 0, 1, &h) == SC_HOME_SITTING;
     CHECK("home clips: a touch: SIT_PUSHBUTTON once through, then SITTING (again while still touched)", ok);
     ok = sc_home_next(SC_HOME_SITTING + 1u, 0, 0, &h) == SC_HOME_SITTING + 2u && sc_home_next(SC_HOME_SIT_PUSHBUTTON - 1u, 0, 0, &h) == SC_HOME_SITTING - 1u;
     for (p = SC_HOME_SITTING - 1u, i = 0; p > SC_HOME_SITDOWN && i < 40u; i++) { uint32_t q = sc_home_next(p, 0, 0, &h); ok &= q == p - 1u; p = q; }
@@ -3250,6 +3257,24 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
           && sc_home_loop_at(SC_HOME_SITTING, 5, 0, 0) == SC_HOME_SEQ_LEN && sc_home_loop_at(SC_HOME_STANDING, 5, 1, 0) == SC_HOME_SEQ_LEN
           && sc_home_loop_at(SC_HOME_SITDOWN, 5, 1, 0) == SC_HOME_SEQ_LEN;
     CHECK("home clips: SITTING once in two beats, locked to the clock; a touch, silence or another clip left to the steps", ok);
+    {   // the keys: standing, the melodica raised and played; let go, lowered to STANDING held; sitting: up first
+        uint8_t k = 0; uint32_t q;
+        int ok2 = sc_home_next_k(SC_HOME_STANDING, 0, 0, 1, &k) == SC_HOME_RAISE && !k
+                  && sc_home_next_k(SC_HOME_STANDING, 1, 0, 1, &k) == SC_HOME_RAISE;
+        k = 1; ok2 &= sc_home_next_k(SC_HOME_STANDING, 0, 0, 1, &k) == SC_HOME_RAISE && !k;
+        for (q = SC_HOME_RAISE; q + 1u < SC_HOME_SEQ_LEN; q++) ok2 &= sc_home_next_k(q, 0, 0, 1, &k) == q + 1u;
+        ok2 &= sc_home_next_k(SC_HOME_SEQ_LEN - 1u, 1, 0, 1, &k) == SC_HOME_PLAYING && sc_home_next_k(SC_HOME_PLAYING + 4u, 0, 0, 0, &k) == SC_HOME_PLAYING - 1u;
+        for (q = SC_HOME_PLAYING - 1u; q > SC_HOME_RAISE; q--) ok2 &= sc_home_next_k(q, 0, 0, 0, &k) == q - 1u;
+        ok2 &= sc_home_next_k(SC_HOME_RAISE, 1, 0, 0, &k) == SC_HOME_STANDING && k && sc_home_next_k(SC_HOME_STANDING, 1, 0, 0, &k) == SC_HOME_SITDOWN
+               && sc_home_next_k(SC_HOME_RAISE, 0, 0, 0, &k) == SC_HOME_STANDING && sc_home_next_k(SC_HOME_STANDING, 0, 0, 0, &k) == SC_HOME_STANDING;
+        // sitting: SITTING's loop finished, then up (SITDOWN reversed) even with the music, then RAISE
+        ok2 &= sc_home_next_k(SC_HOME_SITTING + 1u, 1, 0, 1, &k) == SC_HOME_SITTING + 2u && sc_home_next_k(SC_HOME_SIT_PUSHBUTTON - 1u, 1, 0, 1, &k) == SC_HOME_SITTING - 1u
+               && sc_home_next_k(SC_HOME_SITDOWN + 1u, 1, 0, 1, &k) == SC_HOME_SITDOWN && sc_home_next_k(SC_HOME_SITDOWN, 1, 0, 1, &k) == SC_HOME_STANDING && k
+               && sc_home_next_k(SC_HOME_STANDING, 1, 0, 1, &k) == SC_HOME_RAISE && sc_home_next_k(SC_HOME_RAISE - 1u, 1, 1, 1, &k) == SC_HOME_SITTING - 1u;
+        ok2 &= sc_home_clip(SC_HOME_RAISE) == SC_HOME_RAISE_CLIP && sc_home_clip(SC_HOME_SEQ_LEN - 1u) == SC_HOME_PLAYING_CLIP
+               && sc_home_due_ms(SC_HOME_PLAYING, 12000) == SC_HOME_WALK_MS;
+        CHECK("home clips: the keys raise the melodica (from sitting: up first), PLAYING loops, let go it is lowered to STANDING (the music: on to sitting)", ok2);
+    }
 }
 
 static void test_gesture(void)   // HOME's gestures (gesture.h): classification, beat-phase tiers, cooldowns, combos
@@ -3543,7 +3568,8 @@ int main(void)
     test_ramp_dub(); test_engine_slice(); test_engine_cpu2(); test_engine_lifecycle();
     test_tracks();
     test_pitch_tab();
-    test_wave();
+    test_melodica();
+    test_chord();
     test_status();
     test_clash();
     test_guard(); test_siren(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
@@ -3554,7 +3580,6 @@ int main(void)
     test_echo();
     test_reverb();
     test_meter(); test_ride();
-    test_synth_skip();
     test_sweep();
     test_usbroute();
     test_vcancel();

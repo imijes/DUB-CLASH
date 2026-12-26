@@ -1,16 +1,14 @@
 # Stage B5 in the host simulator (usbroute.h, app.h APP_USB_ROUTE): the computer plays a 1 kHz tone (-12 dBFS) over
-# USB. Off by default the platform plays it after the render (the engine hears nothing); CC 3 on the one-shot
-# channel routes it into the engine's dry block at -6 dB through a 441-sample hand-over each way; CC 3 off and a
-# CC 120 panic hand it back. B6's vocal cancel (CC 17) removes the centred tone while routed. Run by tests/run_tests.sh (which writes the tone) after preamp.txt.
+# USB. GLO GLOBAL's USB AUDIO IN (K2, default ON): the platform never plays it dry (usbr.mute); once its frames arrive
+# the app routes it into the engine's dry block at -6 dB (CC 3, each 250 ms) through a 441-sample hand-over, so the
+# preamp + FX hear it. OFF: not heard at all, the route closed. B6's vocal cancel (CC 17) removes the centred tone
+# while routed. Run by tests/run_tests.sh (which writes the tone) after preamp.txt.
 wait 300
 expect sc_usb_route 0
-expect sc_usb_state 0
-expect sc_usb_play 4096
+expect sc_usb_play 0
+expect set_usb_off 0
 usb_play usbtone.wav
-wait 200
-expect sc_post_peak <64
-midi B9 03 7F
-wait 60
+wait 600
 expect sc_usb_route 1
 expect sc_usb_state 3
 expect sc_usb_play 0
@@ -28,16 +26,33 @@ midi B9 11 00
 wait 1500
 expect sc_vcancel 0
 expect sc_post_rms >2000
-midi B9 03 00
-wait 60
+# a panic hands it back; the next check (250 ms) routes it again
+midi B9 78 00
+wait 30
+expect sc_usb_route 0
+expect sc_usb_play 0
+wait 400
+expect sc_usb_route 1
+# USB AUDIO IN OFF (GLO GLOBAL K2): the route closes, nothing played (the recording side still works)
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 30
+expect sc_glo 4
+turn K2 1
+wait 400
+expect set_usb_off 1
 expect sc_usb_route 0
 expect sc_usb_state 0
-expect sc_usb_play 4096
+expect sc_usb_play 0
 expect sc_usb_in 0
-midi B9 03 7F
-wait 60
+wait 4000
+expect sc_post_rms <64
+# ON again: routed in again
+turn K2 1
+wait 400
+expect set_usb_off 0
 expect sc_usb_route 1
-midi B9 78 00
-wait 60
-expect sc_usb_route 0
-expect sc_usb_play 4096
+tap FX
+wait 30

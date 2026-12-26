@@ -6,6 +6,8 @@
 // SC_USBR_FADE samples each side and never a step: turning on, the platform's own playback falls to 0
 // (plat_usb_play_gain, a block at a time), then the route opens and the engine's input rises; turning off, the
 // reverse. Stepped once a render (sc_usbroute_block, before the engine's render); the engine's ramp runs per sample.
+// The app sets mute (GLO GLOBAL USB AUDIO IN): the platform never plays it dry, and it asks the route while the
+// computer's stream is live and the setting on (CC 3 each 250 ms); off, the computer's audio is not heard.
 #ifndef SC_USBROUTE_H
 #define SC_USBROUTE_H
 #include <stdint.h>
@@ -23,6 +25,7 @@ typedef struct {
     uint32_t left;              // samples left in a platform-side fade
     uint32_t play_q12;          // the platform's playback level to set (plat_usb_play_gain), 0..4096
     uint8_t  want, state, route;   // route: plat_usb_audio_route's setting
+    uint8_t  mute;              // 1: the platform's own playback held at 0 (the app: never dry; routed in or not heard)
     uint32_t ons;               // times the route opened (for the checks)
     sc_vcancel vc;              // B6 vocal cancel in the stereo -> mono fold (vcancel.h); off by default
     uint32_t hush;              // samples in a row folded below SC_USBR_HUSH_LSB (a silent stream: saturating)

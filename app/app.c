@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Charles Vestal */
 /* The template app: every control on the screen as it arrives, by the name the app knows it by (plat.h B_*, EN_*,
  * the keys), and a few of them doing something: the keys play a voice and go out over USB-MIDI (MIDI in plays it
- * too), OCT- / OCT+ set the octave, PRESET the wave, MASTER the volume, SAVE stores the settings; the keys are
+ * too), OCT- / OCT+ set the octave (on GLO SYNTH), MASTER the volume, SAVE stores the settings; the keys are
  * played with velocity and pressure (lib/touch.h), shown on them. One of each thing the platform offers, kept short. Part of the unity build (device/unity.c, host/plat_host.c), after the platform:
  * gfx.c and announce.c are in scope. */
 #include "fastmath.h"
@@ -23,12 +23,16 @@
 #define SET_SCS1_BYTES 12
 #define SET_MAGIC_TPL1 0x54504C31u       /* "TPL1": the template's 8-byte record, migrated (channels defaulted) */
 #define SET_TPL1_BYTES 8
-#define GLO_PAGES 3u                     /* GLO's subpages: SPEAKER, MIDI, GLOBAL */
+#define GLO_PAGES 4u                     /* GLO's subpages: SYNTH, SPEAKER, MIDI, GLOBAL */
 
-#define GLO_SPK 1u                       /* ...SPEAKER: SELECT its EQ, FLAT / BASS+ / OFF (settings_t.spk; speaker.h); K1..K4
+#define GLO_SYN 1u                       /* ...SYNTH: K1..K3 the melodica's FILTER FREQ, Q, BREATH, SELECT its LEVEL (kept
+                                          * with the FX knobs: set.fx.mel), K4 the keys' VELOCITY (the settings: set.vel1);
+                                          * OCT- / OCT+ the octave (here alone) */
+#define GLO_SPK 2u                       /* ...SPEAKER: SELECT its EQ, FLAT / BASS+ / OFF (settings_t.spk; speaker.h); K1..K4
                                           * BASS+ LEVEL 1..30, DRIVE 1..30, TUNE 120..400 Hz, KICK 0..10 (settings_t.bassp) */
-#define GLO_MIDI 2u                      /* ...MIDI: K1..K3 a live track's channel each (GLO_TRACK), K4 GROUP's */
-#define GLO_GLOBAL 3u                    /* ...GLOBAL: K1 BOOT TIPS ON / OFF (settings_t.tips_off) */
+#define GLO_MIDI 3u                      /* ...MIDI: K1..K3 a live track's channel each (GLO_TRACK), K4 GROUP's */
+#define GLO_GLOBAL 4u                    /* ...GLOBAL: K1 BOOT TIPS ON / OFF (settings_t.tips_off), K2 USB AUDIO IN ON / OFF
+                                          * (settings_t.usb_off) */
 #define GLO_CHANS 3u                     /* (MIDI's track channels: the bass track is gone, v2-slim) */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
@@ -41,7 +45,7 @@ enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
-    uint8_t wave;                        /* 0 sine, 1 triangle (synth.h SC_WAVE_*: the engine crossfades) */
+    uint8_t rsv_w;                       /* (was WAVE: the old synth's; 0 until used) */
     uint8_t ble_off;                     /* Bluetooth switched off (REC held); 0, the default: on */
     uint8_t chan[4];                     /* MIDI channel per track (SC_TRACK_*): 0..15, SC_CHAN_OFF, SC_CHAN_OMNI */
     uint8_t follow_chan, follow_track;   /* the follow channel (0..15 or SC_CHAN_OFF) and the track it plays */
@@ -64,15 +68,20 @@ typedef struct {
         uint8_t wowa64, flut64;          /* MIXER SENDS PRESET / ALGO: WOW, FLUTTER, XOR 64 (a spare 0 reads as 64, x 1) */
         uint8_t live;                    /* the latched states: bit b the band b killed (ENV PREAMP K1-K4), bit 4 echo HOLD */
         uint8_t g_have;                  /* 1: the panel's globals below are the record's (0, an older or NPC record: none) */
-        uint8_t g_oct, g_wave;           /* ...OCTAVE + 2 (0..4), WAVE */
+        uint8_t g_oct, g_rsv;            /* ...OCTAVE + 2 (0..4); (was WAVE: 0) */
         uint8_t g_chan[4], g_fchan, g_ftrack;   /* ...GLO: each track's channel, GROUP's, its track (pb_chan_enc: < 128) */
         uint8_t g_sync;                  /* ...the BPM SYNC (settings_t.sync3's value) */
-        uint8_t rsv[4];                  /* (room for more knobs: 0 until used; store a non-zero default XORed, as above) */
+        uint8_t mel[4];                  /* GLO SYNTH: the melodica's FILTER FREQ, Q, BREATH, LEVEL (synth.h SC_MELO_*),
+                                          * each XOR its default (MEL_DEF: a spare 0 reads as voiced); with the globals:
+                                          * loaded only from a record that has them (g_have) */
     } fx;
     uint8_t spk;                         /* GLO SPEAKER EQ (speaker.h SPK_*): 0 FLAT, the default; 1 BASS+; 2 OFF (SCS5) */
     uint8_t bassp[4];                    /* GLO SPEAKER K1..K4: BASS+ LEVEL, DRIVE, TUNE, KICK, each XOR its default
                                           * (SPK_K_DEF: a spare 0 reads as made) (SCS7) */
-    uint8_t rsv7[3];                     /* (0 until used) */
+    uint8_t vel1;                        /* GLO SYNTH K4 VELOCITY (VC_*), XOR VC_NORMAL (a spare 0 reads as NORMAL) */
+    uint8_t usb_off;                     /* GLO GLOBAL K2 USB AUDIO IN off: 1 (the computer's audio ignored, Bluetooth the
+                                          * source); 0, the default (a spare 0 in an older record): ON, through the preamp + FX */
+    uint8_t rsv7;                        /* (0 until used) */
 } settings_t;
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
 static settings_t set;
@@ -81,7 +90,6 @@ static uint8_t set_dirty;                /* changed since the last save: SAVE is
 static uint8_t set_reset;                /* the last load found a record it could not use: defaults instead */
 static uint8_t set_reset_say;            /* ...said once, by the next frame (SETTINGS RESET) */
 
-static const char *const WAVE_NAME[] = {"SINE", "TRIANGLE"};
 /* the controls by their names in plat.h, in its order */
 static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ",
                                          "PLAY", "REC", "OCT-", "OCT+"};
@@ -97,6 +105,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "engine/vcancel.h"
 #include "engine/gesture.h"
 #include "midi/midi_route.h"
+#include "midi/chord.h"
 #include "ui/status.h"
 #include "ui/meter.h"
 #include "ui/art.h"
@@ -104,13 +113,27 @@ _Static_assert(sizeof(settings_t) == SET_SCS6_BYTES && SET_SCS6_BYTES == SET_SCS
                && SC_TRACK_COUNT == 4, "settings record SCS7: SCS2's 16 bytes, the knobs' 64, SPEAKER EQ's 8");
 _Static_assert(sizeof(settings1_t) == SET_SCS1_BYTES, "settings record SCS1: 12 bytes (companion.txt)");
 #define SC_DUB_LEN 32768u                /* samples: SC_DUB_SEND_BYTES, the Space Echo's tape (44.1 kHz, 743 ms) */
-#define SC_OVERDUB_LEN 32768u            /* samples: SC_OVERDUB_RING_BYTES (power of two) */
-_Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES && SC_OVERDUB_LEN * 2u <= SC_OVERDUB_RING_BYTES, "pool caps");
+_Static_assert(SC_DUB_LEN * 2u <= SC_DUB_SEND_BYTES, "pool caps");
 #define SC_BTIN_FRAMES 8192u             /* stereo frames: SC_BTIN_RING_BYTES (power of two) */
 _Static_assert(SC_BTIN_FRAMES * 4u == SC_BTIN_RING_BYTES, "btin ring fills its cap");
 _Static_assert(SC_FX_FLOATS * 4u + SC_RV_PRE_N * 2u <= SC_REVERB_BYTES, "the float FX pool fits its cap");
-_Static_assert((SC_DUB_LEN + SC_OVERDUB_LEN + SC_RV_PRE_N) * 2u + SC_BTIN_FRAMES * 4u + SC_FX_FLOATS * 4u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
-static int16_t sc_dub_buf[SC_DUB_LEN] PLAT_POOL, sc_overdub_buf[SC_OVERDUB_LEN] PLAT_POOL;
+_Static_assert((SC_DUB_LEN + SC_RV_PRE_N) * 2u + SC_BTIN_FRAMES * 4u + SC_FX_FLOATS * 4u == SC_POOL_IN_USE, "keep SC_POOL_IN_USE in step");
+/* The Home scene's art unpacked (ui/art.h sc_home_mem: the backdrop, the clip Player1 is in): ~61 KB of the pool,
+ * the UI's (not the engine's SC_POOL_IN_USE). The splash borrows its backdrop buffer for the boot screen first */
+static sc_home_mem home_mem PLAT_POOL;
+
+/* The boot screen (APP_SPLASH: before app_init, from main_fm1.c): black, the opening scene's backdrop (the forest lit
+ * from the left, home_art.h SC_BOOT_PACK, made with PixelLab) unpacked into home_mem's backdrop buffer: it fades in from
+ * black once the engine is up, Player1 walking in after (app.c intro) */
+void app_splash(void)
+{
+    const int ok = sc_art_unpack(home_mem.img, sizeof home_mem.img, &SC_BOOT_PACK);
+    lcd_fill(0, 0, 240, 240, C_BLACK);
+    home_mem.img_ok = ok ? 2u : 0u;      /* (BOOT's: HOME's backdrop unpacks over it when HOME first draws) */
+    home_mem.clip_at = 0;
+    home_mem.bad = (uint16_t)!ok;
+}
+static int16_t sc_dub_buf[SC_DUB_LEN] PLAT_POOL;
 static int16_t sc_btin_buf[2u * SC_BTIN_FRAMES] PLAT_POOL;
 static float sc_fx_buf[SC_FX_FLOATS] PLAT_POOL;          /* the echo's spring and the reverb's lines */
 static int16_t sc_rv_pre[SC_RV_PRE_N] PLAT_POOL;         /* the reverb's pre-delay */
@@ -180,8 +203,8 @@ static void engine_init(void)
     sc_gest_init(&sc_gest_st);
     sc_cpu2_init(&sc_cpu2_st, plat_cpu2_set(1) == 0 ? &sc_c2_ops : 0);   /* at power-on only: else one core (barred) */
     sc_ok = (uint8_t)(sc_engine_init(&sc_eng, 44100u, 12000u, &sc_router.in, &sc_cpu2_st, sc_dub_buf, SC_DUB_LEN) &&
-                      sc_engine_attach_overdub(&sc_eng, sc_overdub_buf, SC_OVERDUB_LEN) &&
                       sc_engine_attach_reverb(&sc_eng, sc_fx_buf, sc_rv_pre));
+    sc_eng.usbr.mute = 1;                    /* the computer's audio never dry after the render: routed in, or not heard */
     sc_engine_attach_bpm(&sc_eng, &sc_bpm_st);   /* DISPLAY: detects, never moves the clock until ARM / FOLLOW / tap */
     { sc_clip_counts cc = mtr_counts(); sc_clipmon_init(&sc_mon, &cc, sc_eng.bus.soft); }
     if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
@@ -198,7 +221,6 @@ static void key_post(uint8_t type, int32_t note, uint32_t vel)   /* main loop on
     sc_event e = {0, type, 0, SC_PORT_LOCAL, (uint8_t)note, (uint8_t)vel, SC_TRACK_SYNTH};
     sc_evq_push(&sc_keys_q, &e);             /* full: dropped and counted (sc_keys_q.h.dropped) */
 }
-static void wave_post(void) { key_post(SC_EV_WAVE, set.wave, 0); }   /* main loop: the synth follows WAVE */
 /* Main loop: the router follows the saved channel settings (set.chan, set.follow_*), applied in the render (the
  * router's one writer, sc_midi_merge); a change fades held notes out, an unchanged one posts nothing. */
 static void route_post(void)
@@ -215,6 +237,22 @@ static void note_on(int32_t note, uint32_t vel)
 {
     voice_note = note;
     key_post(SC_EV_NOTE_ON, note, vel);
+}
+/* GLO SYNTH's VELOCITY (Bass Something 2's GLO VELOCITY, as it is there): the keys' velocity, softer (more for less),
+ * NORMAL, harder, or OFF (every press at 100); as played and as sent (MIDI in, and the keys' pressure, as they come) */
+enum { VC_SOFT, VC_NORMAL, VC_HARD, VC_OFF, NVC };
+static const char *const VC_NAME[NVC] = {"SOFT", "NORMAL", "HARD", "OFF"};
+static uint32_t vcurve(void) { return (uint32_t)(set.vel1 ^ VC_NORMAL); }
+static uint32_t vel_curve(uint32_t v)    /* a key's velocity 1..127 */
+{
+    const uint32_t c = vcurve();
+    if (c == VC_OFF)
+        return 100u;
+    if (c == VC_SOFT)
+        return (uint32_t)(fm_sqrtf((float)v * 127.0f) + 0.5f);
+    if (c == VC_HARD)
+        return v * v / 127u ? v * v / 127u : 1u;
+    return v;
 }
 static void note_off(int32_t note)
 {
@@ -384,7 +422,6 @@ static void settings_defaults(void)
 {
     set.magic = SET_MAGIC;
     set.octave = 0;
-    set.wave = 0;
     set.ble_off = 0;
     set.chan[SC_TRACK_SYNTH] = SC_CHAN_OMNI;
     set.chan[SC_TRACK_CLASH] = SC_CLASH_CHAN_DEFAULT;
@@ -393,8 +430,9 @@ static void settings_defaults(void)
     set.follow_track = SC_TRACK_SYNTH;
     set.sync3 = 0; set.npc_unlock = set.tips_off = 0;   /* (sync3 0: AUTO; the unlocks kept in RAM: pb_unlock) */
     set.spk = 0;                         /* (SPEAKER EQ FLAT, BASS+ as made) */
+    set.vel1 = 0;                        /* (VELOCITY NORMAL) */
     memset(set.bassp, 0, sizeof set.bassp);
-    memset(set.rsv7, 0, sizeof set.rsv7);
+    set.usb_off = set.rsv7 = 0;
     fx_defaults();
 }
 
@@ -404,17 +442,17 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     if ((n == SET_SCS6_BYTES && set.magic == SET_MAGIC_SCS6) || (n == SET_SCS5_BYTES && set.magic == SET_MAGIC_SCS5)) {
         set.magic = SET_MAGIC;               /* versions 5, 6: every field kept, BASS+'s knobs as made */
         memset(set.bassp, 0, sizeof set.bassp);
-        memset(set.rsv7, 0, sizeof set.rsv7);
+        set.usb_off = set.rsv7 = 0;
     } else if (n == SET_SCS4_BYTES && set.magic == SET_MAGIC_SCS4) {   /* version 4: every field kept, SPEAKER EQ FLAT */
         set.magic = SET_MAGIC;
         set.spk = 0;
         memset(set.bassp, 0, sizeof set.bassp);
-        memset(set.rsv7, 0, sizeof set.rsv7);
+        set.usb_off = set.rsv7 = 0;
     } else if (n == SET_SCS1_BYTES && set.magic == SET_MAGIC_SCS1) {   /* version 1: its fields kept, bass / FX OFF */
         settings1_t o;
         memcpy(&o, &set, sizeof o);
         settings_defaults();
-        set.octave = o.octave; set.wave = o.wave; set.ble_off = o.ble_off;
+        set.octave = o.octave; set.ble_off = o.ble_off;
         set.chan[SC_TRACK_SYNTH] = o.chan[0]; set.chan[SC_TRACK_CLASH] = o.chan[1];
         set.follow_chan = o.follow_chan; set.follow_track = o.follow_track;
     } else if ((n == SET_SCS2_BYTES && set.magic == SET_MAGIC_SCS2) || (n == SET_SCS3_BYTES && set.magic == SET_MAGIC_SCS3)) {   /* version 2: its fields kept, the knobs defaulted */
@@ -423,14 +461,14 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     } else if (n == SET_TPL1_BYTES && set.magic == SET_MAGIC_TPL1) {   /* the old record: keep its fields, channels default */
         settings_t old = set;
         settings_defaults();
-        set.octave = old.octave; set.wave = old.wave; set.ble_off = old.ble_off;
+        set.octave = old.octave; set.ble_off = old.ble_off;
     } else if (n != (int)sizeof set || set.magic != SET_MAGIC) {
         reset = n > 0;                       /* nothing saved yet is no warning; a record we cannot read is */
         settings_defaults();
     }
     for (t = 0; t < SC_TRACK_COUNT; t++)
         bad |= !sc_midi_chan_ok(set.chan[t], 1);
-    if (bad || set.octave < -2 || set.octave > 2 || set.wave > 1u || set.ble_off > 1u || set.sync3 > 3u || set.sync3 == 2u || set.tips_off > 1u || set.spk >= NSPK
+    if (bad || set.octave < -2 || set.octave > 2 || set.ble_off > 1u || set.sync3 > 3u || set.sync3 == 2u || set.tips_off > 1u || set.usb_off > 1u || set.vel1 > 3u || set.spk >= NSPK
         || !sc_midi_chan_ok(set.follow_chan, 0) || set.follow_track >= SC_TRACK_COUNT || !fx_ok())
     {
         reset = 1;
@@ -448,7 +486,6 @@ void app_init(void)
     engine_init();
     settings_load();
     pb_load();                               /* the preset bank (the one saved preset its slot 0, the first time) */
-    wave_post();
     route_post();
     plat_stats_enable(1);    /* debug stats: a flash snapshot every 5 min (fm1.toml debug_stats; a no-op without it) */
 }
@@ -474,6 +511,7 @@ static struct {
     uint8_t se_tilt;                     /* ECHO VOICE SELECT: the tape's TILT (0 all bass .. 64 flat .. 127 all treble) */
     uint8_t se_in, se_sp;                /* ECHO VOICE PRESET / ALGO: the echo's INPUT drive, its spring's level */
     uint8_t se_wow, se_sync, space;      /* MIXER SENDS SELECT / K3: the echo's WOBBLE DEPTH, TEMPO SYNC (0..6); ENV's SELECT: SPACE */
+    uint8_t mel[4];                      /* GLO SYNTH K1..K4: the melodica's FILTER FREQ, Q, BREATH, LEVEL (synth.h SC_MELO_*) */
     uint8_t se_wowa, se_flut;            /* MIXER SENDS PRESET / ALGO: the echo's WOW and FLUTTER (64 x 1) */
     uint32_t tap_t, tap_last, lit_t, say_at;   /* REC: down (TAP / ARM), the last tap; its LED's confirm; app_say's last */
     uint8_t taps, bpm_wait;              /* REC's taps in a run (said); a TAP / ARM waiting for its bar (said when set) */
@@ -489,6 +527,7 @@ static struct {
     uint32_t sel_t;                      /* SEL went down (0: not held, or its hold already fired) */
     uint8_t home_up, home_pos;           /* the main page's Home scene: on the screen; Player1's step (art.h sc_home_next) */
     uint8_t home_held;                   /* ...held on STANDING's first frame, waiting for the music (sc_home_next's) */
+    uint32_t keys_t;                     /* a key last went down or up (HOME: Player1 plays the melodica; 0 never) */
     uint8_t home_walked, home_whole;     /* ...Player1's walk-in played this boot (HOME back up: STANDING at once); painted whole since up */
     uint32_t touch_t;                    /* a knob, button or MIDI FX CC last touched (HOME: SIT_PUSHBUTTON within 1 s) */
     uint32_t home_due;                   /* ...when its next step is due (it steps only while audio plays) */
@@ -701,8 +740,6 @@ static void speak(void)
         t[0] = 0;
         text_cat(t, APP_NAME ". OCTAVE ");
         text_cat(t, o);
-        text_cat(t, ". WAVE ");
-        text_cat(t, WAVE_NAME[set.wave]);
         if (ui.page) {                       /* the clash page: its round and state */
             char c[SC_STATUS_LEN];
             text_cat(t, ". CLASH ");
@@ -759,6 +796,18 @@ static void note_name(int32_t note, char *b)
     text_cat(b, o);
 }
 
+static int keys_chord(char *b)           /* the keys held, two or more: their chord's name (chord.h); 0: none */
+{
+    uint32_t pcs = 0, bass = 0, k;
+    int32_t lo = 999;
+    for (k = 0; k < NKEYS; k++)
+        if (ui.keys >> k & 1u) {
+            const int32_t n = 53 + (int32_t)k + 12 * set.octave;
+            pcs |= 1u << (uint32_t)(n % 12);
+            if (n < lo) lo = n, bass = (uint32_t)(n % 12);
+        }
+    return sc_chord_name(pcs, bass, b);
+}
 static void octave_step(int32_t d)
 {
     int32_t o = clamp(set.octave + d, -2, 2);
@@ -775,10 +824,10 @@ static void octave_step(int32_t d)
 int template_ble_off(void) { return set.ble_off; }
 
 /* GLO's subpages (either page: no screen of their own, the settings' bank on the knobs), each kept with the settings
- * (SAVE): SPEAKER (SELECT the EQ, K1..K4 BASS+), MIDI (K1..K3 one track's channel each: the synth, the clash CCs, the FX
+ * (SAVE): SYNTH (K1..K4 the melodica, OCT- / OCT+ the octave), SPEAKER (SELECT the EQ, K1..K4 BASS+), MIDI (K1..K3 one track's channel each: the synth, the clash CCs, the FX
  * CCs; K4 GROUP, the synth and the clash CCs on one channel together, both hear it: midi_route.h; OFF, OMNI (not
- * GROUP), 1..16; the router follows at once: route_post), GLOBAL (K1 BOOT TIPS) */
-static const char *const GLO_NAME[GLO_PAGES] = {"SPEAKER", "MIDI", "GLOBAL"};
+ * GROUP), 1..16; the router follows at once: route_post), GLOBAL (K1 BOOT TIPS, K2 USB AUDIO IN) */
+static const char *const GLO_NAME[GLO_PAGES] = {"SYNTH", "SPEAKER", "MIDI", "GLOBAL"};
 static const char *const CHAN_NAME[4] = {"SYNTH CH", "CLASH CH", "FX CH", "GROUP CH"};
 static const char *const SPK_NAME[NSPK] = {"FLAT", "BASS+", "OFF"};
 static const uint8_t GLO_TRACK[GLO_CHANS] = {SC_TRACK_SYNTH, SC_TRACK_CLASH, SC_TRACK_FX};
@@ -811,12 +860,54 @@ static void chan_say(uint32_t i)         /* MIDI's knob i: its channel (GROUP sk
 }
 static void glo_say(void)                /* a subpage opened, or its SELECT turned */
 {
-    if (ui.glo == GLO_SPK)
+    if (ui.glo == GLO_SYN)
+        app_say("SYNTH", "MELODICA");
+    else if (ui.glo == GLO_SPK)
         app_say("SPEAKER EQ", SPK_NAME[set.spk < NSPK ? set.spk : 0]);
     else if (ui.glo == GLO_MIDI)
         app_say("MIDI", "K1-K4 CHANNELS");
     else
         app_say("BOOT TIPS", set.tips_off ? "OFF" : "ON");
+}
+/* GLO SYNTH's K1..K3 and SELECT: the melodica's FILTER FREQ (200 Hz .. 19 kHz, 8 steps an octave), Q (0.3 .. 9.0),
+ * BREATH (0..10: how much pressure adds), LEVEL (0..20); a step a detent, posted at once, kept with the FX knobs */
+static const uint8_t MEL_DEF[4] = {SC_MELO_FREQ_DEF, SC_MELO_Q_DEF, SC_MELO_BR_DEF, SC_MELO_LV_DEF};
+static const uint8_t MEL_LO[4] = {0, SC_MELO_Q_LO, 0, 0};
+static const uint8_t MEL_HI[4] = {SC_MELO_FREQ_N - 1u, SC_MELO_Q_HI, SC_MELO_BR_HI, SC_MELO_LV_HI};
+static void mel_post(uint32_t i) { key_post(SC_EV_MELO, (int32_t)i, ui.mel[i]); }
+static int mel_rec_ok(const uint8_t *m)  /* a record's melodica knobs (XOR their defaults) in range */
+{
+    for (uint32_t i = 0; i < 4u; i++) {
+        const uint32_t v = (uint32_t)(m[i] ^ MEL_DEF[i]);
+        if (v < MEL_LO[i] || v > MEL_HI[i]) return 0;
+    }
+    return 1;
+}
+static void mel_knob(uint32_t i, int32_t d)
+{
+    static const char *const N[4] = {"FILTER FREQ", "FILTER Q", "BREATH", "LEVEL"};
+    char t[12];
+    ui.mel[i] = (uint8_t)sc_art_clamp((int32_t)ui.mel[i] + (d > 0 ? 1 : -1), MEL_LO[i], MEL_HI[i]);
+    mel_post(i);
+    if (i == 0u) {                           /* FREQ: its Hz (a K over 1000: one place) */
+        const uint32_t hz = sc_melo_freq_hz(ui.mel[0]);
+        if (hz >= 1000u) {
+            int_text((int32_t)(hz / 1000u), t);
+            text_cat(t, ".");
+            { char d1[2] = {(char)('0' + hz / 100u % 10u), 0}; text_cat(t, d1); }
+            text_cat(t, "K HZ");
+        } else {
+            int_text((int32_t)hz, t);
+            text_cat(t, " HZ");
+        }
+    } else if (i == 1u) {                    /* Q: tenths */
+        int_text(ui.mel[1] / 10u, t);
+        text_cat(t, ".");
+        { char d1[2] = {(char)('0' + ui.mel[1] % 10u), 0}; text_cat(t, d1); }
+    } else
+        int_text(ui.mel[i], t);
+    app_say(N[i], t);
+    ui.redraw = 1;
 }
 static void spk_knob(uint32_t i, int32_t d)   /* GLO SPEAKER's K1..K4: BASS+ LEVEL, DRIVE, TUNE, KICK (kept with SAVE) */
 {
@@ -831,7 +922,7 @@ static void spk_knob(uint32_t i, int32_t d)   /* GLO SPEAKER's K1..K4: BASS+ LEV
     set_dirty = 1;
 }
 static void glo_turn(int32_t d)          /* SELECT: SPEAKER's EQ (FLAT, BASS+, OFF, held at the ends; the speaker alone, at
-                                          * once); on MIDI and GLOBAL nothing but the page said again */
+                                          * once); on MIDI and GLOBAL nothing but the page said again (SYNTH's: LEVEL) */
 {
     if (ui.glo == GLO_SPK) {
         set.spk = (uint8_t)sc_art_clamp((int32_t)set.spk + (d > 0 ? 1 : -1), 0, NSPK - 1);
@@ -842,10 +933,14 @@ static void glo_turn(int32_t d)          /* SELECT: SPEAKER's EQ (FLAT, BASS+, O
 static void glo_knob(uint32_t i, int32_t d)   /* K1..K4 on MIDI and GLOBAL */
 {
     if (ui.glo == GLO_GLOBAL) {
-        if (i != 0u)
+        if (i == 0u) {
+            set.tips_off ^= 1u;              /* BOOT TIPS: any detent flips it */
+            app_say("BOOT TIPS", set.tips_off ? "OFF" : "ON");
+        } else if (i == 1u) {
+            set.usb_off ^= 1u;               /* USB AUDIO IN: any detent flips it (the main loop follows: usb_in_poll) */
+            app_say("USB AUDIO IN", set.usb_off ? "OFF" : "ON");
+        } else
             return;
-        set.tips_off ^= 1u;                  /* BOOT TIPS: any detent flips it */
-        app_say("BOOT TIPS", set.tips_off ? "OFF" : "ON");
     } else if (i < GLO_CHANS) {
         set.chan[GLO_TRACK[i]] = chan_step(set.chan[GLO_TRACK[i]], d, 1);
         route_post();
@@ -1299,6 +1394,8 @@ static void bt_scrub_sync(void)
     sc_eng.scrub.duck = (uint8_t)sc_hold_duck(&bt_hold);
 }
 #endif
+static int intro_on(void);
+static int intro_button(void);
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
@@ -1314,7 +1411,7 @@ static void input(void)
         uint32_t bit = 1u << k, v;
         int32_t note = 53 + (int32_t)k + 12 * set.octave;
         if ((keys & bit) && !(ui.keys & bit)) {
-            v = touch_vel(k);
+            v = vel_curve(touch_vel(k));
             ui.vel[k] = (uint8_t)v;
             ui.prs[k] = 0;
             ui.last_key = (int32_t)k;
@@ -1324,15 +1421,18 @@ static void input(void)
             ui.prs[k] = 0;
             note_off(note);
             plat_midi_send(0x08u | 0x80u << 8 | (uint32_t)note << 16, TO_USB | TO_BLE);
-        } else if ((keys & bit) && touch_pressure(k) != ui.prs[k]) {   /* pressure: poly aftertouch */
+        } else if ((keys & bit) && touch_pressure(k) != ui.prs[k]) {   /* pressure: poly aftertouch, the melodica's breath */
             ui.prs[k] = touch_pressure(k);
             ui.redraw = 1;
+            key_post(SC_EV_POLY_AT, note, ui.prs[k]);
             plat_midi_send(0x0Au | 0xA0u << 8 | (uint32_t)note << 16 | (uint32_t)ui.prs[k] << 24, TO_USB | TO_BLE);
         }
     }
     for (k = 0; k < NB; k++) {               /* a button pressed: its name, and what it does here */
         uint32_t bit = 1u << k;
         if (!(btn & bit) || (ui.btn & bit))
+            continue;
+        if (intro_on() && intro_button())   /* the opening scene: any button its own (on to the title, READY, HOME) */
             continue;
         ui.touch_t = plat_ms() | 1u;         /* HOME: Player1 pushes a button */
         if (k == B_SAVE) {                   /* any screen: a second's hold saves; a tap (at release) the preset bank */
@@ -1438,10 +1538,8 @@ static void input(void)
             ui.fx = ui.kill = ui.mix = 0;
             ui.redraw = 1;
             glo_say();
-        } else if (k == B_OCTDN)
-            octave_step(-1);
-        else if (k == B_OCTUP)
-            octave_step(1);
+        } else if ((k == B_OCTDN || k == B_OCTUP) && ui.glo == GLO_SYN)   /* the octave: GLO SYNTH's alone */
+            octave_step(k == B_OCTUP ? 1 : -1);
         else if (k == B_REC && ui.glo && FM1B_BLE)
             ui.rec_t = plat_ms();                /* a GLO page: Bluetooth's (a press a device; a 1 s hold on / off) */
         else if (k == B_REC)
@@ -1542,7 +1640,7 @@ static void input(void)
             }
         }
     }
-    for (k = 0; k < NE; k++) {               /* an encoder turned: its count; PRESET also changes the wave */
+    for (k = 0; k < NE; k++) {               /* an encoder turned: its count */
         char t[12];
         if ((e = plat_enc((int)k)) == 0)
             continue;
@@ -1602,8 +1700,16 @@ static void input(void)
             rv_type_turn(e);
         } else if (ui.fx == FX_REVERB && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* REVERB: its band-pass */
             bp_turn(1, k == EN_ALGO, e);
+        } else if (k == EN_SELECT && ui.glo == GLO_SYN) {   /* GLO SYNTH: SELECT the melodica's LEVEL */
+            mel_knob(SC_MELO_LEVEL, e);
         } else if (k == EN_SELECT && ui.glo) {
             glo_turn(e);
+        } else if (ui.glo == GLO_SYN && k == EN_K4) {   /* ...K4 the keys' VELOCITY (kept with the settings) */
+            set.vel1 = (uint8_t)((uint32_t)sc_art_clamp((int32_t)vcurve() + (e > 0 ? 1 : -1), 0, NVC - 1) ^ VC_NORMAL);
+            set_dirty = 1;
+            app_say("VELOCITY", VC_NAME[vcurve()]);
+        } else if (ui.glo == GLO_SYN && k >= EN_K1 && k <= EN_K3) {   /* ...K1..K3 FILTER FREQ, Q, BREATH */
+            mel_knob(k - EN_K1, e);
         } else if (ui.glo == GLO_SPK && k >= EN_K1 && k <= EN_K4) {   /* GLO SPEAKER: BASS+'s knobs */
             spk_knob(k - EN_K1, e);
         } else if (ui.glo && k >= EN_K1 && k <= EN_K4) {   /* GLO MIDI: the channels; GLOBAL: K1 BOOT TIPS */
@@ -1611,11 +1717,6 @@ static void input(void)
         } else if (k == EN_ALGO && FM1B_BLE_CENTRAL && ui.looking) {
             btdev_choose(btdev_pick() + e);
             ble_device_say();
-        } else if (k == EN_PRESET) {
-            set.wave ^= 1u;
-            set_dirty = 1;
-            wave_post();
-            app_say("WAVE", WAVE_NAME[set.wave]);
         } else {
             int_text(ui.turns[k], t);
             app_say(ENC_NAME[k], t);
@@ -1623,6 +1724,8 @@ static void input(void)
     }
     if (keys != ui.keys || btn != ui.btn)
         ui.redraw = 1;
+    if (keys != ui.keys)                     /* HOME: Player1 plays the melodica while they play */
+        ui.keys_t = plat_ms() | 1u;
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);                            /* the unlit buttons glow, readable in the dark */
@@ -1657,7 +1760,7 @@ static void meter_strip(uint32_t now)
     cv_begin(240, 6, C_BLACK);
     if (!ui.page && ui.home_up)          /* HOME: its backdrop's rows, dimmed under the meter as under the header (the
                                           * stage's art has none: black there) */
-        sc_home_sky(cv_px, (sc_art_rect){0, SC_ART_MTR0, 240, SC_ART_MTR1}, SC_ART_PAL_DIM);
+        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, SC_ART_MTR0, 240, SC_ART_MTR1}, SC_ART_PAL_DIM);
     cv_rect(MTR_X, 3, (int32_t)MTR_W, 1, C_LINE);                     /* the track */
     if (sc_mon.bar_px)                                                  /* the output's RMS */
         cv_rect(MTR_X, 2, (int32_t)sc_mon.bar_px, 3, MTR_C[sc_mon.colour]);
@@ -1678,14 +1781,15 @@ static void header(uint32_t now)
     if (ui.page && ui.stage)                 /* the stage's sky, dimmed under the text (its meter rows black: not in its art) */
         sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, 32}, SC_ART_PAL_DIM);
     else if (!ui.page && ui.home_up)         /* HOME: the clearing's rows above the scene, dimmed the same */
-        sc_home_sky(cv_px, (sc_art_rect){0, 0, 240, 32}, SC_ART_PAL_DIM);
+        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, 0, 240, 32}, SC_ART_PAL_DIM);
     if (now < ui.msg_until) {
         x = cv_text(10, 6, &FONT_B, ui.msg[0], C_WHITE);
         cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
     } else {
         x = cv_text(10, 6, &FONT_B, APP_NAME, C_WHITE);
-        if (note >= 0) {                     /* the note, and the last key's velocity over its pressure */
-            note_name(note, t);
+        if (note >= 0) {                     /* the note (or the keys' chord), and the last key's velocity over its pressure */
+            if (!keys_chord(t))
+                note_name(note, t);
             x = cv_text(x + 6, 6, &FONT_B, t, C_HI);
             if (ui.keys >> ui.last_key & 1u) {
                 char n[16] = "V ";
@@ -1996,8 +2100,8 @@ static void status_lines(int32_t y, uint32_t pct)
     octave_text(t);
     cv_text(4, y, &FONT_XS, "OCT", C_GRAY);
     cv_text(30, y, &FONT_XS, t, C_HI);
-    cv_text(64, y, &FONT_XS, "PRESET", C_GRAY);
-    cv_text(112, y, &FONT_XS, WAVE_NAME[set.wave], C_HI);
+    cv_text(64, y, &FONT_XS, "SYNTH", C_GRAY);
+    cv_text(112, y, &FONT_XS, "MELODICA", C_HI);
     if (midi_count) {                        /* the last MIDI message in, and where from */
         static const char *const PORT[NPORTS] = {"USB", "BLE", "TRS"};
         static const char HEX[] = "0123456789ABCDEF";
@@ -2062,7 +2166,7 @@ static void pop_bg(sc_art_rect r)        /* the scene under it: the canvas start
         return;
     }
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
-    sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
+    sc_home_draw(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL);
 }
 static int32_t pop_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c, uint16_t shadow)
 {
@@ -2451,7 +2555,7 @@ static void home_band(void)              /* the next band of what is pending */
         r.y1 = 240 - ui.tips_vis;
     }
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
-    sc_home_draw(cv_px, r, ui.home_pos, SC_ART_PAL);
+    sc_home_draw(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL);
     pop_into(r);                             /* the popup's parts stay on top of the scene's bands */
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
@@ -2463,6 +2567,7 @@ static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its 
     home_band();
 }
 #define HOME_TOUCH_MS 1000u
+#define HOME_KEYS_MS 1000u                /* the keys let go this long: Player1 lowers the melodica */
 static void home_turn(uint32_t now)      /* each pass: a pending band, or Player1's next step (art.h sc_home_next) */
 {
     if (!home_on() || !ui.home_up)
@@ -2471,12 +2576,13 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or Player
         home_band();
     else {                                   /* the tempo: the engine clock's (the audio's under BPM SYNC FOLLOW / AUTO) */
         const int aud = sc_ok && sc_engine_audible(&sc_eng), tch = ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS;
-        const uint32_t loop = sc_home_loop_at(ui.home_pos, sc_eng.clock.tick, aud, tch);
+        const int kys = ui.keys || (ui.keys_t && now - ui.keys_t < HOME_KEYS_MS);   /* the keys played: the melodica */
+        const uint32_t loop = sc_home_loop_at(ui.home_pos, sc_eng.clock.tick, aud, tch || kys);
         if (loop < SC_HOME_SEQ_LEN) {        /* a loop playing on: its step on the beat */
             if (loop != ui.home_pos)
                 home_step(loop, now);
         } else if ((int32_t)(now - ui.home_due) >= 0) {
-            const uint32_t to = sc_home_next(ui.home_pos, aud, tch, &ui.home_held);
+            const uint32_t to = sc_home_next_k(ui.home_pos, aud, tch, kys, &ui.home_held);
             if (to != ui.home_pos)
                 home_step(to, now);
             ui.home_due = now + sc_home_due_ms(ui.home_pos, sc_eng.clock.bpm_x100);   /* (the walk-in at its own pace) */
@@ -2495,6 +2601,353 @@ static void home_draw(uint32_t now)       /* the scene fills the screen under th
         ui.home_pend = (sc_art_rect){0, SC_ART_TOP, 240, SC_ART_TOP + (int32_t)SC_HOME_BG_H};
         header(now);                         /* (draw() drew it before the scene was up: black under it; now its sky) */
         home_band();
+    }
+}
+
+/* ------------------------------------------------------------ the opening scene --- */
+/* Once a power-on, after the boot screen (app_splash: black, BOOT's backdrop unpacked): the forest lit from the left
+ * fades in from black (IN_FADE), then the scene starts: Player1 walks in
+ * from the bottom left, off the screen, to its centre (WALK_NE), turns to face us (TURN_W), stands two loops (IDLE:
+ * HOME's STANDING), raises the melodica (RAISE) and plays the theme facing the trees (PLAY looped; ui/boot_theme.h on
+ * the melodica, as its keys play it). Its last note done: an iris closes on Player1, black, then the title: DUB and
+ * CLASH slammed in (a flash, the screen shaken), a shine across them, READY PLAYER 1 (the clash page's callout) and
+ * PRESS ANY BUTTON, waiting, the screen tinted in reggae's red, gold and green (faint) with a stripe of them under the name. A button: HOME wiped in from the right, its walk-in from there. A button during the scene
+ * jumps to the title; during the title's slam, to READY. The keys play as ever. The host simulator starts it only on
+ * "intro" (the tests' boot: HOME at once). Drawn from home_mem (BOOT's backdrop and clip; the title's masks in the
+ * clip buffer), full-screen frames in bands of 120 rows. */
+#include "ui/boot_theme.h"
+enum { IN_OFF, IN_FADE, IN_WALK, IN_TURN, IN_IDLE, IN_RAISE, IN_PLAY, IN_IRIS, IN_BLACK, IN_TITLE, IN_READY, IN_WIPE };
+#define IN_AX 120                /* Player1's anchor at the centre (its 192 px canvas's centre: the feet ~58 px under it) */
+#define IN_AY 150
+#define IN_AX0 (-62)             /* ...and off the screen at the bottom left, the walk's first */
+#define IN_AY0 256
+#define IN_WALK_STEPS 24u
+#define IN_FADE_MS 900u
+#define IN_IRIS_MS 900u
+#define IN_BLACK_MS 450u
+#define IN_TAIL_MS 700u          /* the theme's last event to the iris (the melodica's release) */
+#define IN_WIPE_MS 480u
+#define IN_FRAME_MS 30u          /* a full-screen frame at most this often (iris, title, wipe) */
+#define TL_P 3                   /* the title's outline: 2 px black, then 1 px red (mask px) */
+#define TL_LAND 260u             /* a word's slam: from 4x to its size, ms */
+#define TL_IN1 420u              /* CLASH's start (DUB's at 0) */
+#define TL_SHINE 1050u
+#define TL_SHINE_MS 520u
+#define TL_READY 1650u
+#define TL_SETTLE 1900u
+#define TL_SHINE_EVERY 3200u     /* READY: the shine again */
+static const uint16_t IN_STEP_MS[IN_PLAY + 1] = {0, 0, 110, 120, 220, 150, 120};
+static const uint8_t IN_FIRST[IN_PLAY + 1] = {0, SC_BOOT_WALK_NE, SC_BOOT_WALK_NE, SC_BOOT_TURN_W, SC_BOOT_IDLE, SC_BOOT_RAISE, SC_BOOT_PLAY};
+static const uint8_t IN_STEPS[IN_PLAY + 1] = {0, 1, IN_WALK_STEPS, 5, 8, 5, 9};   /* (IDLE: two loops of 4; PLAY loops) */
+static const uint8_t IN_LOOP[IN_PLAY + 1] = {1, 1, 5, 5, 4, 5, 9};
+typedef struct { int16_t w, h; uint16_t off; int32_t s, cy; } tl_word;   /* a mask (home_mem.clip + off), its size (q8), centre row */
+static struct {
+    uint8_t ph, k, f, said;      /* phase; its step; the frame shown (SC_BOOT_FRAME); READY's callout posted */
+    uint8_t held[16];            /* the theme's notes sounding */
+    uint16_t th_i;               /* the theme's next event */
+    int32_t ax, ay, edge, iris;  /* the anchor; the wipe's edge (HOME right of it); the iris's radius */
+    uint32_t t0, due, th_t, drawn;   /* the phase's start; the next step; the next event's time; the last full frame */
+    tl_word w[2];
+    uint16_t lut[2][80];         /* a word's fill colour by mask row (panel order) */
+    int32_t ready_y, press_y, logo_y0, logo_y1;
+} in;
+
+static void intro_notes_off(void)
+{
+    for (uint32_t n = 0; n < 128u; n++)
+        if (in.held[n >> 3] >> (n & 7u) & 1u) key_post(SC_EV_NOTE_OFF, (int32_t)n, 0);
+    memset(in.held, 0, sizeof in.held);
+}
+static void intro_theme(uint32_t now)   /* the theme's events that are due, to the melodica (as its keys post them) */
+{
+    while (in.th_i < SC_THEME_LEN && (int32_t)(now - in.th_t) >= 0) {
+        const sc_theme_ev *e = &SC_THEME[in.th_i];
+        const uint8_t n = e->note & 127u, bit = (uint8_t)(1u << (n & 7u));
+        if (e->type == 0x90u) { key_post(SC_EV_NOTE_ON, n, e->val); in.held[n >> 3] |= bit; }
+        else if (e->type == 0x80u) { key_post(SC_EV_NOTE_OFF, n, 0); in.held[n >> 3] &= (uint8_t)~bit; }
+        else if (e->type == 0xA0u) key_post(SC_EV_POLY_AT, n, e->val);
+        if (++in.th_i < SC_THEME_LEN) in.th_t += SC_THEME[in.th_i].dt;
+    }
+}
+static void intro_iris_rows(sc_art_rect b)   /* the band's pixels outside the iris to black */
+{
+    const int32_t cx = in.ax, cy = in.ay - 40, r2 = in.iris * in.iris, w = b.x1 - b.x0;
+    for (int32_t y = b.y0; y < b.y1; y++) {
+        uint16_t *row = cv_px + (y - b.y0) * w;
+        const int32_t dy = y - cy, q = r2 - dy * dy;
+        const int32_t h = q > 0 ? (int32_t)fm_sqrtf((float)q) : -1;
+        for (int32_t x = b.x0; x < b.x1; x++)
+            if (x < cx - h || x > cx + h) row[x - b.x0] = 0;
+    }
+}
+static void intro_paint(sc_art_rect r, int iris, const uint16_t *pal)   /* the scene in r (clipped to the screen), in bands */
+{
+    if (r.x0 < 0) r.x0 = 0;
+    if (r.y0 < 0) r.y0 = 0;
+    if (r.x1 > 240) r.x1 = 240;
+    if (r.y1 > 240) r.y1 = 240;
+    if (r.x0 >= r.x1 || r.y0 >= r.y1) return;
+    const int32_t w = r.x1 - r.x0, hb = 28800 / w > 120 ? 120 : 28800 / w;
+    for (int32_t y = r.y0; y < r.y1; y += hb) {
+        const sc_art_rect b = {r.x0, y, r.x1, y + hb < r.y1 ? y + hb : r.y1};
+        cv_begin((uint32_t)w, (uint32_t)(b.y1 - b.y0), C_BLACK);
+        sc_boot_draw(&home_mem, cv_px, b, in.f, in.ax, in.ay, pal);
+        if (iris) intro_iris_rows(b);
+        cv_blit((uint32_t)b.x0, (uint32_t)b.y0);
+    }
+}
+static void intro_pose(void)            /* the step's frame and anchor */
+{
+    in.f = (uint8_t)(IN_FIRST[in.ph] + in.k % IN_LOOP[in.ph]);
+    if (in.ph <= IN_WALK) {              /* (the fade: the walk's first, off the screen) */
+        in.ax = IN_AX0 + (IN_AX - IN_AX0) * in.k / (int32_t)(IN_WALK_STEPS - 1u);
+        in.ay = IN_AY0 + (IN_AY - IN_AY0) * in.k / (int32_t)(IN_WALK_STEPS - 1u);
+    } else
+        in.ax = IN_AX, in.ay = IN_AY;
+}
+
+/* the title: each word FONT_L's, as a mask (0 clear, 1 the red ring, 2 the black outline, 3 the fill, 4 its top
+ * edge, lit), drawn scaled (q8) through its centre */
+static void title_init(void)
+{
+    static const char *const WORD[2] = {"DUB", "CLASH"};
+    uint32_t off = 0;
+    for (uint32_t i = 0; i < 2u; i++) {
+        const int32_t tw = text_w(&APP_BIG_FONT, WORD[i]) + 4, th = APP_BIG_FONT.h + 4;
+        int32_t x0 = tw, y0 = th, x1 = -1, y1 = -1, x, y;
+        cv_begin((uint32_t)tw, (uint32_t)th, C_BLACK);
+        cv_text(2, 2, &APP_BIG_FONT, WORD[i], C_WHITE);
+        for (y = 0; y < th; y++)
+            for (x = 0; x < tw; x++)
+                if ((swap16(cv_px[y * tw + x]) >> 5 & 63u) >= 32u) {
+                    if (x < x0) x0 = x;
+                    if (x > x1) x1 = x;
+                    if (y < y0) y0 = y;
+                    if (y > y1) y1 = y;
+                }
+        if (x1 < 0) { in.w[i].w = 0; continue; }
+        const int32_t mw = x1 - x0 + 1 + 2 * TL_P, mh = y1 - y0 + 1 + 2 * TL_P;
+        uint8_t *m = home_mem.clip + off;
+        if (off + (uint32_t)(mw * mh) > sizeof home_mem.clip || mh > 80) { in.w[i].w = 0; continue; }
+        memset(m, 0, (size_t)(mw * mh));
+        for (y = y0; y <= y1; y++)
+            for (x = x0; x <= x1; x++)
+                if ((swap16(cv_px[y * tw + x]) >> 5 & 63u) >= 32u) m[(y - y0 + TL_P) * mw + x - x0 + TL_P] = 3;
+        for (y = 0; y < mh; y++)              /* the outline: black within 2, red at 3 (a rounded reach) */
+            for (x = 0; x < mw; x++) {
+                if (m[y * mw + x] >= 3u) { if (y && m[(y - 1) * mw + x] < 3u) m[y * mw + x] = 4; continue; }
+                int32_t best = 99;
+                for (int32_t dy = -TL_P; dy <= TL_P; dy++)
+                    for (int32_t dx = -TL_P; dx <= TL_P; dx++) {
+                        const int32_t yy = y + dy, xx = x + dx, d = dx * dx + dy * dy;
+                        if (yy >= 0 && yy < mh && xx >= 0 && xx < mw && m[yy * mw + xx] >= 3u && d < best) best = d;
+                    }
+                m[y * mw + x] = best <= 5 ? 2u : best <= 10 ? 1u : 0u;
+            }
+        in.w[i].w = (int16_t)mw, in.w[i].h = (int16_t)mh, in.w[i].off = (uint16_t)off;
+        off += (uint32_t)(mw * mh);
+        for (y = 0; y < mh && y < 80; y++) {  /* the fill: pale gold at the top, orange, red at the foot */
+            const int32_t u = (y - TL_P) * 256 / (mh - 2 * TL_P > 1 ? mh - 2 * TL_P : 1), v = u < 0 ? 0 : u > 255 ? 255 : u;
+            int32_t r, g, b;
+            if (v < 120) r = 255, g = 248 - (248 - 196) * v / 120, b = 150 - 150 * v / 120;
+            else r = 255 - 40 * (v - 120) / 135, g = 196 - 170 * (v - 120) / 135, b = 24 * (v - 120) / 135;
+            in.lut[i][y] = swap16(RGB(r, g, b));
+        }
+    }
+    home_mem.clip_at = 0;                    /* (the clip buffer is the masks' now) */
+    const int32_t cw = in.w[1].w ? in.w[1].w : 1;
+    in.w[1].s = (224 << 8) / cw;             /* CLASH across the screen; DUB as large */
+    in.w[0].s = in.w[1].s;
+    const int32_t hd = in.w[0].h * in.w[0].s >> 8, hc = in.w[1].h * in.w[1].s >> 8, top = 22;
+    in.w[0].cy = top + hd / 2;
+    in.w[1].cy = top + hd - (TL_P * in.w[1].s >> 8) + hc / 2;
+    in.logo_y0 = top;
+    in.logo_y1 = top + hd + hc;
+    in.ready_y = in.logo_y1 + 14;
+    in.press_y = in.ready_y + FONT_B.h + 10;
+}
+static void title_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)   /* outlined in black */
+{
+    static const int8_t O[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+    for (uint32_t k = 0; k < 8u; k++) cv_text(x + O[k][0] * 2, y + O[k][1] * 2, f, s, C_BLACK);
+    cv_text(x, y, f, s, c);
+}
+/* the title at t ms (shine: ms into a shine, or past it), rows y0..y1 of the screen */
+static void title_paint(uint32_t t, uint32_t shine, int32_t y0, int32_t y1)
+{
+    static const uint32_t LAND[2] = {TL_LAND, TL_IN1 + TL_LAND};
+    const uint16_t RING = swap16(RGB(210, 0, 40)), LIT = swap16(RGB(255, 255, 230)), SHINE = 0xFFFFu;
+    int32_t dx = 0, dy = 0;
+    int flash = 0;
+    for (uint32_t i = 0; i < 2u; i++)
+        if (t >= LAND[i] && t < LAND[i] + TL_LAND) {   /* landed: a flash, then the screen shaken, dying away */
+            const int32_t amp = 6 * (int32_t)(LAND[i] + TL_LAND - t) / (int32_t)TL_LAND;
+            flash |= t < LAND[i] + 50u;
+            dx = ((int32_t)(t / 30u * 7u % 3u) - 1) * amp, dy = ((int32_t)(t / 30u * 5u % 3u) - 1) * amp;
+        }
+    for (int32_t y = y0; y < y1; y += 120) {
+        const int32_t h = y + 120 < y1 ? 120 : y1 - y;
+        cv_begin(240, (uint32_t)h, flash ? C_WHITE : C_BLACK);
+        if (!flash && t > TL_READY) {        /* READY: a faint red, gold, green from the top down, faded in */
+            static const uint8_t TINT[3][3] = {{34, 6, 9}, {30, 24, 4}, {4, 26, 11}};
+            const int32_t a = t >= TL_SETTLE ? 256 : (int32_t)((t - TL_READY) * 256u / (TL_SETTLE - TL_READY));
+            for (int32_t r = 0; r < h; r++) {
+                const int32_t u = (y + r) * 512 / 240, j = u < 256 ? 0 : 1, f = u - 256 * j;
+                int32_t c[3];
+                for (int32_t k = 0; k < 3; k++) c[k] = (TINT[j][k] * (256 - f) + TINT[j + 1][k] * f) >> 8, c[k] = c[k] * a >> 8;
+                const uint16_t v = swap16(RGB(c[0], c[1], c[2]));
+                for (int32_t x = 0; x < 240; x++) cv_px[r * 240 + x] = v;
+            }
+        }
+        for (uint32_t i = 0; i < 2u; i++) {
+            const tl_word *w = &in.w[i];
+            const uint32_t t_in = i ? TL_IN1 : 0u;
+            if (!w->w || t < t_in) continue;
+            const int32_t e = t >= t_in + TL_LAND ? 256 : (int32_t)((t - t_in) * 256u / TL_LAND), q = 256 - e;
+            const int32_t s = w->s + (3 * w->s * (q * q >> 8) >> 8);   /* 4x down to 1x, landing fast */
+            const int32_t step = (256 << 16) / s, cx = 120 + dx, cy = w->cy + dy;
+            const uint8_t *m = home_mem.clip + w->off;
+            const int32_t sp = shine < TL_SHINE_MS ? (int32_t)shine * (w->w + w->h + 12) / (int32_t)TL_SHINE_MS - w->h - 6 : -999;
+            for (int32_t r = 0; r < h; r++) {
+                const int32_t my = (((y + r - cy) * step) >> 16) + w->h / 2;
+                if (my < 0 || my >= w->h) continue;
+                uint16_t *row = cv_px + r * 240;
+                const uint8_t *mr = m + my * w->w;
+                int32_t mx_q = (0 - cx) * step + (w->w / 2 << 16);
+                for (int32_t x = 0; x < 240; x++, mx_q += step) {
+                    const int32_t mx = mx_q >> 16;
+                    if (mx_q < 0 || mx >= w->w) continue;
+                    const uint32_t v = mr[mx];
+                    if (!v) continue;
+                    if (v >= 3u && mx + (w->h - my) >= sp && mx + (w->h - my) < sp + 6) row[x] = SHINE;
+                    else row[x] = v == 1u ? RING : v == 2u ? 0u : v == 4u ? LIT : in.lut[i][my];
+                }
+            }
+        }
+        if (t >= TL_READY) {
+            const int32_t sy = in.logo_y1 + 3 - y;   /* the stripe under the name: red, gold, green */
+            cv_rect(50, sy, 140, 2, RGB(200, 20, 40));
+            cv_rect(50, sy + 2, 140, 2, RGB(240, 190, 20));
+            cv_rect(50, sy + 4, 140, 2, RGB(20, 150, 60));
+            static const char READY[] = "READY PLAYER 1", PRESS[] = "PRESS ANY BUTTON";
+            title_text((240 - text_w(&FONT_B, READY)) / 2, in.ready_y - y, &FONT_B, READY, C_WHITE);
+            if (!(in.ph == IN_READY && in.k)) title_text((240 - text_w(&FONT_B, PRESS)) / 2, in.press_y - y, &FONT_B, PRESS, RGB(255, 210, 40));
+        }
+        cv_blit(0, (uint32_t)y);
+    }
+}
+
+static void intro_go(uint32_t ph, uint32_t now)
+{
+    in.ph = (uint8_t)ph, in.k = 0, in.t0 = now, in.due = now + (ph <= IN_PLAY ? IN_STEP_MS[ph] : 0u), in.drawn = now - IN_FRAME_MS;
+    if (ph >= IN_WALK && ph <= IN_PLAY) {
+        const sc_art_rect was = sc_boot_box(in.f, in.ax, in.ay);
+        intro_pose();
+        intro_paint(sc_art_join(was, sc_boot_box(in.f, in.ax, in.ay)), 0, SC_ART_PAL);
+    }
+    if (ph == IN_PLAY) { in.th_i = 0; in.th_t = now + SC_THEME[0].dt; }
+    if (ph == IN_BLACK) { intro_notes_off(); lcd_fill(0, 0, 240, 240, C_BLACK); }
+    if (ph == IN_TITLE) title_init();
+    if (ph == IN_WIPE) in.edge = 240;
+}
+static void intro_start(uint32_t now)   /* from black: the backdrop fades in (intro_frame), then the walk */
+{
+    in.ph = IN_FADE, in.k = 0, in.said = 0, in.t0 = now, in.drawn = now - IN_FRAME_MS;
+    memset(in.held, 0, sizeof in.held);
+    intro_pose();
+    lcd_fill(0, 0, 240, 240, C_BLACK);
+}
+static void intro_fade(uint32_t a)      /* the scene whole, its colours at a / 256 of their own */
+{
+    uint16_t pal[16];
+    for (uint32_t i = 0; i < 16u; i++) {
+        const uint32_t v = swap16(SC_ART_PAL[i]);
+        pal[i] = swap16(((v >> 11) * a >> 8) << 11 | (((v >> 5) & 63u) * a >> 8) << 5 | ((v & 31u) * a >> 8));
+    }
+    intro_paint((sc_art_rect){0, 0, 240, 240}, 0, pal);
+}
+static void intro_wipe_strip(int32_t x0, int32_t x1)   /* HOME in columns x0..x1 (its sky dimmed), the edge's bar at x0 */
+{
+    if (x1 > 240) x1 = 240;
+    if (x0 < 0) x0 = 0;
+    if (x0 >= x1) return;
+    for (int32_t y = 0; y < 240; y += 120) {
+        const sc_art_rect r = {x0, y, x1, y + 120};
+        cv_begin((uint32_t)(x1 - x0), 120, C_BLACK);
+        sc_home_draw(&home_mem, cv_px, r, 0, SC_ART_PAL);
+        if (!y) sc_home_sky(&home_mem, cv_px, (sc_art_rect){x0, 0, x1, (int32_t)SC_HOME_SKY_H}, SC_ART_PAL_DIM);
+        if (x0 > 0) cv_rect(0, 0, 3, 120, RGB(255, 210, 40));
+        cv_blit((uint32_t)x0, (uint32_t)y);
+    }
+}
+static int intro_button(void)           /* a button while it runs: on to the title, to READY, or HOME */
+{
+    const uint32_t now = plat_ms();
+    if (in.ph <= IN_IRIS) intro_go(IN_BLACK, now - IN_BLACK_MS / 2u);
+    else if (in.ph == IN_TITLE) in.t0 = now - TL_SETTLE;
+    else if (in.ph == IN_READY) intro_go(IN_WIPE, now);
+    return 1;
+}
+static int intro_on(void) { return in.ph != IN_OFF; }
+static void intro_frame(uint32_t now)
+{
+    const uint32_t t = now - in.t0;
+    if (in.ph == IN_FADE) {                  /* from black, eased in; whole, the walk starts */
+        if (now - in.drawn < IN_FRAME_MS) return;
+        in.drawn = now;
+        if (t >= IN_FADE_MS) { intro_paint((sc_art_rect){0, 0, 240, 240}, 0, SC_ART_PAL); intro_go(IN_WALK, now); return; }
+        const uint32_t e = t * 256u / IN_FADE_MS;
+        intro_fade(e * e >> 8);
+        return;
+    }
+    if (in.ph >= IN_WALK && in.ph <= IN_PLAY && (int32_t)(now - in.due) >= 0) {   /* the scene: Player1's next step, its box redrawn */
+        const sc_art_rect was = sc_boot_box(in.f, in.ax, in.ay);
+        in.due = now + IN_STEP_MS[in.ph];
+        if (in.ph < IN_PLAY && in.k + 1u >= IN_STEPS[in.ph]) { intro_go(in.ph + 1u, now); return; }
+        in.k = (uint8_t)(in.ph == IN_PLAY ? (in.k + 1u) % IN_STEPS[IN_PLAY] : in.k + 1u);
+        intro_pose();
+        intro_paint(sc_art_join(was, sc_boot_box(in.f, in.ax, in.ay)), 0, SC_ART_PAL);
+    }
+    if (in.ph == IN_PLAY) {
+        intro_theme(now);
+        if (in.th_i >= SC_THEME_LEN && (int32_t)(now - in.th_t) >= (int32_t)IN_TAIL_MS) { in.ph = IN_IRIS; in.t0 = now; }
+        return;
+    }
+    if (in.ph == IN_IRIS) {
+        if (now - in.drawn < IN_FRAME_MS) return;
+        in.drawn = now;
+        if (t >= IN_IRIS_MS) { intro_go(IN_BLACK, now); return; }
+        const int32_t q = 256 - (int32_t)(t * 256u / IN_IRIS_MS);
+        in.iris = 176 * (q * q >> 8) >> 8;   /* fast, then slowing onto Player1 */
+        if ((int32_t)(now - in.due) >= 0) { in.due = now + IN_STEP_MS[IN_PLAY]; in.k = (uint8_t)((in.k + 1u) % 9u); in.f = (uint8_t)(SC_BOOT_PLAY + in.k); }
+        intro_paint((sc_art_rect){0, 0, 240, 240}, 1, SC_ART_PAL);
+    } else if (in.ph == IN_BLACK) {
+        if (t >= IN_BLACK_MS) intro_go(IN_TITLE, now);
+    } else if (in.ph == IN_TITLE) {
+        if (now - in.drawn < IN_FRAME_MS) return;
+        in.drawn = now;
+        if (t >= TL_READY && !in.said) { in.said = 1; callout_post(SC_CALL_READY, 1); }
+        title_paint(t > TL_SETTLE ? TL_SETTLE : t, t - TL_SHINE, 0, 240);
+        if (t >= TL_SETTLE) { in.ph = IN_READY; in.t0 = now; in.k = 0; }
+    } else if (in.ph == IN_READY) {      /* PRESS ANY BUTTON blinking; the shine now and then */
+        const uint32_t blink = t / 500u & 1u, sh = t % TL_SHINE_EVERY;
+        if (sh < TL_SHINE_MS + IN_FRAME_MS && t >= TL_SHINE_EVERY && now - in.drawn >= IN_FRAME_MS) {
+            in.drawn = now;
+            title_paint(TL_SETTLE, sh, in.logo_y0 - 4, in.logo_y1 + 4);
+        }
+        if (blink != in.k) { in.k = (uint8_t)blink; title_paint(TL_SETTLE, TL_SHINE_MS, in.press_y - 4, in.press_y + FONT_B.h + 6); }
+    } else if (in.ph == IN_WIPE) {
+        if (now - in.drawn < 16u) return;
+        in.drawn = now;
+        const int32_t e = t >= IN_WIPE_MS ? 256 : (int32_t)(t * 256u / IN_WIPE_MS), q = 256 - e;
+        const int32_t edge = (240 * (q * q >> 8)) >> 8;   /* fast off the right, slowing to the left edge */
+        intro_wipe_strip(edge, in.edge + 3);
+        in.edge = edge;
+        if (e >= 256) {                      /* HOME: painted whole as ever (its header, the walk-in from here) */
+            in.ph = IN_OFF;
+            ui.home_up = 0;
+            ui.redraw = 1;
+        }
     }
 }
 
@@ -2580,22 +3033,22 @@ typedef __typeof__(set.fx) fx_rec_t;
 /* a MIDI channel in a record's byte (< 128, as fx_rec_ok wants): 0..15 itself, OMNI 16, OFF 17 */
 static uint8_t pb_chan_enc(uint8_t c) { return c == SC_CHAN_OMNI ? 16u : c == SC_CHAN_OFF ? 17u : c; }
 static uint8_t pb_chan_dec(uint8_t c) { return c == 16u ? SC_CHAN_OMNI : c == 17u ? SC_CHAN_OFF : c; }
-static void glob_snap_to(fx_rec_t *f)    /* the panel's globals (OCTAVE, WAVE, GLO's channels, BPM SYNC) into a record */
+static void glob_snap_to(fx_rec_t *f)    /* the panel's globals (OCTAVE, GLO's channels, BPM SYNC) into a record */
 {
     uint32_t t;
     f->g_have = 1u;
-    f->g_oct = (uint8_t)(set.octave + 2); f->g_wave = set.wave;
+    f->g_oct = (uint8_t)(set.octave + 2); f->g_rsv = 0;
     for (t = 0; t < 4u; t++) f->g_chan[t] = pb_chan_enc(set.chan[t]);
     f->g_fchan = pb_chan_enc(set.follow_chan); f->g_ftrack = set.follow_track;
     f->g_sync = set.sync3;
 }
 static uint8_t glob_owe;                 /* a LOAD's globals set, their events still to post (pb_frame: the queue's room) */
-#define GLOB_EVENTS (1u + SC_TRACK_COUNT + 1u + 3u)   /* wave_post, route_post, bpm_sync_post */
+#define GLOB_EVENTS (SC_TRACK_COUNT + 1u + 3u)   /* route_post, bpm_sync_post */
 static void glob_apply(const fx_rec_t *f)   /* a record's globals (if it has them) into the settings; posted soon */
 {
     uint32_t t;
     if (!f->g_have) return;
-    set.octave = (int8_t)((int32_t)f->g_oct - 2); set.wave = f->g_wave;
+    set.octave = (int8_t)((int32_t)f->g_oct - 2);
     for (t = 0; t < 4u; t++) set.chan[t] = pb_chan_dec(f->g_chan[t]);
     set.follow_chan = pb_chan_dec(f->g_fchan); set.follow_track = f->g_ftrack;
     set.sync3 = f->g_sync;
@@ -2618,8 +3071,8 @@ static int fx_rec_ok(const fx_rec_t *f)   /* every knob in its range (a damaged 
     const uint8_t *b = (const uint8_t *)f;
     for (uint32_t i = 0; i < sizeof *f; i++) if (b[i] > 127u) return 0;
     return f->se_mode < SC_ECHO_MODES && f->rv_type < SC_RV_NTYPE && f->sw_mode < 3u && f->mute_mode < 3u
-        && f->vc < 2u && f->se_sync < SC_ECHO_NSYNC && f->live < 32u && f->g_have < 2u
-        && (!f->g_have || (f->g_oct <= 4u && f->g_wave <= 1u && f->g_chan[0] <= 17u && f->g_chan[1] <= 17u
+        && f->vc < 2u && f->se_sync < SC_ECHO_NSYNC && f->live < 32u && f->g_have < 2u && mel_rec_ok(f->mel)
+        && (!f->g_have || (f->g_oct <= 4u && f->g_chan[0] <= 17u && f->g_chan[1] <= 17u
                            && f->g_chan[2] <= 17u && f->g_chan[3] <= 17u && f->g_fchan <= 17u && f->g_fchan != 16u
                            && f->g_ftrack < SC_TRACK_COUNT && f->g_sync <= 3u && f->g_sync != 2u));
 }
@@ -2638,6 +3091,7 @@ static void fx_snap_to(fx_rec_t *f)     /* the UI's knobs into a record */
     f->tilt64 = ui.se_tilt ^ 64u; f->wowa64 = ui.se_wowa ^ 64u; f->flut64 = ui.se_flut ^ 64u;
     f->se_in = ui.se_in; f->se_sp = ui.se_sp; f->se_wow = ui.se_wow; f->se_sync = ui.se_sync; f->space = ui.space;
     f->live = (uint8_t)((sc_eng.pre.kill & 15u) | (sc_eng.echo.held ? 16u : 0u));   /* (as heard: the engine's) */
+    for (uint32_t i = 0; i < 4u; i++) f->mel[i] = ui.mel[i] ^ MEL_DEF[i];
     glob_snap_to(f);
 }
 static void fx_snap(void) { fx_snap_to(&set.fx); }   /* ...the saved one's (SAVE) */
@@ -2672,6 +3126,9 @@ static void fx_apply_(const fx_rec_t *to, const fx_rec_t *from)
     ui.mute_mode = to->mute_mode; ui.vc = to->vc;
     ui.se_tilt = to->tilt64 ^ 64u; ui.se_wowa = to->wowa64 ^ 64u; ui.se_flut = to->flut64 ^ 64u;
     ui.se_in = to->se_in; ui.se_sp = to->se_sp; ui.se_wow = to->se_wow; ui.se_sync = to->se_sync; ui.space = to->space;
+    if (to->g_have)                          /* the melodica (GLO SYNTH), a global: the player's records alone (an NPC's
+                                              * leaves the player's instrument as it is); all four posted (4 events) */
+        for (i = 0; i < 4u; i++) { ui.mel[i] = to->mel[i] ^ MEL_DEF[i]; mel_post(i); }
 #define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
     FX_POST(SC_CC_SPACE, ui.space, from->space);   /* (SPACE adds on top of the knobs posted after it: either order lands the same) */
     for (i = 0; i < FX_CTLS; i++) if (FX_CTL[i].cc != SC_CC_ECHO_VOL) FX_POST(FX_CTL[i].cc, ui.fxv[i], from->fxv[i]);   /* (ECHO K4: mx_echo's) */
@@ -3132,7 +3589,7 @@ static void pb_frame(void)               /* each frame: a LOAD waiting for room;
     }
     if (glob_owe && !pb_load_to && sc_evq_room(&sc_keys_q) >= GLOB_EVENTS) {   /* a LOAD's globals on the engine */
         glob_owe = 0;
-        wave_post(); route_post(); bpm_sync_post(set.sync3 ^ 3u);
+        route_post(); bpm_sync_post(set.sync3 ^ 3u);
         ui.redraw = 1;
     }
     if (pb_owe && (int32_t)(now - next) >= 0 && (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
@@ -3288,7 +3745,7 @@ static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene d
     ui.tips_dirty = 0;
     if (!ui.tips_vis) return;
     cv_begin(240, ui.tips_vis, C_BLACK);
-    sc_home_draw(cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, SC_ART_PAL_DIM);
+    sc_home_draw(&home_mem, cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, SC_ART_PAL_DIM);
     cv_text(8, 2, &FONT_XS, h->title, C_HI);
     int_text((int32_t)ui.tips_pg + 1, n); text_cat(n, "/"); int_text((int32_t)TIPS_ST[ui.tips_stage].n, m); text_cat(n, m);
     cv_text(232 - text_w(&FONT_XS, n), 2, &FONT_XS, n, C_GRAY);
@@ -3586,7 +4043,12 @@ _Static_assert(FX_CTLS == 16u, "settings_t.fx.fxv: FX_CTL's ten (a new knob: a n
 void app_ui_init(void)
 {
     touch_on(1);                             /* velocity and pressure: the keys' readings on */
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+#ifndef PLAT_HOST
+    static uint8_t booted;
+    if (!booted) intro_start(plat_ms());     /* power-on: the opening scene (a restore's screen again: not) */
+    booted = 1;
+#endif
+    if (!intro_on()) lcd_fill(0, 0, 240, 240, C_BLACK);
     ui.home_up = ui.stage_up = 0;            /* (the scene painted whole again: after a restore's screen, not black) */
     fx_load();                               /* the knobs as saved (or their defaults), posted to the engine */
     bpm_sync_post(set.sync3 ^ 3u);           /* the BPM SYNC as saved (a fresh install: AUTO) */
@@ -3611,16 +4073,21 @@ static void btin_poll(void)              /* main loop (CPU0): the CPU2 state fir
 #endif
     sc_cpu2_poll(&sc_cpu2_st);           /* the same thread as the CPU0 feed: no handoff inside a write */
     sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);
-    {   /* v2 source state: the computer's USB audio (usb_audio_out, mixed by the platform after the render) is live while
-         * the computer has a stream open and its frames still arrive (checked each 250 ms). It outranks the Bluetooth
-         * stream (engine/handoff.h): no NEXT to the phone while it plays. Main loop only */
+    {   /* v2 source state: the computer's USB audio (usb_audio_out) is live while GLO GLOBAL's USB AUDIO IN is on, the
+         * computer has a stream open and its frames still arrive (checked each 250 ms). Live, it is routed in through the
+         * preamp + FX (usbroute.h; CC 3 posted each check, so a panic reopens it) and outranks the Bluetooth stream
+         * (engine/handoff.h): no NEXT to the phone while it plays. OFF, it is not heard at all (usbr.mute) and Bluetooth
+         * stays the source: the FM-1 can be recorded over USB while the phone plays over Bluetooth. Main loop only */
         static uint32_t usb_ms, usb_frames;
         uint32_t now = plat_ms();
         if (now - usb_ms >= 250u) {
             plat_usb_audio_stats_t us;
             plat_usb_audio_stats(&us);
             usb_ms = now;
-            sc_engine_usb_in(&sc_eng, us.out_alt && us.out_frames != usb_frames);
+            const int live = !set.usb_off && us.out_alt && us.out_frames != usb_frames;
+            sc_event ev = {0, SC_EV_CC, 0, SC_PORT_LOCAL, SC_CC_USB_ROUTE, live ? 127u : 0u, SC_TRACK_CLASH};
+            sc_engine_usb_in(&sc_eng, live);
+            sc_evq_push(&sc_keys_q, &ev);
             usb_frames = us.out_frames;
         }
     }
@@ -3800,6 +4267,10 @@ void app_frame(void)
         ui.fx_sig = fx_sig() ^ (uint32_t)sc_eng.pre.kill << 28;
         ui.redraw = 1;
     }
+    if (intro_on()) {                        /* the opening scene owns the screen (HOME's redraw waits for it) */
+        intro_frame(now);
+        return;
+    }
     if (ui.redraw) {
         ui.redraw = 0;
         draw();
@@ -3844,7 +4315,6 @@ void app_backup_restored(void)           /* as at power-on: the settings, the ba
     settings_load();
     pb_load();
     unlocks_kept();
-    wave_post();
     route_post();
     fx_load();
     bpm_sync_post(set.sync3 ^ 3u);
@@ -3862,7 +4332,6 @@ void app_file_changed(uint32_t obj)      /* the computer replaced the settings (
         pb_owe |= PB_OWE_SET;
     file_restored = set_reset ? 2u : 1u;
     app_say("RESTORED", set_reset ? "SETTINGS RESET" : "SETTINGS");
-    wave_post();
     route_post();
     fx_load();
     bpm_sync_post(set.sync3 ^ 3u);
@@ -3875,8 +4344,6 @@ int app_expect(const char *what, int *got)
 {
     if (!strcmp(what, "octave"))
         *got = set.octave;
-    else if (!strcmp(what, "wave"))
-        *got = set.wave;
     else if (!strcmp(what, "note"))
         *got = voice_note;
     else if (!strcmp(what, "sc_voices")) {   /* the engine's voices sounding */
@@ -4004,8 +4471,15 @@ int app_expect(const char *what, int *got)
         *got = (int)sc_eng.dry_clips;
     else if (!strcmp(what, "sc_drops"))      /* events dropped: MIDI in, keys */
         *got = (int)(sc_router.in.h.dropped + sc_keys_q.h.dropped);
-    else if (!strcmp(what, "sc_wave"))       /* the synth's waveform (SC_WAVE_*) */
-        *got = sc_eng.synth.wave;
+    else if (!strncmp(what, "sc_mel", 6) && what[6] >= '1' && what[6] <= '4' && !what[7])   /* the synth's FREQ, Q, BREATH, LEVEL */
+        *got = sc_eng.synth.p[what[6] - '1'];
+    else if (!strcmp(what, "sc_prs")) {     /* the melodica's breath from pressure: its voices' most, 0..127 */
+        float m = 0.0f;
+        for (uint32_t i = 0; i < SC_VOICES; i++) if (sc_eng.synth.v[i].active && sc_eng.synth.v[i].prs > m) m = sc_eng.synth.v[i].prs;
+        *got = (int32_t)(m * 127.0f + 0.5f);
+    }
+    else if (!strncmp(what, "mel", 3) && what[3] >= '1' && what[3] <= '4' && !what[4])   /* GLO SYNTH's K1..K4 as set */
+        *got = ui.mel[what[3] - '1'];
     else if (!strncmp(what, "sc_chan", 7))   /* sc_chan0, sc_chan1: a track's channel in the router; sc_follow */
         *got = sc_router.track_chan[atoi(what + 7) % SC_TRACK_COUNT];
     else if (!strcmp(what, "sc_live"))       /* live DAW MIDI: 1 while a port holds it; its refusals; the deals held */
@@ -4028,6 +4502,14 @@ int app_expect(const char *what, int *got)
         *got = set.spk;
     else if (!strncmp(what, "set_spk_k", 9) && what[9] >= '1' && what[9] <= '4' && !what[10])   /* BASS+'s K1..K4 as set */
         *got = (int)spk_k((uint32_t)(what[9] - '1'));
+    else if (!strcmp(what, "chord")) {      /* the header names a chord (the keys held): 1 */
+        char b[SC_CHORD_LEN];
+        *got = keys_chord(b);
+    }
+    else if (!strcmp(what, "set_vel"))       /* GLO SYNTH's VELOCITY (VC_*: 0 SOFT, 1 NORMAL, 2 HARD, 3 OFF) */
+        *got = vcurve();
+    else if (!strcmp(what, "set_usb_off"))   /* USB AUDIO IN as kept (1 off) */
+        *got = set.usb_off;
     else if (!strcmp(what, "set_tips_off"))  /* BOOT TIPS as kept (1 off) */
         *got = set.tips_off;
     else if (!strcmp(what, "sc_tips_fit"))   /* the hints' lines all inside the footer (4 px spare): 1 */
@@ -4108,6 +4590,10 @@ int app_expect(const char *what, int *got)
         *got = ui.home_held;
     else if (!strcmp(what, "sc_home_pos"))   /* ...Player1's step in SC_HOME_SEQ (0 the walk-in's first; art.h sc_home_next) */
         *got = ui.home_pos;
+    else if (!strcmp(what, "intro_ph"))      /* the opening scene's phase (0 off, 1 FADE, 2 WALK .. 6 PLAY, 7 IRIS, 8 black, 9 TITLE, 10 READY, 11 WIPE) */
+        *got = in.ph;
+    else if (!strcmp(what, "intro_theme"))   /* ...the theme's events played */
+        *got = in.th_i;
     else if (!strcmp(what, "sc_home_clip"))  /* ...its clip (art.h sc_home_clip): 0 WALKING_NW, 1 TURNAROUND, 2 STANDING, 3 SITDOWN, 4 SITTING, 5 SIT_PUSHBUTTON */
         *got = sc_home_clip(ui.home_pos);
     else if (!strcmp(what, "sc_audible"))
@@ -4290,6 +4776,10 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
 #endif
+    if (!strcmp(cmd, "intro")) {             /* intro: the opening scene from its start, as at power-on (the tests boot to HOME) */
+        intro_start(plat_ms());
+        return 1;
+    }
     if (!strcmp(cmd, "clash")) {             /* clash CMD [ARG]: a clash command (clash.h SC_CLASH_*) as the page sends it */
         sc_event e = sc_hud_event(0xFFu);
         e.d1 = (uint8_t)atoi(a); e.d2 = (uint8_t)(b ? atoi(b) : 0);

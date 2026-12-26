@@ -10,14 +10,16 @@
 #include "home_art.h"
 #include "gest_art.h"
 #include "../engine/budgets.h"
+#include "../engine/inflate.h"
 #define SC_ART_W 240
 #define SC_ART_MTR0 26   // the meter strip's rows (meter.h): never drawn by the art
 #define SC_ART_MTR1 32
 _Static_assert(sizeof SC_ART_BG == (240u - (SC_ART_MTR1 - SC_ART_MTR0)) * SC_ART_W / 2u, "the background's rows");
 _Static_assert(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ
                + sizeof SC_ART_IDLE + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM
-               + sizeof SC_HOME_BG + sizeof SC_HOME_SKY + sizeof SC_HOME_SPR + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_GEST_ICON <= SC_ART_BYTES,
-               "the art (the stage's and the Home scene's) over SC_ART_BYTES");
+               + sizeof SC_HOME_Z + sizeof SC_HOME_PACK + sizeof SC_BOOT_PACK + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_BOOT_FRAME
+               + sizeof SC_GEST_ICON <= SC_ART_BYTES,
+               "the art (the stage's, the Home scene's, the opening scene's) over SC_ART_BYTES");
 _Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u && SC_ART_REDRAW_PX >= 240u, "the art's tables");
 typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
 
@@ -386,11 +388,67 @@ static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // 
     }
 }
 
-/* The Home scene (home_art.h): the redwood clearing (opaque, rows SC_ART_TOP .. 239, 1:1) and Player1 V2 in it, stepping
- * through its clips (app.c home_turn). 1:1, no camera; the same frame coding. */
-static const sc_art_frame SC_HOME_BG_FRAME = { 0, SC_ART_TOP, SC_ART_W, SC_HOME_BG_H, 0 };
-static const sc_art_frame SC_HOME_SKY_FRAME = { 0, 0, SC_ART_W, SC_HOME_SKY_H, 0 };   // the rows above it: under the header
-_Static_assert(SC_ART_TOP + SC_HOME_BG_H == 240u, "the Home backdrop fills the screen under the header");
+/* The Home scene (home_art.h): the redwood clearing (opaque, a 240 x 240 image: rows 0..SC_ART_TOP - 1 the sky under
+ * the header, drawn dimmed; SC_ART_TOP .. 239 the scene, 1:1) and Player1 V2 in it, stepping through its clips (app.c
+ * home_turn). In flash deflate-packed (engine/inflate.c): unpacked into an sc_home_mem in the pool, the backdrop once,
+ * a clip when Player1 steps into it (a few ms in the main loop); drawn from there, 4 bits a pixel. 1:1, no camera. */
+typedef struct {
+    uint8_t img[SC_HOME_IMG_BYTES];      // the backdrop unpacked (or BOOT's, while the opening scene shows)
+    uint8_t clip[SC_HOME_CLIP_MAX];      // the clip Player1 is in, unpacked: its frames' boxes, one after another
+    uint8_t img_ok, clip_at;             // img holds HOME's backdrop (1) or BOOT's (2); clip holds this clip (+ 1; 0: none)
+    uint16_t bad;                        // streams that did not unpack whole (a corrupt image: drawn as black)
+} sc_home_mem;
+static inline int sc_art_unpack(uint8_t *dst, uint32_t cap, const sc_art_pack *p)   // 1: whole; else dst zeroed
+{
+    const int32_t n = p->len <= cap ? sc_inflate(dst, p->len, SC_HOME_Z + p->z, p->zlen) : -1;
+    if (n == (int32_t)p->len) return 1;
+    for (uint32_t i = 0; i < cap; i++) dst[i] = 0;
+    return 0;
+}
+static inline void sc_home_load(sc_home_mem *m, uint32_t clip)   // the backdrop and this clip unpacked (if not already)
+{
+    if (m->img_ok != 1u) { m->bad += !sc_art_unpack(m->img, sizeof m->img, &SC_HOME_PACK[0]); m->img_ok = 1; }
+    if (clip < SC_HOME_CLIPS + SC_BOOT_PACKS && m->clip_at != clip + 1u) {   // (RAISE and PLAYING: BOOT's streams)
+        m->bad += !sc_art_unpack(m->clip, sizeof m->clip, &SC_HOME_PACK[1u + clip]);
+        m->clip_at = (uint8_t)(clip + 1u);
+    }
+}
+/* The opening scene (app.c intro): BOOT's backdrop and Player1's clips there (home_art.h SC_BOOT_FRAME), a frame
+ * placed by the caller: its box at the anchor (ax, ay) + its (dx, dy). Its clip is a stream of SC_HOME_PACK (IDLE is
+ * HOME's STANDING), unpacked into the same clip buffer */
+static inline void sc_boot_load(sc_home_mem *m, uint32_t clip)
+{
+    if (m->img_ok != 2u) { m->bad += !sc_art_unpack(m->img, sizeof m->img, &SC_BOOT_PACK); m->img_ok = 2; }
+    if (clip < SC_HOME_CLIPS + SC_BOOT_PACKS && m->clip_at != clip + 1u) {
+        m->bad += !sc_art_unpack(m->clip, sizeof m->clip, &SC_HOME_PACK[1u + clip]);
+        m->clip_at = (uint8_t)(clip + 1u);
+    }
+}
+static inline sc_art_rect sc_boot_box(uint32_t f, int32_t ax, int32_t ay)   // frame f's box at anchor (ax, ay), unclipped
+{
+    const sc_boot_frame *b = &SC_BOOT_FRAME[f % SC_BOOT_FRAMES];
+    sc_art_rect r = { ax + b->dx, ay + b->dy, ax + b->dx + b->w, ay + b->dy + b->h };
+    return r;
+}
+// a 4 bpp box (rows of (w + 1) / 2 bytes, even x high) with its top left at screen (bx, by), over dst (screen rect r):
+// clipped to r, index 0 transparent unless opaque, in pal
+static inline void sc_art_px4_v(uint16_t *dst, sc_art_rect r, int32_t bx, int32_t by, int32_t w, int32_t h,
+                                const uint8_t *px, const uint16_t *pal, int opaque)
+{
+    const int32_t stride = (w + 1) / 2;
+    int32_t x0 = bx > r.x0 ? bx : r.x0, x1 = bx + w < r.x1 ? bx + w : r.x1, y0 = by > r.y0 ? by : r.y0, y1 = by + h < r.y1 ? by + h : r.y1;
+    for (int32_t y = y0; y < y1; y++) {
+        const uint8_t *row = px + (uint32_t)((y - by) * stride);
+        uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
+        for (int32_t x = x0; x < x1; x++) {
+            const uint32_t c = sc_art_px(row, (uint32_t)(x - bx));
+            if (c || opaque) d[x] = pal[c];
+        }
+    }
+}
+_Static_assert(SC_ART_TOP + SC_HOME_BG_H == 240u && SC_HOME_SKY_H == (uint32_t)SC_ART_TOP
+               && SC_HOME_IMG_BYTES == 240u * 240u / 2u,
+               "the Home backdrop and the boot screen: the whole screen, the sky's rows under the header");
 static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step pos, on the screen (the walk-in's right edge clipped)
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
@@ -406,12 +464,17 @@ static inline sc_art_rect sc_home_box(uint32_t pos)   // Player1's frame at step
  * STANDING's first frame. SITTING: a knob or button touched within the last second (touched) plays SIT_PUSHBUTTON once,
  * then SITTING again (once more if still touched); silence finishes SITTING's loop, then stands up (SITDOWN reversed).
  * Each clip's last frame leads into the next's first (the converter's frame choice). *held is the caller's: 0 at the
- * walk-in, kept between steps */
-static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched, uint8_t *held)
+ * walk-in, kept between steps.
+ * The keys played (keys: one held, or let go within the last second; app.c HOME_KEYS_MS): standing, Player1 raises the
+ * melodica (RAISE, the FM-1 put away) and plays it (PLAYING looped); sitting, it stands up first (SITDOWN reversed; SITTING's
+ * loop finished, SIT_PUSHBUTTON's first). The keys stopped: RAISE reversed (the melodica lowered), then STANDING's first
+ * frame, held: in silence it stays; with the music it sits (SITDOWN, SITTING) */
+static inline uint32_t sc_home_next_k(uint32_t pos, int audible, int touched, int keys, uint8_t *held)
 {
     if (pos >= SC_HOME_SEQ_LEN) { *held = 0; return 0; }
     if (pos < SC_HOME_STANDING) { *held = 0; return pos + 1u; }
     if (pos < SC_HOME_SITDOWN) {
+        if (keys) { *held = 0; return SC_HOME_RAISE; }   // the melodica up
         if (pos == SC_HOME_STANDING && *held) { if (!audible) return pos; *held = 0; return SC_HOME_SITDOWN; }
         if (pos + 1u < SC_HOME_SITDOWN) return pos + 1u;
         *held = 1;                                   // the loop's end: back on its first frame, held
@@ -419,23 +482,34 @@ static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched, uint
     }
     *held = 0;
     if (pos < SC_HOME_SITTING) {
-        if (audible) return pos + 1u;
+        if (audible && !keys) return pos + 1u;
         if (pos > SC_HOME_SITDOWN) return pos - 1u;
         *held = 1;                                   // stood up: STANDING's first frame, held
         return SC_HOME_STANDING;
     }
     if (pos < SC_HOME_SIT_PUSHBUTTON) {
-        if (!audible) return pos + 1u < SC_HOME_SIT_PUSHBUTTON ? pos + 1u : SC_HOME_SITTING - 1u;
+        if (!audible || keys) return pos + 1u < SC_HOME_SIT_PUSHBUTTON ? pos + 1u : SC_HOME_SITTING - 1u;
         if (touched) return SC_HOME_SIT_PUSHBUTTON;
         return pos + 1u < SC_HOME_SIT_PUSHBUTTON ? pos + 1u : SC_HOME_SITTING;
     }
-    return pos + 1u < SC_HOME_SEQ_LEN ? pos + 1u : audible && touched ? SC_HOME_SIT_PUSHBUTTON : SC_HOME_SITTING;
+    if (pos < SC_HOME_RAISE)
+        return pos + 1u < SC_HOME_RAISE ? pos + 1u : keys ? SC_HOME_SITTING - 1u : audible && touched ? SC_HOME_SIT_PUSHBUTTON : SC_HOME_SITTING;
+    if (pos < SC_HOME_PLAYING) {             // RAISE: up while the keys play (into PLAYING), else back down
+        if (keys) return pos + 1u;
+        if (pos > SC_HOME_RAISE) return pos - 1u;
+        *held = 1;                           // lowered: STANDING's first frame, held (the music: on to SITDOWN)
+        return SC_HOME_STANDING;
+    }
+    if (keys) return pos + 1u < SC_HOME_SEQ_LEN ? pos + 1u : SC_HOME_PLAYING;
+    return SC_HOME_PLAYING - 1u;             // the keys stopped: RAISE reversed
 }
-// the clip step pos is in: 0 WALKING_NW, 1 TURNAROUND, 2 STANDING, 3 SITDOWN, 4 SITTING, 5 SIT_PUSHBUTTON
+static inline uint32_t sc_home_next(uint32_t pos, int audible, int touched, uint8_t *held) { return sc_home_next_k(pos, audible, touched, 0, held); }
+// the clip step pos is in: 0 WALKING_NW, 1 TURNAROUND, 2 STANDING, 3 SITDOWN, 4 SITTING, 5 SIT_PUSHBUTTON; RAISE and
+// PLAYING BOOT's (SC_HOME_RAISE_CLIP, SC_HOME_PLAYING_CLIP)
 static inline uint32_t sc_home_clip(uint32_t pos)
 {
     return pos < SC_HOME_TURNAROUND ? 0u : pos < SC_HOME_STANDING ? 1u : pos < SC_HOME_SITDOWN ? 2u : pos < SC_HOME_SITTING ? 3u
-         : pos < SC_HOME_SIT_PUSHBUTTON ? 4u : 5u;
+         : pos < SC_HOME_SIT_PUSHBUTTON ? 4u : pos < SC_HOME_RAISE ? 5u : pos < SC_HOME_PLAYING ? SC_HOME_RAISE_CLIP : SC_HOME_PLAYING_CLIP;
 }
 /* ...tied to the tempo: SITTING once in two beats, its step locked to the clock's tick (24 a beat), while the music plays
  * untouched; the other clips' steps as long as SITTING's (2 beats / 4: 250 ms at 120 BPM), held to 80 .. 320 ms; the walk-in
@@ -458,7 +532,7 @@ static inline uint32_t sc_home_step_ms(uint32_t bpm_x100)
 }
 static inline uint32_t sc_home_due_ms(uint32_t pos, uint32_t bpm_x100)   // how long step pos shows (timer-driven)
 {
-    return pos < SC_HOME_STANDING ? SC_HOME_WALK_MS : sc_home_step_ms(bpm_x100);
+    return pos < SC_HOME_STANDING || pos >= SC_HOME_RAISE ? SC_HOME_WALK_MS : sc_home_step_ms(bpm_x100);   // (RAISE, PLAYING: the keys' pace)
 }
 // SITTING's step at this tick while it plays on (untouched, audio on); else SC_HOME_SEQ_LEN
 static inline uint32_t sc_home_loop_at(uint32_t pos, uint32_t tick, int audible, int touched)
@@ -469,15 +543,26 @@ static inline uint32_t sc_home_loop_at(uint32_t pos, uint32_t tick, int audible,
 }
 _Static_assert(SC_HOME_WALKING_NW == 0u && SC_HOME_WALKING_NW < SC_HOME_TURNAROUND && SC_HOME_TURNAROUND < SC_HOME_STANDING
                && SC_HOME_STANDING < SC_HOME_SITDOWN && SC_HOME_SITDOWN < SC_HOME_SITTING && SC_HOME_SITTING < SC_HOME_SIT_PUSHBUTTON
-               && SC_HOME_SIT_PUSHBUTTON < SC_HOME_SEQ_LEN, "Player1's clips: the walk-in, the turn, STANDING, SITDOWN, SITTING, SIT_PUSHBUTTON last");
-static inline void sc_home_draw(uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)   // r: stage rows
+               && SC_HOME_SIT_PUSHBUTTON < SC_HOME_RAISE && SC_HOME_RAISE < SC_HOME_PLAYING && SC_HOME_PLAYING < SC_HOME_SEQ_LEN,
+               "Player1's clips: the walk-in, the turn, STANDING, SITDOWN, SITTING, SIT_PUSHBUTTON, RAISE, PLAYING last");
+static inline void sc_home_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)   // r: stage rows
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
-    sc_art_rle_v(dst, r, &SC_HOME_BG_FRAME, SC_HOME_BG, 0, SC_ART_TOP, 0, pal, 16u);
-    sc_art_rle_v(dst, r, a, SC_HOME_SPR + a->off, 0, SC_ART_TOP, 0, pal, 16u);
+    sc_home_load(m, sc_home_clip(pos % SC_HOME_SEQ_LEN));
+    sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
+    sc_art_px4_v(dst, r, a->x, a->y, a->w, a->h, m->clip + a->off, pal, 0);
 }
-static inline void sc_home_sky(uint16_t *dst, sc_art_rect r, const uint16_t *pal)   // r: screen rows 0..SC_HOME_SKY_H - 1
+static inline void sc_boot_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ax, int32_t ay,
+                                const uint16_t *pal)   // r: screen rows; pal: SC_ART_PAL, or faded
 {
-    sc_art_rle_v(dst, r, &SC_HOME_SKY_FRAME, SC_HOME_SKY, 0, SC_ART_TOP, 0, pal, 16u);
+    const sc_boot_frame *b = &SC_BOOT_FRAME[f % SC_BOOT_FRAMES];
+    sc_boot_load(m, b->clip);
+    sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
+    sc_art_px4_v(dst, r, ax + b->dx, ay + b->dy, b->w, b->h, m->clip + b->off, pal, 0);
+}
+static inline void sc_home_sky(sc_home_mem *m, uint16_t *dst, sc_art_rect r, const uint16_t *pal)   // r: screen rows 0..SC_HOME_SKY_H - 1
+{
+    sc_home_load(m, SC_HOME_CLIPS);
+    sc_art_px4_v(dst, r, 0, 0, SC_ART_W, (int32_t)SC_HOME_SKY_H, m->img, pal, 1);
 }
 #endif

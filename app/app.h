@@ -8,6 +8,7 @@
 
 #define APP_NAME "DUB CLASH"
 #define APP_SPLASH_RGB RGB(242, 120, 72)
+#define APP_SPLASH                       /* the boot screen: the redwood trail (app.c app_splash) */
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 #define APP_TOUCH                        /* velocity and pressure from the keys (lib/touch.h) */
 #define APP_BTDEV                        /* Bluetooth MIDI devices (lib/btdev.h) */
@@ -64,7 +65,7 @@ void app_frame(void);                    /* the UI: input and a redraw, about 60
 void app_input_only(void);               /* between frames: input only */
 void app_say(const char *a, const char *b);   /* a short message on the screen and to a screen reader */
 
-/* the host simulator's checks (host/plat_host.c "expect"): octave, wave, note (-1 none), dirty, turnsN */
+/* the host simulator's checks (host/plat_host.c "expect"): octave, melN / sc_melN (GLO SYNTH's K1..K4, as set / as the synth has them), note (-1 none), dirty, turnsN */
 #define APP_HOST_EXPECT
 int app_expect(const char *what, int *got);
 /* the host simulator's own commands (host/plat_host.c): btin tone AMP | btin off (app.c) */

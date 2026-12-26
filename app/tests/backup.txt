@@ -26,12 +26,13 @@ key 7 up
 wait 400
 restore app/build/host/dc_backup.bin
 expect restore_rc 0
+# the backup had no unlock: never locked again, ours owed at once and written back at the first quiet moment (no
+# overdub ring to drain since 2026-12-25: often within the next pass)
+expect pb_owe 3
 expect file_restored 5
 wait 30
 said RESTORED
-# the backup had no unlock: never locked again, and ours written back at a quiet moment
 expect pb_unlock 1
-expect pb_owe 3
 wait 7000
 expect pb_owe 0
 expect pb_unlock_set 1

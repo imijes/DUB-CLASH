@@ -48,7 +48,7 @@ can recover an FM-1 that doesn't start, too. For details, see felucca-bsp's `too
 | Buttons | All 14, by their names. A button lights while you hold it. |
 | Knobs | The seven encoders, each with a count of its turns. A knob lights for a moment as you turn it. |
 | Keys | The 27 keys, black above white. A held key fills up to its velocity, and white over that shows its pressure. |
-| Bottom line | The octave, the wave (on PRESET) and the volume (MASTER). |
+| Bottom line | The octave, the synth (MELODICA) and the volume (MASTER). |
 
 ---
 
@@ -56,11 +56,10 @@ can recover an FM-1 that doesn't start, too. For details, see felucca-bsp's `too
 
 | Control | What it does |
 | --- | --- |
-| Keys | Play the voice, louder the harder they land. Each key also sends its note with its velocity over USB and Bluetooth, on channel 1. Press a held key harder to send aftertouch. The last key you pressed is the one that sounds. |
-| OCT− · OCT+ | Set the octave, from −2 to +2. |
-| PRESET | Picks the wave: sine or triangle. |
+| Keys | Play the melodica: velocity is how hard you blow as the note starts, and pressing a held key harder blows harder (louder and brighter; GLO SYNTH's BREATH sets how much). Each key also sends its note with its velocity over USB and Bluetooth, on channel 1. Press a held key harder to send aftertouch. The last key you pressed is the one that sounds. |
+| OCT− · OCT+ | On GLO SYNTH, set the octave, from −2 to +2. On other pages they do their page's job, or nothing. |
 | MASTER | Sets the volume. |
-| SAVE | Saves the octave, the wave, whether Bluetooth is on or off, the GLO channels and every FX, PREAMP and MIXER knob, at once (even while audio plays). SAVE lights while there's something to save. |
+| SAVE | Saves the octave, the melodica's knobs, whether Bluetooth is on or off, the GLO channels and every FX, PREAMP and MIXER knob, at once (even while audio plays). SAVE lights while there's something to save. |
 | REC | Press it to find and connect a Bluetooth MIDI device. Hold it for a second to switch Bluetooth off or on. For details, see MIDI and audio. |
 | Every other button and knob | Shows its name on the screen, and does nothing else. This is where you wire up your own firmware. |
 
@@ -133,16 +132,27 @@ see felucca-bsp's `tools/fm1_rescue.sh`.
 
 ## 8. MIDI channels, dub FX and the combo
 
-**GLO channel subpages.** On the main page, tap GLO to step through SYNTH CH, SHOT CH, BASS CH, FX CH, GROUP CH and
-BOOT TIPS, then closed (GLO DONE). SELECT sets the shown track's channel: OFF, OMNI, or 1 to 16. GROUP CH puts the synth,
-one-shots and bass on one channel together; it has no OMNI, and shows OFF while the synth is on OMNI. Tracks that
-share a channel each hear it. With FX CH OFF, the FX CCs follow the one-shots' channel. SAVE keeps the channels. On
-the clash page, GLO leaves for the main page and its first subpage.
+**GLO subpages.** Tap GLO to step through SYNTH, SPEAKER, MIDI and GLOBAL, then round to SYNTH again; FX, ENV or
+EDIT leave it.
+
+- **SYNTH** is the melodica, the keys' one voice. K1 FILTER FREQ (200 Hz to 19 kHz, about 14 kHz as made), K2 FILTER Q
+  (0.3 to 9.0), K3 BREATH (0 to 10: how much a key's pressure, or the mod wheel, blows harder), SELECT LEVEL (0 to 20).
+  K4 VELOCITY sets the keys' touch: SOFT (more for less), NORMAL, HARD, or OFF (every press at 100). OCT− and OCT+ set
+  the octave here, and only here.
+- **SPEAKER**: SELECT the speaker EQ (FLAT, BASS+, OFF), K1 to K4 BASS+'s LEVEL, DRIVE, TUNE and KICK.
+- **MIDI**: K1 to K4 the SYNTH, CLASH, FX and GROUP channels: OFF, OMNI, or 1 to 16. GROUP has no OMNI. Tracks that
+  share a channel each hear it.
+- **GLOBAL**: K1 BOOT TIPS on or off. K2 USB AUDIO IN on (the default) or off, saved with SAVE. On, audio a
+  computer or phone plays over USB goes through the preamp and FX like Bluetooth (no REWIND, NEXT or PLAY/STOP
+  for it) and takes priority over Bluetooth. Off, USB audio in is not heard at all and Bluetooth stays the
+  source; USB audio out still works, so you can record a dub session over USB while the music plays over Bluetooth.
+
+SAVE keeps all of them.
 
 **Boot tips.** If the Home scene sits silent and untouched for 4 seconds after startup, a two-screen card opens: how
 to get sound in (pair Bluetooth audio or plug in USB, start a playlist), then the clash in one line a button. OCT+
 goes to the next screen (DONE on the last), OCT- closes it; any other button or knob closes it and does its own job,
-and it closes by itself when audio starts. It shows once per startup. Turn SELECT on GLO's BOOT TIPS page to switch it
+and it closes by itself when audio starts. It shows once per startup. Turn K1 on GLO GLOBAL to switch it
 OFF or ON (default ON); SAVE keeps it.
 
 **Home, SEQ and HOME.** After the startup screen, the FM-1 opens on the Home scene: the bedroom sound system, with
@@ -224,7 +234,7 @@ refused; clock, transport and SysEx always pass. Live ends 4 s after the last me
 NEXT/BACK/REWIND are held. Bluetooth or USB audio comes first: their streams cut live note-ons (the FM-1's own keys
 still play).
 
-**USB audio and live notes.** Live notes duck under USB audio only while the USB route is on. With the route off, a
+**USB audio and live notes.** Live notes duck under USB audio only while USB AUDIO IN is on. With it off, a
 USB stream doesn't touch live notes. With it on, a USB stream silent for 2 s stops cutting them, as a paused
 Bluetooth stream does.
 
@@ -242,8 +252,8 @@ HOLD HOME: ABORT, and READY does not play again.
 **The bank.** 32 slots, shown 1 to 32. Slots 1 to 29 are yours. Slots 30, 31 and 32 are the NPCs' (TUBBY-BOT,
 ARK-201, PROF-VOX): read-only, and LOCKED until you beat that NPC in a clash; then the screen says PRESET UNLOCKED
 and the slot loads. An unlock is never lost: not by a reset, nor by putting a backup back. A preset keeps every panel
-setting: the FX, PREAMP and MIXER knobs, the band kills, the echo's HOLD, OCTAVE, WAVE, the GLO channels and group,
-and BPM SYNC. It does not keep MASTER or whether Bluetooth is on.
+setting: the FX, PREAMP and MIXER knobs, the band kills, the echo's HOLD, OCTAVE, the melodica's knobs, the GLO channels and group,
+and BPM SYNC (an NPC's preset keeps none of OCTAVE, the melodica, the channels or BPM SYNC: they stay as they are). It does not keep MASTER or whether Bluetooth is on.
 
 **Side B.** While side B plays, its knobs are the NPC's set: the header says SIDE B KNOBS LOCKED, and a SAVE hold
 says SAVE LOCKED, NPC'S SET and writes nothing.

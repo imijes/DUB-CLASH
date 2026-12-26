@@ -32,6 +32,8 @@ SC_AI int32_t sc_osc_saw_blep(uint32_t p, uint32_t inc)
     return x;
 }
 
+enum { SC_WAVE_SINE = 0, SC_WAVE_TRI = 1, SC_WAVE_SAW = 2 };   // the shared oscillators (sfx.c's steps)
+
 // Pitch: tab holds MIDI notes 120..131 as phase increments; a lower octave shifts right. Off-path init.
 void sc_pitch_tab(uint32_t tab[12], uint32_t rate);
 SC_AI uint32_t sc_pitch_inc(const uint32_t tab[12], uint8_t note) { return tab[note % 12] >> (10 - note / 12); }

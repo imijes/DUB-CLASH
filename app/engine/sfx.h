@@ -15,7 +15,7 @@
 #include "osc.h"
 #define SC_SFX_PEAK     4600      // -17 dBFS
 #define SC_SFX_MAXSTEPS 12u
-#define SC_SFX_NOISE    3u        // a step's wave: white noise (after synth.h's SC_WAVE_SINE / _TRI / _SAW)
+#define SC_SFX_NOISE    3u        // a step's wave: white noise (after osc.h's SC_WAVE_SINE / _TRI / _SAW)
 #define SC_SFX_PULSE    4u        // ...a pulse (two band-limited saws a width apart: the preset's duty1, duty2)
 #define SC_SFX_FADE     1u        // a step's flag: its level glides to to_lvl across the whole step
 enum { SC_SFX_NONE = 0, SC_SFX_BUSY = 1, SC_SFX_AIRHORN = 2, SC_SFX_RICOCHET = 3, SC_SFX_COUNT };   // CC 42's value picks one (0 stops)

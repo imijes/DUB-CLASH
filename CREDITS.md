@@ -17,9 +17,11 @@ the pull-up's REWIND is silent until a backspin made from the Bluetooth stream r
 - **Clash stage background and its cast** (the Speaker, the Selector, the MC and Player1; `app/ui/clash_art.h`):
   generated with PixelLab (<https://pixellab.ai>) for DUB CLASH by imijes, then cropped, scaled (the NPCs at half
   size) and mapped to one 15-colour palette by local scripts. The scripts and the source images are not committed.
-- **Home scene** (the redwood clearing backdrop and Player1 V2's WALKING NW, TURNAROUND, STANDING, SITDOWN, SITTING and SIT_PUSHBUTTON clips; `app/ui/home_art.h`): generated
-  with PixelLab for DUB CLASH by imijes, then cropped and mapped to the stage's palette by a local script (not
-  committed, nor are the source images).
+- **Home scene and boot screen** (the redwood clearing backdrop, Player1 V2's WALKING NW, TURNAROUND, STANDING,
+  SITDOWN, SITTING and SIT_PUSHBUTTON clips with its worn speaker backpack and melodica, and the redwood trail of the
+  boot screen; `app/ui/home_art.h`): generated with PixelLab for DUB CLASH by imijes, then cropped, mapped to the
+  stage's palette and deflate-packed by a local script (not committed, nor are the source images). The deflate
+  decoder (`app/engine/inflate.c`) is DUB CLASH's own, written from RFC 1951.
 
 ## The Clash stage's camera (`app/ui/art.h`)
 

@@ -5,6 +5,143 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
+## Running tally: where every byte is (receiver + speech 2512BCB0, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+
+**Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
+tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
+section. The per-feature split comes from the linked image's symbols (each symbol to its source file or its name);
+"unlabelled" is padding, alignment and literal pools no symbol claims.
+
+### Regions (fixed RAM layout, `base/device/app.ld`)
+
+| Area | Used | Cap | Free | Used % | Free % |
+|---|---|---|---|---|---|
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 545,704 B | 581,564 B | 35,860 B | 93.8 % | 6.2 % |
+| Fast-RAM code (`.ram_text`) | 25,536 B | 32,768 B | 7,232 B | 77.9 % | 22.1 % |
+| RAM variables (`.data` + `.bss`) | 65,924 B | 98,304 B | 32,380 B | 67.1 % | 32.9 % |
+| Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
+| No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
+| Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
+| Cache as RAM (`cache_ram_ways`, off: the data cache keeps it) | 0 B | 28,672 B | (off) | 0 % | |
+
+Hidden RAM slack: `ram_layout = "packed"` (base/tools/build.py) merges fast-RAM code, RAM variables and the pool into
+one 475,136 B budget. Today's use, 375,468 B, would leave 99,668 B (21.0 %) in one place, instead of three separate
+leftovers. Not enabled.
+
+### By feature
+
+Flash includes each feature's fast-RAM code and `.data`, because both are stored in flash and copied at boot.
+Percentages are of the region's cap above.
+
+| Feature | Fast-RAM code | RAM vars | Pool | Flash |
+|---|---|---|---|---|
+| Melodica synth (synth.c, chord.c) | 3,628 (11.1 %) | 0 | 0 | 14,588 (2.5 %) |
+| Preamp + dub FX (preamp, echo, spring tank, reverb, sweep, phaser, siren, voice bus) | 13,712 (41.8 %) | 9 | 96,274 (28.0 %) | 26,307 (4.5 %) |
+| Artwork + screens (HOME and stage sprites and backgrounds, boot screen, deflate decoder, canvas, fonts, UI drawing) | 0 | 606 (0.6 %) | 130,344 (37.9 %) | 226,591 (39.0 %) |
+| Speech callouts + SFX | 2,720 (8.3 %) | 0 | 0 | 10,510 (1.8 %) |
+| Bluetooth audio in (A2DP sink, SBC decoder, ring, resampler) | 0 | 2,126 (2.2 %) | 48,832 (14.2 %) | 24,139 (4.2 %) |
+| BLE radio + BLE MIDI | 36 | 5,529 (5.6 %) | 0 | 43,975 (7.6 %) |
+| m-card support (fm1-base SD driver, `sd = true`), measured before/after | 0 | 800 (0.8 %) | 1,076 (0.3 %) | 1,492 (0.3 %) |
+| USB audio + USB MIDI (incl. the USB AUDIO IN route) | 146 (0.4 %) | 8,479 (8.6 %) | 2,048 (0.6 %) | 3,118 (0.5 %) |
+| BPM detect + clock | 1,160 (3.5 %) | 1,476 (1.5 %) | 0 | 3,090 (0.5 %) |
+| Clash game + HOME gestures | 0 | 1,498 (1.5 %) | 0 | 12,966 (2.2 %) |
+| Engine core (render, events, CPU2 handoff, MIDI router) | 138 (0.4 %) | 7,116 (7.2 %) | 1,160 (0.3 %) | 11,166 (1.9 %) |
+| fm1-base system + app UI, settings, presets, store, backup, OTA | 3,994 (12.2 %) | 34,532 (35.1 %) | 4,696 (1.4 %) | 99,801 (17.2 %) |
+| Unlabelled (padding, literal pools) | 2 | 3,329 (3.4 %) | 2 | 8,745 (1.5 %) |
+| **Total** | **25,536** | **65,500** | **284,432** | **486,488** |
+
+### The 1 MiB flash chip
+
+| Range | Size | What | Used by DUB CLASH |
+|---|---|---|---|
+| 0x00000-0x04000 | 16,384 | Boot area: the boot head, then the SPL or **m-bootloader** (2.4: a 13,760 B image, at most 16,128 B) | m-bootloader is a **separate install** (the web installer), not part of our image; it costs the app slot nothing |
+| 0x04000-0x93000 | 585,728 | App area: directory 288 + app slot 581,564 + config tail 3,876 | the image above: **95,076 B free (16.3 %)** |
+| 0x93000-0x97000 | 16,384 | Extra data 0 (`PLAT_XDATA0`) | unused |
+| 0x97000-0xDA000 | 274,432 | Data area / resource region | **unused** |
+| 0xDA000-0xE0000 | 24,576 | Store objects: presets 0xDA000, panel 0xDC000, BLE bonds 0xDE000 (8,192 each) | yes |
+| 0xE0000-0xE5000 | 20,480 | OTA staging, update records | the updater |
+| 0xE5000-0xE7000 | 8,192 | Autosave | fm1-base's |
+| 0xE7000-0xFC000 | 86,016 | Extra data 1 (`PLAT_XDATA1`) | unused |
+| 0xFC000-0xFF000 | 12,288 | Globals: the settings object | yes |
+| 0xFF000-0x100000 | 4,096 | Key area | the chip's |
+
+Hidden flash: 376,832 B (35.9 % of the chip) sits unused above the app area (both extra-data areas and the data
+area). Code can reach it only through a bigger slot (`app_end` in fm1.toml, base/README.md "A bigger app slot"): with
+the presets at 0xDA000, `app_end = 0xDA000` allows an 872,380 B image, 325,784 B more than today. Saves stay in place
+because they all sit at or above 0xDA000. Not enabled: it needs a hardware check that an install over the current
+slot and m-bootloader's MIDI-mode install both work.
+
+### m-bootloader and m-card
+
+- **m-bootloader** lives in the boot area [0x0, 0x4000) and is installed on its own. It does not share the app slot,
+  RAM or the pool with the firmware: our 581,564 B slot is already what is left beside it.
+- **m-card** support is fm1-base's SD driver, now on in every build (`sd = true`, app/fm1.toml): +1,492 B flash,
+  +800 B RAM, +1,076 B pool. The FatFs file code is not linked yet because the app opens no files; using card
+  files later will cost more.
+- m-card's own program (`/MBOOT/MENU.BIN`, at most 32 KiB; RAM apps up to 326,016 B) stays on the card. m-bootloader
+  loads it into RAM at boot **instead of** the firmware, so it never shares flash or RAM with DUB CLASH (m-bootloader
+  docs/SPEC.md sections 11.5 and 11.8).
+
+### CPU (latest hardware runs)
+
+The render gate is 65 % of the 5,805 us render period: 3,773 us.
+
+| Run | Worst render (`maxus`) | Of the period | Under the gate | CPU0 average / most | CPU1 (FX core) |
+|---|---|---|---|---|---|
+| Latest load run, phone streaming (7F5E5631, 2026-12-21) | 3,043 us | 52.4 % | 730 us | about 39 % / 56 % | 13 % |
+| Worst ever (E8AC3449 + phone, 2026-12-20) | 3,617 us | 62.3 % | 156 us | 41 % / 57 % | 13 % |
+
+**Not measured on hardware since then:** v2-slim (it removed the groove, about 1,200 us of render), speech
+callouts, the melodica (the old synth's render: 415 us), USB AUDIO IN, m-card. A 5-minute load with a phone streaming is
+owed on the current build.
+
+### Art assets (flash; `ui/clash_art.h` run-length coded frames; `ui/home_art.h` deflate-packed 4 bpp, unpacked into the pool)
+
+| Asset | Bytes | Notes |
+|---|---|---|
+| Stage background `SC_ART_BG` | 28,080 | 240 x 234, unpacked 4 bpp |
+| Stage sprites `SC_ART_SPR` | 75,516 | 44 frames, below |
+| HOME backdrop (the clearing, sky rows included) | 13,023 | 240 x 240, 28,800 B unpacked |
+| HOME Player1 clips (worn: speaker backpack + melodica) | 53,156 | 6 clips, 36 steps, 30 stored frames, below |
+| BOOT screen (the trail, `APP_SPLASH`) | 13,048 | 240 x 240, 28,800 B unpacked; new |
+| Deflate decoder `engine/inflate.c` + `app_splash` | about 1,550 | code, -Os |
+| Frame tables, palettes | about 700 | |
+| **Art total** | **183,863** | `SC_ART_BYTES` cap 246 KiB: 68,041 B spare |
+| Fonts L / B / S / XS | 18,854 | 8,950 / 3,747 / 3,603 / 2,554 (`font_trim` on) |
+
+| Clip | Steps x ms | Stored frames | Bytes | Per frame | Coded size vs raw 4 bpp |
+|---|---|---|---|---|---|
+| Speaker idle | 5 x 200 | 5 | 5,796 | 1,159 | 90 % |
+| Selector idle | 5 x 200 | 5 | 4,563 | 912 | 73 % |
+| MC idle | 5 x 200 | 5 | 5,731 | 1,146 | 75 % |
+| MC attack | 9 x 200 | 8 | 8,370 | 1,046 | 61 % |
+| Player1 idle | 5 x 200 | 5 | 11,204 | 2,240 | 76 % |
+| Player1 attack 1 / 2 / 3 | 9 / 5 / 5 x 200 | 8 / 4 / 4 | 20,574 / 9,462 / 9,816 | about 2,450 | 53-59 % |
+| Speaker attack, selector attack, Player1 defense | 9 / 9 / 8 | not baked | about 38,000 at today's rates | | now fits in the 95,076 B the slot has free (less if packed too) |
+| HOME walking NW (deflate) | 15 x 100 | 5 (slid copies) | 8,298 | 1,660 | 26 % of its 32,419 B unpacked |
+| HOME turnaround (deflate) | 5 x 100 | 5 | 10,954 | 2,191 | 36 % |
+| HOME standing / sit down / sitting / sit + push button (deflate) | 4 x 100 each | 4 each | 7,440 / 8,818 / 9,066 / 8,580 | about 2,150 | 30-37 % |
+
+The run-length coding saves only 10-47 % on a frame: the frames are noisy (shading and dithering), so runs are short.
+Deflate over a whole clip (HOME V3) keeps every pixel and saves 63-74 %: it reuses patterns across frames. Cost: the
+unpacked backdrop + largest clip in the pool (61,224 B, `app.c home_mem`), and one unpack per clip start in the main
+loop (host 0.15-0.33 ms a stream; device time to measure).
+
+### Feature log (add a row per feature)
+
+| Date | Build | Change | Flash | Fast-RAM code | RAM vars | Pool |
+|---|---|---|---|---|---|---|
+| 2026-12-25 | DFB2388B | Melodica: `voicing()` moved out of fast RAM (it was 544 B over the cap) | ±0 | -7,776 (33,312 -> 25,536) | ±0 | ±0 |
+| 2026-12-25 | DFB2388B | GLO GLOBAL K2 USB AUDIO IN (main-loop code only) | not measured apart | ±0 | not measured apart | ±0 |
+| 2026-12-25 | 9F2CDB56 | m-card support on (`sd = true`) | +1,492 | ±0 | +800 | +1,076 |
+| 2026-12-25 | D3C5A4D3 | Dead overdub ring removed (never switched on; its bus source ran every block) | -368 | ±0 | -32 | -65,536 |
+| 2026-12-25 | 74A25640 | HOME V3 art: deflate-packed (clean-room `engine/inflate.c`), worn Player1, new BOOT screen (trail) | -60,108 | ±0 | ±0 | +61,224 |
+| 2026-12-26 | 744ECB1D | Opening scene (app.c intro: walk-in, theme on the melodica, iris, DUB CLASH title, READY, wipe to HOME); art V4: HOME back on the clearing, red melodica, BOOT's 4 clips + backdrop; placeholder theme | +50,592 | ±0 | +424 | +21,268 |
+| 2026-12-26 | 935AE84C | Opening scene: PLAY with the SOUTH backpack (melodica in front), fade-in from black, READY's reggae tint and stripe | -1,072 | ±0 | ±0 | +1,376 |
+| 2026-12-26 | 735751AC | Opening theme: the player's take 12 (9 notes, 8.1 s) in place of the placeholder | +96 | ±0 | ±0 | ±0 |
+| 2026-12-26 | 27958A3C | PLAY wears STANDING IDLE SOUTH's backpack + vertical melodica; HOME holds the FM-1; BOOT's own IDLE; HOME's keys-driven RAISE / PLAYING (BOOT's streams) | +9,776 | ±0 | ±0 | +400 |
+| 2026-12-26 | 2512BCB0 | Art: PLAY's melodica at the mouth per frame; the backpack's holes filled on every south clip (PLAY, RAISE, IDLE, STANDING, SITDOWN, SITTING, SIT_PUSHBUTTON) | -176 | ±0 | ±0 | ±0 |
+
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 
 Gone: the groove (bass, drums, skank organ / keys, guitar chop, its siren throws), the riddim and one-shot players,

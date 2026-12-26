@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "sfx.h"
 #include "hot.h"
-#include "synth.h"   // SC_WAVE_*: the synth's waves
+#include "osc.h"     // SC_WAVE_*: the shared oscillators
 
 #define SAW SC_SFX_PULSE
 #define SIN SC_WAVE_SINE

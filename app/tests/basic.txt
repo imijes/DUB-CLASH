@@ -10,17 +10,97 @@ shot key.png
 key 7 up
 wait 50
 expect note -1
+# OCT- / OCT+ the octave on GLO SYNTH alone: on the boot's page nothing
+listen
+tap OCT+
+wait 30
+expect octave 0
+# (listening: the status first, its octave as it is)
+said DUB CLASH. OCTAVE +0. CPU0
+tap GLO
+wait 30
+expect sc_glo 1
+said SYNTH MELODICA
 tap OCT+
 wait 30
 expect octave 1
 expect dirty 1
-# the boot's bank: ENV's PREAMP MUTES (K1..K4 the kills); EDIT's MIXER LEVELS leaves PRESET its own, WAVE
+# GLO SYNTH's K1..K4 the melodica: FILTER FREQ (8 steps an octave), Q (tenths), BREATH, LEVEL; posted to the synth,
+# kept by SAVE; held at the ends
+turn K2 5
+wait 30
+expect mel2 15
+expect sc_mel2 15
+said FILTER Q 1.5
+turn K1 -1
+wait 30
+expect mel1 48
+expect sc_mel1 48
+said FILTER FREQ 12.8K HZ
+turn SELECT -30
+wait 30
+expect mel4 0
+said LEVEL 0
+turn SELECT 10
+wait 30
+expect mel4 10
+expect sc_mel4 10
+# K4 the keys' VELOCITY (Bass Something 2's): SOFT, NORMAL (as made), HARD, OFF (every press at 100), held at the ends
+expect set_vel 1
+turn K4 5
+wait 30
+expect set_vel 3
+said VELOCITY OFF
+key 3 down 30 90
+wait 50
+expect sc_voices 1
+expect vel 100
+# (its pressure as it comes, posted to the melodica as its breath)
+wait 600
+expect prs >40
+expect sc_prs >40
+# the header names the chord held (G# C E: Caug/G#); C E alone is no chord (the last note shown); C E G: C
+expect chord 0
+key 7 down 30
+key 11 down 30
+wait 50
+expect chord 1
+key 3 up
+wait 50
+expect chord 0
+key 14 down 30
+wait 50
+expect chord 1
+# (the header's message gone: the chord's name there)
+wait 2500
+shot chord.png
+key 7 up
+key 11 up
+key 14 up
+wait 150
+expect chord 0
+wait 150
+turn K4 -1
+wait 30
+said VELOCITY HARD
+turn K4 -5
+wait 30
+expect set_vel 0
+said VELOCITY SOFT
+turn K4 1
+wait 30
+expect set_vel 1
+turn K3 -2
+wait 30
+expect sc_mel3 4
+said BREATH 4
+turn K3 2
+wait 30
+# the boot's bank: ENV's PREAMP MUTES (K1..K4 the kills), ENV again from GLO
+tap ENV
+wait 30
 expect sc_kill 1
 tap EDIT
-turn PRESET 1
-wait 30
-expect wave 1
-expect sc_wave 1
 turn K3 3
 wait 300
 expect turns5 3
@@ -51,7 +131,10 @@ expect store_writes 2
 reboot
 wait 600
 expect octave 1
-expect wave 1
+expect mel2 15
+expect sc_mel2 15
+expect sc_mel1 48
+expect sc_mel3 6
 expect sc_rv_level 56
 expect sc_eq_lvl 1638412230
 expect dirty 0
@@ -76,7 +159,7 @@ expect sc_fx_drops 0
 wav note.wav
 wait 200
 wavstop
-expect peak_db_min -30
+expect peak_db_min -36
 midi 80 3C 00
 listen
 wait 100
@@ -109,7 +192,6 @@ midi B9 6A 7F
 wait 30
 expect sc_clash 0
 expect sc_quiet 1
-said DUB CLASH. OCTAVE +1. WAVE TRIANGLE
 tap ARP
 wait 30
 said BUTTON ARP
@@ -240,14 +322,17 @@ tap FX
 wait 30
 # the header's dropout count (beside both cores' load)
 expect sc_drops 0
-# GLO's subpages (either page), a tap each: SPEAKER, MIDI, GLOBAL; MIDI's K1..K3 a track's channel each (OFF, OMNI,
-# 1..16), K4 GROUP's; the router follows
+# GLO's subpages (either page), a tap each: SYNTH, SPEAKER, MIDI, GLOBAL; MIDI's K1..K3 a track's channel each (OFF,
+# OMNI, 1..16), K4 GROUP's; the router follows
 tap GLO
 wait 30
 expect sc_glo 1
 tap GLO
 wait 30
 expect sc_glo 2
+tap GLO
+wait 30
+expect sc_glo 3
 said MIDI K1-K4 CHANNELS
 # (K3 FX CH: OFF -> OMNI -> 1 -> 2 -> 3)
 turn K3 4
@@ -265,7 +350,7 @@ expect sc_chan3 2
 # fits its lines
 tap GLO
 wait 30
-expect sc_glo 3
+expect sc_glo 4
 said BOOT TIPS ON
 expect set_tips_off 0
 turn SELECT 1
@@ -280,12 +365,15 @@ turn K1 1
 wait 30
 expect set_tips_off 0
 expect sc_tips_fit 1
-# SPEAKER (GLO's first subpage): SELECT the EQ (Bass Something 2's), FLAT, BASS+, OFF, held at the ends; the speaker
+# SPEAKER (GLO's second subpage): SELECT the EQ (Bass Something 2's), FLAT, BASS+, OFF, held at the ends; the speaker
 # alone (no headphones: the speaker plays; headphones in: they are left as they are), kept with the settings
-# (GLOBAL -> SPEAKER: round, no closed step)
+# (GLOBAL -> SYNTH: round, no closed step)
 tap GLO
 wait 30
 expect sc_glo 1
+tap GLO
+wait 30
+expect sc_glo 2
 expect set_spk 0
 said SPEAKER EQ FLAT
 # BASS+'s knobs (K1..K4): LEVEL 10, DRIVE 8, TUNE 280 Hz, KICK 3 as made, a step a turn, held at the ends
@@ -347,12 +435,12 @@ wait 200
 peakreset
 wait 300
 expect peak_db_max -60
-# headphones in: as they were (a note at its level)
+# headphones in: as they were (a note at its level: the melodica's, velocity 100)
 jack in
 wait 300
 peakreset
 wait 300
-expect peak_db_min -30
+expect peak_db_min -40
 jack out
 wait 300
 midi 81 3C 00

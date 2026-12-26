@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Shared delay line over a caller-owned pool buffer (power-of-two length, byte cap enforced at init).
-// Used by the dub send and the overdub ring: one tap/write implementation, parameterized by cap.
+// A feedback delay line: one tap/write implementation, parameterized by cap (host-tested; no engine user since the
+// overdub ring went, 2026-12-25).
 #ifndef SC_DELAY_H
 #define SC_DELAY_H
 #include <stdint.h>
@@ -15,7 +16,7 @@ SC_AI uint32_t sc_delay_clamp(const sc_delay *d, uint32_t t) { return t < 1 ? 1 
 SC_AI int16_t  sc_delay_tap(const sc_delay *d, uint32_t t) { return d->buf[(d->w - t) & d->mask]; }
 SC_AI void     sc_delay_write(sc_delay *d, int16_t x) { d->buf[d->w++ & d->mask] = x; }
 
-// Feedback echo: dub send (SC_DUB_SEND_BYTES) and overdub loop (SC_OVERDUB_RING_BYTES) are both this.
+// Feedback echo, its line within a cap (SC_DUB_SEND_BYTES in the tests).
 typedef struct { sc_delay line; uint32_t time; int16_t fb; sc_ramp send; } sc_dub;
 
 int  sc_dub_init(sc_dub *d, int16_t *buf, uint32_t len, uint32_t cap_bytes);

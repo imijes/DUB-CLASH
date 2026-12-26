@@ -5,7 +5,7 @@ usb_manufacturer = "DUB CLASH" # the name the computer shows, and firmware.json'
 usb_product = "DUB CLASH FM-1"
 o2 = ["engine/*.c", "midi/*.c"]   # DUB CLASH backend units, compiled at -O2
 o2_cflags = ["-DSC_RAM_HOT=1"]   # engine/hot.h: SC_HOT render functions into .app_ram on the device (PLAT_HOST builds: no effect)
-os = ["engine/cpu2.c", "midi/*.c"]  # of those, the ones off the audio path: -Os on the device
+os = ["engine/cpu2.c", "engine/inflate.c", "midi/*.c"]  # of those, the ones off the audio path: -Os on the device
 words = "words.tsv"
 cpu2 = true                    # the second core: the FX bus (echo + spring, engine.c sc_engine_fx_job) one block late
 cpu2_fallback = true           # one core after a failure of it, not a restart (the render redoes a dropped job)
@@ -18,6 +18,8 @@ backup = true                  # backup and restore over USB, as Bass Something 
 backup_ext = "dubclash"        # (the site's backup page: its files, what they hold)
 backup_holds = "the settings, presets 1 to 29 and the NPC unlocks"
 companion = true               # the companion services: the saved settings as a file for a page (app.h APP_FILE_OBJS)
+sd = true                      # m-card support (base docs/SD.md): files on a microSD card through the m-card board, which
+                               # shares the LCD's SPI1; m-bootloader itself is a separate install in the boot area [0, 0x4000)
 crash_history = true           # crash records in flash across power-offs (FM1B_CRASHLOG; fm1_remote.py crashes)
 debug_stats = true             # debug stats in flash (FM1B_DBGSTATS; fm1_remote.py stats): snapshots need plat_stats_enable(1)
 headphones = true              # the headphone jack read (FM1B_HEADPHONES, plat_headphones): GLO SPEAKER EQ leaves headphones as they are

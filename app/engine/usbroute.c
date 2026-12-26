@@ -4,7 +4,7 @@
 
 void sc_usbroute_init(sc_usbroute *r)
 {
-    sc_ramp_set(&r->in, 0); r->left = 0; r->play_q12 = 4096u; r->want = 0; r->state = SC_USBR_OFF; r->route = 0; r->ons = 0; r->hush = 0;
+    sc_ramp_set(&r->in, 0); r->left = 0; r->play_q12 = 4096u; r->want = 0; r->state = SC_USBR_OFF; r->route = 0; r->ons = 0; r->hush = 0; r->mute = 0;
     sc_vcancel_init(&r->vc);
 }
 
@@ -38,7 +38,7 @@ void sc_usbroute_block(sc_usbroute *r, uint32_t n)
         r->left = r->left > n ? r->left - n : 0;
         if (!r->left) r->state = SC_USBR_OFF;
     }
-    r->play_q12 = r->state == SC_USBR_PLAY_DOWN ? 4096u * r->left / SC_USBR_FADE
+    r->play_q12 = r->mute ? 0u : r->state == SC_USBR_PLAY_DOWN ? 4096u * r->left / SC_USBR_FADE
                 : r->state == SC_USBR_PLAY_UP ? 4096u * (SC_USBR_FADE - r->left) / SC_USBR_FADE
                 : r->route ? 0u : 4096u;
 }

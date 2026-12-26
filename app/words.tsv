@@ -3,7 +3,7 @@
 # url: https://charlesvestal.github.io/fm1-base/words/
 DUB CLASH	dub clash
 K1 OCTAVE	knob 1, octave
-K2 WAVE	knob 2, wave
+MELODICA	melodica
 SETTINGS RESET	settings reset
 EXCL	exclusive
 RPT	repeat

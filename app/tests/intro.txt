@@ -1,0 +1,76 @@
+# The opening scene (app.c intro): at power-on on the FM-1, after the boot screen; here only on "intro" (the other
+# scripts boot to HOME). The backdrop fades in from black (900 ms), then Player1 walks in from the bottom left (WALK_NE, 24 steps of 110 ms), turns (TURN_W), stands two
+# loops (IDLE), raises the melodica (RAISE), then plays the theme (ui/boot_theme.h) on the melodica, PLAY looped; its last
+# note done (+700 ms), the iris closes (900 ms), black (450 ms), the title slams in, READY PLAYER 1 waits for a button,
+# and HOME wipes in from the right (480 ms), its walk-in from there (here HOME was up first: STANDING at once).
+wait 600
+expect sc_home 1
+intro
+wait 300
+expect intro_ph 1
+shot intro-fade.png
+wait 900
+expect intro_ph 2
+shot intro-walk.png
+wait 2800
+expect intro_ph 3
+wait 1200
+expect intro_ph 4
+shot intro-idle.png
+wait 1100
+expect intro_ph 5
+wait 1000
+expect intro_ph 6
+shot intro-play.png
+wait 1500
+expect sc_audible 1
+wait 7400
+expect intro_ph 7
+shot intro-iris.png
+wait 1300
+expect intro_ph 9
+expect intro_theme 57
+wait 600
+shot intro-title.png
+wait 1200
+expect intro_ph 10
+shot intro-ready.png
+tap PLAY
+wait 200
+expect intro_ph 11
+shot intro-wipe.png
+wait 600
+expect intro_ph 0
+wait 300
+expect sc_home 1
+expect sc_home_clip 2
+shot intro-home.png
+# a button in the scene: on to the title (its notes let go); in the slam: READY at once; then HOME
+intro
+wait 7400
+expect intro_ph 6
+tap PLAY
+wait 400
+expect intro_ph 9
+tap PLAY
+wait 100
+expect intro_ph 10
+tap PLAY
+wait 700
+expect intro_ph 0
+# HOME: the keys played, Player1 raises the melodica (RAISE, BOOT's stream: clip 9) and plays it (PLAYING: clip 10);
+# let go a second, it lowers it (RAISE reversed) back onto STANDING, held in the silence
+wait 2500
+expect sc_home_clip 2
+key 7 down
+wait 300
+expect sc_home_clip 9
+wait 900
+expect sc_home_clip 10
+shot home-melodica.png
+key 7 up
+wait 700
+expect sc_home_clip 10
+wait 1600
+expect sc_home_clip 2
+expect sc_home_held 1

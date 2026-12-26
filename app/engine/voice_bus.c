@@ -20,7 +20,7 @@ int sc_bus_add(sc_bus *b, sc_render_fn fn, void *ctx, int16_t gain_q15)
 void sc_bus_set_insert(sc_bus *b, sc_insert_fn fn, void *ctx) { b->insert = fn; b->ictx = ctx; }
 
 // The per-sample work in RAM (hot.h); the source and insert calls stay here, in XIP: they go through pointers,
-// which RAM code may not follow (ramcode.py), and the shot and overdub sources are XIP code
+// which RAM code may not follow (ramcode.py), and the sources are XIP code
 SC_HOT static void bus_acc(int32_t *acc, const int16_t *tmp, int32_t g, uint32_t n)
 {
     for (uint32_t i = 0; i < n; i++) acc[i] += ((int32_t)tmp[i] * g) >> 15;

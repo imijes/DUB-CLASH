@@ -63,7 +63,6 @@ typedef struct {
     sc_usbroute usbr;             // Stage B5: the computer's USB audio into dry (usbroute.h); off by default
     const int16_t *usb_src;       // this render's routed frames (mono int16, sc_engine_usb_block), or NULL
     uint32_t usb_off;             // how far into them the render is
-    sc_dub   overdub;             // optional (sc_engine_attach_overdub): loop of the dry voice
     sc_clash clash;               // clash rounds / reload state (SC_EV_CLASH commands)
     sc_clkauto cauto;             // the clock source picked by itself (clkauto.h; off by default) + beat telemetry
     struct { uint8_t ok, amt, decay, tone, level; int16_t send, fb; } space;   // SPACE (reverb.h): its amount over the knobs' values (ok: taken)
@@ -117,14 +116,11 @@ typedef struct {
 int  sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, const sc_cpu2 *cpu2,
                     int16_t *dub_buf, uint32_t dub_len);
 void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n);   // any n; split into SC_BLOCK chunks
-// overdub ring in the pool (<= SC_OVERDUB_RING_BYTES); 0 on bad buffer or a full bus
-int  sc_engine_attach_overdub(sc_engine *e, int16_t *buf, uint32_t len);
 // B5: the routed USB frames for the render that follows (mono int16, n frames; NULL: none). The render's caller
 // (app_render) steps e->usbr (sc_usbroute_block) first and passes its route / play level to the platform.
 void sc_engine_usb_block(sc_engine *e, const int16_t *mono);
 #define SC_FX_FLOATS (SC_ECHO_SP_FLOATS + SC_RV_BUF)   // the float pool: the echo's spring, then the reverb's lines
 int  sc_engine_attach_reverb(sc_engine *e, float *f, int16_t *pre);   // SC_FX_FLOATS, SC_RV_PRE_N (SC_REVERB_BYTES); 0: twice
-void sc_engine_overdub(sc_engine *e, int16_t send_q15, int16_t keep_q15);   // record level (ramped), loop keep
 // audio thread only: hard silence (voices, queue, sends, feedback), master shut until the lines are clear
 void sc_engine_panic(sc_engine *e);
 int  sc_engine_quiet(const sc_engine *e);   // a safe boundary: nothing sounding, no panic hold (read-only)

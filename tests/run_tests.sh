@@ -7,13 +7,13 @@ cd "$(dirname "$0")/.."
 "${PYTHON:-python3}" tools/check_identity.py      # FM-1_24 + version (tools/check_identity.py)
 ./build.sh --host
 host=app/build/host/dubclash_host
-"${PYTHON:-python3}" - <<'PY'   # usbroute.txt's tone: 1 kHz at -12 dBFS, stereo 16-bit 44.1 kHz, 8 s
+"${PYTHON:-python3}" - <<'PY'   # usbroute.txt's tone: 1 kHz at -12 dBFS, stereo 16-bit 44.1 kHz, 16 s
 import math, struct, wave
 w = wave.open("app/build/host/usbtone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
-w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(352800))))
+w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(705600))))
 w.close()
 PY
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt app/tests/gestcool.txt app/tests/clashgest.txt app/tests/presets.txt app/tests/backup.txt app/tests/bootgest.txt app/tests/tips.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt app/tests/gestcool.txt app/tests/clashgest.txt app/tests/presets.txt app/tests/backup.txt app/tests/bootgest.txt app/tests/tips.txt app/tests/intro.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done
