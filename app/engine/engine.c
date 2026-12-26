@@ -329,7 +329,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc >= SC_CC_SIREN_TUNE && cc <= SC_CC_SIREN_UP) {   // CC 108-112: the siren's panel (siren.h)
         if (cc == SC_CC_SIREN_TUNE) sc_siren_set_tune(&e->dsiren, v * 3u >> 7);
         else if (cc == SC_CC_SIREN_MODE) sc_siren_set_mode(&e->dsiren, v >> 5);
-        else if (cc == SC_CC_SIREN_RATE) sc_siren_set_rate(&e->dsiren, v >> 5);
+        else if (cc == SC_CC_SIREN_RATE) { sc_siren_set_sync(&e->dsiren, v >> 4 & 1u); sc_siren_set_rate(&e->dsiren, v >> 5); }   // (each quarter's high half: TEMPO SYNC)
         else sc_siren_manual(&e->dsiren, cc == SC_CC_SIREN_UP ? SC_SIREN_MAN_UP : SC_SIREN_MAN_DOWN, v >= 64u);
         return;
     }
@@ -499,6 +499,7 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             const uint32_t et = e->csrc.src != SC_CLK_INT && e->csrc.bpm_x100 ? e->csrc.bpm_x100 : e->clock.bpm_x100, eb = e->echo.bpm_x100;
             if (e->echo.sync == SC_ECHO_FREE || !eb || (e->cauto.edge && (et > eb ? et - eb : eb - et) >= SC_BPM_HYST_X100)) e->echo.bpm_x100 = et;
         }
+        sc_siren_sync(&e->dsiren, &e->clock);   // the siren's TEMPO SYNC: its LFO on the clock's grid
         e->fx_n = k;   // the job's settings: all set before the handoff
         const uint8_t bpm_hold = e->bpm ? sc_engine_bpm_hold(e) : 0;   // read before the handoff (the usb_src the mix below spends)
         int on2 = e->bpm && !bpm_hold && sc_bpm_wants_work(e->bpm) ? sc_cpu2_run(e->cpu2, SC_FAR(fx_bpm_job), e)

@@ -924,6 +924,46 @@ static uint32_t sr_zc(sc_siren *s, uint32_t blocks, int *peak, int *step)
     }
     return zc;
 }
+// the siren's TEMPO SYNC: n blocks of 32 (the engine's order: sync, render, the clock on); its phase's distance from the
+// clock's grid now, in 2^-32 of a cycle (the square LFO: 0 on each note)
+static uint32_t sync_run(sc_siren *s, sc_clock *c, uint32_t n)
+{
+    static int32_t acc[32];
+    for (uint32_t b = 0; b < n; b++) { sc_siren_sync(s, c); sc_siren_render(s, acc, 32); sc_clock_advance(c, 32); }
+    static const uint32_t T[3] = SC_SIREN_SYNC_TICKS;
+    const uint32_t t = T[s->rate], q = 0xFFFFFFFFu / t;
+    const uint32_t want = (c->tick % t) * q + (uint32_t)((double)c->acc / (c->rate * 6000.0) * q);
+    const int32_t d = (int32_t)(s->lfo - want);
+    return (uint32_t)(d < 0 ? -d : d);
+}
+static void test_siren_sync(void)
+{
+    static sc_synth sy; static sc_siren s; sc_clock c;
+    sc_synth_init(&sy, 48000); sc_siren_init(&s, sy.inc_tab, 48000); sc_clock_init(&c, 48000, 12000);
+    const uint32_t m2 = s.lfo_inc[SC_SIREN_MEDIUM];   // 2 Hz
+    sc_siren_set_mode(&s, SC_SIREN_SQUARE);
+    sc_siren_sync(&s, &c);
+    CHECK("siren sync: off, the clock changes nothing", !s.sync && s.inc == m2);
+    sc_siren_set_sync(&s, 1); sc_siren_sync(&s, &c);
+    CHECK("siren sync: on, MEDIUM is 1/8 (4 Hz at 120 BPM)", s.sync && s.inc / 2u > m2 * 199u / 200u && s.inc / 2u < m2 * 201u / 200u);
+    sc_siren_set_rate(&s, SC_SIREN_SLOW); sc_siren_sync(&s, &c);
+    CHECK("siren sync: SLOW is 1/4 (2 Hz)", s.inc > m2 * 199u / 200u && s.inc < m2 * 201u / 200u);
+    sc_siren_set_rate(&s, SC_SIREN_FAST); sc_siren_sync(&s, &c);
+    CHECK("siren sync: FAST is 1/16 (8 Hz)", s.inc / 4u > m2 * 199u / 200u && s.inc / 4u < m2 * 201u / 200u);
+    sc_siren_set_rate(&s, SC_SIREN_SLOW);
+    sync_run(&s, &c, 750);                                // half a second idle: the clock on, 1/4 note = 1 beat
+    sc_siren_fire(&s, 127);
+    CHECK("siren sync: a fire mid-beat lands on the clock's grid", sync_run(&s, &c, 1) < 0x00400000u);
+    CHECK("siren sync: ...still locked 2 s on", sync_run(&s, &c, 3000) < 0x00400000u);
+    sc_clock_set_bpm(&c, 9000);
+    sync_run(&s, &c, 150);
+    CHECK("siren sync: a tempo change (120 -> 90): pulled back onto the grid", sync_run(&s, &c, 1500) < 0x00400000u
+          && s.inc > m2 * 3u / 4u * 199u / 200u && s.inc < m2 * 3u / 4u * 201u / 200u);
+    sc_siren_set_rate(&s, SC_SIREN_MANUAL);
+    { const uint32_t l = s.lfo; sc_siren_sync(&s, &c); CHECK("siren sync: MANUAL: the LFO left alone", s.lfo == l); }
+    sc_siren_set_rate(&s, SC_SIREN_FAST); sc_siren_set_sync(&s, 0); sc_siren_sync(&s, &c);
+    CHECK("siren sync: off again: FAST's own 7 Hz", !s.sync && s.inc == s.lfo_inc[SC_SIREN_FAST]);
+}
 static void test_siren(void)   // the dub siren (LFO's: siren.h's panel, CC 18 its trigger)
 {
     static sc_synth sy; static sc_siren s;
@@ -3846,7 +3886,7 @@ int main(void)
     test_chord();
     test_status();
     test_clash();
-    test_guard(); test_siren(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
+    test_guard(); test_siren(); test_siren_sync(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
     test_route_cmds();
     test_hud();
     test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck();

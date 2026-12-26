@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 31CBF490, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech A88FCACF, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,7 +16,7 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 556,376 B | 581,564 B | 25,188 B | 95.7 % | 4.3 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 557,020 B | 581,564 B | 24,544 B | 95.8 % | 4.2 % |
 | Fast-RAM code (`.ram_text`) | 25,956 B | 32,768 B | 6,812 B | 79.2 % | 20.8 % |
 | RAM variables (`.data` + `.bss`) | 66,388 B | 98,304 B | 31,916 B | 67.5 % | 32.5 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
@@ -160,6 +160,7 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 3D1AE84D | SIREN CHOP combo (gesture.c's own detector: 3 LFO taps <= 250 ms, <= 450 ms apart, a bending MANUAL switch held; the last tap's stab replaced; `chain_on` / `land_combo` shared); its callout SC_CALL_SIREN_CHOP, "SIREN CHOP" baked 441 B and spliced in (rx images only; SC_CALL_BYTES 5,642 -> 6,083). Plain image 85492FAC: 509,736 B (71,828 free), fast-RAM 25,956 | +1,172 (rx; 441 the voice) | ±0 | +48 | ±0 |
 | 2026-12-26 | 3DAE4D2E | Match setup: ROUND row removed, volleys fixed at 16 bars (longer, a song could turn over inside side B's turn); `SC_CLASH_SETUP` refuses a length bit, `sc_clash_setup_arg(crew, songs)`; the card two rows (SET_R 81 high). Plain image 55020611: 509,624 B | -288 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 31CBF490 | SIREN bank: K3 LFO RATE, K4 VOLUME (swapped). Plain image 8816E587 | ±0 | ±0 | ±0 | ±0 |
+| 2026-12-26 | A88FCACF | Dub siren TEMPO SYNC (SELECT on the SIREN bank, ON/OFF): SLOW/MEDIUM/FAST become 1/4, 1/8, 1/16 on the clock; `sc_siren_sync` once a block (flash, float at block rate) sets the step and phase-locks the LFO (snap on a fire, else an eighth of the error a block). No new CC: CC 110's upper half of each quarter; kept in the preset's siren byte (bit 6), no layout change, no extra switch event. Plain image 9AFE9789: 509,948 B | +644 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

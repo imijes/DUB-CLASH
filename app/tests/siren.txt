@@ -114,6 +114,29 @@ expect sc_pop 24
 release OCT+
 wait 30
 expect sc_siren 10
+# TEMPO SYNC (SELECT): on, the LFO RATE's SLOW / MEDIUM / FAST are 1/4, 1/8, 1/16 on the clock (MANUAL still MANUAL);
+# sc_siren_sync: the panel's * 10 + the engine's
+expect sc_siren_sync 0
+turn SELECT 1
+wait 30
+expect sc_siren_sync 11
+said TEMPO SYNC ON (RATE MANUAL)
+turn K3 -1
+wait 30
+said LFO RATE 1/16
+turn K3 -1
+wait 30
+said LFO RATE 1/8
+turn SELECT -1
+wait 30
+expect sc_siren_sync 0
+said TEMPO SYNC OFF
+turn K3 2
+wait 30
+said LFO RATE MANUAL
+turn SELECT 1
+wait 30
+expect sc_siren_sync 11
 # another bank takes the knobs: OCT is no longer the siren's (FX ECHO's OCT+: HOLD, on and back off)
 tap FX
 wait 30
@@ -133,6 +156,12 @@ wait 30
 midi B9 6C 00
 wait 30
 expect sc_siren_eng 300
+expect sc_siren_sync 10
+# ...CC 110's high half of a quarter: TEMPO SYNC on (24: SLOW, synced)
+midi B9 6E 18
+wait 30
+expect sc_siren_sync 11
+expect sc_siren_eng 300
 # SAVE keeps the panel (a second's hold, the knobs' as they are): back after a power cycle, posted to the engine
 press SAVE
 wait 1100
@@ -142,3 +171,4 @@ reboot
 wait 600
 expect sc_siren_ui 2130
 expect sc_siren_eng 2130
+expect sc_siren_sync 11

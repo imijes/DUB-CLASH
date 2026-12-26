@@ -71,7 +71,7 @@ typedef struct {
         uint8_t live;                    /* the latched states: bit b the band b killed (ENV PREAMP K1-K4), bit 4 echo HOLD */
         uint8_t g_have;                  /* 1: the panel's globals below are the record's (0, an older or NPC record: none) */
         uint8_t g_oct, sir;              /* ...OCTAVE + 2 (0..4); the dub siren (not a global, loaded from any record):
-                                          * TUNE | MODE << 2 | LFO RATE << 4, XOR SIR_DEF (a spare 0, the byte that was
+                                          * TUNE | MODE << 2 | LFO RATE << 4 | TEMPO SYNC << 6, XOR SIR_DEF (a spare 0, the byte that was
                                           * WAVE's, reads as MID, A SINE 1, MEDIUM) */
         uint8_t g_chan[4], g_fchan, g_ftrack;   /* ...GLO: each track's channel, GROUP's, its track (pb_chan_enc: < 128) */
         uint8_t g_sync;                  /* ...the BPM SYNC (settings_t.sync3's value) */
@@ -541,6 +541,7 @@ static struct {
     uint8_t siren, siren_lvl;            /* LFO, the dub siren's trigger: 0 off, 1 held (a tap's: momentary), 2 latched
                                             on (held SIREN_LATCH_MS; the next press off); its VOLUME (CC 19), CC scale */
     uint8_t sir;                         /* the SIREN bank on the knobs (LFO pressed; FX, ENV, EDIT or GLO take it away) */
+    uint8_t sr_sync;                     /* ...its LFO's TEMPO SYNC (SELECT: on, SLOW MEDIUM FAST are 1/4 1/8 1/16) */
     uint8_t sr_tune, sr_mode, sr_rate, sr_man;   /* ...its TUNE, MODE (A-D), LFO RATE (siren.h); the MANUAL MODULATION
                                             switches held (OCT-: 1, OCT+: 2) */
     uint32_t siren_t;                    /* LFO went down (a hold this long latches) */
@@ -1305,6 +1306,8 @@ static void hpf_turn(uint32_t i, int32_t d)   /* said as its corner (preamp.h's 
 static const char *const SR_TUNE[SC_SIREN_TUNES] = {"LOW", "MID", "HIGH"};
 static const char *const SR_MODE[SC_SIREN_MODES] = {"A SINE 1", "B SINE 2", "C TEST TONE", "D SQUARE"};
 static const char *const SR_RATE[SC_SIREN_RATES] = {"SLOW", "MEDIUM", "FAST", "MANUAL"};
+static const char *const SR_SYNCED[SC_SIREN_RATES] = {"1/4", "1/8", "1/16", "MANUAL"};   /* ...TEMPO SYNC on */
+static uint8_t sir_rate_cc(uint32_t r, uint32_t sync) { return (uint8_t)(r * 32u + (sync ? 24u : 8u)); }   /* RATE (v >> 5), SYNC (v >> 4 & 1) */
 #define SIR_DEF (SC_SIREN_MID | SC_SIREN_MEDIUM << 4)   /* the record's siren byte, XOR'd: a spare 0 reads as these */
 static uint8_t sir_cc4(uint32_t i) { return (uint8_t)(i * 32u + 16u); }   /* MODE, RATE: a position's CC (v >> 5) */
 static uint8_t sir_cc3(uint32_t i) { return (uint8_t)(i * 43u + 21u); }   /* TUNE's (v * 3 >> 7) */
@@ -1322,8 +1325,12 @@ static void siren_turn(uint32_t i, int32_t e)
         app_say("SIREN MODE", SR_MODE[ui.sr_mode]);
     } else if (i == 2u) {                   /* K3 LFO RATE, K4 VOLUME */
         ui.sr_rate = step_in(ui.sr_rate, e, SC_SIREN_RATES);
-        fx_cc(SC_CC_SIREN_RATE, sir_cc4(ui.sr_rate));
-        app_say("LFO RATE", SR_RATE[ui.sr_rate]);
+        fx_cc(SC_CC_SIREN_RATE, sir_rate_cc(ui.sr_rate, ui.sr_sync));
+        app_say("LFO RATE", (ui.sr_sync ? SR_SYNCED : SR_RATE)[ui.sr_rate]);
+    } else if (i == 4u) {                   /* SELECT: the LFO's TEMPO SYNC, on (right) / off (left) */
+        ui.sr_sync = step_in(ui.sr_sync, e, 2u);
+        fx_cc(SC_CC_SIREN_RATE, sir_rate_cc(ui.sr_rate, ui.sr_sync));
+        app_say("TEMPO SYNC", ui.sr_sync ? (ui.sr_rate == SC_SIREN_MANUAL ? "ON (RATE MANUAL)" : SR_SYNCED[ui.sr_rate]) : "OFF");
     } else {
         ui.siren_lvl = (uint8_t)sc_art_clamp((int32_t)ui.siren_lvl + e * 4, 0, 127);
         fx_cc(SC_CC_DSIREN_LEVEL, ui.siren_lvl);
@@ -1794,6 +1801,8 @@ static void input(void)
             continue;
         if (ui.sir && k >= EN_K1 && k <= EN_K4) {   /* SIREN: K1 TUNE, K2 MODE, K3 LFO RATE, K4 VOLUME */
             siren_turn(k - EN_K1, e);
+        } else if (ui.sir && !ui.glo && k == EN_SELECT) {   /* ...SELECT its LFO's TEMPO SYNC */
+            siren_turn(4u, e);
         } else if (ui.kill && k >= EN_K1 && k < EN_K1 + SC_ISO_BANDS) {   /* the PREAMP page (either page) */
             if (ui.kill == 2u) eq_turn(k - EN_K1, e);
             else kill_turn(k - EN_K1, e);
@@ -3626,7 +3635,7 @@ static int fx_rec_ok(const fx_rec_t *f)   /* every knob in its range (a damaged 
     for (uint32_t i = 0; i < sizeof *f; i++) if (b[i] > 127u) return 0;
     return f->se_mode < SC_ECHO_MODES && f->rv_type < SC_RV_NTYPE && f->sw_mode < 3u && f->mute_mode < 3u
         && f->vc < 2u && f->se_sync < SC_ECHO_NSYNC && f->live < 32u && f->g_have < 2u && mel_rec_ok(f->mel)
-        && (f->sir ^ SIR_DEF) < 64u && ((f->sir ^ SIR_DEF) & 3u) < SC_SIREN_TUNES
+        && (f->sir ^ SIR_DEF) < 128u && ((f->sir ^ SIR_DEF) & 3u) < SC_SIREN_TUNES
         && (!f->g_have || (f->g_oct <= 4u && f->g_chan[0] <= 17u && f->g_chan[1] <= 17u
                            && f->g_chan[2] <= 17u && f->g_chan[3] <= 17u && f->g_fchan <= 17u && f->g_fchan != 16u
                            && f->g_ftrack < SC_TRACK_COUNT && f->g_sync <= 3u && f->g_sync != 2u));
@@ -3640,7 +3649,7 @@ static void fx_snap_to(fx_rec_t *f)     /* the UI's knobs into a record */
     f->se_send = ui.se_send; f->rv_send = ui.rv_send;
     f->mx_ext = ui.mx_ext; f->mx_echo = ui.mx_echo; f->rv_lvl = ui.rv_lvl;
     f->siren_lvl = ui.siren_lvl; f->mx_int = ui.mx_int;
-    f->sir = (uint8_t)((ui.sr_tune | ui.sr_mode << 2 | ui.sr_rate << 4) ^ SIR_DEF);
+    f->sir = (uint8_t)((ui.sr_tune | ui.sr_mode << 2 | ui.sr_rate << 4 | ui.sr_sync << 6) ^ SIR_DEF);
     memcpy(f->hpf, ui.hpf, sizeof f->hpf); memcpy(f->eq, ui.eq, sizeof f->eq);
     f->sw_mode = ui.sw_mode; f->sw_q = ui.sw_q; f->sw_f = ui.sw_f;
     f->mute_mode = ui.mute_mode; f->vc = ui.vc;
@@ -3677,7 +3686,7 @@ static void fx_apply_(const fx_rec_t *to, const fx_rec_t *from)
     ui.se_send = to->se_send; ui.rv_send = to->rv_send;
     ui.mx_ext = to->mx_ext; ui.mx_echo = to->mx_echo; ui.rv_lvl = to->rv_lvl;
     ui.siren_lvl = to->siren_lvl; ui.mx_int = to->mx_int;
-    ui.sr_tune = (to->sir ^ SIR_DEF) & 3u; ui.sr_mode = (to->sir ^ SIR_DEF) >> 2 & 3u; ui.sr_rate = (to->sir ^ SIR_DEF) >> 4 & 3u;
+    ui.sr_tune = (to->sir ^ SIR_DEF) & 3u; ui.sr_mode = (to->sir ^ SIR_DEF) >> 2 & 3u; ui.sr_rate = (to->sir ^ SIR_DEF) >> 4 & 3u; ui.sr_sync = (to->sir ^ SIR_DEF) >> 6 & 1u;
     memcpy(ui.hpf, to->hpf, sizeof ui.hpf); memcpy(ui.eq, to->eq, sizeof ui.eq);
     ui.sw_mode = to->sw_mode; ui.sw_q = to->sw_q; ui.sw_f = to->sw_f;
     ui.mute_mode = to->mute_mode; ui.vc = to->vc;
@@ -3699,7 +3708,7 @@ static void fx_apply_(const fx_rec_t *to, const fx_rec_t *from)
     FX_POST(SC_CC_INT_LEVEL, ui.mx_int, from->mx_int);
     FX_POST(SC_CC_SIREN_TUNE, sir_cc3(ui.sr_tune), sir_cc3((from->sir ^ SIR_DEF) & 3u));
     FX_POST(SC_CC_SIREN_MODE, sir_cc4(ui.sr_mode), sir_cc4((from->sir ^ SIR_DEF) >> 2 & 3u));
-    FX_POST(SC_CC_SIREN_RATE, sir_cc4(ui.sr_rate), sir_cc4((from->sir ^ SIR_DEF) >> 4 & 3u));
+    FX_POST(SC_CC_SIREN_RATE, sir_rate_cc(ui.sr_rate, ui.sr_sync), sir_rate_cc((from->sir ^ SIR_DEF) >> 4 & 3u, (from->sir ^ SIR_DEF) >> 6 & 1u));
     FX_POST(SC_CC_HPF, ui.hpf[0], from->hpf[0]); FX_POST(SC_CC_SPRING_HPF, ui.hpf[1], from->hpf[1]);
     for (i = 0; i < SC_ISO_BANDS; i++) FX_POST(SC_CC_ISO_LVL + i, ui.eq[i], from->eq[i]);
     FX_POST(SC_CC_SWEEP_Q, ui.sw_q, from->sw_q); FX_POST(SC_CC_SWEEP_FREQ, ui.sw_f, from->sw_f);
@@ -5126,6 +5135,10 @@ int app_expect(const char *what, int *got)
         *got = ui.siren + 10 * ui.sir;
     else if (!strcmp(what, "sc_siren_ui"))   /* the panel: TUNE * 1000 + MODE * 100 + RATE * 10 + the switches held */
         *got = ui.sr_tune * 1000 + ui.sr_mode * 100 + ui.sr_rate * 10 + ui.sr_man;
+    else if (!strcmp(what, "sc_siren_sync"))  /* the LFO's TEMPO SYNC (0 / 1): the panel's * 10 + the engine's */
+        *got = ui.sr_sync * 10 + sc_eng.dsiren.sync;
+    else if (!strcmp(what, "sc_siren_lfo"))  /* the LFO's phase, in 256ths of a cycle */
+        *got = (int)(sc_eng.dsiren.lfo >> 24);
     else if (!strcmp(what, "sc_siren_eng"))  /* ...as the engine has it (the tone asked for) */
         *got = sc_eng.dsiren.tune * 1000 + sc_eng.dsiren.next * 100 + sc_eng.dsiren.rate * 10 + sc_eng.dsiren.man;
     else if (!strcmp(what, "sc_siren_lvl"))  /* LFO's siren: its level knob (CC scale) */

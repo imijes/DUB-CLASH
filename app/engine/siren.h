@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include "ramp.h"
 #include "osc.h"
+#include "clock.h"
 #define SC_SIREN_PEAK    4600     // -17 dBFS
 #define SC_SIREN_ATTACK  256u     // samples (~6 ms)
 #define SC_SIREN_RELEASE 2048u    // samples (~46 ms)
@@ -24,6 +25,10 @@ enum { SC_SIREN_LOW, SC_SIREN_MID, SC_SIREN_HIGH, SC_SIREN_TUNES };             
 enum { SC_SIREN_SINE1, SC_SIREN_SINE2, SC_SIREN_TEST, SC_SIREN_SQUARE, SC_SIREN_MODES }; // MODE
 enum { SC_SIREN_SLOW, SC_SIREN_MEDIUM, SC_SIREN_FAST, SC_SIREN_MANUAL, SC_SIREN_RATES }; // LFO RATE
 #define SC_SIREN_LFOS    3u       // the LFO's rates (MANUAL stops it)
+// TEMPO SYNC (SELECT on the SIREN bank; CC 110's low half of each quarter off, high half on): the LFO RATE's SLOW,
+// MEDIUM and FAST become one cycle a 1/4, 1/8 and 1/16 note at the clock's tempo, the phase locked to the clock (a fire
+// lands on the grid; drift pulled in a block at a time). MANUAL still stops the LFO
+#define SC_SIREN_SYNC_TICKS {24u, 12u, 6u}   // a cycle, clock ticks (SC_PPQN a beat): 1/4, 1/8, 1/16
 #define SC_SIREN_MAN_DOWN 1u      // the manual switches held (sc_siren_manual): OCT-, OCT+
 #define SC_SIREN_MAN_UP   2u
 #define SC_SIREN_NOTES   {67u, 74u, 81u}    // TUNE: G4 392 Hz, D5 587 Hz, A5 880 Hz
@@ -32,11 +37,12 @@ SC_AI int sc_siren_square_lfo(uint32_t mode) { return mode != SC_SIREN_SINE1; }
 SC_AI int sc_siren_both_switches(uint32_t mode) { return mode == SC_SIREN_SINE1 || mode == SC_SIREN_SQUARE; }   // A, D
 typedef struct {
     uint32_t phase, sub, lfo, base;    // base: TUNE's phase increment
-    uint32_t lfo_inc[SC_SIREN_LFOS];
+    uint32_t lfo_inc[SC_SIREN_LFOS], inc;   // inc: the LFO's step now (RATE's, or TEMPO SYNC's)
     int32_t  mod, gate;                // Q23 (Q15 << 8): the manual envelope (-1 .. 1); the tone's key (0 .. 1)
     int32_t  st_glide, st_back;        // the manual envelope's steps a sample (Q23): SINE 1's glide, its way back
     sc_ramp  env, level;               // level: CC 19 (ramped); default unity
     uint8_t  stage, tune, mode, rate, man, next;   // next: the tone asked for (taken through silence)
+    uint8_t  sync, relock;             // TEMPO SYNC on; relock: snap the phase at the next sc_siren_sync
     uint32_t hits;
     const uint32_t *tab;
 } sc_siren;
@@ -50,6 +56,9 @@ void sc_siren_set_tune(sc_siren *s, uint32_t t);   // out of range: ignored
 void sc_siren_set_mode(sc_siren *s, uint32_t m);
 void sc_siren_set_rate(sc_siren *s, uint32_t r);
 void sc_siren_manual(sc_siren *s, uint32_t sw, int on);   // a manual switch (SC_SIREN_MAN_*) held or let go
+void sc_siren_set_sync(sc_siren *s, int on);     // TEMPO SYNC on / off
+void sc_siren_sync(sc_siren *s, const sc_clock *c);   // once a block, before the render: synced, the LFO's step and
+                                                      // phase from the clock (its tick and remainder); off: nothing
 int  sc_siren_quiet(const sc_siren *s);
 void sc_siren_render(sc_siren *s, int32_t *acc, uint32_t n);   // adds into acc (32-bit)
 #endif
