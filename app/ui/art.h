@@ -81,6 +81,15 @@ static inline void sc_art_bg_v(uint16_t *dst, sc_art_rect r, const uint16_t *pal
         for (x = 0; x < w; x++) dst[x] = pal[sc_art_px(row, (uint32_t)(ox + ((r.x0 + x) >> s)))];
     }
 }
+// a palette src dimmed to pct % of its brightness into dst (16 colours; RGB565 as the palettes keep it: byte-swapped)
+static inline void sc_art_dim(uint16_t *dst, const uint16_t *src, uint32_t pct)
+{
+    for (uint32_t i = 0; i < 16u; i++) {
+        const uint32_t v = (uint32_t)(src[i] >> 8 | (src[i] & 255u) << 8);
+        const uint32_t w = ((v >> 11) * pct / 100u) << 11 | (((v >> 5) & 63u) * pct / 100u) << 5 | (v & 31u) * pct / 100u;
+        dst[i] = (uint16_t)(w >> 8 | (w & 255u) << 8);
+    }
+}
 static inline void sc_art_bg(uint16_t *dst, sc_art_rect r, const uint16_t *pal) { sc_art_bg_v(dst, r, pal, 0, SC_ART_TOP, 0); }
 // the clip a character plays: one not baked yet stands in with the character's idle
 static inline const sc_art_clip *sc_art_clip_of(uint32_t chr, uint32_t clip)

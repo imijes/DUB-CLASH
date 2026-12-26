@@ -1816,23 +1816,32 @@ static int32_t pox, poy;                 /* where a part's (0, 0) is in the canv
 static uint8_t hdr_owed;                 /* the scene's rows under the header drawn anew: the header owed */
 static int hdr_scene(void) { return (ui.page && ui.stage) || (!ui.page && ui.home_up); }
 static uint32_t hdr_h(void) { return hdr_scene() ? HDR_SCENE_H : (uint32_t)SC_ART_MTR1; }
-static void stage_paint_into(uint16_t *dst, sc_art_rect r);
-static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)   /* the scene's rows y0..y1 (from SC_ART_TOP), dimmed */
+/* the scene's rows y0..y1 under the header, dimmed. HOME: its scene's (SC_ART_TOP..). The stage: its backdrop still
+ * (the camera's moves not under it), the art's meter rows skipped: screen rows SC_ART_MTR0.. the world's SC_ART_MTR1.. */
+/* the header's see-through: the scene under it dimmed (sc_art_dim), one palette for HOME or CLASH, each scene's
+ * level set so the two read the same (the stage's backdrop is darker: lit more) */
+#define HDR_DIM_HOME  25u
+#define HDR_DIM_CLASH 55u
+static const uint16_t *hdr_pal(void)
+{
+    static uint16_t pal[16];
+    static uint32_t made;                    /* the level it holds (0: none yet) */
+    const uint32_t k = ui.page ? HDR_DIM_CLASH : HDR_DIM_HOME;
+    if (made != k) { sc_art_dim(pal, SC_ART_PAL, k); made = k; }
+    return pal;
+}
+#define HDR_STAGE_OY (SC_ART_TOP + SC_ART_MTR1 - SC_ART_MTR0)
+static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)
 {
     const sc_art_rect r = {0, y0, 240, y1};
-    uint32_t i, n = 240u * (uint32_t)(y1 - y0);
-    if (!ui.page) { sc_home_draw_d(&home_mem, dst, r, ui.home_pos, SC_ART_PAL_DIM, ui.home_dx); return; }
-    stage_paint_into(dst, r);
-    for (i = 0; i < n; i++) {                /* (the stage's own palette: halved, as the dim one) */
-        const uint16_t p = swap16(dst[i]);
-        dst[i] = swap16((uint16_t)(p >> 1 & 0x7BEFu));
-    }
+    if (!ui.page) sc_home_draw_d(&home_mem, dst, r, ui.home_pos, hdr_pal(), ui.home_dx);
+    else sc_art_bg_v(dst, r, hdr_pal(), 0, HDR_STAGE_OY, 0);
 }
 static void scene_blit(uint32_t x, uint32_t y)   /* a scene's canvas on the screen, under the header's rows */
 {
     const uint32_t hh = hdr_h();
     if (y >= hh) { cv_blit(x, y); return; }
-    hdr_owed = 1;                            /* (rows under the header: it draws them, dimmed) */
+    if (!ui.page) hdr_owed = 1;              /* (rows under the header: it draws them, dimmed; the stage's: still) */
     if (y + cv_h > hh) cv_blit_from(x, y, hh - y);
 }
 static void meter_strip(uint32_t now)
@@ -1842,7 +1851,7 @@ static void meter_strip(uint32_t now)
     if (hh > SC_ART_TOP)                 /* over a scene: its rows, dimmed under the meter as under the header */
         hdr_under(cv_px, (int32_t)hh - 6, (int32_t)hh);
     else if (!ui.page && ui.home_up)     /* HOME: its backdrop's rows (the stage's art has none: black there) */
-        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, SC_ART_MTR0, 240, SC_ART_MTR1}, SC_ART_PAL_DIM);
+        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, SC_ART_MTR0, 240, SC_ART_MTR1}, hdr_pal());
     cv_rect(MTR_X, 3, (int32_t)MTR_W, 1, C_LINE);                     /* the track */
     if (sc_mon.bar_px)                                                  /* the output's RMS */
         cv_rect(MTR_X, 2, (int32_t)sc_mon.bar_px, 3, MTR_C[sc_mon.colour]);
@@ -1888,11 +1897,13 @@ static void header(uint32_t now)
     const uint16_t fl = ph && ph < 32u && (ph & 1u) ? RASTA_GOLD : C_WHITE;   /* a changed number: gold and white by turns */
     const uint32_t hh = hdr_h();
     cv_begin(240, hh, C_BLACK);
-    if (ui.page && ui.stage)                 /* the stage's sky, dimmed under the text (its meter rows black: not in its art) */
-        sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, SC_ART_MTR0}, SC_ART_PAL_DIM);
-    else if (!ui.page && ui.home_up)         /* HOME: the clearing's rows above the scene, dimmed the same */
-        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, 0, 240, SC_ART_TOP}, SC_ART_PAL_DIM);
-    if (hh > SC_ART_TOP) hdr_under(cv_px + SC_ART_TOP * 240u, SC_ART_TOP, (int32_t)hh);
+    if (ui.page && ui.stage) {               /* the stage's sky, dimmed under the text, its backdrop on down (still) */
+        sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, SC_ART_MTR0}, hdr_pal());
+        hdr_under(cv_px + SC_ART_MTR0 * 240u, SC_ART_MTR0, (int32_t)hh);
+    } else if (!ui.page && ui.home_up) {     /* HOME: the clearing's rows above the scene, dimmed the same */
+        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, 0, 240, SC_ART_TOP}, hdr_pal());
+        if (hh > SC_ART_TOP) hdr_under(cv_px + SC_ART_TOP * 240u, SC_ART_TOP, (int32_t)hh);
+    }
     pox = poy = 0;
     if (now < ui.msg_until) {                /* a message: across the bar */
         pop_text(6, 1, &FONT_XS, ui.msg[0], RASTA_GOLD, C_BLACK);
@@ -1990,16 +2001,6 @@ static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the ca
     sc.p1_dx = (int8_t)stage_p1_dx();
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
-}
-static void stage_paint_into(uint16_t *dst, sc_art_rect r)   /* (the header's: into its canvas, past its rows) */
-{
-    sc_art_scene sc;
-    uint32_t i;
-    for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)stage_frame(i);
-    sc_art_cam_scene(&ui.stage_cam, &sc);
-    sc.p1_dx = (int8_t)stage_p1_dx();
-    for (i = 0; i < 240u * (uint32_t)(r.y1 - r.y0); i++) dst[i] = 0;
-    sc_art_draw(dst, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
 }
 static void stage_part(sc_art_rect r)    /* ...and on the screen */
 {
