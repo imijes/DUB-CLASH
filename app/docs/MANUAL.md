@@ -167,6 +167,13 @@ knock-outs kept, the VS bar back to 0); SEL, or the count running out, ends the 
 when a clash is won or ended counts toward the high score, shown at the top left of READY PLAYER 1 and kept through
 power-off. An aborted clash (HOME held) never counts.
 
+**CHOP THROW (combo).** Kill MIDS (K3 on the kill page, or CC 22), let it through for a moment (SLAM BACK), then kill
+it again within 1.5 s (DROP-OUT), so a vocal chop gets caught in a long, repeating echo. It only counts while the
+echo is set long and intense: the longest head playing at least 300 ms late (a MODE with head 2 or 3, RATE slow, or
+a TEMPO SYNC) and INTENSITY at 80 or more (or PUSH held). It scores 700 base points (DUB WISE, a THROW), says
+"CHOP THROW" in receiver images, and follows the clash's rules: 3 a round, each worth less, and a DROP-OUT's cap
+counts both kills, which must be at least 0.8 s apart (a DROP-OUT's cooldown).
+
 **The top row.** FX, SEL, ENV and LFO never change the screen. They only change what K1 to K4 control, and the
 header shows it: the knobs' bank on top (the FX page's name, PRE with the bands killed, or SIREN), SEL's deck
 trick under it, and each knob's turn with its value for a moment. GLO is the exception: its settings subpages fill

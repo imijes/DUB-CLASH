@@ -16,9 +16,9 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 546,872 B | 581,564 B | 34,692 B | 94.0 % | 6.0 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 549,868 B | 581,564 B | 31,696 B | 94.5 % | 5.5 % |
 | Fast-RAM code (`.ram_text`) | 25,536 B | 32,768 B | 7,232 B | 77.9 % | 22.1 % |
-| RAM variables (`.data` + `.bss`) | 66,004 B | 98,304 B | 32,300 B | 67.1 % | 32.9 % |
+| RAM variables (`.data` + `.bss`) | 66,052 B | 98,304 B | 32,252 B | 67.2 % | 32.8 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
@@ -148,6 +148,9 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 46A3BEBC | High score on READY PLAYER 1 (top left): Player1's best clash total, saved as a clash ends (settings SCS8, +4 B record; SCS7 migrated), never lowered | +384 | +32 | ±0 | ±0 |
 | 2026-12-26 | 93B8B8A0 | 10-round cap: CONTINUE? (clash.h SC_CLASH_CONT, a 10 s count; PLAY 10 more rounds, SEL or time-out ends it); the high score only from a won or ended clash or at CONTINUE?, never an aborted one | +992 | ±0 | ±0 | ±0 |
 | 2026-12-26 | FB17067C | MIDI at CONTINUE?: CC 104 (was STAMP, retired) a press ends the clash, CC 102 START continues | ±0 | ±0 | ±0 | ±0 |
+| 2026-12-26 | 32F5EA72 | ECHO MODE said by name after its number ("11 HEADS 1+2+3 SPRING", "12 REVERB ONLY"), as BS2's header | +272 | ±0 | ±0 | ±0 |
+| 2026-12-26 | C76F181E | CHOP THROW combo (gesture.h SC_GM_CHOP_THROW: MIDS SLAM BACK -> DROP-OUT inside 1.5 s, the echo's longest head >= 300 ms and INTENSITY >= 80); its callout SC_CALL_CHOP_THROW, "CHOP THROW" baked 427 B (rx images only; SC_CALL_BYTES 5,215 -> 5,642) | +772 (rx; 427 the voice) | ±0 | +48 | ±0 |
+| 2026-12-26 | 19E61A4B | Arcade header: a score bar in the trick banner's lettering (pop_text: FONT_XS labels in the rasta colours over FONT_B values), over the scene dimmed: 40 rows over HOME / the stage (the meter its last 6; the scenes' blits start under it; the banner and VS bar 8 rows down), 32 elsewhere; HOME HI-SCORE / bank over trick / BPM, CLASH 1UP / ROUND n/cap SIDE / HI (PRESS PLAY, CONTINUE? blinking); a changed number flashes | +1,952 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

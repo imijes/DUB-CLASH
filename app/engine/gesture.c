@@ -51,6 +51,7 @@ static const struct { const char *name, *tag; uint8_t block; uint16_t base; } MO
     {"TUBBY QA", "KING TUBBY", SC_GB_THROW, 900},         {"METRIC FLIP", "DUB WISE", SC_GB_WARP, 700},
     {"BLACK ARK SWELL", "LEE PERRY", SC_GB_THROW, 700},   {"HALF-TIME ANCHOR", "STEPPERS", SC_GB_WARP, 800},
     {"BERLIN DUB CLOUD", "DUB TECHNO", SC_GB_RESET, 900}, {"ONE-DROP HAMMER", "SOUND SYSTEM", SC_GB_RESET, 800},
+    {"CHOP THROW", "DUB WISE", SC_GB_THROW, 700},
 };
 // The catalog (gesture.h SC_GT_N): name, block | status << 2, the target phase (SC_GP_*, 0 sustained)
 #define TK SC_GB_TAKEAWAY
@@ -126,20 +127,22 @@ static const struct { uint8_t tech, prim, cc, pre, gx; } RES[] = {
 // the combos: steps oldest first (a block: 0x80 | SC_GB_*; a move or a combo landed: SC_GM_*), all inside win, at least
 // lo x 100 ms. The windows sized for a human on the panel (a bank switched between steps: ENV, EDIT, FX): 9 s and up. The first 3 first (as before: what they read is theirs); the 8 after them only what those leave
 // (a combo of the first 3 a step of an upgrade: QA, BERLIN; VERSION the TUBBY's shape held past its window).
-static const struct { uint8_t move, n, step[SC_GEST_HIST]; uint16_t win; uint8_t lo; } COMBO[] = {
-    {SC_GM_TUBBY, 3, {B(TK), B(TH), B(RS)}, 12000, 0},          // drop it, throw it, bring it back
-    {SC_GM_WHEEL, 2, {SC_GM_SIREN_STAB, SC_GM_PULL_UP}, 9000, 0},   // the siren calls the wheel-up (HPF rise optional)
-    {SC_GM_BLACK_ARK, 2, {B(TH), B(WP)}, 9000, 0},             // a throw into the phaser / tape
-    {SC_GM_TUBBY_QA, 2, {SC_GM_TUBBY, SC_GM_SPRING_SPLASH}, 9000, 0},     // the special answered by the spring on 4
-    {SC_GM_BERLIN, 2, {SC_GM_BLACK_ARK, SC_GM_SLAM_BACK}, 9000, 0},       // cascade, wobble, then the sub slam
-    {SC_GM_BERLIN, 3, {SC_GM_BLACK_ARK, B(TK), SC_GM_SLAM_BACK}, 15000, 0},   // (a slam: its kill first)
-    {SC_GM_ONE_DROP, 4, {B(TK), SC_GM_ECHO_THROW, SC_GM_SPRING_SPLASH, SC_GM_SIREN_STAB}, 15000, 0},
-    {SC_GM_HALF_TIME, 4, {SC_GM_TAPE_GLIDE, SC_GM_DROPOUT, SC_GM_SLAM_BACK, SC_GM_TAPE_GLIDE}, 24000, 0},
-    {SC_GM_VERSION, 3, {SC_GM_DROPOUT, SC_GM_ECHO_THROW, SC_GM_SLAM_BACK}, 24000, 40},   // the strip held a bar or two
-    {SC_GM_DEAD_AIR, 3, {SC_GM_DROPOUT, SC_GM_FREEZE_DROP, SC_GM_SLAM_BACK}, 18000, 0},  // mute, tail choked, slam
-    {SC_GM_ARK_SWELL, 4, {SC_GM_SPRING_SPLASH, B(TK), SC_GM_SLAM_BACK, SC_GM_ECHO_THROW}, 18000, 0},
-    {SC_GM_ARK_SWELL, 3, {SC_GM_SPRING_SPLASH, B(RS), SC_GM_ECHO_THROW}, 15000, 0},
-    {SC_GM_METRIC_FLIP, 3, {SC_GM_TAPE_GLIDE, SC_GM_FREEZE_DROP, SC_GM_TAPE_GLIDE}, 18000, 0},
+// need 1: every step on the MIDS kill, and the echo long and intense (sc_gest_echo)
+static const struct { uint8_t move, n, step[SC_GEST_HIST]; uint16_t win; uint8_t lo, need; } COMBO[] = {
+    {SC_GM_TUBBY, 3, {B(TK), B(TH), B(RS)}, 12000, 0, 0},          // drop it, throw it, bring it back
+    {SC_GM_WHEEL, 2, {SC_GM_SIREN_STAB, SC_GM_PULL_UP}, 9000, 0, 0},   // the siren calls the wheel-up (HPF rise optional)
+    {SC_GM_BLACK_ARK, 2, {B(TH), B(WP)}, 9000, 0, 0},             // a throw into the phaser / tape
+    {SC_GM_TUBBY_QA, 2, {SC_GM_TUBBY, SC_GM_SPRING_SPLASH}, 9000, 0, 0},     // the special answered by the spring on 4
+    {SC_GM_BERLIN, 2, {SC_GM_BLACK_ARK, SC_GM_SLAM_BACK}, 9000, 0, 0},       // cascade, wobble, then the sub slam
+    {SC_GM_BERLIN, 3, {SC_GM_BLACK_ARK, B(TK), SC_GM_SLAM_BACK}, 15000, 0, 0},   // (a slam: its kill first)
+    {SC_GM_ONE_DROP, 4, {B(TK), SC_GM_ECHO_THROW, SC_GM_SPRING_SPLASH, SC_GM_SIREN_STAB}, 15000, 0, 0},
+    {SC_GM_HALF_TIME, 4, {SC_GM_TAPE_GLIDE, SC_GM_DROPOUT, SC_GM_SLAM_BACK, SC_GM_TAPE_GLIDE}, 24000, 0, 0},
+    {SC_GM_VERSION, 3, {SC_GM_DROPOUT, SC_GM_ECHO_THROW, SC_GM_SLAM_BACK}, 24000, 40, 0},   // the strip held a bar or two
+    {SC_GM_DEAD_AIR, 3, {SC_GM_DROPOUT, SC_GM_FREEZE_DROP, SC_GM_SLAM_BACK}, 18000, 0, 0},  // mute, tail choked, slam
+    {SC_GM_ARK_SWELL, 4, {SC_GM_SPRING_SPLASH, B(TK), SC_GM_SLAM_BACK, SC_GM_ECHO_THROW}, 18000, 0, 0},
+    {SC_GM_ARK_SWELL, 3, {SC_GM_SPRING_SPLASH, B(RS), SC_GM_ECHO_THROW}, 15000, 0, 0},
+    {SC_GM_METRIC_FLIP, 3, {SC_GM_TAPE_GLIDE, SC_GM_FREEZE_DROP, SC_GM_TAPE_GLIDE}, 18000, 0, 0},
+    {SC_GM_CHOP_THROW, 2, {SC_GM_SLAM_BACK, SC_GM_DROPOUT}, SC_GEST_CHOP_WIN_MS, 0, 1},   // MIDS let through, killed again
 };
 #define COMBO_N (sizeof COMBO / sizeof COMBO[0])
 
@@ -158,7 +161,7 @@ static const uint8_t CALLOUT[SC_GM_N] = {
     [SC_GM_TUBBY] = SC_CALL_TUBBY, [SC_GM_BLACK_ARK] = SC_CALL_BLACK_ARK, [SC_GM_WHEEL] = SC_CALL_WHEEL,
     [SC_GM_VERSION] = SC_CALL_BIG_TUNE, [SC_GM_DEAD_AIR] = SC_CALL_BIG_TUNE, [SC_GM_TUBBY_QA] = SC_CALL_BIG_TUNE,
     [SC_GM_METRIC_FLIP] = SC_CALL_BIG_TUNE, [SC_GM_ARK_SWELL] = SC_CALL_BIG_TUNE, [SC_GM_HALF_TIME] = SC_CALL_BIG_TUNE,
-    [SC_GM_BERLIN] = SC_CALL_BIG_TUNE, [SC_GM_ONE_DROP] = SC_CALL_BIG_TUNE };
+    [SC_GM_BERLIN] = SC_CALL_BIG_TUNE, [SC_GM_ONE_DROP] = SC_CALL_BIG_TUNE, [SC_GM_CHOP_THROW] = SC_CALL_CHOP_THROW };
 uint8_t sc_gest_callout(uint8_t m) { return m < SC_GM_N ? CALLOUT[m] : 0u; }
 uint8_t sc_gest_block(uint8_t m) { return MOVE[m < SC_GM_N ? m : 0].block; }
 const char *sc_gest_tech_name(uint8_t t) { return TECH[t <= SC_GT_N ? t : 0].name; }
@@ -215,8 +218,9 @@ static uint8_t combo_of(sc_gest *g, uint32_t ms)
     for (c = 0; c < COMBO_N; c++) {
         const uint8_t n = COMBO[c].n;
         if (g->last_t[COMBO[c].move] && ms - g->last_t[COMBO[c].move] < SC_GEST_COMBO_COOL_MS) continue;
+        if (COMBO[c].need && !g->echo) continue;
         for (i = 0; i < n; i++)                     // hist[0] the newest: the last step
-            if (!g->hist[i] || !step_ok(COMBO[c].step[n - 1u - i], g->hist[i])) break;
+            if (!g->hist[i] || !step_ok(COMBO[c].step[n - 1u - i], g->hist[i]) || (COMBO[c].need && g->hist_cc[i] != SC_CC_ISO_MIDS)) break;
         if (i == n && ms - g->hist_t[n - 1u] <= COMBO[c].win && ms - g->hist_t[n - 1u] >= COMBO[c].lo * 100u) return COMBO[c].move;
     }
     return 0;
@@ -245,8 +249,8 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint8_t beat, uint32_t m
     if (g->chain == 1u) g->score = 0;                // a new trick, combo or chain: its own score
     g->chain_t = ms;
     const uint8_t m = (uint8_t)(4u + g->chain - 1u < SC_GEST_MULT_MAX ? 4u + g->chain - 1u : SC_GEST_MULT_MAX);
-    for (c = SC_GEST_HIST - 1u; c; c--) { g->hist[c] = g->hist[c - 1u]; g->hist_t[c] = g->hist_t[c - 1u]; }
-    g->hist[0] = move; g->hist_t[0] = ms;
+    for (c = SC_GEST_HIST - 1u; c; c--) { g->hist[c] = g->hist[c - 1u]; g->hist_t[c] = g->hist_t[c - 1u]; g->hist_cc[c] = g->hist_cc[c - 1u]; }
+    g->hist[0] = move; g->hist_t[0] = ms; g->hist_cc[0] = g->cc;
     g->hits++;
     tech = tech_of(g, move, lp, ms);
     ph = (uint8_t)(lp && (lp & TECH[tech].ph) != 0u);   // the technique's beat hit: x1.25
@@ -321,6 +325,11 @@ int sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
         }
     }
     return hit;
+}
+
+void sc_gest_echo(sc_gest *g, uint32_t delay_ms, uint32_t fb_q14)
+{
+    g->echo = delay_ms >= SC_GEST_CHOP_MS && fb_q14 >= SC_GEST_CHOP_FB;
 }
 
 void sc_gest_round(sc_gest *g, int rules)

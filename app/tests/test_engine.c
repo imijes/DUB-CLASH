@@ -3524,6 +3524,52 @@ static void test_gest_catalog(void)   /* gesture.h: the 46-technique catalog, th
     CHECK("cat: the new combos' names", !strcmp(sc_gest_name(SC_GM_ONE_DROP), "ONE-DROP HAMMER") && !strcmp(sc_gest_name(SC_GM_WHEEL), "SOUND SYSTEM WHEEL") && SC_GM_TUBBY == 12 && SC_GM_WHEEL == 14);
 }
 
+// CHOP THROW (gesture.h): the MIDS kill let go and back on inside SC_GEST_CHOP_WIN_MS, only while the echo is long
+// (its longest head SC_GEST_CHOP_MS) and intense (SC_GEST_CHOP_FB); a kill, its release, the kill again from t
+static int chop(sc_gest *g, uint8_t cc1, uint8_t cc2, uint32_t t, uint32_t open, sc_gest_hit *h)
+{
+    sc_gest_cc(g, cc1, 127, t, 0); sc_gest_take(g, h);
+    sc_gest_cc(g, cc1, 0, t + 1000u, 0); sc_gest_take(g, h);
+    return sc_gest_cc(g, cc2, 127, t + 1000u + open, 0) && sc_gest_take(g, h);
+}
+static void test_chop_throw(void)
+{
+    static sc_gest g; sc_gest_hit h;
+    sc_gest_init(&g); sc_gest_echo(&g, 400, 16000);
+    CHECK("chop: MIDS let through and killed again, the echo long and intense: CHOP THROW",
+          chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 1000, 400, &h) && h.move == SC_GM_CHOP_THROW && h.combo && h.block == SC_GB_THROW && g.combos == 1u);
+    CHECK("chop: its name, tag and own callout", !strcmp(sc_gest_name(SC_GM_CHOP_THROW), "CHOP THROW") && !strcmp(sc_gest_tag(SC_GM_CHOP_THROW), "DUB WISE")
+          && sc_gest_callout(SC_GM_CHOP_THROW) == SC_CALL_CHOP_THROW && SC_CALL_CHOP_THROW == SC_CALL_READY + 1 && SC_GM_CHOP_THROW == SC_GM_ONE_DROP + 1);
+    CHECK("chop: PERFECT, chain 3 (x1.5 x 6/4): 700 x 3 x 6 / 8", h.timing == SC_GT_PERFECT && h.chain == 3u && h.points == 1575u);
+    sc_gest_init(&g); sc_gest_echo(&g, SC_GEST_CHOP_MS, SC_GEST_CHOP_FB);
+    CHECK("chop: at the thresholds", chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 1000, 400, &h) && h.move == SC_GM_CHOP_THROW);
+    sc_gest_init(&g); sc_gest_echo(&g, 400, SC_GEST_CHOP_FB - 1u);
+    CHECK("chop: INTENSITY low: the DROP-OUT alone", chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 1000, 400, &h) && h.move == SC_GM_DROPOUT && !h.combo && !g.combos);
+    sc_gest_init(&g); sc_gest_echo(&g, SC_GEST_CHOP_MS - 1u, 16000);
+    CHECK("chop: the delay short: the DROP-OUT alone", chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 1000, 400, &h) && h.move == SC_GM_DROPOUT && !g.combos);
+    sc_gest_init(&g); sc_gest_echo(&g, 0, 16000);
+    CHECK("chop: no head on (REVERB ONLY): the DROP-OUT alone", chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 1000, 400, &h) && h.move == SC_GM_DROPOUT && !g.combos);
+    sc_gest_init(&g); sc_gest_echo(&g, 400, 16000);
+    CHECK("chop: the SUB kill: no CHOP THROW", chop(&g, SC_CC_ISO_SUB, SC_CC_ISO_SUB, 1000, 400, &h) && h.move == SC_GM_DROPOUT && !g.combos);
+    sc_gest_init(&g); sc_gest_echo(&g, 400, 16000);
+    CHECK("chop: the TOPS kill: no CHOP THROW", chop(&g, SC_CC_ISO_TOPS, SC_CC_ISO_TOPS, 1000, 400, &h) && h.move == SC_GM_DROPOUT && !g.combos);
+    sc_gest_init(&g); sc_gest_echo(&g, 400, 16000);
+    CHECK("chop: MIDS let go, TOPS killed: no CHOP THROW", chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_TOPS, 1000, 400, &h) && h.move == SC_GM_DROPOUT && !g.combos);
+    sc_gest_init(&g); sc_gest_echo(&g, 400, 16000);
+    CHECK("chop: MIDS open past the window: no CHOP THROW", chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 1000, SC_GEST_CHOP_WIN_MS + 1u, &h) && h.move == SC_GM_DROPOUT && !g.combos);
+    sc_gest_init(&g); sc_gest_echo(&g, 400, 16000);
+    sc_gest_cc(&g, SC_CC_ISO_MIDS, 127, 1000, 0); sc_gest_cc(&g, SC_CC_ISO_MIDS, 0, 1300, 0); sc_gest_take(&g, &h);
+    CHECK("chop: the kill again inside the DROP-OUT's cooldown: spam, no combo", !sc_gest_cc(&g, SC_CC_ISO_MIDS, 127, 1000 + SC_GEST_COOL_MS - 1u, 0) && !g.combos && g.spam == 1u);
+    sc_gest_init(&g); sc_gest_round(&g, 1); sc_gest_echo(&g, 400, 16000);
+    { uint32_t k, c = 0, p[3] = {0};
+      for (k = 0; k < 5u; k++)   /* (16 s apart: each a fresh run, past SC_GEST_REST_MS) */
+          if (chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 1000u + k * 16000u, 400, &h) && h.move == SC_GM_CHOP_THROW) { p[c < 3u ? c : 2u] = h.points; c++; }
+      CHECK("chop: CLASH: capped at 3 a round, each scored less than the last (the rules' decay)", c == 3u && g.uses[SC_GM_CHOP_THROW] == 3u && g.refused == 2u
+            && p[1] < p[0] && p[2] < p[1]);
+      sc_gest_round(&g, 1);
+      CHECK("chop: ...a new round: scored again", chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 100000, 400, &h) && h.move == SC_GM_CHOP_THROW); }
+}
+
 // Speech callouts (speech_cfg.h; the fixture's hand-made clips, run_tests.sh SC_SPEECH_HDR): the queue (one pending,
 // on the beat, the cooldown, no repeat unless forced), held through a pull-up, BT ducked as the groove, ABORT / panic
 static void test_callouts(void)
@@ -3676,7 +3722,7 @@ int main(void)
     test_vcancel();
     test_fx_c2();
     test_art();
-    test_gesture(); test_gest_catalog();
+    test_gesture(); test_gest_catalog(); test_chop_throw();
     test_home_art();
     test_home_clips();
     test_space_wash();

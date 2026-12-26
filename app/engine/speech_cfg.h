@@ -27,5 +27,6 @@ enum { SC_CALL_NONE = 0,
        SC_CALL_BIG_TUNE,         // the other combos
        SC_CALL_BOOM,             // signature singles (SLAM BACK)
        SC_CALL_READY,            // the clash page entered (SEQ): "READY PLAYER ONE", then the air horn (engine.c's cues)
+       SC_CALL_CHOP_THROW,       // the CHOP THROW combo
        SC_CALL_N };
 #endif

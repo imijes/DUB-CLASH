@@ -68,6 +68,25 @@ tap PLAY
 wait 2300
 expect sc_clash 2
 expect sc_stage_combo 0
+# CHOP THROW (gesture.h): HEAD 3 (MODE 3), RATE slow (504 ms), INTENSITY 96 (x 1.06): the MIDS kill (CC 22) held,
+# let through 0.4 s, killed again: a vocal chop caught in the echo. Its banner (sc_pop: SC_GM_CHOP_THROW 23); the stage
+# keeps the SLAM BACK's Attack1 (already playing: an upgrade only while zooming in). A fresh round: DROP-OUT under its 3
+midi B9 53 18
+midi B9 1B 00
+midi B9 1C 60
+wait 100
+expect sc_echo_heads 4
+midi B9 16 7F
+wait 1000
+midi B9 16 00
+wait 400
+midi B9 16 7F
+wait 300
+expect sc_pop 23
+shot combo-chop-throw.png
+midi B9 16 00
+wait 5000
+expect sc_stage_shot 0
 midi B9 14 7F
 wait 10
 midi B9 14 00

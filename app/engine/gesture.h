@@ -15,8 +15,14 @@ enum { SC_GM_NONE,                                                // the moves: 
        SC_GM_SINGLES,
        SC_GM_TUBBY = SC_GM_SINGLES, SC_GM_BLACK_ARK, SC_GM_WHEEL,   // (3 the first: their ids kept)
        SC_GM_VERSION, SC_GM_DEAD_AIR, SC_GM_TUBBY_QA, SC_GM_METRIC_FLIP, SC_GM_ARK_SWELL, SC_GM_HALF_TIME,
-       SC_GM_BERLIN, SC_GM_ONE_DROP,
+       SC_GM_BERLIN, SC_GM_ONE_DROP, SC_GM_CHOP_THROW,
        SC_GM_N };
+// CHOP THROW: the MIDS kill let go (SLAM BACK) and back on (DROP-OUT) inside SC_GEST_CHOP_WIN_MS, a vocal chop caught in
+// the echo: only while its longest head is at least SC_GEST_CHOP_MS late and INTENSITY at least SC_GEST_CHOP_FB (Q14;
+// 14,449: INTENSITY 80 of 127, x 0.88), as sc_gest_echo last said
+#define SC_GEST_CHOP_WIN_MS 1500u
+#define SC_GEST_CHOP_MS     300u
+#define SC_GEST_CHOP_FB     14449u
 // The Dub Clash catalog (1-46): each a named technique the landing single resolves to (gesture.c TECH / RES), from its
 // primitive move (above), the control, the move before it and the beat it lands on. No detector of its own: the 4
 // blocks and the 11 primitives do the reading. SC_GT_ST_*: LIVE its own control / phase signature; ALIAS resolved by
@@ -58,6 +64,8 @@ typedef struct {
     sc_gest_slot s[SC_GEST_SLOTS];
     uint8_t  hist[SC_GEST_HIST];         // the last moves (newest first) and when they landed
     uint32_t hist_t[SC_GEST_HIST];
+    uint8_t  hist_cc[SC_GEST_HIST];      // ...the CC each landed on
+    uint8_t  echo;                       // the echo long and intense enough for CHOP THROW (sc_gest_echo)
     uint32_t last_t[SC_GM_N];            // each move's last scored landing (0: never)
     uint32_t cool_t[SC_GM_N];            // ...its cooldown's start (0: none): too many repeats
     uint8_t  reps[SC_GM_N];              // ...its scored landings this run
@@ -79,6 +87,8 @@ uint8_t sc_gest_timing(uint8_t tick_in_beat);     // SC_GT_* for a landing at th
 int     sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick_in_beat);
 int     sc_gest_take(sc_gest *g, sc_gest_hit *h);  // the newest hit, once (a combo preempts an untaken single)
 void    sc_gest_round(sc_gest *g, int rules);       // a new round: the uses cleared; CLASH's rules on or off (HOME)
+// before sc_gest_cc: the echo's longest active head (ms, 0: none) and its INTENSITY (Q14, PUSH's included)
+void    sc_gest_echo(sc_gest *g, uint32_t delay_ms, uint32_t fb_q14);
 const char *sc_gest_name(uint8_t move);
 const char *sc_gest_tag(uint8_t move);             // the lineage tag (combos) or the block (singles)
 uint8_t sc_gest_callout(uint8_t move);             // its speech callout (speech_cfg.h SC_CALL_*), 0 none; a combo's forced
