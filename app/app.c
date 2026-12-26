@@ -1812,9 +1812,13 @@ static void key_cell(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t k, uin
 #define RASTA_GOLD RGB(252, 206, 22)
 #define RASTA_GREEN RGB(0, 158, 60)
 static int32_t pox, poy;                 /* where a part's (0, 0) is in the canvas */
+static void pb_num(uint32_t s, char *t);
+static uint32_t pb_cursor(void);
+static uint32_t pb_active_slot(void);
+static const char *const PB_MODE[5] = {"", "PRESETS", "NAME", "COPY TO", "SURE?"};   /* the bank's modes (ui.pb) */
 #define HDR_SCENE_H 40u                  /* the header over a scene (its meter the last 6 rows) */
 static uint8_t hdr_owed;                 /* the scene's rows under the header drawn anew: the header owed */
-static int hdr_scene(void) { return (ui.page && ui.stage) || (!ui.page && ui.home_up); }
+static int hdr_scene(void) { return ui.pb || (ui.page && ui.stage) || (!ui.page && ui.home_up); }   /* (SAVE: over the stage's backdrop) */
 static uint32_t hdr_h(void) { return hdr_scene() ? HDR_SCENE_H : (uint32_t)SC_ART_MTR1; }
 /* the scene's rows y0..y1 under the header, dimmed. HOME: its scene's (SC_ART_TOP..). The stage: its backdrop still
  * (the camera's moves not under it), the art's meter rows skipped: screen rows SC_ART_MTR0.. the world's SC_ART_MTR1.. */
@@ -1827,7 +1831,7 @@ static const uint16_t *scene_dim_pal(void)
 {
     static uint16_t pal[16];
     static uint32_t made;                    /* the level it holds (0: none yet) */
-    const uint32_t k = ui.page ? DIM_CLASH : DIM_HOME;
+    const uint32_t k = ui.page || ui.pb ? DIM_CLASH : DIM_HOME;
     if (made != k) { sc_art_dim(pal, SC_ART_PAL, k); made = k; }
     return pal;
 }
@@ -1835,7 +1839,7 @@ static const uint16_t *scene_dim_pal(void)
 static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)
 {
     const sc_art_rect r = {0, y0, 240, y1};
-    if (!ui.page) sc_home_draw_d(&home_mem, dst, r, ui.home_pos, scene_dim_pal(), ui.home_dx);
+    if (!ui.page && !ui.pb) sc_home_draw_d(&home_mem, dst, r, ui.home_pos, scene_dim_pal(), ui.home_dx);
     else sc_art_bg_v(dst, r, scene_dim_pal(), 0, HDR_STAGE_OY, 0);
 }
 /* strips: the rows a bar takes from a scene, the header's at the top (hdr_h) and the tutorial footer's at the bottom
@@ -1941,7 +1945,7 @@ static void header(uint32_t now)
     const uint16_t fl = ph && ph < 32u && (ph & 1u) ? RASTA_GOLD : C_WHITE;   /* a changed number: gold and white by turns */
     const uint32_t hh = hdr_h();
     cv_begin(240, hh, C_BLACK);
-    if (ui.page && ui.stage) {               /* the stage's sky, dimmed under the text, its backdrop on down (still) */
+    if (ui.pb || (ui.page && ui.stage)) {    /* the stage's sky, dimmed under the text, its backdrop on down (still; SAVE's too) */
         sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, SC_ART_MTR0}, scene_dim_pal());
         hdr_under(cv_px + SC_ART_MTR0 * 240u, SC_ART_MTR0, (int32_t)hh);
     } else if (!ui.page && ui.home_up) {     /* HOME: the clearing's rows above the scene, dimmed the same */
@@ -1954,7 +1958,12 @@ static void header(uint32_t now)
         pop_text(6, 15, &FONT_B, ui.msg[1], C_WHITE, RASTA_RED);
     } else {
         int right = 1;
-        if (ui.page) {                       /* the clash page: 1UP | ROUND | HI */
+        if (ui.pb) {                         /* SAVE (the preset bank): its mode | the slot at the cursor | the active one */
+            pb_num(pb_cursor(), v);
+            arc_col(TX_LEFT, "SAVE", RASTA_RED, PB_MODE[ui.pb < 5u ? ui.pb : 0u], C_WHITE);
+            arc_col(TX_CENTRE, "SLOT", RASTA_GOLD, v, C_WHITE);
+            right = 0;
+        } else if (ui.page) {                /* the clash page: 1UP | ROUND | HI */
             num_text(ui.match_score[0], v);
             arc_col(TX_LEFT, "1UP", RASTA_RED, v, fl);
             if (cl->state == SC_CLASH_CONT)
@@ -1996,6 +2005,9 @@ static void header(uint32_t now)
             text_cat(t, " !");
             cpu_drops(t);
             cv_text(234 - text_w(&FONT_XS, t), 11, &FONT_XS, t, sc_cpu.x ? C_HI : C_GRAY);
+        } else if (!right) {
+            pb_num(pb_active_slot(), v);
+            arc_col(TX_RIGHT, "ACTIVE", RASTA_GREEN, v, C_WHITE);
         } else if (right == 1) {
             num_text(hi_score > ui.match_score[0] ? hi_score : ui.match_score[0], v);   /* (beaten: the new one) */
             arc_col(TX_RIGHT, "HIGH", RASTA_GREEN, v, fl);
@@ -2036,6 +2048,7 @@ static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its w
 {
     return (int32_t)ui.stage_walk + sc_art_sway_dx(ui.stage_sway);
 }
+static void efx_scene(sc_art_scene *sc);
 static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the canvas: the background, the cast, through the camera */
 {
     sc_art_scene sc;
@@ -2043,6 +2056,7 @@ static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the ca
     for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)stage_frame(i);
     sc_art_cam_scene(&ui.stage_cam, &sc);
     sc.p1_dx = (int8_t)stage_p1_dx();
+    efx_scene(&sc);                          /* the world effects over the cast */
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
 }
@@ -2573,6 +2587,89 @@ static void final_end(void)
     }
     vs_paint();
 }
+/* Effect objects (fx_art.h: fireballs, bursts, sparks; their art apart from the characters' clips): one fired from a
+ * point to another over a time (eased), its frames looped at its kind's pace, mirrored or not. A world effect is in the
+ * stage's world (CLASH, through the camera, over the cast: stage_paint); a screen effect an overlay over either scene's
+ * bands (HOME too: efx_band). Each step that moves it or turns its frame repaints its old box and its new one at once
+ * (efx_paint_now: the scene, the overlays, in bands), and its last box as it ends. Main loop only */
+typedef struct { uint8_t on, kind, flip, screen; int16_t x0, y0, x1, y1; uint32_t t0, dur; sc_art_fx_at cur; sc_art_rect at; } fx_obj;
+static fx_obj fxo[SC_ART_FX_MAX];
+static void efx_where(fx_obj *o, uint32_t now)   /* its frame and anchor at now */
+{
+    const uint32_t el = now - o->t0, u = el >= o->dur ? 256u : el * 256u / o->dur;
+    const int32_t e = sc_art_ease((int32_t)u);
+    const sc_fx_kind *k = &SC_FX_KIND[o->kind % SC_FX_KINDS];
+    o->cur.f = (uint8_t)(k->first + el / k->ms % k->n);
+    o->cur.flip = o->flip;
+    o->cur.x = (int16_t)(o->x0 + (o->x1 - o->x0) * e / 256);
+    o->cur.y = (int16_t)(o->y0 + (o->y1 - o->y0) * e / 256);
+}
+static sc_art_rect efx_box(const fx_obj *o)   /* its box on the screen (x0 >= x1: off it) */
+{
+    sc_art_rect b = sc_art_fx_box(&o->cur);
+    if (!o->screen) return sc_art_on_screen(b, sc_art_cam_view(&ui.stage_cam));
+    b.x0 = sc_art_clamp(b.x0, 0, 240), b.x1 = sc_art_clamp(b.x1, 0, 240);
+    b.y0 = sc_art_clamp(b.y0, 0, 240), b.y1 = sc_art_clamp(b.y1, 0, 240);
+    if (b.y0 >= b.y1) b.x1 = b.x0;
+    return b;
+}
+static int efx_up(const fx_obj *o) { return o->on && (o->screen ? pop_scene() : ui.page && ui.stage_up); }
+static void efx_paint_now(sc_art_rect r)  /* the scene's rect r repainted at once, its overlays over it, in bands */
+{
+    if (r.x0 >= r.x1 || r.y0 >= r.y1 || !pop_scene()) return;
+    for (int32_t y = r.y0; y < r.y1;) {
+        sc_art_rect b = sc_art_band(r, y);
+        y = b.y1;
+        if (!scene_clip(&b)) continue;
+        pop_bg(b);
+        overlays_into(b);
+        cv_blit((uint32_t)b.x0, (uint32_t)b.y0);
+    }
+}
+/* an effect of kind (fx_art.h SC_FX_*) from world (x0, y0) to (x1, y1) over ms, mirrored (flip), a screen effect
+ * (screen: over HOME or the stage, unmoved by the camera) or a world one; its slot, -1 all busy */
+static int efx_fire(uint32_t kind, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t ms, int flip, int screen)
+{
+    for (uint32_t i = 0; i < SC_ART_FX_MAX; i++) {
+        fx_obj *o = &fxo[i];
+        if (o->on) continue;
+        *o = (fx_obj){1, (uint8_t)(kind % SC_FX_KINDS), (uint8_t)(flip != 0), (uint8_t)(screen != 0), (int16_t)x0, (int16_t)y0,
+                      (int16_t)x1, (int16_t)y1, plat_ms(), ms ? ms : 1u, {0, 0, 0, 0}, {0, 0, 0, 0}};
+        efx_where(o, o->t0);
+        o->at = efx_up(o) ? efx_box(o) : (sc_art_rect){0, 0, 0, 0};
+        efx_paint_now(o->at);
+        return (int)i;
+    }
+    return -1;
+}
+static void efx_turn(uint32_t now)        /* each pass: each effect moved on, repainted where it changed; ended */
+{
+    for (uint32_t i = 0; i < SC_ART_FX_MAX; i++) {
+        fx_obj *o = &fxo[i];
+        if (!o->on) continue;
+        if (now - o->t0 >= o->dur) { o->on = 0; if (pop_scene()) efx_paint_now(o->at); continue; }
+        const sc_art_fx_at was = o->cur;
+        efx_where(o, now);
+        if (!efx_up(o)) { o->at = (sc_art_rect){0, 0, 0, 0}; continue; }   /* (its scene not up: shown when it is) */
+        if (was.f == o->cur.f && was.x == o->cur.x && was.y == o->cur.y && o->at.x0 < o->at.x1) continue;
+        const sc_art_rect nb = efx_box(o);
+        const sc_art_rect r = o->at.x0 < o->at.x1 ? (nb.x0 < nb.x1 ? sc_art_join(o->at, nb) : o->at) : nb;
+        o->at = nb;
+        efx_paint_now(r);
+    }
+}
+static void efx_scene(sc_art_scene *sc)   /* the world effects into a stage scene */
+{
+    for (uint32_t i = 0; i < SC_ART_FX_MAX; i++)
+        if (fxo[i].on && !fxo[i].screen && sc->nfx < SC_ART_FX_MAX) sc->fx[sc->nfx++] = fxo[i].cur;
+}
+static void efx_band(const sc_art_rect *b)   /* the screen effects over a band (an overlay) */
+{
+    if (!b) return;
+    for (uint32_t i = 0; i < SC_ART_FX_MAX; i++)
+        if (efx_up(&fxo[i]) && fxo[i].screen) sc_art_fx_v(cv_px, *b, &fxo[i].cur, 0, SC_ART_TOP, 0);
+}
+static uint32_t efx_count(void) { uint32_t n = 0; for (uint32_t i = 0; i < SC_ART_FX_MAX; i++) n += fxo[i].on; return n; }
 /* overlays: what a scene's bands carry on top of them, in order, each drawing its share of a band (a part it doesn't
  * meet: nothing); stage-only ones only on the clash page. A new card or popup: its row here */
 static void pop_band(const sc_art_rect *b) { if (ui.pop_up) pop_paint(ui.pop_up, plat_ms(), b); }
@@ -2580,7 +2677,7 @@ static void vs_band(const sc_art_rect *b) { if (ui.vs_up) vs_draw(b); }
 static void final_band(const sc_art_rect *b) { if (ui.final_up) final_draw(b); }
 static void cont_band(const sc_art_rect *b) { if (ui.cont_up) cont_draw(b); }
 static const struct { uint8_t stage; void (*draw)(const sc_art_rect *band); } OVERLAY[] = {
-    {0, pop_band}, {1, vs_band}, {1, final_band}, {1, cont_band}};
+    {0, efx_band}, {0, pop_band}, {1, vs_band}, {1, final_band}, {1, cont_band}};
 static void overlays_into(sc_art_rect band)
 {
     for (uint32_t i = 0; i < sizeof OVERLAY / sizeof OVERLAY[0]; i++)
@@ -3219,8 +3316,7 @@ static void draw(void)
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
     header(now);
     if (ui.pb) {                             /* the preset bank over either page (the scene painted whole after it) */
-        if (ui.stage_up || ui.home_up) lcd_fill(0, SC_ART_MTR1, 240, 36 - SC_ART_MTR1, C_BLACK);
-        ui.stage_up = ui.home_up = 0;
+        ui.stage_up = ui.home_up = 0;        /* (the header over its rows: SAVE's own) */
         pb_draw();
         return;
     }
@@ -3545,6 +3641,8 @@ static void pb_name_put(char *d, const char *t)   /* a name from t: its first PB
     for (i = PB_NAME_N; i-- > 0 && (d[i] == ' ' || !d[i]);)   /* (its spaces at the end left off) */
         d[i] = 0;
 }
+static uint32_t pb_cursor(void) { return ui.pb == PB_COPY ? ui.pb_to : ui.pb_cur; }
+static uint32_t pb_active_slot(void) { return pb.active; }
 static void pb_num(uint32_t s, char *t) { t[0] = (char)('0' + (s + 1u) / 10u); t[1] = (char)('0' + (s + 1u) % 10u); t[2] = 0; }
 static void pb_name_of(uint32_t s, char *t)   /* slot s's name as shown (PB_NAME_N + 1): the NPC's, its own, or none */
 {
@@ -3867,14 +3965,10 @@ static void pb_draw(void)                /* the bank: 8 slots round the cursor, 
 {
     char t[32], n[PB_NAME_N + 6u];
     uint32_t i, top = ui.pb_cur > 3u ? ui.pb_cur - 3u : 0u;
-    static const char *const MODE[5] = {"", "PRESETS", "NAME", "COPY TO", "SURE?"};
     if (top > PB_SLOTS - 8u) top = PB_SLOTS - 8u;
-    cv_begin(240, 144, C_BLACK);
-    cv_text(10, 0, &FONT_B, MODE[ui.pb < 5u ? ui.pb : 0u], C_WHITE);
-    pb_num(pb.active, t);
-    { char a[16] = "ACTIVE "; text_cat(a, t); cv_text(230 - text_w(&FONT_XS, a), 4, &FONT_XS, a, C_GRAY); }
+    cv_begin(240, 144, C_BLACK);             /* (its mode, the slot and the active one: the header's) */
     for (i = 0; i < 8u; i++) {
-        const uint32_t s = top + i, y = 20u + i * 15u;
+        const uint32_t s = top + i, y = 6u + i * 15u;
         const int cur = s == (ui.pb == PB_COPY ? ui.pb_to : ui.pb_cur), lock = !pb_open(s);
         const uint16_t fg = cur ? C_BLACK : lock || !pb_used(s) ? C_DIM : C_WHITE;
         if (cur) cv_rect(4, (int32_t)y, 232, 15, C_HI);
@@ -3892,8 +3986,8 @@ static void pb_draw(void)                /* the bank: 8 slots round the cursor, 
         cv_text(232 - text_w(&FONT_XS, lock ? "LOCKED" : pb_npc(s) ? "NPC" : s == pb.active ? "ACTIVE" : ""), (int32_t)y, &FONT_XS,
                 lock ? "LOCKED" : pb_npc(s) ? "NPC" : s == pb.active ? "ACTIVE" : "", fg);
     }
-    cv_blit(0, 36);
-    cv_begin(240, 60, C_BLACK);
+    cv_blit(0, HDR_SCENE_H);
+    cv_begin(240, 240 - HDR_SCENE_H - 144, C_BLACK);
     if (ui.pb == PB_NAME) {
         cv_text(8, 4, &FONT_XS, "K1 MOVE  K2 LETTER  OCT- CLEAR", C_GRAY);
         cv_text(8, 22, &FONT_XS, "EDIT / SAVE KEEP  HOME CANCEL", C_GRAY);
@@ -3908,7 +4002,7 @@ static void pb_draw(void)                /* the bank: 8 slots round the cursor, 
         cv_text(8, 22, &FONT_XS, "EDIT NAME  OCT- ERASE  SAVE EXIT", C_GRAY);
         cv_text(8, 40, &FONT_XS, "HOLD SAVE: SAVE TO ACTIVE", C_DIM);
     }
-    cv_blit(0, 180);
+    cv_blit(0, HDR_SCENE_H + 144u);
 }
 
 /* The tutorial (BOOT TIPS, GLO GLOBAL's K1, default ON): once a boot, on HOME after Player1's one STANDING loop
@@ -4544,6 +4638,7 @@ void app_frame(void)
     else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
         meter_strip(now);                    /* the strip alone, at most 20 times a second */
     stage_turn(now);
+    efx_turn(now);
     gest_turn(now);
     home_turn(now);
 }
@@ -4951,6 +5046,8 @@ int app_expect(const char *what, int *got)
         *got = (int)ui.match_score[1];
     else if (!strcmp(what, "cont"))          /* CONTINUE?: 1 + the count shown while asked, else 0 */
         *got = ui.cont_up ? 1 + ui.cont_n : 0;
+    else if (!strcmp(what, "sc_fx_on"))      /* effects flying now (fx_fire) */
+        *got = (int)efx_count();
     else if (!strcmp(what, "sc_clash_over")) /* how it ended: 0 on / abandoned, 1 won, 2 ended at the cap */
         *got = sc_eng.clash.over;
     else if (!strcmp(what, "hiscore"))       /* the high score: RAM's, and the settings record's must agree */
@@ -5047,6 +5144,11 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
 #endif
+    if (!strcmp(cmd, "fx")) {                /* fx KIND X0,Y0 X1,Y1 MS[,FLIP[,SCREEN]]: an effect fired (the effects' tests) */
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0, ms = 0, fl = 0, sc = 0;
+        sscanf(b, "%d,%d", &x0, &y0); sscanf(c, "%d,%d", &x1, &y1); sscanf(d, "%d,%d,%d", &ms, &fl, &sc);
+        return efx_fire((uint32_t)atoi(a), x0, y0, x1, y1, (uint32_t)ms, fl, sc) >= 0 || 1;
+    }
     if (!strcmp(cmd, "clash_pts")) {         /* clash_pts N: Player1's points on the VS bar (the high score's tests) */
         ui.match_score[0] = (uint32_t)atoi(a);
         return 1;

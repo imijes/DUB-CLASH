@@ -9,6 +9,7 @@
 #include "clash_art.h"
 #include "home_art.h"
 #include "gest_art.h"
+#include "fx_art.h"
 #include "../engine/budgets.h"
 #include "../engine/inflate.h"
 #define SC_ART_W 240
@@ -18,7 +19,7 @@ _Static_assert(sizeof SC_ART_BG == (240u - (SC_ART_MTR1 - SC_ART_MTR0)) * SC_ART
 _Static_assert(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ
                + sizeof SC_ART_IDLE + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM
                + sizeof SC_HOME_Z + sizeof SC_HOME_PACK + sizeof SC_BOOT_PACK + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_BOOT_FRAME
-               + sizeof SC_GEST_ICON <= SC_ART_BYTES,
+               + sizeof SC_GEST_ICON + sizeof SC_FX_KIND + sizeof SC_FX_FRAME + sizeof SC_FX_SPR <= SC_ART_BYTES,
                "the art (the stage's, the Home scene's, the opening scene's) over SC_ART_BYTES");
 _Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u && SC_ART_REDRAW_PX >= 240u, "the art's tables");
 typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
@@ -213,7 +214,12 @@ static inline void sc_art_cast(uint16_t *dst, sc_art_rect r, const uint8_t frame
 _Static_assert(SC_ART_WIN_W * 2 == SC_ART_W && SC_ART_WIN_H * 2 == SC_ART_STAGE_H, "a 2x window fills rows 32..197");
 _Static_assert(SC_ART_CREW_Y >= SC_ART_TOP && SC_ART_CREW_Y + SC_ART_WIN_H == (int32_t)SC_ART_HUD_Y, "the crew's window");
 typedef struct { int32_t x16, y16, step; } sc_art_view;
-typedef struct { uint8_t frame[SC_ART_CHARS], keep[SC_ART_CHARS], dim; int8_t p1_dx; } sc_art_scene;   // keep: 16
+/* effect objects (fx_art.h: fireballs, bursts, sparks, apart from the characters' clips): frame f with its anchor at
+ * world (x, y), mirrored or not; drawn in the scene's world over the cast (so through the camera), or over a scene's
+ * bands as an overlay (app.c: a screen effect) */
+#define SC_ART_FX_MAX 4u
+typedef struct { uint8_t f, flip; int16_t x, y; } sc_art_fx_at;
+typedef struct { uint8_t frame[SC_ART_CHARS], keep[SC_ART_CHARS], dim; int8_t p1_dx; sc_art_fx_at fx[SC_ART_FX_MAX]; uint8_t nfx; } sc_art_scene;   // keep: 16
              // whole, 0 not drawn, between: dithered; dim: a bit each, on SC_ART_PAL_DIM; p1_dx: Player1 that far right
 /* Player1's walk-in: the stage put up with no clash on, Player1 from wholly off the screen's right edge (its idle's
  * left at x 134) to its place, SC_ART_WALK_STEP px every SC_ART_WALK_MS, its idle playing on at its own pace */
@@ -326,6 +332,22 @@ static inline sc_art_view sc_art_tween(sc_art_view a, sc_art_view b, int32_t e)
     return v;
 }
 // a world box on the screen through an integer view, clipped to the stage (x0 >= x1: off it)
+static inline sc_art_rect sc_art_fx_box(const sc_art_fx_at *e)   // an effect's world box
+{
+    const sc_art_frame *a = &SC_FX_FRAME[e->f % SC_FX_FRAMES];
+    const int32_t dx = (int32_t)a->x - 128, x0 = e->flip ? e->x - dx - (int32_t)a->w : e->x + dx, y0 = e->y + (int32_t)a->y - 128;
+    sc_art_rect r = { x0, y0, x0 + a->w, y0 + a->h };
+    return r;
+}
+// an effect over dst (screen rect r) through view (ox, oy, s), as a sprite: clipped, colour 0 clear, mirrored about its anchor
+static inline void sc_art_fx_v(uint16_t *dst, sc_art_rect r, const sc_art_fx_at *e, int32_t ox, int32_t oy, uint32_t s)
+{
+    const sc_art_rect b = sc_art_fx_box(e);
+    sc_art_frame a = SC_FX_FRAME[e->f % SC_FX_FRAMES];
+    if (b.y0 < 0 || b.y1 > 240) return;      /* (rows off the world: not drawn) */
+    a.y = (uint8_t)b.y0;
+    sc_art_rle_vf(dst, r, &a, SC_FX_SPR + a.off, b.x0, ox, oy, s, SC_ART_PAL, 16u, e->flip);
+}
 static inline sc_art_rect sc_art_on_screen(sc_art_rect b, sc_art_view v)
 {
     sc_art_rect r = { ((b.x0 << 16) - v.x16) / v.step, SC_ART_TOP + ((b.y0 << 16) - v.y16) / v.step,   // (any step: rounded out)
@@ -342,6 +364,7 @@ static inline void sc_art_scene_v(uint16_t *dst, sc_art_rect r, const sc_art_sce
     for (i = 0; i < SC_ART_CHARS; i++)
         sc_art_sprite_v(dst, r, sc->frame[i], ox - (i == SC_ART_PLAYER1 ? (int32_t)sc->p1_dx : 0), oy, s,
                         sc->dim >> i & 1u ? SC_ART_PAL_DIM : SC_ART_PAL, sc->keep[i]);
+    for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) sc_art_fx_v(dst, r, &sc->fx[i], ox, oy, s);   /* the effects over the cast */
 }
 // screen rect r (stage rows) through any view by sampling: the world rect under it drawn 1:1 into tmp (room for
 // tmp_px, at least (w + 1) x (h + 1)), then each screen px read from it, 16.16 (after Bass Something 2's zoom_blow)
@@ -459,6 +482,7 @@ static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // 
 {
     uint32_t i;
     sc->dim = 0;
+    sc->nfx = 0;                             /* (the app adds its effects after) */
     for (i = 0; i < SC_ART_CHARS; i++) sc->keep[i] = c->ko >> i & 1u ? 0u : 16u;
     if (c->fade) {
         sc->keep[c->fade - 1u] = SC_ART_FADE_KEEP[c->lvl];

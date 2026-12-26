@@ -16,9 +16,9 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 549,532 B | 581,564 B | 32,032 B | 94.5 % | 5.5 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 551,484 B | 581,564 B | 30,080 B | 94.8 % | 5.2 % |
 | Fast-RAM code (`.ram_text`) | 25,536 B | 32,768 B | 7,232 B | 77.9 % | 22.1 % |
-| RAM variables (`.data` + `.bss`) | 66,084 B | 98,304 B | 32,220 B | 67.2 % | 32.8 % |
+| RAM variables (`.data` + `.bss`) | 66,276 B | 98,304 B | 32,028 B | 67.4 % | 32.6 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
@@ -154,6 +154,7 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | (this) | CLASH header: its backdrop still under the bar and meter (the art's meter rows skipped), dimmed by the palette as HOME's; no camera-drawn rows, no header redraw per stage band | -176 | ±0 | ±0 | ±0 |
 | 2026-12-26 | (this) | Header see-through one function (art.h `sc_art_dim`, app.c `hdr_pal`): HOME 25 %, CLASH 55 % (its darker backdrop: the two read the same) | +128 | ±0 | +32 | ±0 |
 | 2026-12-26 | E323352C | UI refactor: one dim (`sc_art_dim` /256, `scene_dim_pal`: header, meter, footer, stage HUD, wipe; `intro_fade` on it), `text_fx` / `text_fx_at` (outlined text, every page's: `pop_text`, `title_text`, the header), `OVERLAY[]` (the bands' cards and popups), `scene_clip` (the header's and footer's strips) | -288 | ±0 | ±0 | ±0 |
+| 2026-12-26 | 02C7037E | Effect objects: `fx_art.h` (tools/convert_fx.py: PNG frames in the stage palette, run-length coded as its sprites; a 367 B placeholder FIREBALL), 4 slots (`efx_fire`: eased point to point, looped frames, mirrored; world effects in the stage through the camera, screen ones an `OVERLAY[]` row); SAVE's header the HOME / CLASH bar (SAVE / SLOT / ACTIVE over the stage's backdrop dimmed, 40 rows; the bank under it) | +1,952 | ±0 | +192 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

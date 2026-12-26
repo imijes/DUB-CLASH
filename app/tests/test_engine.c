@@ -2955,7 +2955,7 @@ static void test_art_cam(void)
     int same = 1, inworld = 1, fits = 1, seq = 1, grain = 0, off = 1;
     uint32_t i, j, k, e, t, n8 = 0, n16 = 0, frames = 0;
     for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0), sc.keep[i] = 16;
-    sc.dim = 0, sc.p1_dx = 0;
+    sc.dim = 0, sc.p1_dx = 0, sc.nfx = 0;
     for (k = 0; k < 2u + SC_ART_PLAYER1; k++) {   // each shot: its integer path = the sampler, band by band
         sc_art_view v = sc_art_shot(k, 0);
         sc_art_rect d = stage;
