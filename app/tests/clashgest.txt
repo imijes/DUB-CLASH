@@ -2,6 +2,8 @@
 # and pop up over the stage; the sides' points add up over the pair of rounds (never reset per trick); in JUDGE, after
 # 1.5 s for a verdict by hand, the higher score wins (v0.2 here: a verdict after each round, side B unplayed: 0).
 wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
 midi B9 76 00
 wait 30
 tap SEQ

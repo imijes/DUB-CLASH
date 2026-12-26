@@ -2,6 +2,8 @@
 # count from 9; PLAY plays 10 more (the knock-outs kept, the VS bar from 0), SEL or the count's end ends it. The score
 # at CONTINUE? and at the end counts for the high score (READY PLAYER 1's); an abandoned clash never does.
 wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
 tap SEQ
 wait 30
 expect sc_page 1

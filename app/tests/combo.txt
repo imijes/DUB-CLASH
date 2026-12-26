@@ -4,6 +4,8 @@
 # Attack3; a combo landing while the camera zooms in for a single upgrades the attack. sc_stage_combo: 0 none, 1 zooming
 # in, 2 playing, + 16 x the tier; sc_stage_shot 5: on Player1 (+ 16 moving).
 wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
 midi B9 76 00
 wait 30
 tap SEQ

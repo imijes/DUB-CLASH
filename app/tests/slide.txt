@@ -1,0 +1,52 @@
+# The match setup's slides (app.c setup_slide_*): it comes up sliding down from the stage's top, 450 ms (eased; the
+# stage not yet drawn: there at once), and on
+# PLAY GO slides on down off the stage's foot as the clash starts. setup_y: the card's top as last drawn (+100; at rest 106)
+wait 600
+approach off
+listen
+tap SEQ
+wait 600
+# (entered with the stage not yet drawn: the card there at once, in the stage's first paint)
+expect setup 1
+expect setup_slide 0
+# PLAY GO (past the card's key guard): off down the screen, the clash starting under it
+tap PLAY
+wait 30
+said CLASH GO
+expect setup 0
+expect setup_slide 2
+wait 200
+expect setup_y >206
+shot slide-out.png
+wait 500
+expect setup_slide 0
+wait 4100
+expect sc_clash 2
+# the next setup (the clash aborted, PLAY): in from the top again
+midi B9 6A 7F
+wait 30
+tap PLAY
+wait 150
+expect setup 1
+expect setup_slide 1
+expect setup_y <206
+shot slide-in.png
+wait 600
+expect setup_slide 0
+expect setup_y 206
+# again, then off the page mid-slide: no slide owed
+midi B9 6A 7F
+wait 30
+tap PLAY
+wait 600
+tap PLAY
+wait 2000
+midi B9 6A 7F
+wait 30
+tap PLAY
+wait 30
+expect setup_slide 1
+# off the page mid-slide: no slide owed
+tap SEQ
+wait 30
+expect setup_slide 0

@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include "clash_art.h"
 #include "home_art.h"
+#include "clash_bg.h"
 #include "gest_art.h"
 #include "fx_art.h"
 #include "../engine/budgets.h"
@@ -71,6 +72,10 @@ static inline int32_t sc_art_mirror_x(int32_t x, int32_t w, int32_t axis2, int f
 #define SC_ART_TOP SC_ART_MTR1
 #define SC_ART_STAGE_H ((int32_t)SC_ART_HUD_Y - SC_ART_TOP)
 
+// the stage's backdrop: a venue's, unpacked whole (every row, 240 x 240 at 4 bpp: clash_bg.h), set by the caller as the
+// page needs it (app.c stage_bg_sync); 0: none (blank). clash_art.h's own SC_ART_BG is no longer drawn (its rows are
+// NPC3's venue, packed; sizeof only, so not linked)
+static const uint8_t *sc_art_bg_img;
 // screen rect r of the background into dst (r's width a row), through view (ox, oy, s). The meter's rows are left
 static inline void sc_art_bg_v(uint16_t *dst, sc_art_rect r, const uint16_t *pal, int32_t ox, int32_t oy, uint32_t s)
 {
@@ -78,7 +83,8 @@ static inline void sc_art_bg_v(uint16_t *dst, sc_art_rect r, const uint16_t *pal
     for (y = r.y0; y < r.y1; y++, dst += w) {
         int32_t wy = oy + (s ? (y - SC_ART_TOP) >> 1 : y - SC_ART_TOP);
         if (wy >= SC_ART_MTR0 && wy < SC_ART_MTR1) continue;
-        const uint8_t *row = SC_ART_BG + (uint32_t)(wy < SC_ART_MTR0 ? wy : wy - (SC_ART_MTR1 - SC_ART_MTR0)) * (SC_ART_W / 2u);
+        if (!sc_art_bg_img) { for (x = 0; x < w; x++) dst[x] = pal[0]; continue; }
+        const uint8_t *row = sc_art_bg_img + (uint32_t)wy * (SC_ART_W / 2u);
         for (x = 0; x < w; x++) dst[x] = pal[sc_art_px(row, (uint32_t)(ox + ((r.x0 + x) >> s)))];
     }
 }
@@ -106,14 +112,24 @@ static inline uint32_t sc_art_frame_of(uint32_t chr, uint32_t clip, uint32_t pos
     const sc_art_clip *c = sc_art_clip_of(chr, clip);
     return SC_ART_SEQ[c->seq + pos % c->frame_count];
 }
-static inline uint32_t sc_art_frame_chr(uint32_t f)   // whose frame f is (its clips': a frame is one character's)
+static uint8_t sc_art_chr_tab[SC_ART_FRAMES + 1u];   // each frame's character, + 1 (0: not yet looked up); [FRAMES]: filled
+static void sc_art_chr_fill(void)        // (once: the clips searched for each frame)
 {
     uint32_t c, k;
     for (c = 0; c < SC_ART_CLIPS; c++)
         if (SC_ART_CLIP[c].baked)
-            for (k = 0; k < SC_ART_CLIP[c].frame_count; k++)
-                if (SC_ART_SEQ[SC_ART_CLIP[c].seq + k] == f % SC_ART_FRAMES) return SC_ART_CLIP[c].chr;
-    return 0u;
+            for (k = 0; k < SC_ART_CLIP[c].frame_count; k++) {
+                uint8_t *t = &sc_art_chr_tab[SC_ART_SEQ[SC_ART_CLIP[c].seq + k] % SC_ART_FRAMES];
+                if (!*t) *t = (uint8_t)(SC_ART_CLIP[c].chr + 1u);
+            }
+    sc_art_chr_tab[SC_ART_FRAMES] = 1;
+}
+static inline uint32_t sc_art_frame_chr(uint32_t f)   // whose frame f is (its clips': a frame is one character's)
+{
+    uint8_t t;
+    if (!sc_art_chr_tab[SC_ART_FRAMES]) sc_art_chr_fill();
+    t = sc_art_chr_tab[f % SC_ART_FRAMES];
+    return t ? t - 1u : 0u;
 }
 static inline int32_t sc_art_axis2(uint32_t chr)   // a character's mirror axis, doubled: its idle's first frame's centre
 {
@@ -121,11 +137,15 @@ static inline int32_t sc_art_axis2(uint32_t chr)   // a character's mirror axis,
     return 2 * (int32_t)a->x + (int32_t)a->w;
 }
 static inline int sc_art_flipped(uint32_t f) { return SC_ART_FLIP ? (int)(SC_ART_FLIP >> sc_art_frame_chr(f) & 1u) : 0; }
-static inline int32_t sc_art_frame_x(uint32_t f)   // frame f's left column in the world (mirrored, by SC_ART_FLIP)
+// each character's place on the stage: px right of where its art stands (the caller's: a match's NPCs to its
+// positions; 0, the crew's own places)
+static int8_t sc_art_cdx[SC_ART_CHARS];
+__attribute__((noinline)) static int32_t sc_art_frame_x(uint32_t f)   // frame f's left column in the world (mirrored, by SC_ART_FLIP)
 {
     const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
     const int fl = sc_art_flipped(f);
-    return sc_art_mirror_x(a->x, a->w, fl ? sc_art_axis2(sc_art_frame_chr(f)) : 0, fl);
+    const uint32_t chr = sc_art_frame_chr(f);
+    return sc_art_mirror_x(a->x, a->w, fl ? sc_art_axis2(chr) : 0, fl) + sc_art_cdx[chr % SC_ART_CHARS];
 }
 static inline sc_art_rect sc_art_box(uint32_t f)   // frame f on the screen
 {
@@ -499,16 +519,17 @@ static inline void sc_art_cam_scene(const sc_art_cam *c, sc_art_scene *sc)   // 
 typedef struct {
     uint8_t img[SC_HOME_IMG_BYTES];      // the backdrop unpacked (or BOOT's, while the opening scene shows)
     uint8_t clip[SC_HOME_CLIP_MAX];      // the clip Player1 is in, unpacked: its frames' boxes, one after another
-    uint8_t img_ok, clip_at;             // img holds HOME's backdrop (1) or BOOT's (2); clip holds this clip (+ 1; 0: none)
+    uint8_t img_ok, clip_at;             // img holds HOME's backdrop (1), BOOT's (2) or a CLASH venue's (3 +: app.c); clip holds this clip (+ 1; 0: none)
     uint16_t bad;                        // streams that did not unpack whole (a corrupt image: drawn as black)
 } sc_home_mem;
-static inline int sc_art_unpack(uint8_t *dst, uint32_t cap, const sc_art_pack *p)   // 1: whole; else dst zeroed
+static inline int sc_art_unpack_z(uint8_t *dst, uint32_t cap, const sc_art_pack *p, const uint8_t *z)   // z: its streams
 {
-    const int32_t n = p->len <= cap ? sc_inflate(dst, p->len, SC_HOME_Z + p->z, p->zlen) : -1;
+    const int32_t n = p->len <= cap ? sc_inflate(dst, p->len, z + p->z, p->zlen) : -1;
     if (n == (int32_t)p->len) return 1;
     for (uint32_t i = 0; i < cap; i++) dst[i] = 0;
     return 0;
 }
+static inline int sc_art_unpack(uint8_t *dst, uint32_t cap, const sc_art_pack *p) { return sc_art_unpack_z(dst, cap, p, SC_HOME_Z); }   // 1: whole; else dst zeroed
 static inline void sc_home_load(sc_home_mem *m, uint32_t clip)   // the backdrop and this clip unpacked (if not already)
 {
     if (m->img_ok != 1u) { m->bad += !sc_art_unpack(m->img, sizeof m->img, &SC_HOME_PACK[0]); m->img_ok = 1; }

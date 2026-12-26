@@ -1,0 +1,59 @@
+# CLASH's walk-up (app.c approach_*): the page entered, the sound system heard from afar: the EQ's BASS, MIDS and TOPS
+# ducked to 14 (about -32 dB; SUB as set: the kick's sub alone) on the engine only; Player1's walk-in 2 s late, the
+# mix back as it walks; the match setup 5 s after it is in place. approach: on * 1000 + the engine's BASS (CC scale).
+# sc_eq_lvl: the engine's SUB + BASS x 100000 (Q14: 16384 unity, 424 at 14)
+wait 600
+listen
+expect sc_eq_lvl 1638416384
+tap SEQ
+wait 100
+expect sc_page 1
+expect approach 1014
+expect sc_eq_lvl 42416384
+expect setup 0
+# (the knobs keep theirs: nothing to SAVE)
+expect dirty 0
+wait 1500
+expect sc_stage_walk 106
+expect approach 1014
+shot approach-far.png
+# walking in: the mix coming back
+wait 1300
+expect sc_stage_walk >0
+expect approach >1014
+# in place: the whole mix; the setup not yet
+wait 1500
+expect sc_stage_walk 0
+expect approach 64
+expect sc_eq_lvl 1638416384
+expect setup 0
+wait 3000
+expect setup 0
+# 5 s after it got there: the match setup
+wait 1600
+expect setup 1
+said MATCH SETUP PLAY: GO
+# out and back in: ducked again; out mid-walk: the mix back at once, no setup owed
+tap SEQ
+wait 100
+expect sc_page 0
+tap SEQ
+wait 100
+expect approach 1014
+tap SEQ
+wait 100
+expect sc_page 0
+expect approach 64
+expect sc_eq_lvl 1638416384
+wait 9000
+expect setup 0
+# the knobs' own EQ kept as set: BASS turned down, the walk-up brings it back to that, not to unity
+tap ENV
+wait 30
+turn K2 -4
+wait 30
+expect sc_eq_lvl 508716384
+tap SEQ
+wait 5000
+expect approach 48
+expect sc_eq_lvl 508716384

@@ -1,0 +1,48 @@
+# CLASH's venues (app.c stage_bg_sync): each NPC's backdrop, all packed (clash_bg.h). NPC1's: the sound system in the
+# sequoias (the install's default); NPC2's: the cannabis field, the UFO; NPC3's: the stage's first (a stand-in). A clash plays on its first NPC's; between
+# clashes the page shows the last NPC beaten's (set.clash_bg, kept). stage_bg: a venue unpacked (10) + its NPC
+wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
+listen
+tap SEQ
+wait 600
+expect sc_page 1
+expect stage_bg 10
+expect set_clash_bg 0
+# NPC2 beaten: its venue the page's from now on (the cannabis field, the stage painted whole)
+npc_beaten 1
+wait 30
+expect set_clash_bg 1
+expect stage_bg 11
+wait 2000
+shot clash-bg-npc2.png
+
+# a clash on: its first NPC's (3 V 1: the Speaker, NPC1: the sequoias)
+tap PLAY
+wait 4100
+expect sc_clash 2
+expect sc_battler 0
+expect stage_bg 10
+# aborted: between clashes again, the last beaten's
+midi B9 6A 7F
+wait 30
+expect sc_clash 0
+expect stage_bg 11
+# HOME: its own backdrop back in the buffer (the stage's pointer let go)
+tap SEQ
+wait 600
+expect sc_page 0
+expect stage_bg 1
+# kept through a power cycle
+reboot
+wait 600
+expect set_clash_bg 1
+tap SEQ
+wait 600
+expect stage_bg 11
+# NPC3 beaten: its stand-in, the stage's first backdrop
+npc_beaten 2
+wait 30
+expect set_clash_bg 2
+expect stage_bg 12

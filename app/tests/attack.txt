@@ -2,6 +2,8 @@
 # rest first, the knock-out after it; side B's NPC dubbing attacks on its beats (every 4 bars, the camera on it).
 # Per-round verdicts (CC 118 off) so a win comes after one round.
 wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
 midi B9 76 00
 wait 30
 tap SEQ
@@ -18,8 +20,11 @@ expect sc_stage_walk 70
 tap PLAY
 wait 100
 expect sc_stage_walk 0
+# (the match setup's slide off the stage, 450 ms: then nothing pending)
+wait 500
+expect setup_slide 0
 expect sc_stage_pend 0
-wait 2200
+wait 1700
 expect sc_clash 2
 # a trick (DROP-OUT and SLAM BACK) puts side A ahead; its 16 bars (32 s at 120 BPM), then judged at once
 midi B9 14 7F

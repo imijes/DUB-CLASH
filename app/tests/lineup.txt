@@ -1,0 +1,64 @@
+# The match's line-up (app.c stage_out): from PLAY GO to the next setup only the NPCs drawn for the match stand on the
+# stage (1 V 1: one, 2 V 1: two, 3 V 1: all three); between clashes, at the setup, the whole crew. stage_cast: how many
+wait 600
+approach off
+listen
+tap SEQ
+wait 600
+expect setup 1
+expect stage_cast 3
+# FORMAT 1 V 1 (OCT- twice from 3 V 1), PLAY: one NPC on the stage
+tap OCT-
+wait 30
+tap OCT-
+wait 30
+said FORMAT 1 V 1
+tap PLAY
+wait 100
+expect stage_cast 1
+# 1 V 1: its NPC at position 1, centre stage (the draw here: the Selector, whose own place it is)
+expect stage_dx 100100100
+wait 4100
+expect sc_clash 2
+expect stage_cast 1
+shot lineup-1v1.png
+# aborted: still the match's line-up (its card), till the next setup
+midi B9 6A 7F
+wait 30
+expect sc_clash 0
+expect stage_cast 1
+tap PLAY
+wait 100
+expect setup 1
+expect stage_cast 3
+# 2 V 1 (the setup keeps 1 V 1: OCT+ once)
+wait 500
+tap OCT+
+wait 30
+said FORMAT 2 V 1
+tap PLAY
+wait 100
+expect stage_cast 2
+midi B9 6A 7F
+wait 30
+tap PLAY
+wait 600
+tap OCT+
+wait 30
+said FORMAT 3 V 1
+tap PLAY
+wait 100
+expect stage_cast 3
+# the positions (app.c STAGE_POS_OF): 1 centre stage, 2 left, 3 right, taken in the stage's order; 3 V 1: the
+# Speaker to position 1 (+39 px), the Selector to 2 (-39), the MC to 3 (its own place)
+expect stage_dx 139061100
+wait 4100
+expect sc_clash 2
+shot lineup-3v1.png
+# between clashes, at the setup: the crew in its own places
+midi B9 6A 7F
+wait 30
+tap PLAY
+wait 100
+expect setup 1
+expect stage_dx 100100100

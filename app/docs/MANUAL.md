@@ -165,8 +165,20 @@ audio plays: the riddims, the synth, or a Bluetooth or USB stream that isn't sil
 below). SEQ goes straight to the clash page's stage view, and back. HOME goes back to the Home scene from any screen
 when no round is on. In a round, a tap does nothing, and holding HOME for a second aborts the clash.
 
-**Match setup.** Entering the clash page (READY PLAYER ONE and the air horn), and PLAY between clashes, open the
-MATCH SETUP card over the stage. SEL moves to the next row, OCT- / OCT+ change it, PLAY starts the clash:
+**Venues.** Each NPC has its own backdrop. A clash plays in front of its first NPC's; between clashes the clash page
+shows the venue of the last NPC you beat (kept through power-off), and at first NPC1's, the sound system in the
+sequoias. NPC2 plays in the cannabis field with the UFO; NPC3 plays on the original stage until its own is made.
+
+**The walk-up.** Entering the clash page, you hear the sound system from a distance: only the kick's sub comes
+through, with the bass, mids and tops dropped to barely audible (your EQ knobs keep their settings). Two seconds later
+Player1 walks in, and the full mix comes back with each step. Five seconds after Player1 is in place, the MATCH SETUP
+card comes up. Press PLAY at any time to bring it up sooner.
+
+**Match setup.** PLAY between clashes, or the walk-up's end, opens the MATCH SETUP card over the stage. It slides
+down from the top of the stage, and when PLAY starts the clash it slides on down off the screen. Once PLAY
+starts the clash, only the NPCs drawn for it stand on the stage (one in 1 V 1, two in 2 V 1, all three in 3 V 1)
+until the next setup. They take the match positions in order: position 1 centre stage, position 2 to its left,
+position 3 to its right, whichever NPCs were drawn. Player1 always stands in the same place. SEL moves to the next row, OCT- / OCT+ change it, PLAY starts the clash:
 
 | Row | Choices | Default |
 |---|---|---|

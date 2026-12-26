@@ -2,6 +2,8 @@
 # HUD band. Only what is drawn changes: the clash runs under it, the render never waits. The main page boots into the
 # Home scene (ui/art.h, home_art.h): Player1 walks into the clearing, then stands in silence, sits while audio plays.
 wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
 expect sc_home 1
 expect sc_home_clip 0
 shot home.png

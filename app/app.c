@@ -86,7 +86,8 @@ typedef struct {
     uint8_t vel1;                        /* GLO SYNTH K4 VELOCITY (VC_*), XOR VC_NORMAL (a spare 0 reads as NORMAL) */
     uint8_t usb_off;                     /* GLO GLOBAL K2 USB AUDIO IN off: 1 (the computer's audio ignored, Bluetooth the
                                           * source); 0, the default (a spare 0 in an older record): ON, through the preamp + FX */
-    uint8_t rsv7;                        /* (0 until used) */
+    uint8_t clash_bg;                    /* CLASH's backdrop between clashes: the last NPC beaten's (SC_ART_SPEAKER..MC; 0, the
+                                          * default and a spare 0: NPC1's, the install's) (stage_bg_sync) */
     uint32_t hiscore;                    /* the high score: Player1's best clash total (the VS bar's, as a clash ended);
                                           * only ever raised (hi_score in RAM: a reset or a computer's record keeps it) (SCS8) */
 } settings_t;
@@ -442,7 +443,7 @@ static void settings_defaults(void)
     set.spk = 0;                         /* (SPEAKER EQ FLAT, BASS+ as made) */
     set.vel1 = 0;                        /* (VELOCITY NORMAL) */
     memset(set.bassp, 0, sizeof set.bassp);
-    set.usb_off = set.rsv7 = 0;
+    set.usb_off = set.clash_bg = 0;
     set.hiscore = 0;                     /* (kept in RAM: hi_score) */
     fx_defaults();
 }
@@ -456,13 +457,13 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     } else if ((n == SET_SCS6_BYTES && set.magic == SET_MAGIC_SCS6) || (n == SET_SCS5_BYTES && set.magic == SET_MAGIC_SCS5)) {
         set.magic = SET_MAGIC;               /* versions 5, 6: every field kept, BASS+'s knobs as made */
         memset(set.bassp, 0, sizeof set.bassp);
-        set.usb_off = set.rsv7 = 0;
+        set.usb_off = set.clash_bg = 0;
         set.hiscore = 0;
     } else if (n == SET_SCS4_BYTES && set.magic == SET_MAGIC_SCS4) {   /* version 4: every field kept, SPEAKER EQ FLAT */
         set.magic = SET_MAGIC;
         set.spk = 0;
         memset(set.bassp, 0, sizeof set.bassp);
-        set.usb_off = set.rsv7 = 0;
+        set.usb_off = set.clash_bg = 0;
         set.hiscore = 0;
     } else if (n == SET_SCS1_BYTES && set.magic == SET_MAGIC_SCS1) {   /* version 1: its fields kept, bass / FX OFF */
         settings1_t o;
@@ -497,6 +498,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     if (set.hiscore > hi_score) hi_score = set.hiscore;   /* (nor the high score) */
     set.hiscore = hi_score;
     if (!G_HAVE(&set.fx)) glob_snap_to(&set.fx);   /* (an older record: its globals are the settings', SAVE unlit) */
+    if (set.clash_bg >= SC_CLASH_CREW) set.clash_bg = 0;
 }
 
 void app_init(void)
@@ -595,6 +597,14 @@ static struct {
     uint8_t setup_up, setup_row;         /* the match setup card (CLASH, between clashes): up; its row (SETUP_*) */
     uint8_t setup_crew, setup_songs;     /* ...its picks: 1..3 NPCs, 1..10 songs (volleys 16 bars, fixed) */
     uint8_t npc_in;                      /* the clash's NPCs (drawn at its setup, no repeats), a bit each */
+    uint8_t lineup;                      /* the match's NPCs alone on the stage (npc_in): from PLAY GO to the next setup */
+    uint8_t approach, walk_delay;        /* CLASH's walk-up (approach_turn): 1 on its way (the mix's BASS, MIDS, TOPS ducked);
+                                            walk_delay: Player1's walk-in held APPROACH_WAIT_MS (the page just entered) */
+    uint8_t approach_lvl[SC_ISO_BANDS];  /* ...the EQ levels posted for it (CC scale) */
+    uint32_t approach_t, setup_due;      /* ...when it began; the match setup's time to come up (0: none owed) */
+    uint8_t setup_slide;                 /* ...sliding: 1 in from the stage's top, 2 out off its foot (the clash started) */
+    int16_t setup_y;                     /* ...its top on the screen, as last drawn */
+    uint32_t setup_st;                   /* ...when the slide began */
     uint32_t setup_t;                    /* ...when it came up (its keys ignored SETUP_GUARD_MS: the air horn's press) */
     uint8_t npc_ko;                      /* the NPCs knocked out this clash (the ones who lost a round), a bit each */
     uint32_t pop_t, pop_until, chain_until, pop_anim, score_from, score_to;   /* the banner's end, the chain's; the count */
@@ -636,6 +646,11 @@ static void clash_post(uint8_t act) { clash_send(sc_hud_event(act)); }   /* a pa
 static void cont_answer(int yes);
 static int setup_button(uint32_t k, uint32_t now);
 static void setup_open(uint32_t now);
+static int setup_slide_step(uint32_t now);
+static void approach_begin(uint32_t now);
+static void approach_end(void);
+#define APPROACH_WAIT_MS 2000u           /* CLASH entered: Player1's walk-in starts this late */
+static uint8_t approach_off;             /* the host tests' "approach off": no walk-up, the setup at once (as before it) */
 static void callout_post(uint8_t id, int forced)   /* main loop: a move's speech callout to the engine (0: none) */
 {
     sc_event e = {0, SC_EV_CALLOUT, 0, SC_PORT_LOCAL, id, (uint8_t)(forced ? 1u : 0u), SC_TRACK_GLOBAL};
@@ -1648,7 +1663,10 @@ static void input(void)
             ui.home_t = 0;                   /* (the knobs keep their bank) */
             app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
             if (ui.page) callout_post(SC_CALL_READY, 1);   /* in: the mix ducked, READY PLAYER ONE, the air horn */
-            if (ui.page) setup_open(plat_ms());   /* ...and the match setup over the stage */
+            if (ui.page && approach_off) setup_open(plat_ms());   /* (the host tests': the setup at once) */
+            else if (ui.page) approach_begin(plat_ms());   /* ...the walk-up: the sound system heard from afar, then the
+                                                            * match setup over the stage once Player1 is in place */
+            else approach_end();
             continue;
         }
         if (k == B_EDIT) {                   /* either page: K1..K4 and the encoders to the MIXER's levels, or back */
@@ -1744,6 +1762,7 @@ static void input(void)
             for (a = 0; a < SC_HUD_ACTIONS && HUD_BTN[a] != k; a++)
                 ;
             if (a == SC_HUD_START && (sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE)) {
+                ui.setup_due = 0;
                 setup_open(plat_ms());       /* a new clash: its setup first (PLAY there starts it) */
                 continue;
             }
@@ -2228,12 +2247,81 @@ static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its w
     return (int32_t)ui.stage_walk + sc_art_sway_dx(ui.stage_sway);
 }
 static void efx_scene(sc_art_scene *sc);
+/* CLASH's venues: each NPC's backdrop (clash_bg.h's, or clash_art.h's own: NPC1's, the install's default). A clash
+ * plays on its first NPC's; between clashes, on the last NPC beaten's (set.clash_bg). A venue's unpacks into
+ * home_mem's backdrop buffer (img_ok 3 + its stream: HOME's unpacks over it when HOME next draws) */
+static uint32_t npc_battler(const sc_clash *cl);
+static void stage_pending(sc_art_rect r);
+enum { BG_SEQUOIA, BG_CANNABIS, BG_STAGE };   /* the venues: their streams in SC_CLASH_BG_PACK */
+static const uint8_t NPC_BG[SC_CLASH_CREW] = {BG_SEQUOIA, BG_CANNABIS, BG_STAGE};   /* NPC1 (the install's default: the
+                                            * sound system in the sequoias), NPC2 (the cannabis field, the UFO), NPC3 (the
+                                            * stage's first backdrop: a stand-in till its own) */
+_Static_assert(SC_CLASH_BGS == 3u, "NPC_BG names every venue stream");
+static uint8_t stage_bg_npc(void)        /* the NPC whose venue the CLASH page shows now */
+{
+    static uint8_t first = 0xFFu;            /* the clash's first NPC (0xFF: no clash on) */
+    const sc_clash *cl = &sc_eng.clash;
+    if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE) { first = 0xFFu; return set.clash_bg; }
+    if (first == 0xFFu) first = (uint8_t)(npc_battler(cl) % SC_CLASH_CREW);
+    return first;
+}
+static int stage_lined(void)             /* a match's line-up on the stage (PLAY GO to the next setup, or a clash on) */
+{
+    const sc_clash *cl = &sc_eng.clash;
+    return ui.lineup || (cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE);
+}
+static uint8_t stage_out(void)           /* the NPCs off the stage: those not in the match (1 V 1: two of them), a bit each */
+{
+    return stage_lined() ? (uint8_t)(~ui.npc_in & ((1u << SC_ART_PLAYER1) - 1u)) : 0u;
+}
+/* the match's NPC positions: position 1 centre stage (in front of the stacks), 2 to its left, 3 to its right, as the
+ * crew's own idles stand (the Selector's, the Speaker's, the MC's places). A match's NPCs take them in the stage's
+ * order (1 V 1: position 1 alone); between clashes the crew in its own places. Player1's place never moves */
+static const uint8_t STAGE_POS_OF[SC_CLASH_CREW] = { SC_ART_SELECTOR, SC_ART_SPEAKER, SC_ART_MC };
+static void stage_place(uint32_t lined)  /* sc_art_cdx for the line-up (lined: stage_lined() << 8 | stage_out()) */
+{
+    const uint32_t out = lined & 0xFFu;
+    uint32_t c, k = 0;
+    for (c = 0; c < SC_ART_PLAYER1; c++) {
+        int32_t dx = 0;
+        if (lined >> 8 && !(out >> c & 1u))
+            dx = (sc_art_axis2(STAGE_POS_OF[k++ % SC_CLASH_CREW]) - sc_art_axis2(c)) / 2;
+        sc_art_cdx[c] = (int8_t)dx;
+    }
+    sc_art_cdx[SC_ART_PLAYER1] = 0;
+}
+static void stage_bg_sync(void)          /* main loop, each pass: the stage's backdrop as the page needs it (and its cast) */
+{
+    static uint32_t seen;
+    const uint32_t lined = (uint32_t)stage_lined() << 8 | stage_out();
+    if (lined != seen) {                     /* the line-up changed: placed, the stage painted whole */
+        seen = lined;
+        stage_place(lined);
+        if (ui.page && ui.stage && ui.stage_up) stage_pending((sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y});
+    }
+    static uint8_t bad;                      /* a venue that would not unpack (its CRC): not tried again, the stage blank */
+    const uint32_t bg = NPC_BG[stage_bg_npc() % SC_CLASH_CREW];
+    const uint8_t want = (uint8_t)(3u + bg);
+    if (ui.page && home_mem.img_ok != want && bad != want) {
+        const int ok = sc_art_unpack_z(home_mem.img, sizeof home_mem.img, &SC_CLASH_BG_PACK[bg], SC_CLASH_BG_Z);
+        home_mem.img_ok = ok ? want : 0u;
+        if (!ok) bad = want;
+    }
+    const uint8_t *px = ui.page && home_mem.img_ok == want ? home_mem.img : 0;
+    if (px == sc_art_bg_img) return;
+    sc_art_bg_img = px;
+    if (ui.page && ui.stage && ui.stage_up) {   /* shown: painted whole again, the header's rows too */
+        stage_pending((sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y});
+        ui.redraw = 1;
+    }
+}
 static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the canvas: the background, the cast, through the camera */
 {
     sc_art_scene sc;
     uint32_t i;
     for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)stage_frame(i);
     sc_art_cam_scene(&ui.stage_cam, &sc);
+    for (i = 0; i < SC_ART_PLAYER1; i++) if (stage_out() >> i & 1u) sc.keep[i] = 0;   /* (not in this match: off the stage) */
     sc.p1_dx = (int8_t)stage_p1_dx();
     efx_scene(&sc);                          /* the world effects over the cast */
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
@@ -2314,7 +2402,8 @@ static void stage_draw(uint32_t now)
         ui.stage_sway_due = now + sc_art_sway_dwell(&ui.stage_rng);
         ui.stage_walk = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE ? SC_ART_WALK_PX : 0u;
         if (ui.stage_walk)
-            ui.stage_due[SC_ART_PLAYER1] = now + SC_ART_WALK_MS;
+            ui.stage_due[SC_ART_PLAYER1] = now + SC_ART_WALK_MS + (ui.walk_delay ? APPROACH_WAIT_MS : 0u);
+        ui.walk_delay = 0;
         ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};   /* painted whole, a band a pass */
         ui.vs_up = (uint8_t)vs_on();         /* (the VS bar drawn into those bands) */
     }
@@ -2351,6 +2440,8 @@ static void stage_turn(uint32_t now)
         stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(b, dx), b), sc_art_cam_view(m)));
         return;
     }
+    if (setup_slide_step(now))               /* the match setup sliding: its step */
+        return;
     if (cl->wins[0] < ui.stage_wins)         /* a rematch: no attack owed */
         ui.stage_wins = cl->wins[0], ui.stage_p1 = 0;
     else if (cl->wins[0] > ui.stage_wins && !ui.stage_p1 && !m->fade && m->wins == ui.stage_wins)
@@ -2766,13 +2857,20 @@ static void setup_val(uint32_t row, char *v)   /* a row's value as shown */
     if (row == SETUP_FORMAT) { v[0] = (char)('0' + ui.setup_crew); v[1] = 0; text_cat(v, " V 1"); return; }
     int_text((int32_t)ui.setup_songs, v);
 }
+static sc_art_rect setup_rect(void)      /* the card where it is (SET_R at rest) */
+{
+    sc_art_rect r = SET_R;
+    if (ui.setup_slide) r.y0 = ui.setup_y, r.y1 = ui.setup_y + (SET_R.y1 - SET_R.y0);
+    return r;
+}
 static void setup_draw(const sc_art_rect *band)
 {
-    const int32_t w = SET_R.x1 - SET_R.x0, h = SET_R.y1 - SET_R.y0;
+    const sc_art_rect R = setup_rect();
+    const int32_t w = R.x1 - R.x0, h = R.y1 - R.y0;
     char v[16];
-    if (!pop_part(SET_R, band))
+    if (!pop_part(R, band))
         return;
-    pop_dim(SET_R, band);
+    pop_dim(R, band);
     pop_rect(0, 0, w, 1, RASTA_GOLD), pop_rect(0, h - 1, w, 1, RASTA_GOLD);   /* the card's gold edge */
     pop_rect(0, 0, 1, h, RASTA_GOLD), pop_rect(w - 1, 0, 1, h, RASTA_GOLD);
     pop_text_at(TX_CENTRE, w / 2, 3, &FONT_B, "MATCH SETUP", RASTA_GOLD, RASTA_RED);
@@ -2785,11 +2883,50 @@ static void setup_draw(const sc_art_rect *band)
         pop_text_at(TX_RIGHT, w - 22, y, &FONT_B, v, on ? C_WHITE : C_GRAY, on ? RASTA_GREEN : C_BLACK);
     }
     pop_text_at(TX_CENTRE, w / 2, h - 15, &FONT_XS, "SEL ROW  OCT -/+  PLAY GO", C_WHITE, C_BLACK);
-    if (!band) cv_blit((uint32_t)SET_R.x0, (uint32_t)SET_R.y0);
+    if (!band) cv_blit((uint32_t)R.x0, (uint32_t)R.y0);
+}
+/* the card slides: in from above the stage's top (it comes up), out off the stage's foot (PLAY GO: the clash starts),
+ * SETUP_SLIDE_MS each, eased; each step the stage's bands under its last and new places repainted (stage_turn) */
+#define SETUP_SLIDE_MS 450u
+static int32_t setup_slide_y(uint32_t now)   /* the card's top now, by its slide */
+{
+    const int32_t h = SET_R.y1 - SET_R.y0, el = (int32_t)(now - ui.setup_st), T = (int32_t)SETUP_SLIDE_MS;
+    const int32_t t = el > T ? T : el, u = T - t;
+    if (ui.setup_slide == 1u)                /* in: eased out (fast, then settling) */
+        return SET_R.y0 - (SET_R.y0 - (SC_ART_MTR1 - h)) * u * u / (T * T);
+    return SET_R.y0 + (STAGE_HUD_Y - SET_R.y0) * t * t / (T * T);   /* out: eased in (gathering speed) */
+}
+static void setup_slide_start(uint32_t dir, uint32_t now)
+{
+    ui.setup_slide = (uint8_t)dir, ui.setup_st = now;
+    ui.setup_y = (int16_t)setup_slide_y(now);
+}
+#define SETUP_STEP_MS 30u                /* a step at most this often (about 33 a second) */
+static int setup_slide_step(uint32_t now)   /* stage_turn: the slide's next step (1: a band owed, the pass spent) */
+{
+    static uint32_t slid;
+    sc_art_rect a, b;
+    int32_t y;
+    if (!ui.setup_slide) return 0;
+    a = setup_rect();
+    y = setup_slide_y(now);
+    if (now - ui.setup_st >= SETUP_SLIDE_MS) {   /* there: at rest (in), or off the stage (out) */
+        const int in = ui.setup_slide == 1u;
+        ui.setup_slide = 0;
+        stage_pending(in ? sc_art_join(a, SET_R) : a);   /* (in: drawn at rest; out: its last place cleared) */
+        return 1;
+    }
+    if (y == ui.setup_y || now - slid < SETUP_STEP_MS) return 0;   /* (the cast's steps get their passes between) */
+    slid = now;
+    ui.setup_y = (int16_t)y;
+    b = setup_rect();
+    stage_pending(sc_art_join(a, b));
+    return 1;
 }
 static void setup_show(void)             /* the card (re)drawn, or taken off */
 {
     if (!(ui.page && ui.stage_up)) return;
+    if (ui.setup_slide) return;              /* (sliding: its steps draw it, as it is now) */
     if (ui.setup_up) { pop_clear(POP_BAN | POP_HITS | POP_SCORE); setup_draw(0); }
     else { pop_bg(SET_R); cv_blit((uint32_t)SET_R.x0, (uint32_t)SET_R.y0); }
 }
@@ -2797,9 +2934,59 @@ static void final_end(void);
 static void setup_open(uint32_t now)
 {
     final_end();                             /* (the last clash's card off: this one in its place) */
+    ui.lineup = 0;                           /* (the whole crew back on the stage) */
     ui.setup_up = 1, ui.setup_t = now, ui.setup_row = SETUP_FORMAT;
-    setup_show();
+    ui.setup_slide = 0;
+    if (ui.page && ui.stage_up) { pop_clear(POP_BAN | POP_HITS | POP_SCORE); setup_slide_start(1u, now); }   /* (down from
+                                              * the top; the stage not yet drawn: there at once, in its paint) */
+    else setup_show();
     app_say("MATCH SETUP", "PLAY: GO");
+}
+/* CLASH's walk-up (the page entered): the sound system heard from afar, its kick alone. The EQ's BASS, MIDS and TOPS
+ * drop to APPROACH_LVL (about -32 dB; SUB as set: the kick's sub through), on the engine only (the knobs and the
+ * record keep theirs). Player1's walk-in starts APPROACH_WAIT_MS late; the mix comes back as it walks (all of it
+ * once in place), and APPROACH_SETUP_MS after that the match setup comes up. Leaving the page, or a clash on, ends it */
+#define APPROACH_LVL 14u
+#define APPROACH_SETUP_MS 5000u
+#define APPROACH_MAX_MS 20000u               /* (never stuck ducked: the walk never drawn) */
+static void approach_post(uint32_t b, uint8_t v)
+{
+    if (ui.approach_lvl[b] == v) return;
+    ui.approach_lvl[b] = v;
+    fx_cc_quiet((uint8_t)(SC_CC_ISO_LVL + b), v);
+}
+static void approach_begin(uint32_t now)
+{
+    uint32_t b;
+    ui.approach = 1, ui.approach_t = now, ui.walk_delay = 1, ui.setup_due = 0, ui.lineup = 0;
+    ui.stage_up = 0;                         /* (the walk-in from its start) */
+    for (b = SC_ISO_BASS; b < SC_ISO_BANDS; b++) { ui.approach_lvl[b] = ui.eq[b]; approach_post(b, APPROACH_LVL); }
+}
+static void approach_end(void)           /* the mix as the knobs have it */
+{
+    uint32_t b;
+    if (!ui.approach) return;
+    ui.approach = 0;
+    for (b = SC_ISO_BASS; b < SC_ISO_BANDS; b++) approach_post(b, ui.eq[b]);
+}
+static void approach_turn(uint32_t now)  /* each pass */
+{
+    const sc_clash *cl = &sc_eng.clash;
+    const int idle = cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE;
+    uint32_t b;
+    if (ui.approach) {
+        if (!ui.page || !idle || now - ui.approach_t > APPROACH_MAX_MS) { approach_end(); ui.setup_due = 0; }
+        else if (ui.stage_up && !ui.stage_walk) {   /* in place: the whole mix, the setup to come */
+            approach_end();
+            ui.setup_due = (now + APPROACH_SETUP_MS) | 1u;
+        } else if (ui.stage_up) {            /* walking: the bands back as it comes (the walk's px done) */
+            const int32_t done = (int32_t)SC_ART_WALK_PX - (int32_t)ui.stage_walk;
+            for (b = SC_ISO_BASS; b < SC_ISO_BANDS; b++)
+                approach_post(b, (uint8_t)((int32_t)APPROACH_LVL + ((int32_t)ui.eq[b] - (int32_t)APPROACH_LVL) * done / (int32_t)SC_ART_WALK_PX));
+        }
+    }
+    if (ui.setup_due && (!ui.page || !idle || ui.setup_up)) ui.setup_due = 0;
+    else if (ui.setup_due && (int32_t)(now - ui.setup_due) >= 0) { ui.setup_due = 0; setup_open(now); }
 }
 static void setup_go(void)               /* PLAY: the NPCs drawn, the setup to the clash, the clash started */
 {
@@ -2817,11 +3004,12 @@ static void setup_go(void)               /* PLAY: the NPCs drawn, the setup to t
         mask |= (uint8_t)(1u << pick[i]);
     }
     ui.npc_in = mask;                        /* (they battle in the stage's order: the Speaker, the Selector, the MC) */
+    ui.lineup = 1;                           /* (only they on the stage, till the next setup) */
     e.d1 = SC_CLASH_SETUP, e.d2 = sc_clash_setup_arg(ui.setup_crew, ui.setup_songs);
     clash_send(e);
     clash_post(SC_HUD_START);
     ui.setup_up = 0;
-    setup_show();
+    setup_slide_start(2u, plat_ms());        /* (off down the screen as the clash starts) */
     app_say("CLASH", "GO");
 }
 static int setup_button(uint32_t k, uint32_t now)   /* 1: the card's key (taken, or ignored while the card is new) */
@@ -2846,9 +3034,10 @@ static int setup_button(uint32_t k, uint32_t now)   /* 1: the card's key (taken,
 }
 static void setup_turn(const sc_clash *cl)   /* each pass: the card off once a clash runs (MIDI's START too), or off the page */
 {
+    if (!ui.page) ui.setup_slide = 0;        /* (off the page: no slide owed) */
     if (ui.setup_up && (!ui.page || (cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE))) {
         ui.setup_up = 0;
-        setup_show();
+        if (ui.page) setup_slide_start(2u, plat_ms());   /* (MIDI's START: off down the screen too) */
     }
 }
 static void final_begin(const sc_clash *cl, uint32_t now)   /* the clash over: won (DONE), or stopped with points on the bar */
@@ -2966,7 +3155,7 @@ static void pop_band(const sc_art_rect *b) { if (ui.pop_up) pop_paint(ui.pop_up,
 static void vs_band(const sc_art_rect *b) { if (ui.vs_up) vs_draw(b); }
 static void final_band(const sc_art_rect *b) { if (ui.final_up) final_draw(b); }
 static void cont_band(const sc_art_rect *b) { if (ui.cont_up) cont_draw(b); }
-static void setup_band(const sc_art_rect *b) { if (ui.setup_up) setup_draw(b); }
+static void setup_band(const sc_art_rect *b) { if (ui.setup_up || ui.setup_slide == 2u) setup_draw(b); }
 static const struct { uint8_t stage; void (*draw)(const sc_art_rect *band); } OVERLAY[] = {
     {0, efx_band}, {0, pop_band}, {1, vs_band}, {1, final_band}, {1, cont_band}, {1, setup_band}};
 static void overlays_into(sc_art_rect band)
@@ -3135,6 +3324,8 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         npc_turn(now);                       /* (before the judge: a trick cut short gives its knobs back first) */
         clash_judge(now);
     }
+    stage_bg_sync();
+    approach_turn(plat_ms());
     if (!gest_on() && !npc_on() && !(ui.page && ui.pop_up)) {   /* out of HOME and side A's round: forgotten (a knob's value is new when it comes back) */
         if (was) { sc_gest_init(&sc_gest_st); ui.score_from = ui.score_to = 0; }
         was = 0;
@@ -4075,10 +4266,16 @@ static void pb_say_slot(const char *a, uint32_t s)   /* "05 NAME" after a */
     if (pb_npc(s) && !pb_open(s) && a != PB_LOCKED) text_cat(t, " LOCKED");   /* (not "LOCKED 30 X LOCKED") */
     app_say(a, t);
 }
-static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked, written now (between rounds) */
+static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked, written now (between rounds); its
+                                          * backdrop CLASH's between clashes from now on (set.clash_bg, written too) */
 {
     const uint8_t b = (uint8_t)(1u << (n % PB_NPCS));
-    if (pb_unlock & b) return;
+    const int bg = set.clash_bg != n % SC_CLASH_CREW;
+    set.clash_bg = (uint8_t)(n % SC_CLASH_CREW);
+    if (pb_unlock & b) {
+        if (bg && pb_commit(PB_OWE_SET)) app_say("SAVE", "FAILED");
+        return;
+    }
     pb_unlock |= b;
     if (pb_commit(PB_OWE_BANK | PB_OWE_SET)) app_say("SAVE", "FAILED");   /* (failed: still owed, tried again later) */
     pb_say_slot("PRESET UNLOCKED", PB_USER + n % PB_NPCS);
@@ -5242,6 +5439,18 @@ int app_expect(const char *what, int *got)
         *got = (int)(sc_eng.dsiren.lfo >> 24);
     else if (!strcmp(what, "sc_siren_eng"))  /* ...as the engine has it (the tone asked for) */
         *got = sc_eng.dsiren.tune * 1000 + sc_eng.dsiren.next * 100 + sc_eng.dsiren.rate * 10 + sc_eng.dsiren.man;
+    else if (!strcmp(what, "approach"))      /* CLASH's walk-up: on (1); the engine's BASS band level (CC scale) */
+        *got = ui.approach * 1000 + ui.approach_lvl[SC_ISO_BASS];
+    else if (!strcmp(what, "stage_out"))     /* the NPCs off the stage (not in the match), a bit each */
+        *got = stage_out();
+    else if (!strcmp(what, "stage_dx"))      /* the NPCs' places, px from their own (+100 each): Speaker * 1000000 + Selector * 1000 + MC */
+        *got = (sc_art_cdx[0] + 100) * 1000000 + (sc_art_cdx[1] + 100) * 1000 + sc_art_cdx[2] + 100;
+    else if (!strcmp(what, "stage_cast"))    /* ...the NPCs on it: how many */
+        *got = !(stage_out() & 1u) + !(stage_out() & 2u) + !(stage_out() & 4u);
+    else if (!strcmp(what, "stage_bg"))      /* CLASH's backdrop: a venue's unpacked (1) * 10 + the NPC whose it is */
+        *got = (sc_art_bg_img ? 10 : 0) + stage_bg_npc();
+    else if (!strcmp(what, "set_clash_bg"))  /* ...between clashes: the last NPC beaten (kept) */
+        *got = set.clash_bg;
     else if (!strcmp(what, "sc_siren_fine")) /* FINE + 21: the panel's * 100 + the engine's */
         *got = (ui.sr_fine + 21) * 100 + sc_eng.dsiren.fine + 21;
     else if (!strcmp(what, "sc_siren_lvl"))  /* LFO's siren: its level knob (CC scale) */
@@ -5370,6 +5579,10 @@ int app_expect(const char *what, int *got)
         *got = (int)ui.match_score[0];
     else if (!strcmp(what, "sc_match_b"))
         *got = (int)ui.match_score[1];
+    else if (!strcmp(what, "setup_slide"))   /* the match setup sliding: 1 in, 2 out (0: at rest, or off) */
+        *got = ui.setup_slide;
+    else if (!strcmp(what, "setup_y"))       /* ...its top as last drawn (+100) */
+        *got = (uint32_t)(ui.setup_y + 100);
     else if (!strcmp(what, "setup"))         /* the match setup: 1 + its row while up, else 0 */
         *got = ui.setup_up ? 1 + ui.setup_row : 0;
     else if (!strcmp(what, "setup_pick"))    /* ...its picks: NPCs * 10000 + songs * 100 + bars */
@@ -5487,6 +5700,14 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     }
     if (!strcmp(cmd, "clash_pts")) {         /* clash_pts N: Player1's points on the VS bar (the high score's tests) */
         ui.match_score[0] = (uint32_t)atoi(a);
+        return 1;
+    }
+    if (!strcmp(cmd, "approach")) {          /* approach off|on: CLASH's walk-up (the scripts that test other things: off) */
+        approach_off = !strcmp(a, "off");
+        return 1;
+    }
+    if (!strcmp(cmd, "npc_beaten")) {        /* npc_beaten N: NPC N beaten, as a knock-out (its unlock, CLASH's backdrop) */
+        pb_npc_beaten((uint32_t)atoi(a));
         return 1;
     }
     if (!strcmp(cmd, "intro")) {             /* intro: the opening scene from its start, as at power-on (the tests boot to HOME) */

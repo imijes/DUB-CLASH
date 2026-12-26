@@ -4,6 +4,8 @@
 # and on the next bar line it takes the tune back. Run by tests/run_tests.sh after clash.txt.
 # (BPM SYNC OFF, CC 40 0: the rounds timed on the 120 BPM clock; AUTO, the default, would follow the stream's tune)
 wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
 midi B9 28 00
 wait 30
 expect sc_clk_auto 0

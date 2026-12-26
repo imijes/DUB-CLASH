@@ -3,6 +3,8 @@
 # EDIT NAME, OCT- ERASE). Run by tests/run_tests.sh
 listen
 wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
 # a fresh unit: no bank yet, the one saved preset (defaults) its slot 0, nothing written at boot
 expect pb_migrated 1
 expect pb_used 1
