@@ -153,11 +153,42 @@ void sc_synth_init(sc_synth *s, uint32_t rate)
     voicing(s);
 }
 
+// the voicings: trimmer, value pairs (the rest 64, as made), by ear from the trimmers' ranges (voicing() above)
+typedef struct { uint8_t t, v; } melo_trim;
+static const melo_trim VOICE[SC_MELO_NV][8] = {
+    [SC_MELO_V_FAR_EAST] = {{SC_MELO_T_NASAL_G, 92}, {SC_MELO_T_NASAL_F, 72}, {SC_MELO_T_BRIGHT, 82}, {SC_MELO_T_NOISE, 76},
+                            {SC_MELO_T_BODY_G, 54}, {SC_MELO_T_TOP_F, 74}, {SC_MELO_T_GAIN, 58}},   // Pablo's: reedy, nasal, bright
+    [SC_MELO_V_MELLOW]   = {{SC_MELO_T_BRIGHT, 40}, {SC_MELO_T_NASAL_G, 42}, {SC_MELO_T_TOP_F, 44}, {SC_MELO_T_BODY_G, 78},
+                            {SC_MELO_T_NOISE, 52}, {SC_MELO_T_RISE, 82}, {SC_MELO_T_BLOOM, 78}},    // rockers: round, soft, dark
+    [SC_MELO_V_BREATHY]  = {{SC_MELO_T_NOISE, 102}, {SC_MELO_T_RISE, 78}, {SC_MELO_T_BLOOM, 86}, {SC_MELO_T_BRIGHT, 56},
+                            {SC_MELO_T_LIVE, 82}},                                                   // airy, the breath heard
+    [SC_MELO_V_REEDY]    = {{SC_MELO_T_DUTY, 86}, {SC_MELO_T_GAP, 82}, {SC_MELO_T_BRIGHT, 84}, {SC_MELO_T_NASAL_G, 78},
+                            {SC_MELO_T_RISE, 44}, {SC_MELO_T_GAIN, 58}},                             // raw buzz, quick
+    [SC_MELO_V_WORN]     = {{SC_MELO_T_SCATTER, 112}, {SC_MELO_T_LIVE, 100}, {SC_MELO_T_NOISE, 84}, {SC_MELO_T_SMEAR, 92},
+                            {SC_MELO_T_TOP_F, 50}},                                                  // an old one: detuned reeds, wavering
+    [SC_MELO_V_HONKY]    = {{SC_MELO_T_BODY_F, 52}, {SC_MELO_T_BODY_G, 96}, {SC_MELO_T_BODY_Q, 76}, {SC_MELO_T_NASAL_G, 50},
+                            {SC_MELO_T_LOW_F, 52}, {SC_MELO_T_GAIN, 54}},                            // the chamber's honk, lower
+    [SC_MELO_V_STACCATO] = {{SC_MELO_T_RISE, 32}, {SC_MELO_T_SETTLE, 40}, {SC_MELO_T_REL, 36}, {SC_MELO_T_BLOOM, 40},
+                            {SC_MELO_T_BRIGHT, 72}},                                                 // the skank: quick in, quick out
+};
+static void set_voice(sc_synth *s, uint32_t vc)   // every trimmer as made, then the voicing's (a {0, 0} ends it)
+{
+    s->voice = (uint8_t)vc;
+    for (uint32_t i = 0; i < SC_MELO_NT; i++) s->t[i] = 64u;
+    for (uint32_t i = 0; i < 8u && VOICE[vc][i].v; i++) s->t[VOICE[vc][i].t] = VOICE[vc][i].v;
+    s->dirty = 1;
+}
+
 void sc_synth_set(sc_synth *s, uint32_t what, uint32_t v)
 {
     static const uint8_t lo[SC_MELO_NP] = {0, SC_MELO_Q_LO, 0, 0};
     static const uint8_t hi[SC_MELO_NP] = {SC_MELO_FREQ_N - 1u, SC_MELO_Q_HI, SC_MELO_BR_HI, SC_MELO_LV_HI};
     if (what >= SC_MELO_NP) return;
+    if (what == SC_MELO_BREATH) {                  // (its bits 4-6: the voicing)
+        const uint32_t vc = v >> SC_MELO_V_SHIFT;
+        if (vc < SC_MELO_NV && vc != s->voice) set_voice(s, vc);
+        v &= (1u << SC_MELO_V_SHIFT) - 1u;
+    }
     s->p[what] = (uint8_t)(v < lo[what] ? lo[what] : v > hi[what] ? hi[what] : v);
     s->breath = (float)s->p[SC_MELO_BREATH] * 0.1f;   // (the notes' breath at once: events use it)
     s->dirty = 1;

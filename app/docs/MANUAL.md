@@ -138,7 +138,11 @@ EDIT leave it.
 - **SYNTH** is the melodica, the keys' one voice. K1 FILTER FREQ (200 Hz to 19 kHz, about 14 kHz as made), K2 FILTER Q
   (0.3 to 9.0), K3 BREATH (0 to 10: how much a key's pressure, or the mod wheel, blows harder), SELECT LEVEL (0 to 20).
   K4 VELOCITY sets the keys' touch: SOFT (more for less), NORMAL, HARD, or OFF (every press at 100). OCT− and OCT+ set
-  the octave here, and only here.
+  the octave here, and only here. PRESET picks a melodica preset: STANDARD, FAR EAST (Augustus Pablo: reedy and
+  nasal), ROCKERS (round and soft), BREATHY, DANCEHALL (raw buzz), WORN REEDS (an old, detuned one), HONKY, SKANK
+  (quick in and out, for the offbeat), DUB WAH (resonant: the breath sweeps it) and DARK ROOM. Picking one puts every knob
+  on the page (K1-K3, K4 VELOCITY, SELECT LEVEL) and the reed's voicing back to the preset's; adjust them from
+  there, and SAVE keeps it. Turning past the first or last preset puts that one back again.
 - **SPEAKER**: SELECT the speaker EQ (FLAT, BASS+, OFF), K1 to K4 BASS+'s LEVEL, DRIVE, TUNE and KICK.
 - **MIDI**: K1 to K4 the SYNTH, CLASH, FX and GROUP channels: OFF, OMNI, or 1 to 16. GROUP has no OMNI. Tracks that
   share a channel each hear it.
@@ -216,7 +220,7 @@ of the last tap's SIREN STAB, says "SIREN CHOP" in receiver images, and follows 
 worth less, and at most one every 4 s (the combos' cooldown).
 
 **The top row.** FX, SEL, ENV and LFO never change the screen. They only change what K1 to K4 control, and the
-header shows it: the knobs' bank on top (the FX page's name, PRE with the bands killed, or SIREN), SEL's deck
+header shows it: the knobs' bank on top (the FX page's name, PREAMP with the bands killed, or the siren's tone), SEL's deck
 trick under it, and each knob's turn with its value for a moment. GLO is the exception: its settings subpages fill
 the screen.
 

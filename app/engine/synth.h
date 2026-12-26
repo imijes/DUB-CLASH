@@ -27,6 +27,11 @@ enum { SC_MELO_FREQ = 0, SC_MELO_Q = 1, SC_MELO_BREATH = 2, SC_MELO_LEVEL = 3, S
 #define SC_MELO_LV_HI    20u      // LEVEL 0..20 (10: as voiced)
 #define SC_MELO_LV_DEF   10u
 uint32_t sc_melo_freq_hz(uint32_t i);   // a FREQ step's Hz (the knob's display)
+// the voicings (GLO SYNTH PRESET's): each a set of the trimmers below, the rest as made. BREATH's value carries one
+// in its bits 4-6 (SC_EV_MELO SC_MELO_BREATH: breath | voicing << 4): a change sets every trimmer anew
+enum { SC_MELO_V_STANDARD, SC_MELO_V_FAR_EAST, SC_MELO_V_MELLOW, SC_MELO_V_BREATHY, SC_MELO_V_REEDY, SC_MELO_V_WORN,
+       SC_MELO_V_HONKY, SC_MELO_V_STACCATO, SC_MELO_NV };
+#define SC_MELO_V_SHIFT 4u
 
 // the voicing's trimmers (by ear, not kept: on the synth's channel CC 44 picks one (its index), CC 45 sets it 0..127,
 // 64 as made; two CCs no other track or the FX use, so a shared channel (GROUP) moves nothing else)
@@ -49,7 +54,7 @@ typedef struct {
 
 typedef struct {
     sc_voice v[SC_VOICES]; uint32_t inc_tab[12], age, steals, rate;
-    uint8_t  p[SC_MELO_NP], t[SC_MELO_NT], tsel, wheel, dirty;   // the player's controls, the trimmers (CC 44's pick), the
+    uint8_t  p[SC_MELO_NP], t[SC_MELO_NT], tsel, wheel, dirty, voice;   // voice: the voicing (SC_MELO_V_*)   // the player's controls, the trimmers (CC 44's pick), the
                                                        // mod wheel; a change
     float    fs, fc, q, breath, level;                 // ...as the render uses them (dirty: worked out at the next block)
     float    k_rise, k_up, k_set, k_rel, k_steal, k_m, noise, bloom, bright, scatter, vel_x, gain, key_n, fc_s, live, kick_a, kick_b, reed_g;

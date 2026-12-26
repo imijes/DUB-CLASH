@@ -512,6 +512,14 @@ static void test_melodica(void)
     sc_event mv = { 0, SC_EV_MELO, 0, 0, SC_MELO_Q, 45, SC_TRACK_SYNTH }; sc_evq_push(&q, &mv);
     sc_engine_render(&e, out, SC_BLOCK);
     CHECK("melodica: SC_EV_MELO via the engine", e.synth.p[SC_MELO_Q] == 45u);
+    { static sc_synth vs; sc_synth_init(&vs, 44100);
+      sc_synth_set(&vs, SC_MELO_BREATH, 7u | SC_MELO_V_HONKY << SC_MELO_V_SHIFT);
+      const int on = vs.voice == SC_MELO_V_HONKY && vs.p[SC_MELO_BREATH] == 7u && vs.t[SC_MELO_T_BODY_G] == 96u && vs.t[SC_MELO_T_NOISE] == 64u;
+      vs.t[SC_MELO_T_NOISE] = 90u; sc_synth_set(&vs, SC_MELO_BREATH, 3u | SC_MELO_V_HONKY << SC_MELO_V_SHIFT);
+      const int kept = vs.t[SC_MELO_T_NOISE] == 90u && vs.p[SC_MELO_BREATH] == 3u;   // (the same voicing: the trims left be)
+      sc_synth_set(&vs, SC_MELO_BREATH, 6u);
+      CHECK("melodica voicings: BREATH's bits 4-6 set a trimmer set (the rest as made), back to STANDARD",
+            on && kept && vs.voice == SC_MELO_V_STANDARD && vs.t[SC_MELO_T_BODY_G] == 64u && vs.t[SC_MELO_T_NOISE] == 64u); }
 }
 
 typedef struct { uint32_t tick; uint8_t cmd, arg; } clash_rec;

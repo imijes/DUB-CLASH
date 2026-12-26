@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 9E2F4F49, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech DBA45829, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,7 +16,7 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 559,816 B | 581,564 B | 21,748 B | 96.3 % | 3.7 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 561,048 B | 581,564 B | 20,516 B | 96.5 % | 3.5 % |
 | Fast-RAM code (`.ram_text`) | 27,452 B | 32,768 B | 5,316 B | 83.8 % | 16.2 % |
 | RAM variables (`.data` + `.bss`) | 66,452 B | 98,304 B | 31,852 B | 67.6 % | 32.4 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
@@ -163,6 +163,9 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | A88FCACF | Dub siren TEMPO SYNC (SELECT on the SIREN bank, ON/OFF): SLOW/MEDIUM/FAST become 1/4, 1/8, 1/16 on the clock; `sc_siren_sync` once a block (flash, float at block rate) sets the step and phase-locks the LFO (snap on a fire, else an eighth of the error a block). No new CC: CC 110's upper half of each quarter; kept in the preset's siren byte (bit 6), no layout change, no extra switch event. Plain image 9AFE9789: 509,948 B | +644 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 03220B92 | Dub siren lickshots: MODE E LASER, F MACHINE GUN, G AIR HORN, H RICOCHET (breakpoint shots, control rate 16 samples, `shot_ctrl` in fast RAM), I CLASSIC (the original LFO siren); ALGO FINE (quarter semitones, in CC 108); PRESET 10 siren presets (app.c `SIR_PRE`); MODE's high bits and FINE in the record's spare bits (no layout change, no new CC) | +2,844 | +1,496 | +64 | ±0 |
 | 2026-12-26 | 9E2F4F49 | Siren MODE names without the A-I letters (the header shows the name: SIREN prefix dropped) | -48 | ±0 | ±0 | ±0 |
+| 2026-12-26 | 08E56751 | GLO SYNTH PRESET: 10 melodica presets (app.c `MEL_PRE`: the four knobs + a voicing), 8 voicings (synth.c `VOICE`: trimmer sets, carried in BREATH's bits 4-6, kept in the record's BREATH byte); PHASER STAGES said 4-STAGE / 6-STAGE; ECHO K2 INTENSITY | +1,168 | ±0 | ±0 | ±0 |
+| 2026-12-26 | 6D7CC63C | Header: PREAMP spelled out (was PRE) before the killed bands | -16 | ±0 | ±0 | ±0 |
+| 2026-12-26 | DBA45829 | Melodica presets reset every GLO SYNTH knob, K4 VELOCITY included; PRESET at an end re-applies | +80 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

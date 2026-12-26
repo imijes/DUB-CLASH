@@ -27,7 +27,7 @@
 #define SET_TPL1_BYTES 8
 #define GLO_PAGES 4u                     /* GLO's subpages: SYNTH, SPEAKER, MIDI, GLOBAL */
 
-#define GLO_SYN 1u                       /* ...SYNTH: K1..K3 the melodica's FILTER FREQ, Q, BREATH, SELECT its LEVEL (kept
+#define GLO_SYN 1u                       /* ...SYNTH: K1..K3 the melodica's FILTER FREQ, Q, BREATH, SELECT its LEVEL, PRESET its presets (kept
                                           * with the FX knobs: set.fx.mel), K4 the keys' VELOCITY (the settings: set.vel1);
                                           * OCT- / OCT+ the octave (here alone) */
 #define GLO_SPK 2u                       /* ...SPEAKER: SELECT its EQ, FLAT / BASS+ / OFF (settings_t.spk; speaker.h); K1..K4
@@ -530,6 +530,7 @@ static struct {
     uint8_t se_in, se_sp;                /* ECHO VOICE PRESET / ALGO: the echo's INPUT drive, its spring's level */
     uint8_t se_wow, se_sync, space;      /* MIXER SENDS SELECT / K3: the echo's WOBBLE DEPTH, TEMPO SYNC (0..6); ENV's SELECT: SPACE */
     uint8_t mel[4];                      /* GLO SYNTH K1..K4: the melodica's FILTER FREQ, Q, BREATH, LEVEL (synth.h SC_MELO_*) */
+    uint8_t mel_v, mel_pre;              /* ...its voicing (SC_MELO_V_*, posted with BREATH), the preset (PRESET) last picked */
     uint8_t se_wowa, se_flut;            /* MIXER SENDS PRESET / ALGO: the echo's WOW and FLUTTER (64 x 1) */
     uint32_t tap_t, tap_last, lit_t, say_at;   /* REC: down (TAP / ARM), the last tap; its LED's confirm; app_say's last */
     uint8_t taps, bpm_wait;              /* REC's taps in a run (said); a TAP / ARM waiting for its bar (said when set) */
@@ -933,11 +934,18 @@ static void glo_say(void)                /* a subpage opened, or its SELECT turn
 static const uint8_t MEL_DEF[4] = {SC_MELO_FREQ_DEF, SC_MELO_Q_DEF, SC_MELO_BR_DEF, SC_MELO_LV_DEF};
 static const uint8_t MEL_LO[4] = {0, SC_MELO_Q_LO, 0, 0};
 static const uint8_t MEL_HI[4] = {SC_MELO_FREQ_N - 1u, SC_MELO_Q_HI, SC_MELO_BR_HI, SC_MELO_LV_HI};
-static void mel_post(uint32_t i) { key_post(SC_EV_MELO, (int32_t)i, ui.mel[i]); }
+static void mel_post(uint32_t i)         /* (BREATH carries the voicing in its bits 4-6: synth.h) */
+{
+    key_post(SC_EV_MELO, (int32_t)i, i == SC_MELO_BREATH ? (int32_t)(ui.mel[i] | ui.mel_v << SC_MELO_V_SHIFT) : ui.mel[i]);
+}
+/* a record's melodica: each knob XOR its default; BREATH's byte keeps the voicing in bits 4-6 (a spare 0: STANDARD) */
+static uint8_t mel_rec(uint32_t i) { return (uint8_t)((ui.mel[i] ^ MEL_DEF[i]) | (i == SC_MELO_BREATH ? ui.mel_v << SC_MELO_V_SHIFT : 0u)); }
+static uint8_t mel_unrec(const uint8_t *m, uint32_t i) { return (uint8_t)((i == SC_MELO_BREATH ? m[i] & 15u : m[i]) ^ MEL_DEF[i]); }
 static int mel_rec_ok(const uint8_t *m)  /* a record's melodica knobs (XOR their defaults) in range */
 {
+    if ((m[SC_MELO_BREATH] >> SC_MELO_V_SHIFT) >= SC_MELO_NV) return 0;
     for (uint32_t i = 0; i < 4u; i++) {
-        const uint32_t v = (uint32_t)(m[i] ^ MEL_DEF[i]);
+        const uint32_t v = mel_unrec(m, i);
         if (v < MEL_LO[i] || v > MEL_HI[i]) return 0;
     }
     return 1;
@@ -966,6 +974,39 @@ static void mel_knob(uint32_t i, int32_t d)
     } else
         int_text(ui.mel[i], t);
     app_say(N[i], t);
+    ui.redraw = 1;
+}
+/* GLO SYNTH PRESET: the melodica presets, each every knob on the page (K1-K3, K4 VELOCITY, SELECT LEVEL) and a voicing
+ * (synth.c's trimmer sets): a switch puts them all back to the preset's, the knobs then work on it from there. FREQ is
+ * the knob's step (200 Hz x 2^(i / 8)), Q x 10 */
+typedef struct { const char *name; uint8_t freq, q, breath, level, voice, vel; } mel_pre_t;
+static const mel_pre_t MEL_PRE[] = {
+    {"STANDARD", SC_MELO_FREQ_DEF, SC_MELO_Q_DEF, SC_MELO_BR_DEF, SC_MELO_LV_DEF, SC_MELO_V_STANDARD, VC_NORMAL},   /* as made */
+    {"FAR EAST", 49, 10, 7, 10, SC_MELO_V_FAR_EAST, VC_NORMAL},    /* Augustus Pablo: reedy and nasal */
+    {"ROCKERS", 36, 10, 6, 11, SC_MELO_V_MELLOW, VC_NORMAL},       /* round and soft, 4.5 kHz */
+    {"BREATHY", 44, 10, 9, 10, SC_MELO_V_BREATHY, VC_SOFT},
+    {"DANCEHALL", 49, 12, 5, 10, SC_MELO_V_REEDY, VC_HARD},        /* raw buzz, quick */
+    {"WORN REEDS", 40, 10, 6, 10, SC_MELO_V_WORN, VC_NORMAL},      /* an old one, detuned */
+    {"HONKY", 44, 14, 6, 10, SC_MELO_V_HONKY, VC_NORMAL},
+    {"SKANK", 46, 10, 4, 10, SC_MELO_V_STACCATO, VC_HARD},         /* quick in, quick out: the offbeat chop */
+    {"DUB WAH", 32, 50, 8, 9, SC_MELO_V_STANDARD, VC_NORMAL},      /* 3.2 kHz, Q 5: the breath sweeps it */
+    {"DARK ROOM", 28, 7, 6, 11, SC_MELO_V_MELLOW, VC_NORMAL},      /* 2.3 kHz, mellow */
+};
+#define MEL_PRES (sizeof MEL_PRE / sizeof MEL_PRE[0])
+static void mel_pre_match(void)          /* the preset the knobs are on, if any (PRESET goes on from it) */
+{
+    for (uint32_t i = 0; i < MEL_PRES; i++)
+        if (MEL_PRE[i].freq == ui.mel[0] && MEL_PRE[i].q == ui.mel[1] && MEL_PRE[i].breath == ui.mel[2]
+            && MEL_PRE[i].level == ui.mel[3] && MEL_PRE[i].voice == ui.mel_v && MEL_PRE[i].vel == vcurve()) ui.mel_pre = (uint8_t)i;
+}
+static void mel_pre_turn(int32_t e)      /* (held at an end: the preset there put back again) */
+{
+    ui.mel_pre = (uint8_t)sc_art_clamp((int32_t)ui.mel_pre + (e > 0 ? 1 : -1), 0, (int32_t)MEL_PRES - 1);
+    const mel_pre_t *p = &MEL_PRE[ui.mel_pre];
+    ui.mel[0] = p->freq; ui.mel[1] = p->q; ui.mel[2] = p->breath; ui.mel[3] = p->level; ui.mel_v = p->voice;
+    for (uint32_t i = 0; i < 4u; i++) mel_post(i);
+    if (vcurve() != p->vel) { set.vel1 = (uint8_t)(p->vel ^ VC_NORMAL); set_dirty = 1; }   /* K4 VELOCITY (a setting) */
+    app_say("MELODICA", p->name);
     ui.redraw = 1;
 }
 static void spk_knob(uint32_t i, int32_t d)   /* GLO SPEAKER's K1..K4: BASS+ LEVEL, DRIVE, TUNE, KICK (kept with SAVE) */
@@ -1018,7 +1059,7 @@ static void glo_knob(uint32_t i, int32_t d)   /* K1..K4 on MIDI and GLOBAL */
  * state where it keeps one (MIDI may move it too), else the knob's value */
 static const char *const FX_NAME[FX_PAGES] = {"ECHO", "ECHO VOICE", "REVERB", "PHASER"};
 static const struct { uint8_t cc; const char *name; } FX_CTL[FX_CTLS] = {
-    {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENS"}, {SC_CC_ECHO_FEEDBACK, "FEEDBACK"}, {SC_CC_ECHO_VOL, "VOLUME"},
+    {SC_CC_ECHO_RATE, "RATE"}, {SC_CC_ECHO_FB, "INTENSITY"}, {SC_CC_ECHO_FEEDBACK, "FEEDBACK"}, {SC_CC_ECHO_VOL, "VOLUME"},
     {SC_CC_ECHO_MULTI, "MULTI-HEAD"}, {SC_CC_ECHO_SAT, "SATURATION"}, {SC_CC_ECHO_SP_DRIP, "SPRING DRIP"},
     {SC_CC_ECHO_SP_DECAY, "SPRING DECAY"},
     {SC_CC_REVERB_DECAY, "DECAY"}, {SC_CC_REVERB_TONE, "TONE"}, {SC_CC_REVERB_K3, "INPUT TONE"}, {SC_CC_REVERB_K4, "K4"},
@@ -1241,7 +1282,8 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
     *pv = (uint8_t)v;
     if (FX_CTL[i].cc == SC_CC_ECHO_RATE) rate_free(plat_ms());   /* (a TEMPO SYNC: freed while it turns) */
     fx_cc(FX_CTL[i].cc, (uint8_t)v);
-    int_text(v, t);
+    if (FX_CTL[i].cc == SC_CC_PHASER_STAGES) { t[0] = 0; text_cat(t, v >= 64 ? "6-STAGE" : "4-STAGE"); }   /* (phaser.h: < 64 four) */
+    else int_text(v, t);
     app_say(ui.fx == FX_REVERB ? RV_PN[ui.rv_type][knob] : FX_CTL[i].name, t);
     ui.redraw = 1;
 }
@@ -1394,9 +1436,10 @@ static void bank_text(char *t)
     else if (ui.kill) {
         static const char L[SC_ISO_BANDS] = {'S', 'B', 'M', 'T'};
         uint32_t i;
-        text_cat(t, ui.kill == 2u ? "EQ  " : "PRE ");
-        for (i = 0; i < SC_ISO_BANDS; i++) t[4 + i] = sc_eng.pre.kill >> i & 1u ? L[i] : '.';
-        t[4 + SC_ISO_BANDS] = 0;
+        text_cat(t, ui.kill == 2u ? "EQ  " : "PREAMP ");
+        const uint32_t n = ui.kill == 2u ? 4u : 7u;
+        for (i = 0; i < SC_ISO_BANDS; i++) t[n + i] = sc_eng.pre.kill >> i & 1u ? L[i] : '.';
+        t[n + SC_ISO_BANDS] = 0;
     } else if (ui.fx)
         text_cat(t, FX_NAME[(ui.fx - 1u) % FX_PAGES]);
     else if (ui.mix)
@@ -1885,6 +1928,8 @@ static void input(void)
             rv_type_turn(e);
         } else if (ui.fx == FX_REVERB && !ui.glo && (k == EN_PRESET || k == EN_ALGO)) {   /* REVERB: its band-pass */
             bp_turn(1, k == EN_ALGO, e);
+        } else if (k == EN_PRESET && ui.glo == GLO_SYN) {   /* GLO SYNTH: PRESET the melodica presets */
+            mel_pre_turn(e);
         } else if (k == EN_SELECT && ui.glo == GLO_SYN) {   /* GLO SYNTH: SELECT the melodica's LEVEL */
             mel_knob(SC_MELO_LEVEL, e);
         } else if (k == EN_SELECT && ui.glo) {
@@ -3703,7 +3748,7 @@ static void fx_snap_to(fx_rec_t *f)     /* the UI's knobs into a record */
     f->tilt64 = ui.se_tilt ^ 64u; f->wowa64 = ui.se_wowa ^ 64u; f->flut64 = ui.se_flut ^ 64u;
     f->se_in = ui.se_in; f->se_sp = ui.se_sp; f->se_wow = ui.se_wow; f->se_sync = ui.se_sync; f->space = ui.space;
     f->live = (uint8_t)((sc_eng.pre.kill & 15u) | (sc_eng.echo.held ? 16u : 0u) | (ui.sr_mode >> 2) << 5);   /* (as heard: the engine's) */
-    for (uint32_t i = 0; i < 4u; i++) f->mel[i] = ui.mel[i] ^ MEL_DEF[i];
+    for (uint32_t i = 0; i < 4u; i++) f->mel[i] = mel_rec(i);
     f->g_have = (uint8_t)(((uint32_t)(ui.sr_fine + 21) ^ 21u) << 1);
     glob_snap_to(f);
 }
@@ -3745,7 +3790,10 @@ static void fx_apply_(const fx_rec_t *to, const fx_rec_t *from)
     ui.se_in = to->se_in; ui.se_sp = to->se_sp; ui.se_wow = to->se_wow; ui.se_sync = to->se_sync; ui.space = to->space;
     if (G_HAVE(to))                          /* the melodica (GLO SYNTH), a global: the player's records alone (an NPC's
                                               * leaves the player's instrument as it is); all four posted (4 events) */
-        for (i = 0; i < 4u; i++) { ui.mel[i] = to->mel[i] ^ MEL_DEF[i]; mel_post(i); }
+        { ui.mel_v = (uint8_t)(to->mel[SC_MELO_BREATH] >> SC_MELO_V_SHIFT);
+          for (i = 0; i < 4u; i++) ui.mel[i] = mel_unrec(to->mel, i);
+          for (i = 0; i < 4u; i++) mel_post(i);
+          mel_pre_match(); }
 #define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
     FX_POST(SC_CC_SPACE, ui.space, from->space);   /* (SPACE adds on top of the knobs posted after it: either order lands the same) */
     for (i = 0; i < FX_CTLS; i++) if (FX_CTL[i].cc != SC_CC_ECHO_VOL) FX_POST(FX_CTL[i].cc, ui.fxv[i], from->fxv[i]);   /* (ECHO K4: mx_echo's) */
@@ -4300,7 +4348,7 @@ static const tips_page TIPS_P2[] = {   /* every single, then the combos, the ban
     {"EDIT SENDS  SPRING SPLASH", "K2 UP FAST, THEN DOWN"},  {"COMBO  SOUND SYS WHEEL", "SIREN STAB, THEN PULL-UP"},
     {"ENV  HPF SWEEP", "PRESET UP FAST: ECHO HPF"},          {"FX ECHO  FREEZE DROP", "OCT+ HOLD, THEN OCT+ AGAIN"},
     {"COMBO  BLACK ARK SPIRAL", "ECHO THROW, THEN PHASER"},  {"COMBO  DEAD-AIR AMBUSH", "KILL, FREEZE DROP, BACK IN"},
-    {"FX ECHO  FEEDBACK SWELL", "K2 INTENS UP, QUICK"},      {"COMBO  TUBBY QA", "TUBBY SPECIAL, THEN SPLASH"},
+    {"FX ECHO  FEEDBACK SWELL", "K2 INTENSITY UP, QUICK"},      {"COMBO  TUBBY QA", "TUBBY SPECIAL, THEN SPLASH"},
     {"COMBO  METRIC FLIP", "GLIDE, FREEZE DROP, GLIDE"},     {"COMBO  ONE-DROP HAMMER", "KILL, THROW, SPLASH, SIREN"},
     {"COMBO  BERLIN DUB CLOUD", "BLACK ARK, THEN SLAM BACK"}, {"COMBO  HALF-TIME", "GLIDE, KILL, SLAM, GLIDE"},
     {"COMBO  BLACK ARK SWELL", "SPLASH, KILL, SLAM, THROW"}, {"COMBO  VERSION ARCH", "TUBBY, SLOW: 12 S OR MORE"},
@@ -5104,6 +5152,8 @@ int app_expect(const char *what, int *got)
     }
     else if (!strncmp(what, "mel", 3) && what[3] >= '1' && what[3] <= '4' && !what[4])   /* GLO SYNTH's K1..K4 as set */
         *got = ui.mel[what[3] - '1'];
+    else if (!strcmp(what, "mel_voice"))     /* GLO SYNTH's voicing: the panel's * 10 + the synth's */
+        *got = ui.mel_v * 10 + sc_eng.synth.voice;
     else if (!strncmp(what, "sc_chan", 7))   /* sc_chan0, sc_chan1: a track's channel in the router; sc_follow */
         *got = sc_router.track_chan[atoi(what + 7) % SC_TRACK_COUNT];
     else if (!strcmp(what, "sc_live"))       /* live DAW MIDI: 1 while a port holds it; its refusals; the deals held */

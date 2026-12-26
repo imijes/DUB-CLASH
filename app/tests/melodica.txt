@@ -1,0 +1,85 @@
+# GLO SYNTH PRESET: the melodica presets (app.c MEL_PRE), each FILTER FREQ, Q, BREATH, LEVEL and a voicing (synth.c's
+# trimmer sets, posted with BREATH in its bits 4-6). mel_voice: the panel's voicing * 10 + the synth's
+wait 600
+# (BOOT TIPS off, GLO GLOBAL K1: its card would take the keys while it's up)
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 30
+turn K1 1
+wait 30
+expect set_tips_off 1
+listen
+tap GLO
+wait 30
+expect sc_glo 1
+said SYNTH MELODICA
+expect mel_voice 0
+turn PRESET 1
+wait 30
+said MELODICA FAR EAST
+expect mel3 7
+expect sc_mel3 7
+expect mel_voice 11
+# on to the end, held there
+turn PRESET 8
+wait 30
+said MELODICA DARK ROOM
+turn PRESET 3
+wait 30
+said MELODICA DARK ROOM
+expect mel1 28
+expect sc_mel1 28
+expect mel2 7
+expect mel_voice 22
+# the knobs work on a preset (the voicing kept); turned at the end, the preset's knobs put back
+turn K1 1
+wait 30
+expect mel1 29
+expect mel_voice 22
+turn PRESET 1
+wait 30
+expect mel1 28
+# a switch puts every knob back to the preset's: K1-K3, SELECT LEVEL and K4 VELOCITY
+turn K2 3
+wait 30
+turn K4 1
+wait 30
+expect set_vel 2
+turn PRESET -2
+wait 30
+said MELODICA SKANK
+expect set_vel 2
+turn PRESET -1
+wait 30
+said MELODICA HONKY
+expect mel1 44
+expect mel2 14
+expect mel4 10
+expect set_vel 1
+expect mel_voice 66
+# SAVE keeps the preset's knobs and voicing; PRESET goes on from it after a power cycle
+press SAVE
+wait 1100
+release SAVE
+wait 100
+reboot
+wait 600
+listen
+expect mel1 44
+expect mel2 14
+expect mel_voice 66
+# (GLO opens on the page after the last one: SPEAKER; round to SYNTH)
+tap GLO
+wait 30
+tap GLO
+tap GLO
+tap GLO
+wait 30
+expect sc_glo 1
+turn PRESET 1
+wait 30
+said MELODICA SKANK
+expect mel3 4
+expect mel_voice 77
