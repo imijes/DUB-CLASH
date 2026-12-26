@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech FB17067C, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech 88370BF3, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,9 +16,9 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 551,484 B | 581,564 B | 30,080 B | 94.8 % | 5.2 % |
-| Fast-RAM code (`.ram_text`) | 25,536 B | 32,768 B | 7,232 B | 77.9 % | 22.1 % |
-| RAM variables (`.data` + `.bss`) | 66,276 B | 98,304 B | 32,028 B | 67.4 % | 32.6 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 555,492 B | 581,564 B | 26,072 B | 95.5 % | 4.5 % |
+| Fast-RAM code (`.ram_text`) | 25,956 B | 32,768 B | 6,812 B | 79.2 % | 20.8 % |
+| RAM variables (`.data` + `.bss`) | 66,340 B | 98,304 B | 31,964 B | 67.5 % | 32.5 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
@@ -155,6 +155,8 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | (this) | Header see-through one function (art.h `sc_art_dim`, app.c `hdr_pal`): HOME 25 %, CLASH 55 % (its darker backdrop: the two read the same) | +128 | ±0 | +32 | ±0 |
 | 2026-12-26 | E323352C | UI refactor: one dim (`sc_art_dim` /256, `scene_dim_pal`: header, meter, footer, stage HUD, wipe; `intro_fade` on it), `text_fx` / `text_fx_at` (outlined text, every page's: `pop_text`, `title_text`, the header), `OVERLAY[]` (the bands' cards and popups), `scene_clip` (the header's and footer's strips) | -288 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 02C7037E | Effect objects: `fx_art.h` (tools/convert_fx.py: PNG frames in the stage palette, run-length coded as its sprites; a 367 B placeholder FIREBALL), 4 slots (`efx_fire`: eased point to point, looped frames, mirrored; world effects in the stage through the camera, screen ones an `OVERLAY[]` row); SAVE's header the HOME / CLASH bar (SAVE / SLOT / ACTIVE over the stage's backdrop dimmed, 40 rows; the bank under it) | +1,952 | ±0 | +192 | ±0 |
+| 2026-12-26 | 627444AE | CLASH match setup card (app.c `setup_*`: FORMAT 1-3 V 1, the NPCs drawn without repeats; SONGS 1-10, the cap songs x 2; ROUND 16/32/64 bars; code-drawn over the stage dimmed in place, art.h `sc_art_dim1`; an `OVERLAY[]` row, a 400 ms key guard); clash.h `SC_CLASH_SETUP` (IDLE/DONE only); SEL unlocked at CONTINUE? | +2,080 | ±0 | +16 | ±0 |
+| 2026-12-26 | 88370BF3 | Dub siren rebuilt as a hardware one (siren.c: TUNE LOW/MID/HIGH, MODE A SINE 1 / B SINE 2 / C TEST / D SQUARE, LFO RATE SLOW/MEDIUM/FAST/MANUAL with the OCT- / OCT+ manual envelope, a tone change through silence; no 2 s limit; CC 108-112); LFO a tap momentary / a 0.5 s hold latched, its SIREN bank on K1-K4; kept in presets (the record's spare byte, no layout change) | +1,928 | +420 | +48 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 
@@ -173,7 +175,7 @@ flash-data cap is the art's alone.
 | Pool, of 344,064 B | 283,948 B | 283,948 B | 0 |
 
 The plain image is 476,524 B. CCs 104 and 107-116 lost their engine meanings: 104 (STAMP) and the clash commands
-3, 6 and 7 are refused, 107 is only the REWIND + slam combo's fader, and 108-116 do nothing.
+3, 6 and 7 are refused, 107 is only the REWIND + slam combo's fader, and 108-116 did nothing (since 2026-12-26 108-112 are the dub siren's panel, on the FX channel).
 
 ## Handoff (2026-12-21)
 
@@ -1119,6 +1121,8 @@ one-shot track's channel (channel 10 by default, `midi_route.h`). Press CCs fire
 | 14 / 15 / 16 | sweep filter mode (0-42 off, 43-85 BAND-PASS, 86-127 NOTCH) / centre 200 Hz-5 kHz / Q 0.7-4 | `sweep.h` |
 | 102 / 103 / 106 | clash START / RELOAD / ABORT (press); 104 (STAMP) retired in v2-slim | `clash.h` |
 | 105 | VERDICT: the value names the winner (0, 1; 2 a draw) | `clash.h` |
+| 108 / 109 / 110 | dub siren TUNE (thirds: LOW, MID, HIGH) / MODE (quarters: A SINE 1, B SINE 2, C TEST, D SQUARE) / LFO RATE (quarters: SLOW, MEDIUM, FAST, MANUAL), FX channel | `engine.h`, `siren.h` |
+| 111 / 112 | dub siren MANUAL MODULATION down / up (>= 64 held; a CC 18 release lets them go) | `engine.h` |
 | 107 | the fader the REWIND + slam combo reads (`SC_CC_SLAM`; no level of its own since v2-slim) | `engine.h` |
 | 120 (channel mode) | all sound off: panic, hard silence, clash reset | `evq.h` |
 | 123 (channel mode) | all notes off: ramped release and stop of every layer | `evq.h` |

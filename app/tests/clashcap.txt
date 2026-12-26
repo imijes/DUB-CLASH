@@ -1,13 +1,17 @@
-# The clash's round cap (clash.h SC_CLASH_MAX_ROUNDS): 10 rounds with an NPC standing ask CONTINUE? (an arcade's), a
+# The clash's round cap (clash.h SC_CLASH_MAX_ROUNDS; the match setup's SONGS x 2): 10 rounds with an NPC standing ask CONTINUE? (an arcade's), a
 # count from 9; PLAY plays 10 more (the knock-outs kept, the VS bar from 0), SEL or the count's end ends it. The score
 # at CONTINUE? and at the end counts for the high score (READY PLAYER 1's); an abandoned clash never does.
 wait 600
 tap SEQ
 wait 30
 expect sc_page 1
+# (the match setup card: PLAY past its guard, a bar on; the defaults 3 V 1, 5 songs, 16 bars)
+expect setup 1
+wait 2000
 tap PLAY
 wait 30
 expect sc_clash 1
+expect clash_cfg 31016
 clash_pts 900
 # 5 pairs of volleys (10 rounds) at 120 BPM: a bar's arm and 32 bars each pair
 wait 340000
@@ -40,7 +44,12 @@ expect hiscore 1200
 midi B9 68 7F
 wait 30
 expect sc_clash 5
-# a third clash, no answer: the count runs out, the clash ended
+# a third clash, no answer: the count runs out, the clash ended (PLAY between clashes: the setup card first)
+tap PLAY
+wait 30
+expect sc_clash 5
+expect setup 1
+wait 400
 tap PLAY
 wait 30
 expect sc_clash 1
@@ -49,6 +58,74 @@ expect sc_clash 6
 wait 10500
 expect sc_clash 5
 expect sc_clash_over 2
+expect hiscore 1200
+# the match setup: 1 V 1 (one NPC drawn), 1 song (a pair of rounds: the cap 2), 32-bar volleys
+tap PLAY
+wait 30
+expect setup 1
+wait 400
+tap OCT-
+wait 30
+tap OCT-
+wait 30
+tap SEL
+wait 30
+tap OCT-
+wait 30
+tap OCT-
+wait 30
+tap OCT-
+wait 30
+tap OCT-
+wait 30
+expect setup_pick 10116
+tap SEL
+wait 30
+tap OCT+
+wait 30
+expect setup_pick 10132
+tap PLAY
+wait 30
+expect setup 0
+expect clash_cfg 10232
+expect npc_n 1
+expect sc_clash 1
+# one song: side A's 32 bars, side B's (64 s each at 120 BPM), 0 - 0 a draw: CONTINUE? at the cap, round 2 of 2
+wait 133000
+expect sc_clash 6
+expect sc_clash_round 1
+expect cont >1
+# continued: one song more (the setup's), then asked again; SEL ends it, nothing scored: the high score kept
+tap PLAY
+wait 30
+expect sc_clash 1
+expect sc_clash_round 2
+wait 133000
+expect sc_clash 6
+expect sc_clash_round 3
+tap SEL
+wait 30
+expect sc_clash 5
+expect sc_clash_over 2
+expect hiscore 1200
+# 2 V 1, points on the bar, abandoned (HOME held): an abandoned clash never sets the high score
+tap PLAY
+wait 30
+wait 400
+tap OCT+
+wait 30
+expect setup_pick 20132
+tap PLAY
+wait 30
+expect npc_n 2
+expect clash_cfg 20232
+clash_pts 5000
+wait 3000
+press HOME
+wait 1100
+release HOME
+wait 30
+expect sc_clash 0
 expect hiscore 1200
 reboot
 wait 600

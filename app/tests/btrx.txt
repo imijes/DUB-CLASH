@@ -74,6 +74,8 @@ expect sc_clash 0
 tap SEQ
 wait 30
 expect sc_page 1
+# (the match setup card up: PLAY past its guard starts the clash)
+wait 400
 tap PLAY
 wait 30
 expect sc_clash 1
@@ -174,6 +176,8 @@ expect bt_next_sent 2
 expect bt_ops 10
 expect bt_last_op 75
 # mid-volley: GO, then ARP and CC 119 refused by the gate, nothing sent
+# (the match setup card up: PLAY past its guard starts the clash)
+wait 400
 tap PLAY
 wait 4200
 expect sc_clash 2
@@ -274,6 +278,8 @@ wait 30
 expect bt_rew_press 4
 tap SEQ
 wait 30
+# (the match setup card up: PLAY past its guard starts the clash)
+wait 400
 tap PLAY
 wait 30
 expect sc_clash 1

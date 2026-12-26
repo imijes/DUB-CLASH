@@ -570,6 +570,38 @@ static void test_clash(void)
           && sc_clash_cmd(&c, SC_CLASH_START, 0, c.t0 + 1) && !c.wins[1] && c.state == SC_CLASH_ARMED);
     CHECK("clash: abort -> idle, cues dropped", sc_clash_cmd(&c, SC_CLASH_ABORT, 0, c.t0 + 2) && c.state == SC_CLASH_IDLE
           && !sc_clash_take_cues(&c));
+    {   // the match setup (app.c's card): crew, songs (the cap: songs x 2) and bars a volley, between clashes only
+        static sc_clash m;
+        sc_clash_cfg mc;
+        sc_clash_defaults(&mc); mc.chain = 1;
+        sc_clash_init(&m, &mc);
+        CHECK("clash setup: the defaults are 3 V 1, 5 songs (the 10-round cap), 16 bars", m.cfg.crew == 3u
+              && m.cfg.max_rounds == 2u * SC_CLASH_SONGS_DEF && SC_CLASH_MAX_ROUNDS == 10u && m.cfg.round_ticks == 16u * SC_CLASH_BAR);
+        CHECK("clash setup: out of range refused (0 or 4 NPCs, 11 songs, a 4th length), the cfg kept",
+              !sc_clash_cmd(&m, SC_CLASH_SETUP, 3u, 0) && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 11, 0), 0)
+              && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1, 3), 0) && m.rejected == 3u && m.cfg.crew == 3u);
+        CHECK("clash setup: 1 V 1, 1 song, 32 bars", sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1, 1), 0)
+              && m.cfg.crew == 1u && m.cfg.max_rounds == 2u && m.cfg.round_ticks == 32u * SC_CLASH_BAR
+              && sc_clash_len_bars(2) == 64u && sc_clash_setup_arg(3, 10, 2) == (2u | 9u << 2 | 2u << 6));
+        sc_clash_cmd(&m, SC_CLASH_START, 0, 0);
+        CHECK("clash setup: refused mid-clash", !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(3, 5, 0), 1) && m.cfg.crew == 1u);
+        uint32_t t = 0;
+        sc_clash_step(&m, t = m.t0 + m.cfg.arm_ticks + m.lead);
+        sc_clash_step(&m, t += 32u * SC_CLASH_BAR);
+        CHECK("clash setup: side A's 32 bars hand over to side B (bar-based, not 16)", m.state == SC_CLASH_PLAYING && m.side == 1u && m.t0 == t);
+        sc_clash_step(&m, t += 32u * SC_CLASH_BAR);
+        sc_clash_cmd(&m, SC_CLASH_VERDICT, 2, t);
+        CHECK("clash setup: one song drawn -> CONTINUE? at round 2 of 2", m.state == SC_CLASH_CONT && m.round == 1u && m.cap == 2u);
+        sc_clash_cmd(&m, SC_CLASH_CONTINUE, 0, t);
+        CHECK("clash setup: continued, one song more", m.state == SC_CLASH_ARMED && m.round == 2u && m.cap == 4u);
+        sc_clash_step(&m, t = m.t0 + m.cfg.arm_ticks + m.lead);
+        sc_clash_step(&m, t += 32u * SC_CLASH_BAR);
+        sc_clash_step(&m, t += 32u * SC_CLASH_BAR);
+        sc_clash_cmd(&m, SC_CLASH_VERDICT, 0, t);
+        CHECK("clash setup: 1 V 1, side A's one win knocks the crew out", m.state == SC_CLASH_DONE && m.over == 1u
+              && sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(2, 3, 2), t + 1) && m.cfg.crew == 2u
+              && m.cfg.max_rounds == 6u && m.cfg.round_ticks == 64u * SC_CLASH_BAR);
+    }
     static sc_clash r1, r2;
     uint32_t d1 = clash_replay(&r1), d2 = clash_replay(&r2);
     CHECK("clash: deterministic replay", d1 == d2 && r1.round == 2 && !r1.wins[0] && r1.wins[1] == 1   // tick-400 verdict
@@ -861,47 +893,107 @@ static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 
     }
 }
 
+static int16_t sr_prev;   // the siren's last sample out, across siren_run and sr_zc (steps measured continuously)
 static int siren_run(sc_siren *s, uint32_t blocks, int *peak, int *step, uint32_t *zc_first, uint32_t *zc_last)
 {   // renders until quiet (returns the blocks) or blocks run out (0); zero crossings in the first / last 100 blocks
-    static int16_t prev; int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK]; *peak = *step = 0; *zc_first = *zc_last = 0;
-    if (sc_siren_quiet(s)) prev = 0;   // from silence; else continuous with the last call
+    int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK]; *peak = *step = 0; *zc_first = *zc_last = 0;
+    if (sc_siren_quiet(s)) sr_prev = 0;   // from silence; else continuous with the last call
     for (uint32_t b = 0; b < blocks; b++) {
         memset(acc, 0, sizeof acc); sc_siren_render(s, acc, SC_BLOCK);
         for (unsigned i = 0; i < SC_BLOCK; i++) {
             o[i] = (int16_t)acc[i]; int a = o[i] < 0 ? -o[i] : o[i]; if (a > *peak) *peak = a;
-            int16_t q = i ? o[i - 1] : prev; int zc = (q < 0) != (o[i] < 0);
+            int16_t q = i ? o[i - 1] : sr_prev; int zc = (q < 0) != (o[i] < 0);
             if (b < 100) *zc_first += zc; else if (b >= blocks - 100) *zc_last += zc;
         }
-        int m = max_step16(o, SC_BLOCK, prev); if (m > *step) *step = m; prev = o[SC_BLOCK - 1];
+        int m = max_step16(o, SC_BLOCK, sr_prev); if (m > *step) *step = m; sr_prev = o[SC_BLOCK - 1];
         if (sc_siren_quiet(s)) return (int)b + 1;
     }
     return 0;
 }
 
-static void test_siren(void)   // the dub siren (CC 102 / the stage's trick)
+static uint32_t sr_zc(sc_siren *s, uint32_t blocks, int *peak, int *step)
+{   // blocks rendered on from the last call (no quiet stop): the zero crossings, the peak and the largest step
+    int32_t acc[SC_BLOCK]; int16_t o[SC_BLOCK]; uint32_t zc = 0; *peak = *step = 0;
+    for (uint32_t b = 0; b < blocks; b++) {
+        memset(acc, 0, sizeof acc); sc_siren_render(s, acc, SC_BLOCK);
+        for (unsigned i = 0; i < SC_BLOCK; i++) {
+            o[i] = (int16_t)acc[i]; int a = o[i] < 0 ? -o[i] : o[i]; if (a > *peak) *peak = a;
+            int16_t q = i ? o[i - 1] : sr_prev; zc += (q < 0) != (o[i] < 0);
+        }
+        int m = max_step16(o, SC_BLOCK, sr_prev); if (m > *step) *step = m; sr_prev = o[SC_BLOCK - 1];
+    }
+    return zc;
+}
+static void test_siren(void)   // the dub siren (LFO's: siren.h's panel, CC 18 its trigger)
 {
     static sc_synth sy; static sc_siren s;
-    int peak, step; uint32_t z0, z1;
+    int peak, step, pk2, st2; uint32_t z0, z1;
     sc_synth_init(&sy, 44100); sc_siren_init(&s, sy.inc_tab, 44100);
-    CHECK("siren: idle quiet", sc_siren_quiet(&s) && siren_run(&s, 1, &peak, &step, &z0, &z1) == 1 && !peak);
+    CHECK("siren: idle quiet, MID / A SINE 1 / MEDIUM", sc_siren_quiet(&s) && siren_run(&s, 1, &peak, &step, &z0, &z1) == 1 && !peak
+          && s.tune == SC_SIREN_MID && s.mode == SC_SIREN_SINE1 && s.rate == SC_SIREN_MEDIUM);
     sc_siren_fire(&s, 0);
     CHECK("siren: velocity 0 ignored", sc_siren_quiet(&s) && !s.hits);
-    uint32_t glide_blocks = SC_SIREN_GLIDE / SC_BLOCK + 100u;   // the fall, then 100 blocks at the bottom
-    sc_siren_fire(&s, 127); int r = siren_run(&s, glide_blocks, &peak, &step, &z0, &z1);
-    CHECK("siren: holds, -19..-17 dBFS, no click", !r && peak > 3600 && peak <= SC_SIREN_PEAK && step < 1200 && s.hits == 1);
-    CHECK("siren: falls an octave (zero crossings ~2:1)", z1 * 10 > z0 * 4 && z1 * 10 < z0 * 6);
+    sc_siren_fire(&s, 127); int r = siren_run(&s, 200, &peak, &step, &z0, &z1);
+    CHECK("siren: A SINE 1 sounds, -19..-17 dBFS, no click", !r && peak > 3600 && peak <= SC_SIREN_PEAK && step < 1200 && s.hits == 1);
+    uint32_t lo = 0xFFFFFFFFu, hi = 0;
+    for (int w = 0; w < 30; w++) { uint32_t z = sr_zc(&s, 50, &peak, &step); if (z < lo) lo = z; if (z > hi) hi = z; }   // ~1 s: 2 LFO cycles
+    CHECK("siren: A's sine LFO swings the pitch up to an octave", hi * 10 > lo * 16 && hi * 10 < lo * 25 && step < 1200);
+    r = siren_run(&s, 6000, &peak, &step, &z0, &z1);
+    CHECK("siren: the trigger held, it holds (no time limit: a latch)", !r && peak > 3600);
+    sc_siren_set_mode(&s, SC_SIREN_SQUARE);
+    sr_zc(&s, 40, &peak, &step);
+    CHECK("siren: a tone change while it sounds passes through silence, no click", s.mode == SC_SIREN_SQUARE && step < 1200);
     sc_siren_release(&s); r = siren_run(&s, 400, &peak, &step, &z0, &z1);
-CHECK("siren: a downbeat releases it, no click", r && (uint32_t)r * SC_BLOCK <= SC_SIREN_RELEASE + 2u * SC_BLOCK && step < 1200);
-    sc_siren_fire(&s, 127); r = siren_run(&s, 4000, &peak, &step, &z0, &z1);
-    CHECK("siren: unreleased, it lets go after SC_SIREN_MAX", r && (uint32_t)r * SC_BLOCK >= SC_SIREN_MAX
-          && (uint32_t)r * SC_BLOCK <= SC_SIREN_MAX + SC_SIREN_RELEASE + 2u * SC_BLOCK);
+    CHECK("siren: the trigger off releases it, no click", r && (uint32_t)r * SC_BLOCK <= SC_SIREN_RELEASE + 2u * SC_BLOCK && step < 1200);
+    // D SQUARE on the SLOW LFO: the high note first (a fifth up), then the base
+    sc_siren_set_rate(&s, SC_SIREN_SLOW); sc_siren_fire(&s, 127);
+    z0 = sr_zc(&s, 500, &peak, &step); sr_zc(&s, 700, &pk2, &st2); z1 = sr_zc(&s, 400, &pk2, &st2);
+    CHECK("siren: D's square LFO: high-low a fifth (1.5:1), no click", z0 * 400 * 10 > z1 * 500 * 14 && z0 * 400 * 10 < z1 * 500 * 16 && step < 1200);
+    // C TEST on the FAST LFO: keyed on and off
+    sc_siren_set_mode(&s, SC_SIREN_TEST); sc_siren_set_rate(&s, SC_SIREN_FAST);
+    { uint32_t quiet = 0, loud = 0;
+      for (int b = 0; b < 1400; b++) { sr_zc(&s, 1, &peak, &step); if (peak < 50) quiet++; if (peak > 3600) loud++; }
+      CHECK("siren: C's beep keyed by the square LFO (about half on, half off)", quiet > 400 && loud > 400 && s.mode == SC_SIREN_TEST); }
+    // MANUAL: the LFO stopped, the switches the pitch
+    sc_siren_set_rate(&s, SC_SIREN_MANUAL);
+    sr_zc(&s, 20, &peak, &step);
+    CHECK("siren: C in MANUAL, no switch: no beep", sr_zc(&s, 100, &peak, &step) == 0 && !peak);
+    sc_siren_manual(&s, SC_SIREN_MAN_UP, 1); sr_zc(&s, 10, &peak, &step);
+    CHECK("siren: C in MANUAL, OCT+ held: the beep", sr_zc(&s, 100, &peak, &step) > 0 && peak > 3600 && s.man == SC_SIREN_MAN_UP);
+    sc_siren_manual(&s, SC_SIREN_MAN_UP, 0); sc_siren_set_mode(&s, SC_SIREN_SQUARE); sr_zc(&s, 20, &peak, &step);
+    const uint32_t zb = sr_zc(&s, 400, &peak, &step);
+    sc_siren_manual(&s, SC_SIREN_MAN_UP, 1); sr_zc(&s, 10, &peak, &step);
+    const uint32_t zu = sr_zc(&s, 400, &peak, &step);
+    sc_siren_manual(&s, SC_SIREN_MAN_UP, 0); sc_siren_manual(&s, SC_SIREN_MAN_DOWN, 1); sr_zc(&s, 10, &peak, &step);
+    const uint32_t zd = sr_zc(&s, 400, &peak, &step);
+    CHECK("siren: D in MANUAL: OCT+ a fifth up, OCT- a fifth under", zu * 10 > zb * 14 && zu * 10 < zb * 16 && zd * 30 > zb * 18 && zd * 30 < zb * 22);
+    sc_siren_manual(&s, SC_SIREN_MAN_DOWN, 0); sc_siren_set_mode(&s, SC_SIREN_SINE2); sr_zc(&s, 30, &peak, &step);
+    const uint32_t b0 = sr_zc(&s, 400, &peak, &step);
+    sc_siren_manual(&s, SC_SIREN_MAN_DOWN, 1); sr_zc(&s, 10, &peak, &step);
+    const uint32_t b1 = sr_zc(&s, 400, &peak, &step);
+    sc_siren_manual(&s, SC_SIREN_MAN_DOWN, 0); sc_siren_manual(&s, SC_SIREN_MAN_UP, 1); sr_zc(&s, 10, &peak, &step);
+    const uint32_t b2 = sr_zc(&s, 400, &peak, &step);
+    CHECK("siren: B in MANUAL: OCT- does nothing, OCT+ an octave up", b1 * 20 > b0 * 19 && b1 * 20 < b0 * 21 && b2 * 10 > b0 * 18 && b2 * 10 < b0 * 22);
+    sc_siren_manual(&s, SC_SIREN_MAN_UP, 0); sc_siren_set_mode(&s, SC_SIREN_SINE1); sr_zc(&s, 30, &peak, &step);
+    sc_siren_manual(&s, SC_SIREN_MAN_UP, 1); sr_zc(&s, 200, &peak, &step);
+    const uint32_t a1 = sr_zc(&s, 80, &peak, &step);
+    sr_zc(&s, 400, &peak, &step);
+    const uint32_t a2 = sr_zc(&s, 80, &peak, &step);
+    CHECK("siren: A in MANUAL: OCT+ held glides up (no click)", a2 > a1 && step < 1200);
+    sc_siren_release(&s);
+    CHECK("siren: a release lets the manual switches go", !s.man);
+    siren_run(&s, 400, &peak, &step, &z0, &z1);
+    sc_siren_set_tune(&s, SC_SIREN_LOW); sc_siren_set_mode(&s, SC_SIREN_TEST); sc_siren_set_rate(&s, SC_SIREN_MANUAL);
+    sc_siren_set_tune(&s, 3); sc_siren_set_mode(&s, 4); sc_siren_set_rate(&s, 4);
+    CHECK("siren: idle, a tone change at once; out of range ignored", s.mode == SC_SIREN_TEST && s.tune == SC_SIREN_LOW
+          && s.rate == SC_SIREN_MANUAL && s.base == sc_pitch_inc(sy.inc_tab, 67));
+    sc_siren_set_mode(&s, SC_SIREN_SINE1); sc_siren_set_rate(&s, SC_SIREN_MEDIUM);
     sc_siren_fire(&s, 127); siren_run(&s, 20, &peak, &step, &z0, &z1); sc_siren_stop(&s); r = siren_run(&s, 400, &peak, &step, &z0, &z1);
     CHECK("siren: a groove stop takes it out in ~6 ms", r && (uint32_t)r * SC_BLOCK <= 4u * SC_RAMP_LEN + 2u * SC_BLOCK);
     sc_siren_set_level(&s, 0); sc_ramp_set(&s.level, 0); sc_siren_fire(&s, 127); siren_run(&s, 200, &peak, &step, &z0, &z1);
-    CHECK("siren: CC114 level 0 mutes it", !peak);
+    CHECK("siren: CC 19 level 0 mutes it", !peak);
     sc_ramp_set(&s.level, SC_Q15_ONE); sc_siren_fire(&s, 127); siren_run(&s, 5, &peak, &step, &z0, &z1); sc_siren_silence(&s);
     CHECK("siren: silence is immediate", sc_siren_quiet(&s) && siren_run(&s, 1, &peak, &step, &z0, &z1) == 1 && !peak);
-
 }
 
 // Bluetooth audio in (btin.h): a writer fills the ring, the reader mixes into a dry block

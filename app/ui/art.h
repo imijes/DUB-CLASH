@@ -84,13 +84,15 @@ static inline void sc_art_bg_v(uint16_t *dst, sc_art_rect r, const uint16_t *pal
 }
 // a palette src at level / 256 of its brightness into dst (16 colours; RGB565 as the palettes keep it: byte-swapped):
 // the see-through under a bar (app.c scene_dim_pal), a fade (256: as it is)
+static inline uint16_t sc_art_dim1(uint16_t c, uint32_t level)   // one colour (a palette's, or a canvas pixel)
+{
+    const uint32_t v = (uint32_t)(c >> 8 | (c & 255u) << 8);
+    const uint32_t w = ((v >> 11) * level >> 8) << 11 | (((v >> 5) & 63u) * level >> 8) << 5 | ((v & 31u) * level >> 8);
+    return (uint16_t)(w >> 8 | (w & 255u) << 8);
+}
 static inline void sc_art_dim(uint16_t *dst, const uint16_t *src, uint32_t level)
 {
-    for (uint32_t i = 0; i < 16u; i++) {
-        const uint32_t v = (uint32_t)(src[i] >> 8 | (src[i] & 255u) << 8);
-        const uint32_t w = ((v >> 11) * level >> 8) << 11 | (((v >> 5) & 63u) * level >> 8) << 5 | ((v & 31u) * level >> 8);
-        dst[i] = (uint16_t)(w >> 8 | (w & 255u) << 8);
-    }
+    for (uint32_t i = 0; i < 16u; i++) dst[i] = sc_art_dim1(src[i], level);
 }
 static inline void sc_art_bg(uint16_t *dst, sc_art_rect r, const uint16_t *pal) { sc_art_bg_v(dst, r, pal, 0, SC_ART_TOP, 0); }
 // the clip a character plays: one not baked yet stands in with the character's idle

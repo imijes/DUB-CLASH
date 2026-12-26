@@ -326,6 +326,13 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
 #endif
     if (cc == SC_CC_SFX) { if (v) sc_sfx_fire(&e->sfx, v); else sc_sfx_stop(&e->sfx); return; }   // CC 42: a trick / combo sfx
     if (cc == SC_CC_DSIREN_LEVEL) { sc_siren_set_level(&e->dsiren, sc_cc_q15(v)); return; }
+    if (cc >= SC_CC_SIREN_TUNE && cc <= SC_CC_SIREN_UP) {   // CC 108-112: the siren's panel (siren.h)
+        if (cc == SC_CC_SIREN_TUNE) sc_siren_set_tune(&e->dsiren, v * 3u >> 7);
+        else if (cc == SC_CC_SIREN_MODE) sc_siren_set_mode(&e->dsiren, v >> 5);
+        else if (cc == SC_CC_SIREN_RATE) sc_siren_set_rate(&e->dsiren, v >> 5);
+        else sc_siren_manual(&e->dsiren, cc == SC_CC_SIREN_UP ? SC_SIREN_MAN_UP : SC_SIREN_MAN_DOWN, v >= 64u);
+        return;
+    }
     if (cc == SC_CC_SLAM) {                      // the fader slammed open after a REWIND: the combo
         const uint32_t t = e->clock.tick;
         if (v <= SC_SLAM_LO) { e->slam_lo = 1; e->slam_lo_at = t; }

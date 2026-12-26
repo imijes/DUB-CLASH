@@ -64,6 +64,9 @@ expect sc_stage_clip_p1 6
 # a fresh clash, a combo cut short (an abort; JUDGE takes the same way): its idle at once, then wide
 midi B9 6A 7F
 wait 300
+# (PLAY between clashes: the match setup card first; PLAY past its guard, a bar on, starts it)
+tap PLAY
+wait 1920
 tap PLAY
 wait 2300
 expect sc_clash 2

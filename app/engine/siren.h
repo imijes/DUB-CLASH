@@ -1,36 +1,55 @@
 // SPDX-License-Identifier: MPL-2.0
-// The dub siren (CC 18, the stage's trick). One sine whose pitch falls an octave (a linear glide of the phase increment)
-// under a triangle wobble, on a ramped envelope: fired late in a phrase, released at the next downbeat, and cut
-// off after SC_SIREN_MAX samples whatever the tempo. A level ramp (CC 114) sits after it. Peak <= -17 dBFS. No heap
-// or logging; 32-bit only in the render (the LFO increment is worked out once, at init).
+// The dub siren (LFO's; CC 18 its trigger), built as the hardware ones are: an audio oscillator on one of three base
+// pitches (TUNE), its pitch swung by an LFO at one of three rates, or, in the fourth RATE position (MANUAL), by a
+// manual envelope the two MANUAL MODULATION switches drive (OCT- / OCT+), and one of four tones (MODE, A-D on a panel):
+//   A SINE 1  the classic tone, fat and smooth: a sine with a sine an octave under it; a sine LFO, up to an octave up
+//   B SINE 2  rawer and meaner, thinner with bite: the sine driven into a soft clip; a square LFO, an octave up and back
+//   C TEST    THE BEEP: a plain sine at the base pitch, keyed on and off by a square LFO
+//   D SQUARE  high-low: a triangle's pitch switched a fifth up and back by a square LFO
+// MANUAL (the LFO stopped): A and D take both switches (UP held: up, an octave for A, a fifth for D; DOWN held: down,
+// an octave under / a fifth under; neither: back to the base pitch; A glides, D steps), B and C take UP alone (held:
+// the octave up / the beep on). The trigger holds the tone as long as it's on (no time limit: a latched LFO); a release
+// rings out in SC_SIREN_RELEASE. A level ramp (CC 19) sits after it. Peak <= -17 dBFS. A tone change while it sounds
+// passes through silence (~2 ms each way: no click). No heap or logging; 32-bit only (the LFO steps worked out at init).
 #ifndef SC_SIREN_H
 #define SC_SIREN_H
 #include <stdint.h>
 #include "ramp.h"
 #include "osc.h"
-#define SC_SIREN_NOTE    81u      // A5 (880 Hz), gliding to A4
 #define SC_SIREN_PEAK    4600     // -17 dBFS
 #define SC_SIREN_ATTACK  256u     // samples (~6 ms)
-#define SC_SIREN_RELEASE 2048u    // samples (~46 ms): the downbeat lets it go
-#define SC_SIREN_GLIDE   44100u   // samples: the octave fall (~1 s)
-#define SC_SIREN_MAX     88200u   // samples: the longest it holds (~2 s), then releases on its own
-#define SC_SIREN_LFO_HZ  6u
-#define SC_SIREN_DEPTH   6000     // Q15 wobble depth: about +-3 semitones
+#define SC_SIREN_RELEASE 2048u    // samples (~46 ms)
 enum { SC_SIREN_IDLE, SC_SIREN_ON, SC_SIREN_REL };
+enum { SC_SIREN_LOW, SC_SIREN_MID, SC_SIREN_HIGH, SC_SIREN_TUNES };                    // TUNE
+enum { SC_SIREN_SINE1, SC_SIREN_SINE2, SC_SIREN_TEST, SC_SIREN_SQUARE, SC_SIREN_MODES }; // MODE
+enum { SC_SIREN_SLOW, SC_SIREN_MEDIUM, SC_SIREN_FAST, SC_SIREN_MANUAL, SC_SIREN_RATES }; // LFO RATE
+#define SC_SIREN_LFOS    3u       // the LFO's rates (MANUAL stops it)
+#define SC_SIREN_MAN_DOWN 1u      // the manual switches held (sc_siren_manual): OCT-, OCT+
+#define SC_SIREN_MAN_UP   2u
+#define SC_SIREN_NOTES   {67u, 74u, 81u}    // TUNE: G4 392 Hz, D5 587 Hz, A5 880 Hz
+#define SC_SIREN_HZ100   {60u, 200u, 700u}  // the LFO: 0.6, 2 and 7 Hz
+SC_AI int sc_siren_square_lfo(uint32_t mode) { return mode != SC_SIREN_SINE1; }
+SC_AI int sc_siren_both_switches(uint32_t mode) { return mode == SC_SIREN_SINE1 || mode == SC_SIREN_SQUARE; }   // A, D
 typedef struct {
-    uint32_t phase, lfo, lfo_inc, base, left, glide;   // base: the phase increment; left: samples it may still hold
-    int32_t  dstep;                                    // base's change a sample while glide > 0
-    sc_ramp  env, level;                               // level: CC 114 (ramped); default unity
-    uint8_t  stage;
+    uint32_t phase, sub, lfo, base;    // base: TUNE's phase increment
+    uint32_t lfo_inc[SC_SIREN_LFOS];
+    int32_t  mod, gate;                // Q23 (Q15 << 8): the manual envelope (-1 .. 1); the tone's key (0 .. 1)
+    int32_t  st_glide, st_back;        // the manual envelope's steps a sample (Q23): SINE 1's glide, its way back
+    sc_ramp  env, level;               // level: CC 19 (ramped); default unity
+    uint8_t  stage, tune, mode, rate, man, next;   // next: the tone asked for (taken through silence)
     uint32_t hits;
     const uint32_t *tab;
 } sc_siren;
-void sc_siren_init(sc_siren *s, const uint32_t *tab, uint32_t rate);
-void sc_siren_fire(sc_siren *s, uint8_t vel);    // from the level now (a re-fire cannot click)
-void sc_siren_release(sc_siren *s);              // a downbeat: SC_SIREN_RELEASE
+void sc_siren_init(sc_siren *s, const uint32_t *tab, uint32_t rate);   // MID, SINE 1, MEDIUM
+void sc_siren_fire(sc_siren *s, uint8_t vel);    // the trigger on: from the level now (a re-fire cannot click)
+void sc_siren_release(sc_siren *s);              // the trigger off: SC_SIREN_RELEASE (the manual switches let go)
 void sc_siren_stop(sc_siren *s);                 // a stop (all notes off, a clash's end): out in SC_RAMP_LEN x 4
 void sc_siren_silence(sc_siren *s);              // panic: off at gain 0, now
 void sc_siren_set_level(sc_siren *s, int16_t q15);
+void sc_siren_set_tune(sc_siren *s, uint32_t t);   // out of range: ignored
+void sc_siren_set_mode(sc_siren *s, uint32_t m);
+void sc_siren_set_rate(sc_siren *s, uint32_t r);
+void sc_siren_manual(sc_siren *s, uint32_t sw, int on);   // a manual switch (SC_SIREN_MAN_*) held or let go
 int  sc_siren_quiet(const sc_siren *s);
 void sc_siren_render(sc_siren *s, int32_t *acc, uint32_t n);   // adds into acc (32-bit)
 #endif

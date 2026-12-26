@@ -161,9 +161,40 @@ audio plays: the riddims, the synth, or a Bluetooth or USB stream that isn't sil
 below). SEQ goes straight to the clash page's stage view, and back. HOME goes back to the Home scene from any screen
 when no round is on. In a round, a tap does nothing, and holding HOME for a second aborts the clash.
 
-**Rounds, CONTINUE? and the high score.** A clash lasts until you knock out all three NPCs, or 10 rounds at most.
-After round 10 with an NPC still standing it asks CONTINUE? with a count from 9: PLAY plays 10 more rounds (your
-knock-outs kept, the VS bar back to 0); SEL, or the count running out, ends the clash. Your score at CONTINUE? and
+**Match setup.** Entering the clash page (READY PLAYER ONE and the air horn), and PLAY between clashes, open the
+MATCH SETUP card over the stage. SEL moves to the next row, OCT- / OCT+ change it, PLAY starts the clash:
+
+| Row | Choices | Default |
+|---|---|---|
+| FORMAT | 1 V 1, 2 V 1, 3 V 1: you alone against that many NPCs, drawn at random (never the same one twice) | 3 V 1 |
+| SONGS | 1 to 10; a song is one full round, your volley then the NPC's (2 turns) | 5 (10 rounds) |
+| ROUND | 16, 32 or 64 bars a volley | 16 |
+
+For the first moment after the card opens its buttons do nothing, so the press that opened the page (or cut the air
+horn short) can't start a clash by accident. The card keeps your picks until power-off. MIDI START (CC 102) skips
+the card and plays with the last picks. Combos and their windows (CHOP THROW included) and the judging stay timed in
+bars and beats, whatever the round's length.
+
+**The dub siren.** LFO is its trigger, and pressing it puts the siren's own panel on the knobs (the header shows
+SIREN and the tone's letter; FX, ENV, EDIT or GLO take the knobs back). Tap LFO and the siren sounds while you hold
+it (momentary). Hold it for half a second or more and it stays on when you let go (LATCH in the header) until you
+press LFO again.
+
+| Control | What it does |
+|---|---|
+| K1 TUNE | the oscillator's base pitch: LOW, MID (default), HIGH |
+| K2 MODE | the tone: A SINE 1 (the classic tone, round and fat), B SINE 2 (rawer and thinner, with more bite), C TEST TONE (the beep, keyed on and off by the LFO), D SQUARE (high-low: the pitch switched up and back) |
+| K3 VOLUME | its level (the same as the MIXER's siren level, CC 19) |
+| K4 LFO RATE | SLOW, MEDIUM (default), FAST, or MANUAL: the LFO stops and the two manual switches play the pitch |
+| OCT- / OCT+ | the MANUAL MODULATION switches (in MANUAL). A and D take both: OCT+ held takes the pitch up (an octave on A, gliding; a fifth on D), OCT- down (an octave or a fifth under), neither back to the base. B and C take OCT+ alone: held, B jumps an octave up, C beeps |
+
+The siren holds for as long as it's triggered (latched, with no time limit). SAVE keeps TUNE, MODE, LFO RATE and
+VOLUME with the rest of the panel.
+
+**Rounds, CONTINUE? and the high score.** A clash lasts until you knock out every NPC you drew, or its songs (2
+rounds each: 10 rounds by default) at most. After the last song with an NPC still standing it asks CONTINUE? with a
+count from 9: PLAY plays as many songs again (your knock-outs kept, the VS bar back to 0); SEL, or the count running
+out, ends the clash. Your score at CONTINUE? and
 when a clash is won or ended counts toward the high score, shown at the top left of READY PLAYER 1 and kept through
 power-off. An aborted clash (HOME held) never counts.
 
@@ -187,9 +218,8 @@ while two or more heads play; K2 SATURATION, the tape's knee x 0.25 to 4; K3 SPR
 K1 DECAY, K2 TONE, K3 DRIP); K1-K4 the type's own four, e.g. DECAY, TONE,
 INPUT TONE and PRE-DELAY on ROOM (K4: PRE-DELAY on ROOM, CHAMBER and GATED, MOD DEPTH on PLATE and HALL, DWELL on SPRING;
 0 as modelled); PRESET and ALGO its own send band-pass (Q, centre); hold OCT- to THROW, tap OCT+ to KILL TAIL), and PHASER (K1 stages, K2 rate, K3 depth, K4 FEEDBACK;
-SELECT the sweep filter's mode OFF, BAND-PASS or NOTCH, PRESET its Q, ALGO its centre), then round to ECHO again (ENV, EDIT, HOME or SEQ take the knobs away). Hold LFO to fire the
-dub siren (CC 18) and let go to release it; while it's held, K1 sets its level (CC 19). It still stops on JUDGE,
-ABORT, all-notes-off and panic. Tap ENV for the PREAMP page: MUTES first (the band kills on K1-K4), tap again for EQ LEVELS (K1-K4 the SUB, BASS, MIDS and
+SELECT the sweep filter's mode OFF, BAND-PASS or NOTCH, PRESET its Q, ALGO its centre), then round to ECHO again (ENV, EDIT, HOME or SEQ take the knobs away). LFO is the dub
+siren's trigger (see **The dub siren** below). It still stops on JUDGE, ABORT, all-notes-off and panic. Tap ENV for the PREAMP page: MUTES first (the band kills on K1-K4), tap again for EQ LEVELS (K1-K4 the SUB, BASS, MIDS and
 TOPS levels, CC 54-57: 0 off, noon 0 dB, 127 +6 dB; a mute still cuts its band), and again back to MUTES (FX, EDIT,
 HOME or SEQ close it). On both, PRESET is the Space Echo send's HPF (CC 25) and ALGO the reverb send's (CC 91), and OCT- turns the VOCAL CANCEL on or off (CC 17, on Bluetooth and USB audio). K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
@@ -219,6 +249,8 @@ gives the draw: CC 105 = 2 does.)
 | --- | --- |
 | 18 | Dub siren: 64 or more fires it, under 64 releases it. The Space Echo and reverb sends (CC 26, 87) carry it. It stops on JUDGE, ABORT and all-notes-off. |
 | 19 | Dub siren level. |
+| 108 / 109 / 110 | Dub siren TUNE (0-42 LOW, 43-85 MID, 86-127 HIGH) / MODE (0-31 A, 32-63 B, 64-95 C, 96-127 D) / LFO RATE (SLOW, MEDIUM, FAST, MANUAL, in the same quarters). |
+| 111 / 112 | Dub siren MANUAL MODULATION down (OCT-) / up (OCT+): 64 or more held, under 64 let go. A release of CC 18 lets them go too. |
 | 26-31, 85 | Space Echo (Bass Something 2's RE-201 tape): send, REPEAT RATE (0 slow, 175 ms .. 127 fast, 60 ms), INTENSITY (unity near 90), heads (v / 16: bit 0 head 1, bit 1 head 2, bit 2 head 3), PUSH (64 or more), HOLD (64 or more), tempo sync (0-15 free, then 1/16 .. 1/2, folded into 60-175 ms). |
 | 75-80 | Space Echo: ECHO VOLUME, INPUT (-12 .. +12 dB), BASS, TREBLE (64 flat), WOW, REVERB VOLUME (the RE-201's own spring, beside the tape; 0 off). |
 | 83 | Space Echo MODE (v * 12 / 128), the RE-201's selector: 1-4 one head each, or heads 2 + 3 (no spring); 5-11 heads with the spring; 12 the spring alone. It sets CC 29's heads. |

@@ -1,0 +1,122 @@
+# The dub siren (siren.h): LFO its trigger (a tap momentary, held 0.5 s latched on until the next press) and its
+# panel on the knobs, the SIREN bank: K1 TUNE (LOW MID HIGH), K2 MODE (A SINE 1, B SINE 2, C TEST TONE, D SQUARE),
+# K3 VOLUME, K4 LFO RATE (SLOW MEDIUM FAST MANUAL); OCT- / OCT+ the MANUAL MODULATION switches (A and D both, B and C
+# OCT+ alone). sc_siren_ui / sc_siren_eng: TUNE * 1000 + MODE * 100 + RATE * 10 + the switches held (1 OCT-, 2 OCT+).
+wait 600
+# (BOOT TIPS off, GLO GLOBAL K1: its card would take OCT- / OCT+ while it's up)
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 30
+turn K1 1
+wait 30
+expect set_tips_off 1
+listen
+expect sc_siren 0
+expect sc_siren_ui 1010
+expect sc_siren_eng 1010
+# a tap: momentary, the bank on the knobs
+tap LFO
+wait 150
+expect sc_siren 10
+expect sc_fx_siren 0
+said SIREN ON
+# the panel, a step a detent, clamped at the ends
+turn K1 1
+wait 30
+said SIREN TUNE HIGH
+turn K1 1
+wait 30
+expect sc_siren_ui 2010
+expect sc_siren_eng 2010
+turn K2 1
+wait 30
+said SIREN MODE B SINE 2
+turn K2 1
+wait 30
+turn K2 1
+wait 30
+turn K2 1
+wait 30
+expect sc_siren_ui 2310
+said SIREN MODE D SQUARE
+turn K4 1
+wait 30
+turn K4 1
+wait 30
+expect sc_siren_ui 2330
+expect sc_siren_eng 2330
+said LFO RATE MANUAL
+turn K3 -2
+wait 30
+expect sc_siren_lvl 119
+said SIREN VOLUME 119
+# a long press latches it on: it holds (no time limit), the bank says so
+press LFO
+wait 600
+release LFO
+wait 30
+expect sc_siren 12
+said SIREN LATCHED
+wait 3000
+expect sc_fx_siren 1
+# D in MANUAL: both switches, held
+press OCT+
+wait 30
+expect sc_siren_ui 2332
+expect sc_siren_eng 2332
+said MANUAL MOD UP
+release OCT+
+wait 30
+expect sc_siren_eng 2330
+press OCT-
+wait 30
+expect sc_siren_eng 2331
+said MANUAL MOD DOWN
+release OCT-
+wait 30
+expect sc_siren_eng 2330
+# B: OCT+ alone (OCT- sent, the engine leaves it be)
+turn K2 -2
+wait 30
+expect sc_siren_eng 2130
+press OCT-
+wait 30
+said MANUAL MOD OCT+ ONLY
+release OCT-
+wait 30
+# the next press: off (its release nothing)
+tap LFO
+wait 150
+expect sc_siren 10
+expect sc_fx_siren 0
+said SIREN OFF
+# another bank takes the knobs: OCT is no longer the siren's (FX ECHO's OCT+: HOLD, on and back off)
+tap FX
+wait 30
+expect sc_siren 0
+tap OCT+
+wait 30
+expect sc_siren_ui 2130
+said HOLD ON
+tap OCT+
+wait 30
+said HOLD OFF
+# MIDI (the FX channel): CC 109 MODE, CC 110 RATE, CC 108 TUNE set the engine's panel
+midi B9 6D 60
+wait 30
+midi B9 6E 00
+wait 30
+midi B9 6C 00
+wait 30
+expect sc_siren_eng 300
+# SAVE keeps the panel (a second's hold, the knobs' as they are): back after a power cycle, posted to the engine
+press SAVE
+wait 1100
+release SAVE
+wait 100
+reboot
+wait 600
+expect sc_siren_ui 2130
+expect sc_siren_eng 2130
