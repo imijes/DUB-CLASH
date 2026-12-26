@@ -81,12 +81,13 @@ static inline void sc_art_bg_v(uint16_t *dst, sc_art_rect r, const uint16_t *pal
         for (x = 0; x < w; x++) dst[x] = pal[sc_art_px(row, (uint32_t)(ox + ((r.x0 + x) >> s)))];
     }
 }
-// a palette src dimmed to pct % of its brightness into dst (16 colours; RGB565 as the palettes keep it: byte-swapped)
-static inline void sc_art_dim(uint16_t *dst, const uint16_t *src, uint32_t pct)
+// a palette src at level / 256 of its brightness into dst (16 colours; RGB565 as the palettes keep it: byte-swapped):
+// the see-through under a bar (app.c scene_dim_pal), a fade (256: as it is)
+static inline void sc_art_dim(uint16_t *dst, const uint16_t *src, uint32_t level)
 {
     for (uint32_t i = 0; i < 16u; i++) {
         const uint32_t v = (uint32_t)(src[i] >> 8 | (src[i] & 255u) << 8);
-        const uint32_t w = ((v >> 11) * pct / 100u) << 11 | (((v >> 5) & 63u) * pct / 100u) << 5 | (v & 31u) * pct / 100u;
+        const uint32_t w = ((v >> 11) * level >> 8) << 11 | (((v >> 5) & 63u) * level >> 8) << 5 | ((v & 31u) * level >> 8);
         dst[i] = (uint16_t)(w >> 8 | (w & 255u) << 8);
     }
 }

@@ -1818,15 +1818,16 @@ static int hdr_scene(void) { return (ui.page && ui.stage) || (!ui.page && ui.hom
 static uint32_t hdr_h(void) { return hdr_scene() ? HDR_SCENE_H : (uint32_t)SC_ART_MTR1; }
 /* the scene's rows y0..y1 under the header, dimmed. HOME: its scene's (SC_ART_TOP..). The stage: its backdrop still
  * (the camera's moves not under it), the art's meter rows skipped: screen rows SC_ART_MTR0.. the world's SC_ART_MTR1.. */
-/* the header's see-through: the scene under it dimmed (sc_art_dim), one palette for HOME or CLASH, each scene's
- * level set so the two read the same (the stage's backdrop is darker: lit more) */
-#define HDR_DIM_HOME  25u
-#define HDR_DIM_CLASH 55u
-static const uint16_t *hdr_pal(void)
+/* the see-through under a bar (the header, its meter, the tutorial footer, the stage's HUD, the wipe's sky): the scene
+ * dimmed (sc_art_dim), one palette for HOME or CLASH, each scene's level (/ 256) set so the two read the same (the
+ * stage's backdrop is darker: lit more) */
+#define DIM_HOME  64u                    /* 25 % */
+#define DIM_CLASH 141u                   /* 55 % */
+static const uint16_t *scene_dim_pal(void)
 {
     static uint16_t pal[16];
     static uint32_t made;                    /* the level it holds (0: none yet) */
-    const uint32_t k = ui.page ? HDR_DIM_CLASH : HDR_DIM_HOME;
+    const uint32_t k = ui.page ? DIM_CLASH : DIM_HOME;
     if (made != k) { sc_art_dim(pal, SC_ART_PAL, k); made = k; }
     return pal;
 }
@@ -1834,15 +1835,21 @@ static const uint16_t *hdr_pal(void)
 static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)
 {
     const sc_art_rect r = {0, y0, 240, y1};
-    if (!ui.page) sc_home_draw_d(&home_mem, dst, r, ui.home_pos, hdr_pal(), ui.home_dx);
-    else sc_art_bg_v(dst, r, hdr_pal(), 0, HDR_STAGE_OY, 0);
+    if (!ui.page) sc_home_draw_d(&home_mem, dst, r, ui.home_pos, scene_dim_pal(), ui.home_dx);
+    else sc_art_bg_v(dst, r, scene_dim_pal(), 0, HDR_STAGE_OY, 0);
 }
-static void scene_blit(uint32_t x, uint32_t y)   /* a scene's canvas on the screen, under the header's rows */
+/* strips: the rows a bar takes from a scene, the header's at the top (hdr_h) and the tutorial footer's at the bottom
+ * (HOME, as far as it has slid up). Each draws the scene dimmed under itself (scene_dim_pal); a scene band trimmed to
+ * the rows between them (scene_clip) owes a strip it met its redraw (HOME's: the stage's backdrop under the header is
+ * still) */
+static int32_t strip_top(void) { return (int32_t)hdr_h(); }
+static int32_t strip_bot(void) { return !ui.page && ui.tips_vis ? 240 - (int32_t)ui.tips_vis : 240; }
+static int scene_clip(sc_art_rect *r)    /* r to the scene's own rows; 0: none left */
 {
-    const uint32_t hh = hdr_h();
-    if (y >= hh) { cv_blit(x, y); return; }
-    if (!ui.page) hdr_owed = 1;              /* (rows under the header: it draws them, dimmed; the stage's: still) */
-    if (y + cv_h > hh) cv_blit_from(x, y, hh - y);
+    const int32_t t = strip_top(), b = strip_bot();
+    if (r->y0 < t) { if (!ui.page) hdr_owed = 1; r->y0 = t; }
+    if (r->y1 > b) { ui.tips_dirty = 1; r->y1 = b; }
+    return r->y0 < r->y1;
 }
 static void meter_strip(uint32_t now)
 {
@@ -1851,7 +1858,7 @@ static void meter_strip(uint32_t now)
     if (hh > SC_ART_TOP)                 /* over a scene: its rows, dimmed under the meter as under the header */
         hdr_under(cv_px, (int32_t)hh - 6, (int32_t)hh);
     else if (!ui.page && ui.home_up)     /* HOME: its backdrop's rows (the stage's art has none: black there) */
-        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, SC_ART_MTR0, 240, SC_ART_MTR1}, hdr_pal());
+        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, SC_ART_MTR0, 240, SC_ART_MTR1}, scene_dim_pal());
     cv_rect(MTR_X, 3, (int32_t)MTR_W, 1, C_LINE);                     /* the track */
     if (sc_mon.bar_px)                                                  /* the output's RMS */
         cv_rect(MTR_X, 2, (int32_t)sc_mon.bar_px, 3, MTR_C[sc_mon.colour]);
@@ -1870,21 +1877,58 @@ static void meter_strip(uint32_t now)
  * (app_say) for a moment: its label over its value, across the bar. The cores' load, past CPU_SHOW_PCT, on the right.
  * Over a scene it is HDR_SCENE_H rows (the scene's rows SC_ART_TOP.. under it, dimmed: the scene's own blits start
  * below it), the meter its last 6; else HDR_H */
-enum { ARC_L, ARC_C, ARC_R };            /* a column's alignment: left (x 6), centred (120), right (234) */
-static int32_t pop_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c, uint16_t shadow);
-static int32_t hdr_tw(const felucca_font_t *f, const char *t)   /* pop_text's width (a word gap doubled) */
+/* outlined text, every page's: an outline (1 px, TX_THICK 2 px) round the face, a drop shadow 2 px down-right
+ * (TX_SHADOW), word gaps doubled (TX_GAP: a letter's shadow never reads as a letter); x past the last. text_fx_at: x the
+ * left edge, the centre or the right edge (TX_LEFT, TX_CENTRE, TX_RIGHT) */
+enum { TX_SHADOW = 1, TX_GAP = 2, TX_THICK = 4 };
+enum { TX_LEFT, TX_CENTRE, TX_RIGHT };
+static const char *text_gap(const char *s, char *w, uint32_t n)   /* s with its word gaps doubled, in w (n bytes) */
 {
-    int32_t n = 0;
-    for (const char *q = t; *q; q++) n += *q == ' ';
-    return text_w(f, t) + n * text_w(f, " ");
+    uint32_t i, k;
+    for (i = k = 0; s[i] && k < n - 3u; i++) {
+        w[k++] = s[i];
+        if (s[i] == ' ') w[k++] = ' ';
+    }
+    w[k] = 0;
+    return w;
+}
+static int32_t text_fx_w(const felucca_font_t *f, const char *s, uint32_t fl)
+{
+    char w[48];
+    return text_w(f, fl & TX_GAP ? text_gap(s, w, sizeof w) : s);
+}
+static int32_t text_fx(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t face, uint16_t outline,
+                       uint16_t shadow, uint32_t fl)
+{
+    static const int8_t D[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+    const int32_t k = fl & TX_THICK ? 2 : 1;
+    char w[48];
+    if (fl & TX_GAP) s = text_gap(s, w, sizeof w);
+    if (fl & TX_SHADOW) cv_text(x + 2, y + 2, f, s, shadow);
+    for (uint32_t i = 0; i < 8u; i++) cv_text(x + D[i][0] * k, y + D[i][1] * k, f, s, outline);
+    return cv_text(x, y, f, s, face);
+}
+static int32_t text_fx_at(int align, int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t face,
+                          uint16_t outline, uint16_t shadow, uint32_t fl)
+{
+    const int32_t w = align == TX_LEFT ? 0 : text_fx_w(f, s, fl);
+    return text_fx(align == TX_CENTRE ? x - w / 2 : x - w, y, f, s, face, outline, shadow, fl);
+}
+/* the banners' and cards' lettering (pop_text): black outline, a shadow, the gaps doubled; at a part's (pox, poy) */
+#define POP_TX (TX_SHADOW | TX_GAP)
+static int32_t pop_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c, uint16_t shadow)
+{
+    return text_fx(x + pox, y + poy, f, s, c, C_BLACK, shadow, POP_TX) - pox;
+}
+static int32_t pop_text_at(int align, int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c, uint16_t shadow)
+{
+    return text_fx_at(align, x + pox, y + poy, f, s, c, C_BLACK, shadow, POP_TX) - pox;
 }
 static void arc_col(int align, const char *label, uint16_t lc, const char *val, uint16_t vc)
 {
-    const int32_t wl = hdr_tw(&FONT_XS, label), wv = hdr_tw(&FONT_B, val);
-    const int32_t xl = align == ARC_L ? 6 : align == ARC_C ? 120 - wl / 2 : 234 - wl;
-    const int32_t xv = align == ARC_L ? 6 : align == ARC_C ? 120 - wv / 2 : 234 - wv;
-    pop_text(xl, 1, &FONT_XS, label, lc, C_BLACK);
-    pop_text(xv, 15, &FONT_B, val, vc, RASTA_RED);
+    const int32_t x = align == TX_LEFT ? 6 : align == TX_CENTRE ? 120 : 234;
+    pop_text_at(align, x, 1, &FONT_XS, label, lc, C_BLACK);
+    pop_text_at(align, x, 15, &FONT_B, val, vc, RASTA_RED);
 }
 static void header(uint32_t now)
 {
@@ -1898,10 +1942,10 @@ static void header(uint32_t now)
     const uint32_t hh = hdr_h();
     cv_begin(240, hh, C_BLACK);
     if (ui.page && ui.stage) {               /* the stage's sky, dimmed under the text, its backdrop on down (still) */
-        sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, SC_ART_MTR0}, hdr_pal());
+        sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, SC_ART_MTR0}, scene_dim_pal());
         hdr_under(cv_px + SC_ART_MTR0 * 240u, SC_ART_MTR0, (int32_t)hh);
     } else if (!ui.page && ui.home_up) {     /* HOME: the clearing's rows above the scene, dimmed the same */
-        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, 0, 240, SC_ART_TOP}, hdr_pal());
+        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, 0, 240, SC_ART_TOP}, scene_dim_pal());
         if (hh > SC_ART_TOP) hdr_under(cv_px + SC_ART_TOP * 240u, SC_ART_TOP, (int32_t)hh);
     }
     pox = poy = 0;
@@ -1912,21 +1956,21 @@ static void header(uint32_t now)
         int right = 1;
         if (ui.page) {                       /* the clash page: 1UP | ROUND | HI */
             num_text(ui.match_score[0], v);
-            arc_col(ARC_L, "1UP", RASTA_RED, v, fl);
+            arc_col(TX_LEFT, "1UP", RASTA_RED, v, fl);
             if (cl->state == SC_CLASH_CONT)
-                arc_col(ARC_C, "INSERT DUB", RASTA_GOLD, ph == 32u ? "" : "CONTINUE?", C_WHITE);
+                arc_col(TX_CENTRE, "INSERT DUB", RASTA_GOLD, ph == 32u ? "" : "CONTINUE?", C_WHITE);
             else if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
-                arc_col(ARC_C, "DUB CLASH", RASTA_GOLD, ph == 33u ? "" : "PRESS PLAY", C_WHITE);
+                arc_col(TX_CENTRE, "DUB CLASH", RASTA_GOLD, ph == 33u ? "" : "PRESS PLAY", C_WHITE);
             else {
                 char n[8];
                 t[0] = 0; text_cat(t, "ROUND  SIDE "); text_cat(t, cl->side ? "B" : "A");
                 int_text(cl->round + 1u, v); text_cat(v, "/");
                 int_text(cl->cap ? cl->cap : SC_CLASH_MAX_ROUNDS, n); text_cat(v, n);
-                arc_col(ARC_C, t, RASTA_GOLD, v, fl);
+                arc_col(TX_CENTRE, t, RASTA_GOLD, v, fl);
             }
         } else {                             /* HOME: HI-SCORE | the bank over the trick (or the note) | BPM */
             num_text(hi_score, v);
-            arc_col(ARC_L, "HIGH SCORE", RASTA_RED, v, fl);
+            arc_col(TX_LEFT, "HIGH SCORE", RASTA_RED, v, fl);
             bank_text(t);
             if (!t[0]) text_cat(t, APP_NAME);
             if (note >= 0) {                 /* the note (or the keys' chord), and the last key's velocity and pressure */
@@ -1936,9 +1980,9 @@ static void header(uint32_t now)
                     t[0] = 0; text_cat(t, "V"); int_text(ui.vel[ui.last_key], n); text_cat(t, n);
                     text_cat(t, " P"); int_text(ui.prs[ui.last_key], n); text_cat(t, n);
                 }
-                arc_col(ARC_C, t, RASTA_GOLD, v, RASTA_GOLD);
+                arc_col(TX_CENTRE, t, RASTA_GOLD, v, RASTA_GOLD);
             } else
-                arc_col(ARC_C, t, RASTA_GOLD, TRICK_NAME[ui.trick % DECK_TRICKS], C_WHITE);
+                arc_col(TX_CENTRE, t, RASTA_GOLD, TRICK_NAME[ui.trick % DECK_TRICKS], C_WHITE);
             right = 2;
         }
         if (cpu_busy()) {                    /* a core past CPU_SHOW_PCT: the cores' load and the dropouts, over the right */
@@ -1954,7 +1998,7 @@ static void header(uint32_t now)
             cv_text(234 - text_w(&FONT_XS, t), 11, &FONT_XS, t, sc_cpu.x ? C_HI : C_GRAY);
         } else if (right == 1) {
             num_text(hi_score > ui.match_score[0] ? hi_score : ui.match_score[0], v);   /* (beaten: the new one) */
-            arc_col(ARC_R, "HIGH", RASTA_GREEN, v, fl);
+            arc_col(TX_RIGHT, "HIGH", RASTA_GREEN, v, fl);
         } else {
             if (hdr_bpm_x100()) int_text((int32_t)((hdr_bpm_x100() + 50u) / 100u), v);
             else { v[0] = '-'; v[1] = '-'; v[2] = 0; }
@@ -1962,7 +2006,7 @@ static void header(uint32_t now)
             if (FM1B_BLE && plat_ble_connected()) text_cat(t, "BLE ");
             if (FM1B_BLE_CENTRAL && plat_ble_device() == BLE_DEV_READY) text_cat(t, "DEV ");
             text_cat(t, "BPM");
-            arc_col(ARC_R, t, RASTA_GREEN, v, C_WHITE);
+            arc_col(TX_RIGHT, t, RASTA_GREEN, v, C_WHITE);
         }
     }
     hdr_seen = hdr_right_key();
@@ -2002,13 +2046,13 @@ static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the ca
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
 }
-static void stage_part(sc_art_rect r)    /* ...and on the screen */
+static void stage_part(sc_art_rect r)    /* ...and on the screen (the strips' rows left to them) */
 {
+    if (!scene_clip(&r)) return;
     stage_paint(r);
-    scene_blit((uint32_t)r.x0, (uint32_t)r.y0);
+    cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
-static void pop_into(sc_art_rect band);
-static void hud_into(sc_art_rect band);
+static void overlays_into(sc_art_rect band);
 static void vs_paint(void);
 static int vs_on(void);
 #define FINAL_DRAW 0xFFu
@@ -2018,10 +2062,10 @@ static void stage_band(void)             /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
     ui.stage_pend.y0 = r.y1;
+    if (!scene_clip(&r)) return;
     stage_paint(r);
-    pop_into(r);
-    hud_into(r);
-    scene_blit((uint32_t)r.x0, (uint32_t)r.y0);
+    overlays_into(r);
+    cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void stage_pending(sc_art_rect r)  /* r to be drawn, its first band now (nothing, if it is off the stage) */
 {
@@ -2046,7 +2090,7 @@ static void stage_hud(void)              /* round and phase, reloads left, the p
     const sc_clash *c = &sc_eng.clash;
     uint32_t den, at = sc_hud_progress(c, sc_eng.clock.tick, &den);
     cv_begin(240, 240 - STAGE_HUD_Y, C_BLACK);
-    sc_art_bg(cv_px, (sc_art_rect){0, STAGE_HUD_Y, 240, 240}, SC_ART_PAL_DIM);
+    sc_art_bg(cv_px, (sc_art_rect){0, STAGE_HUD_Y, 240, 240}, scene_dim_pal());
     sc_hud_title(t, c);
     cv_text(10, 1, &FONT_B, t, C_WHITE);
     sc_hud_phase(t, c, sc_eng.clock.tick);
@@ -2299,23 +2343,6 @@ static void pop_bg(sc_art_rect r)        /* the scene under it: the canvas start
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_home_draw_d(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL, ui.home_dx);
 }
-static int32_t pop_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c, uint16_t shadow)
-{
-    static const int8_t D[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
-    char w[48];
-    uint32_t i, n;
-    for (i = n = 0; s[i] && n < sizeof w - 3u; i++) {   /* a word gap twice as wide: a letter's shadow never reads as a letter */
-        w[n++] = s[i];
-        if (s[i] == ' ') w[n++] = ' ';
-    }
-    w[n] = 0;
-    s = w;
-    x += pox, y += poy;
-    cv_text(x + 2, y + 2, f, s, shadow);     /* a drop shadow, then a black outline, then the face */
-    for (i = 0; i < 8u; i++)
-        cv_text(x + D[i][0], y + D[i][1], f, s, C_BLACK);
-    return cv_text(x, y, f, s, c) - pox;
-}
 static int pop_part(sc_art_rect r, const sc_art_rect *band)   /* a part's canvas ready: its own, or the band's it meets */
 {
     if (!band) {
@@ -2380,11 +2407,11 @@ next1:
         int_text((int32_t)ui.pop.chain, t);
         x = (r.x1 - r.x0 - text_w(&FONT_L, t)) / 2;
         pop_text(x, 0, &FONT_L, t, el < POP_FLASH_MS ? C_WHITE : RASTA_GOLD, RASTA_RED);
-        pop_text((r.x1 - r.x0 - text_w(&FONT_B, "HITS")) / 2, 31, &FONT_B, "HITS", RASTA_GREEN, C_BLACK);
+        pop_text_at(TX_CENTRE, (r.x1 - r.x0) / 2, 31, &FONT_B, "HITS", RASTA_GREEN, C_BLACK);
         t[0] = 'x';
         int_text((int32_t)(ui.pop.mult / 4u), t + 1);
         if (ui.pop.mult % 4u) { text_cat(t, ui.pop.mult % 4u == 2u ? ".5" : ui.pop.mult % 4u == 1u ? ".25" : ".75"); }
-        pop_text((r.x1 - r.x0 - text_w(&FONT_B, t)) / 2, 49, &FONT_B, t, C_WHITE, RASTA_RED);
+        pop_text_at(TX_CENTRE, (r.x1 - r.x0) / 2, 49, &FONT_B, t, C_WHITE, RASTA_RED);
         if (!band) cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
     }
 next2:
@@ -2395,10 +2422,10 @@ next2:
         if (!pop_part(r, band)) return;
         t[0] = '+';
         num_text(ui.pop.points, t + 1);
-        pop_text(w - text_w(&FONT_B, t), 0, &FONT_B, t, RASTA_GOLD, RASTA_RED);
-        pop_text(w - text_w(&FONT_XS, "SCORE"), 19, &FONT_XS, "SCORE", RASTA_GREEN, C_BLACK);
+        pop_text_at(TX_RIGHT, w, 0, &FONT_B, t, RASTA_GOLD, RASTA_RED);
+        pop_text_at(TX_RIGHT, w, 19, &FONT_XS, "SCORE", RASTA_GREEN, C_BLACK);
         num_text(ui.score_from + (ui.score_to - ui.score_from) * c / POP_COUNT_MS, t);
-        pop_text(w - text_w(&FONT_B, t), 34, &FONT_B, t, C_WHITE, C_BLACK);
+        pop_text_at(TX_RIGHT, w, 34, &FONT_B, t, C_WHITE, C_BLACK);
         if (!band) cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
     }
 }
@@ -2435,12 +2462,12 @@ static void vs_draw(const sc_art_rect *band)   /* the bar, whole on the screen (
         pop_rect(140 - k, y, 98, 1, y == 11 || y == 28 ? (a ? RASTA_GOLD : C_BLACK) : RGB(120, 14, 24));
     }
     pop_text(4, 0, &FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS], RASTA_GOLD, C_BLACK);   /* each name over its plate's outer end */
-    pop_text(236 - text_w(&FONT_XS, NPC_NAME[SC_ART_PLAYER1]) - 2, 0, &FONT_XS, NPC_NAME[SC_ART_PLAYER1], RASTA_GOLD, C_BLACK);
+    pop_text_at(TX_RIGHT, 234, 0, &FONT_XS, NPC_NAME[SC_ART_PLAYER1], RASTA_GOLD, C_BLACK);
     num_text(ui.match_score[1], t);          /* the NPC's (side B's) score */
-    pop_text(96 - text_w(&FONT_B, t), 11, &FONT_B, t, C_WHITE, C_BLACK);
+    pop_text_at(TX_RIGHT, 96, 11, &FONT_B, t, C_WHITE, C_BLACK);
     num_text(ui.match_score[0], t);          /* Player1's (side A's) */
     pop_text(146, 11, &FONT_B, t, C_WHITE, C_BLACK);
-    pop_text(120 - text_w(&FONT_B, "VS") / 2, 11, &FONT_B, "VS", RASTA_GOLD, RASTA_RED);
+    pop_text_at(TX_CENTRE, 120, 11, &FONT_B, "VS", RASTA_GOLD, RASTA_RED);
     if (!band) cv_blit((uint32_t)VS_R.x0, (uint32_t)VS_R.y0);
 }
 static void final_draw(const sc_art_rect *band)   /* the winner's card */
@@ -2450,8 +2477,8 @@ static void final_draw(const sc_art_rect *band)   /* the winner's card */
     const char *w = ui.final_who == FINAL_DRAW ? "NO WINNER" : "WINS!";
     if (!pop_part(FIN_R, band))
         return;
-    pop_text(120 - text_w(f, n) / 2, 0, f, n, RASTA_GOLD, RASTA_RED);
-    pop_text(120 - text_w(&FONT_B, w) / 2, 36, &FONT_B, w, C_WHITE, RASTA_GREEN);
+    pop_text_at(TX_CENTRE, 120, 0, f, n, RASTA_GOLD, RASTA_RED);
+    pop_text_at(TX_CENTRE, 120, 36, &FONT_B, w, C_WHITE, RASTA_GREEN);
     if (!band) cv_blit((uint32_t)FIN_R.x0, (uint32_t)FIN_R.y0);
 }
 static void vs_paint(void)               /* the bar repainted (a score, the side, the NPC changed), or gone */
@@ -2482,8 +2509,8 @@ static void cont_draw(const sc_art_rect *band)   /* CONTINUE? and its count; PLA
     const felucca_font_t *f = text_w(&FONT_L, t) <= 232 ? &FONT_L : &FONT_B;
     if (!pop_part(FIN_R, band))
         return;
-    pop_text(120 - text_w(f, t) / 2, 0, f, t, RASTA_GOLD, RASTA_RED);
-    pop_text(120 - text_w(&FONT_B, "PLAY YES   SEL NO") / 2, 36, &FONT_B, "PLAY YES   SEL NO", C_WHITE, RASTA_GREEN);
+    pop_text_at(TX_CENTRE, 120, 0, f, t, RASTA_GOLD, RASTA_RED);
+    pop_text_at(TX_CENTRE, 120, 36, &FONT_B, "PLAY YES   SEL NO", C_WHITE, RASTA_GREEN);
     if (!band) cv_blit((uint32_t)FIN_R.x0, (uint32_t)FIN_R.y0);
 }
 static void cont_show(void)              /* the card (re)drawn, or taken off */
@@ -2546,11 +2573,18 @@ static void final_end(void)
     }
     vs_paint();
 }
-static void hud_into(sc_art_rect band)   /* a stage band in the canvas: the VS bar and the final card over it */
+/* overlays: what a scene's bands carry on top of them, in order, each drawing its share of a band (a part it doesn't
+ * meet: nothing); stage-only ones only on the clash page. A new card or popup: its row here */
+static void pop_band(const sc_art_rect *b) { if (ui.pop_up) pop_paint(ui.pop_up, plat_ms(), b); }
+static void vs_band(const sc_art_rect *b) { if (ui.vs_up) vs_draw(b); }
+static void final_band(const sc_art_rect *b) { if (ui.final_up) final_draw(b); }
+static void cont_band(const sc_art_rect *b) { if (ui.cont_up) cont_draw(b); }
+static const struct { uint8_t stage; void (*draw)(const sc_art_rect *band); } OVERLAY[] = {
+    {0, pop_band}, {1, vs_band}, {1, final_band}, {1, cont_band}};
+static void overlays_into(sc_art_rect band)
 {
-    if (ui.vs_up) vs_draw(&band);
-    if (ui.final_up) final_draw(&band);
-    if (ui.cont_up) cont_draw(&band);
+    for (uint32_t i = 0; i < sizeof OVERLAY / sizeof OVERLAY[0]; i++)
+        if (!OVERLAY[i].stage || ui.page) OVERLAY[i].draw(&band);
 }
 static void pop_cool(uint8_t move, uint32_t now)   /* the banner: the move, COOL DOWN in grey where its grade goes */
 {
@@ -2640,11 +2674,6 @@ static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC (its tick: the cloc
         sc_gest_bar(&sc_gest_st, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
         sc_gest_cc(&sc_gest_st, cc, v, plat_ms(), sc_eng.cauto.tick_in_beat);
     }
-}
-static void pop_into(sc_art_rect band)   /* a scene band in the canvas: the popup's parts over it, before it is shown */
-{
-    if (ui.pop_up)
-        pop_paint(ui.pop_up, plat_ms(), &band);
 }
 static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores from 0; JUDGE: the higher score wins */
 {
@@ -2751,15 +2780,11 @@ static void home_band_n(uint32_t px)     /* the next band of what is pending, at
     if (r.y1 > r.y0 + n) r.y1 = r.y0 + n;
     ui.home_pend.y0 = r.y1;
     if (r.y1 >= ui.home_pend.y1) ui.home_whole = 1;
-    if (ui.tips_vis && r.y1 > 240 - ui.tips_vis) {   /* the footer's rows: its own (the scene dimmed under it), owed */
-        ui.tips_dirty = 1;
-        if (r.y0 >= 240 - ui.tips_vis) return;
-        r.y1 = 240 - ui.tips_vis;
-    }
+    if (!scene_clip(&r)) return;             /* (the header's and the footer's rows: theirs, owed) */
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_home_draw_d(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL, ui.home_dx);
-    pop_into(r);                             /* the popup's parts stay on top of the scene's bands */
-    scene_blit((uint32_t)r.x0, (uint32_t)r.y0);
+    overlays_into(r);                        /* the popup's parts stay on top of the scene's bands */
+    cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void home_band(void) { home_band_n(SC_ART_REDRAW_PX); }   /* (the whole scene: a band a pass) */
 static void home_whole(void) { while (ui.home_pend.y0 < ui.home_pend.y1) home_band_n(HOME_WHOLE_PX); }
@@ -3006,12 +3031,11 @@ static void title_init(void)
     in.ready_y = in.logo_y1 + 14;
     in.press_y = in.ready_y + FONT_B.h + 10;
 }
-static void title_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)   /* outlined in black */
+static void title_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)   /* outlined in black, 2 px */
 {
-    static const int8_t O[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
-    for (uint32_t k = 0; k < 8u; k++) cv_text(x + O[k][0] * 2, y + O[k][1] * 2, f, s, C_BLACK);
-    cv_text(x, y, f, s, c);
+    text_fx(x, y, f, s, c, C_BLACK, 0, TX_THICK);
 }
+static void title_text_c(int32_t y, const felucca_font_t *f, const char *s, uint16_t c) { text_fx_at(TX_CENTRE, 120, y, f, s, c, C_BLACK, 0, TX_THICK); }
 /* the title at t ms (shine: ms into a shine, or past it), rows y0..y1 of the screen */
 static void title_paint(uint32_t t, uint32_t shine, int32_t y0, int32_t y1)
 {
@@ -3063,8 +3087,8 @@ static void title_paint(uint32_t t, uint32_t shine, int32_t y0, int32_t y1)
             num_text(hi_score, hs);
             title_text(6, 4 - y, &FONT_XS, "HI SCORE", RASTA_GOLD);
             title_text(6, 4 + FONT_XS.h + 1 - y, &FONT_B, hs, C_WHITE);
-            title_text((240 - text_w(&FONT_B, READY)) / 2, in.ready_y - y, &FONT_B, READY, C_WHITE);
-            if (!(in.ph == IN_READY && in.k)) title_text((240 - text_w(&FONT_B, PRESS)) / 2, in.press_y - y, &FONT_B, PRESS, RGB(255, 210, 40));
+            title_text_c(in.ready_y - y, &FONT_B, READY, C_WHITE);
+            if (!(in.ph == IN_READY && in.k)) title_text_c(in.press_y - y, &FONT_B, PRESS, RGB(255, 210, 40));
         }
         cv_blit(0, (uint32_t)y);
     }
@@ -3093,10 +3117,7 @@ static void intro_start(uint32_t now)   /* from black: the backdrop fades in (in
 static void intro_fade(uint32_t a)      /* the scene whole, its colours at a / 256 of their own */
 {
     uint16_t pal[16];
-    for (uint32_t i = 0; i < 16u; i++) {
-        const uint32_t v = swap16(SC_ART_PAL[i]);
-        pal[i] = swap16(((v >> 11) * a >> 8) << 11 | (((v >> 5) & 63u) * a >> 8) << 5 | ((v & 31u) * a >> 8));
-    }
+    sc_art_dim(pal, SC_ART_PAL, a);
     intro_paint((sc_art_rect){0, 0, 240, 240}, 0, pal);
 }
 static void intro_wipe_strip(int32_t x0, int32_t x1)   /* HOME in columns x0..x1 (its sky dimmed), the edge's bar at x0 */
@@ -3108,7 +3129,7 @@ static void intro_wipe_strip(int32_t x0, int32_t x1)   /* HOME in columns x0..x1
         const sc_art_rect r = {x0, y, x1, y + 120};
         cv_begin((uint32_t)(x1 - x0), 120, C_BLACK);
         sc_home_draw_d(&home_mem, cv_px, r, 0, SC_ART_PAL, SC_HOME_WALK_DX0);   /* (the walk-in's first: at its edge) */
-        if (!y) sc_home_sky(&home_mem, cv_px, (sc_art_rect){x0, 0, x1, (int32_t)SC_HOME_SKY_H}, SC_ART_PAL_DIM);
+        if (!y) sc_home_sky(&home_mem, cv_px, (sc_art_rect){x0, 0, x1, (int32_t)SC_HOME_SKY_H}, scene_dim_pal());
         if (x0 > 0) cv_rect(0, 0, 3, 120, RGB(255, 210, 40));
         cv_blit((uint32_t)x0, (uint32_t)y);
     }
@@ -3989,7 +4010,7 @@ static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene d
     ui.tips_dirty = 0;
     if (!ui.tips_vis) return;
     cv_begin(240, ui.tips_vis, C_BLACK);
-    sc_home_draw_d(&home_mem, cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, SC_ART_PAL_DIM, ui.home_dx);
+    sc_home_draw_d(&home_mem, cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, scene_dim_pal(), ui.home_dx);
     cv_text(8, 2, &FONT_XS, h->title, C_HI);
     int_text((int32_t)ui.tips_pg + 1, n); text_cat(n, "/"); int_text((int32_t)TIPS_ST[ui.tips_stage].n, m); text_cat(n, m);
     cv_text(232 - text_w(&FONT_XS, n), 2, &FONT_XS, n, C_GRAY);

@@ -16,7 +16,7 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 549,820 B | 581,564 B | 31,744 B | 94.5 % | 5.5 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 549,532 B | 581,564 B | 32,032 B | 94.5 % | 5.5 % |
 | Fast-RAM code (`.ram_text`) | 25,536 B | 32,768 B | 7,232 B | 77.9 % | 22.1 % |
 | RAM variables (`.data` + `.bss`) | 66,084 B | 98,304 B | 32,220 B | 67.2 % | 32.8 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
@@ -153,6 +153,7 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 19E61A4B | Arcade header: a score bar in the trick banner's lettering (pop_text: FONT_XS labels in the rasta colours over FONT_B values), over the scene dimmed: 40 rows over HOME / the stage (the meter its last 6; the scenes' blits start under it; the banner and VS bar 8 rows down), 32 elsewhere; HOME HIGH SCORE / bank over trick / BPM, CLASH 1UP / ROUND n/cap SIDE / HIGH (PRESS PLAY, CONTINUE? blinking); a changed number flashes | +1,952 | ±0 | ±0 | ±0 |
 | 2026-12-26 | (this) | CLASH header: its backdrop still under the bar and meter (the art's meter rows skipped), dimmed by the palette as HOME's; no camera-drawn rows, no header redraw per stage band | -176 | ±0 | ±0 | ±0 |
 | 2026-12-26 | (this) | Header see-through one function (art.h `sc_art_dim`, app.c `hdr_pal`): HOME 25 %, CLASH 55 % (its darker backdrop: the two read the same) | +128 | ±0 | +32 | ±0 |
+| 2026-12-26 | E323352C | UI refactor: one dim (`sc_art_dim` /256, `scene_dim_pal`: header, meter, footer, stage HUD, wipe; `intro_fade` on it), `text_fx` / `text_fx_at` (outlined text, every page's: `pop_text`, `title_text`, the header), `OVERLAY[]` (the bands' cards and popups), `scene_clip` (the header's and footer's strips) | -288 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 
