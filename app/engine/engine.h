@@ -142,8 +142,9 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_NEXT_OWED_TICKS 192u   // a boundary NEXT owed through a fade: at most 2 bars late
 #define SC_CC_DSIREN 18u      // >= 64 fires the dub siren, < 64 releases it
 #define SC_CC_DSIREN_LEVEL 19u
-// the dub siren's panel (siren.h), on the FX channel (undefined CCs): TUNE 0-42 LOW, 43-85 MID, 86-127 HIGH; MODE and
-// LFO RATE v >> 5 (MODE A SINE 1, B SINE 2, C TEST, D SQUARE; RATE SLOW, MEDIUM, FAST, MANUAL); the MANUAL MODULATION
+// the dub siren's panel (siren.h), on the FX channel (undefined CCs): TUNE 0-41 LOW, 42-83 MID, 84-127 HIGH, each with
+// FINE (ALGO) as v - 21 within its 42 (quarter semitones); MODE v / 14 (A SINE 1, B SINE 2, C TEST, D SQUARE, E LASER,
+// F GUN, G HORN, H RICOCHET, I CLASSIC); LFO RATE v >> 5 (SLOW, MEDIUM, FAST, MANUAL); the MANUAL MODULATION
 // switches (OCT- DOWN, OCT+ UP) >= 64 held, < 64 let go (a trigger's release lets them go too)
 #define SC_CC_SIREN_TUNE 108u
 #define SC_CC_SIREN_MODE 109u

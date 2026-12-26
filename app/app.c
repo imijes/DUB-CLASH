@@ -72,7 +72,8 @@ typedef struct {
         uint8_t g_have;                  /* 1: the panel's globals below are the record's (0, an older or NPC record: none) */
         uint8_t g_oct, sir;              /* ...OCTAVE + 2 (0..4); the dub siren (not a global, loaded from any record):
                                           * TUNE | MODE << 2 | LFO RATE << 4 | TEMPO SYNC << 6, XOR SIR_DEF (a spare 0, the byte that was
-                                          * WAVE's, reads as MID, A SINE 1, MEDIUM) */
+                                          * WAVE's, reads as MID, A SINE 1, MEDIUM); MODE's bits 2-3 in live's 5-6,
+                                          * its FINE in g_have's 1-6 (rec_sr_mode, rec_sr_fine) */
         uint8_t g_chan[4], g_fchan, g_ftrack;   /* ...GLO: each track's channel, GROUP's, its track (pb_chan_enc: < 128) */
         uint8_t g_sync;                  /* ...the BPM SYNC (settings_t.sync3's value) */
         uint8_t mel[4];                  /* GLO SYNTH: the melodica's FILTER FREQ, Q, BREATH, LEVEL (synth.h SC_MELO_*),
@@ -89,6 +90,7 @@ typedef struct {
     uint32_t hiscore;                    /* the high score: Player1's best clash total (the VS bar's, as a clash ended);
                                           * only ever raised (hi_score in RAM: a reset or a computer's record keeps it) (SCS8) */
 } settings_t;
+#define G_HAVE(f) ((f)->g_have & 1u)     /* fx.g_have's bit 0: the record has its globals (bits 1-6: the siren's FINE) */
 typedef struct { uint32_t magic; int8_t octave; uint8_t wave, ble_off, chan[2], follow_chan, follow_track, rsv; } settings1_t;
 static settings_t set;
 static uint32_t save_refused, knob_locked;   /* side B: SAVE presses refused, knob turns spent (locked) */
@@ -494,7 +496,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
     set.npc_unlock = pb_unlock;
     if (set.hiscore > hi_score) hi_score = set.hiscore;   /* (nor the high score) */
     set.hiscore = hi_score;
-    if (!set.fx.g_have) glob_snap_to(&set.fx);   /* (an older record: its globals are the settings', SAVE unlit) */
+    if (!G_HAVE(&set.fx)) glob_snap_to(&set.fx);   /* (an older record: its globals are the settings', SAVE unlit) */
 }
 
 void app_init(void)
@@ -542,8 +544,10 @@ static struct {
                                             on (held SIREN_LATCH_MS; the next press off); its VOLUME (CC 19), CC scale */
     uint8_t sir;                         /* the SIREN bank on the knobs (LFO pressed; FX, ENV, EDIT or GLO take it away) */
     uint8_t sr_sync;                     /* ...its LFO's TEMPO SYNC (SELECT: on, SLOW MEDIUM FAST are 1/4 1/8 1/16) */
-    uint8_t sr_tune, sr_mode, sr_rate, sr_man;   /* ...its TUNE, MODE (A-D), LFO RATE (siren.h); the MANUAL MODULATION
+    uint8_t sr_tune, sr_mode, sr_rate, sr_man;   /* ...its TUNE, MODE (A-I), LFO RATE (siren.h); the MANUAL MODULATION
                                             switches held (OCT-: 1, OCT+: 2) */
+    int8_t sr_fine;                      /* ...its FINE (ALGO): quarter semitones (siren.h SC_SIREN_FINE_*) */
+    uint8_t sr_pre;                      /* ...the siren preset (PRESET) last picked (SIR_PRE) */
     uint32_t siren_t;                    /* LFO went down (a hold this long latches) */
     uint8_t trick;                       /* SEL: the deck trick shown (a tap the next, a 0.5 s hold fires it) */
     uint32_t sel_t;                      /* SEL went down (0: not held, or its hold already fired) */
@@ -606,7 +610,7 @@ static struct {
     uint8_t tips_octfx;                  /* ...its keys' line as drawn: 1 OCT the FX's (FX ECHO / REVERB on the knobs) */
     uint32_t tips_at, tips_slide_at;     /* ...when its page came up (the type-on runs from it); its slide's start */
     uint8_t redraw;
-} ui = { .kill = 1u, .sr_tune = SC_SIREN_MID, .sr_rate = SC_SIREN_MEDIUM, .setup_crew = SC_CLASH_CREW, .setup_songs = SC_CLASH_SONGS_DEF, .npc_in = (1u << SC_CLASH_CREW) - 1u };                    /* (the knobs' bank at boot: ENV's first, PREAMP MUTES) */
+} ui = { .kill = 1u, .sr_tune = SC_SIREN_MID, .sr_rate = SC_SIREN_MEDIUM, .sr_pre = 1u, .setup_crew = SC_CLASH_CREW, .setup_songs = SC_CLASH_SONGS_DEF, .npc_in = (1u << SC_CLASH_CREW) - 1u };                    /* (the knobs' bank at boot: ENV's first, PREAMP MUTES) */
 
 /* The clash page's buttons (status.h SC_HUD_*): the top row and PLAY, none of them used by the main page but to
  * name themselves. Nothing here is destructive: ABORT (HOME) needs a second's hold, a verdict only lands in JUDGE,
@@ -1304,24 +1308,63 @@ static void hpf_turn(uint32_t i, int32_t d)   /* said as its corner (preamp.h's 
 /* the SIREN bank (LFO): the dub siren's panel on the knobs, each stepped a detent at a time but VOLUME */
 #define SIREN_LATCH_MS 500u               /* LFO held this long: the siren latched on at its release */
 static const char *const SR_TUNE[SC_SIREN_TUNES] = {"LOW", "MID", "HIGH"};
-static const char *const SR_MODE[SC_SIREN_MODES] = {"A SINE 1", "B SINE 2", "C TEST TONE", "D SQUARE"};
+static const char *const SR_MODE[SC_SIREN_MODES] = {"SINE 1", "SINE 2", "TEST TONE", "SQUARE", "LASER",
+                                                     "MACHINE GUN", "AIR HORN", "RICOCHET", "CLASSIC"};
 static const char *const SR_RATE[SC_SIREN_RATES] = {"SLOW", "MEDIUM", "FAST", "MANUAL"};
 static const char *const SR_SYNCED[SC_SIREN_RATES] = {"1/4", "1/8", "1/16", "MANUAL"};   /* ...TEMPO SYNC on */
 static uint8_t sir_rate_cc(uint32_t r, uint32_t sync) { return (uint8_t)(r * 32u + (sync ? 24u : 8u)); }   /* RATE (v >> 5), SYNC (v >> 4 & 1) */
 #define SIR_DEF (SC_SIREN_MID | SC_SIREN_MEDIUM << 4)   /* the record's siren byte, XOR'd: a spare 0 reads as these */
-static uint8_t sir_cc4(uint32_t i) { return (uint8_t)(i * 32u + 16u); }   /* MODE, RATE: a position's CC (v >> 5) */
-static uint8_t sir_cc3(uint32_t i) { return (uint8_t)(i * 43u + 21u); }   /* TUNE's (v * 3 >> 7) */
+static uint8_t sir_mode_cc(uint32_t m) { return (uint8_t)sc_siren_mode_cc(m); }   /* MODE's (v / 14) */
+static uint8_t sir_tune_cc(uint32_t t, int32_t f) { return (uint8_t)sc_siren_tune_cc(t, f); }   /* TUNE + FINE's */
+/* the siren presets (PRESET on the SIREN bank): each the panel's TUNE, MODE, LFO RATE, TEMPO SYNC and FINE (VOLUME left
+ * as it is), the engine's own controls: every knob still works on one, from where it put them */
+typedef struct { const char *name; uint8_t tune, mode, rate, sync; int8_t fine; } sir_pre_t;
+static const sir_pre_t SIR_PRE[] = {
+    {"CLASSIC", SC_SIREN_HIGH, SC_SIREN_CLASSIC, SC_SIREN_FAST, 0, 0},     /* the original LFO siren: A5 falling to A4 */
+    {"WAIL", SC_SIREN_MID, SC_SIREN_SINE1, SC_SIREN_MEDIUM, 0, 0},         /* the default */
+    {"RAW WAIL", SC_SIREN_MID, SC_SIREN_SINE2, SC_SIREN_FAST, 0, 0},
+    {"TEST BEEP", SC_SIREN_HIGH, SC_SIREN_TEST, SC_SIREN_FAST, 1, 0},      /* beeps on the 1/16s */
+    {"HI-LO", SC_SIREN_MID, SC_SIREN_SQUARE, SC_SIREN_SLOW, 0, 0},
+    {"LASER", SC_SIREN_HIGH, SC_SIREN_LASER, SC_SIREN_FAST, 0, 0},
+    {"PEW PEW", SC_SIREN_MID, SC_SIREN_LASER, SC_SIREN_MEDIUM, 1, 0},      /* zaps on the 1/8s */
+    {"MACHINE GUN", SC_SIREN_LOW, SC_SIREN_GUN, SC_SIREN_MEDIUM, 0, 0},
+    {"AIR HORN", SC_SIREN_LOW, SC_SIREN_HORN, SC_SIREN_MANUAL, 0, -18},    /* ~302 Hz (sfx.c's 304): held, OCT+ re-blasts */
+    {"RICOCHET", SC_SIREN_LOW, SC_SIREN_RICO, SC_SIREN_SLOW, 0, 17},       /* the whistle from ~2 kHz (sfx.c's) */
+};
+#define SIR_PRES (sizeof SIR_PRE / sizeof SIR_PRE[0])
+static void fine_text(int32_t f, char *t)   /* quarter semitones as semitones: "+1.25", "0", "-4.5" */
+{
+    static const char *const FR[4] = {"", ".25", ".5", ".75"};
+    const uint32_t a = (uint32_t)(f < 0 ? -f : f);
+    t[0] = f < 0 ? '-' : '+'; t[1] = 0;
+    if (!f) { t[0] = '0'; return; }
+    int_text(a / 4u, t + 1);
+    text_cat(t, FR[a & 3u]);
+}
 static uint8_t step_in(uint8_t v, int32_t e, uint32_t n) { return (uint8_t)sc_art_clamp((int32_t)v + (e > 0 ? 1 : -1), 0, (int32_t)n - 1); }
 static void siren_turn(uint32_t i, int32_t e)
 {
-    char t[8];
+    char t[12];
     if (i == 0u) {
         ui.sr_tune = step_in(ui.sr_tune, e, SC_SIREN_TUNES);
-        fx_cc(SC_CC_SIREN_TUNE, sir_cc3(ui.sr_tune));
+        fx_cc(SC_CC_SIREN_TUNE, sir_tune_cc(ui.sr_tune, ui.sr_fine));
         app_say("SIREN TUNE", SR_TUNE[ui.sr_tune]);
+    } else if (i == 5u) {                   /* ALGO: FINE, a quarter semitone a detent */
+        ui.sr_fine = (int8_t)sc_art_clamp((int32_t)ui.sr_fine + (e > 0 ? 1 : -1), SC_SIREN_FINE_MIN, SC_SIREN_FINE_MAX);
+        fx_cc(SC_CC_SIREN_TUNE, sir_tune_cc(ui.sr_tune, ui.sr_fine));
+        fine_text(ui.sr_fine, t);
+        app_say("SIREN FINE", t);
+    } else if (i == 6u) {                   /* PRESET: the siren presets, a detent each (from the last picked) */
+        ui.sr_pre = step_in(ui.sr_pre, e, SIR_PRES);
+        const sir_pre_t *p = &SIR_PRE[ui.sr_pre];
+        ui.sr_tune = p->tune; ui.sr_mode = p->mode; ui.sr_rate = p->rate; ui.sr_sync = p->sync; ui.sr_fine = p->fine;
+        fx_cc(SC_CC_SIREN_TUNE, sir_tune_cc(ui.sr_tune, ui.sr_fine));
+        fx_cc(SC_CC_SIREN_MODE, sir_mode_cc(ui.sr_mode));
+        fx_cc(SC_CC_SIREN_RATE, sir_rate_cc(ui.sr_rate, ui.sr_sync));
+        app_say("SIREN PRESET", p->name);
     } else if (i == 1u) {
         ui.sr_mode = step_in(ui.sr_mode, e, SC_SIREN_MODES);
-        fx_cc(SC_CC_SIREN_MODE, sir_cc4(ui.sr_mode));
+        fx_cc(SC_CC_SIREN_MODE, sir_mode_cc(ui.sr_mode));
         app_say("SIREN MODE", SR_MODE[ui.sr_mode]);
     } else if (i == 2u) {                   /* K3 LFO RATE, K4 VOLUME */
         ui.sr_rate = step_in(ui.sr_rate, e, SC_SIREN_RATES);
@@ -1339,15 +1382,13 @@ static void siren_turn(uint32_t i, int32_t e)
     }
     ui.redraw = 1;
 }
-/* the header's bank: K1..K4's context now: SIREN and its tone (LFO's bank; ON / LATCH while it sounds), KILL and the bands killed (S B M T, '.' open), the
+/* the header's bank: K1..K4's context now: the siren's tone (LFO's bank; ON / LATCH while it sounds), KILL and the bands killed (S B M T, '.' open), the
  * FX subpage's name; empty with none */
 static void bank_text(char *t)
 {
     t[0] = 0;
     if (ui.sir) {
-        text_cat(t, "SIREN ");
-        text_cat(t, SR_MODE[ui.sr_mode % SC_SIREN_MODES]);   /* (its tone's letter, A..D) */
-        t[7] = 0;
+        text_cat(t, SR_MODE[ui.sr_mode % SC_SIREN_MODES]);   /* (its tone's name) */
         if (ui.siren) text_cat(t, ui.siren == 2u ? " LATCH" : " ON");
     }
     else if (ui.kill) {
@@ -1803,6 +1844,8 @@ static void input(void)
             siren_turn(k - EN_K1, e);
         } else if (ui.sir && !ui.glo && k == EN_SELECT) {   /* ...SELECT its LFO's TEMPO SYNC */
             siren_turn(4u, e);
+        } else if (ui.sir && !ui.glo && (k == EN_ALGO || k == EN_PRESET)) {   /* ...ALGO FINE, PRESET the siren presets */
+            siren_turn(k == EN_ALGO ? 5u : 6u, e);
         } else if (ui.kill && k >= EN_K1 && k < EN_K1 + SC_ISO_BANDS) {   /* the PREAMP page (either page) */
             if (ui.kill == 2u) eq_turn(k - EN_K1, e);
             else kill_turn(k - EN_K1, e);
@@ -3593,13 +3636,17 @@ static void draw(void)
 /* SAVE's knobs (settings_t.fx): their defaults, a check, the UI's values to and from the record, and every one posted
  * to the engine as its CC (at power-on and when the computer writes the settings) */
 typedef __typeof__(set.fx) fx_rec_t;
+/* the record's siren beyond its byte (sir: TUNE, MODE's low 2 bits, RATE, SYNC): MODE's high bits in live's bits 5-6,
+ * FINE + 21 (XOR 21: a spare 0 reads as centred) in g_have's bits 1-6 (bit 0 its globals flag) */
+static uint32_t rec_sr_mode(const fx_rec_t *f) { return ((f->sir ^ SIR_DEF) >> 2 & 3u) | (f->live >> 5 & 3u) << 2; }
+static int32_t rec_sr_fine(const fx_rec_t *f) { return (int32_t)((f->g_have >> 1) ^ 21u) - 21; }
 /* a MIDI channel in a record's byte (< 128, as fx_rec_ok wants): 0..15 itself, OMNI 16, OFF 17 */
 static uint8_t pb_chan_enc(uint8_t c) { return c == SC_CHAN_OMNI ? 16u : c == SC_CHAN_OFF ? 17u : c; }
 static uint8_t pb_chan_dec(uint8_t c) { return c == 16u ? SC_CHAN_OMNI : c == 17u ? SC_CHAN_OFF : c; }
 static void glob_snap_to(fx_rec_t *f)    /* the panel's globals (OCTAVE, GLO's channels, BPM SYNC) into a record */
 {
     uint32_t t;
-    f->g_have = 1u;
+    f->g_have |= 1u;                     /* (bits 1-6: the siren's FINE, rec_sr_fine) */
     f->g_oct = (uint8_t)(set.octave + 2);
     for (t = 0; t < 4u; t++) f->g_chan[t] = pb_chan_enc(set.chan[t]);
     f->g_fchan = pb_chan_enc(set.follow_chan); f->g_ftrack = set.follow_track;
@@ -3610,7 +3657,7 @@ static uint8_t glob_owe;                 /* a LOAD's globals set, their events s
 static void glob_apply(const fx_rec_t *f)   /* a record's globals (if it has them) into the settings; posted soon */
 {
     uint32_t t;
-    if (!f->g_have) return;
+    if (!G_HAVE(f)) return;
     set.octave = (int8_t)((int32_t)f->g_oct - 2);
     for (t = 0; t < 4u; t++) set.chan[t] = pb_chan_dec(f->g_chan[t]);
     set.follow_chan = pb_chan_dec(f->g_fchan); set.follow_track = f->g_ftrack;
@@ -3634,9 +3681,9 @@ static int fx_rec_ok(const fx_rec_t *f)   /* every knob in its range (a damaged 
     const uint8_t *b = (const uint8_t *)f;
     for (uint32_t i = 0; i < sizeof *f; i++) if (b[i] > 127u) return 0;
     return f->se_mode < SC_ECHO_MODES && f->rv_type < SC_RV_NTYPE && f->sw_mode < 3u && f->mute_mode < 3u
-        && f->vc < 2u && f->se_sync < SC_ECHO_NSYNC && f->live < 32u && f->g_have < 2u && mel_rec_ok(f->mel)
-        && (f->sir ^ SIR_DEF) < 128u && ((f->sir ^ SIR_DEF) & 3u) < SC_SIREN_TUNES
-        && (!f->g_have || (f->g_oct <= 4u && f->g_chan[0] <= 17u && f->g_chan[1] <= 17u
+        && f->vc < 2u && f->se_sync < SC_ECHO_NSYNC && f->live < 96u && ((f->g_have >> 1) ^ 21u) < 42u && mel_rec_ok(f->mel)
+        && (f->sir ^ SIR_DEF) < 128u && ((f->sir ^ SIR_DEF) & 3u) < SC_SIREN_TUNES && rec_sr_mode(f) < SC_SIREN_MODES
+        && (!G_HAVE(f) || (f->g_oct <= 4u && f->g_chan[0] <= 17u && f->g_chan[1] <= 17u
                            && f->g_chan[2] <= 17u && f->g_chan[3] <= 17u && f->g_fchan <= 17u && f->g_fchan != 16u
                            && f->g_ftrack < SC_TRACK_COUNT && f->g_sync <= 3u && f->g_sync != 2u));
 }
@@ -3649,14 +3696,15 @@ static void fx_snap_to(fx_rec_t *f)     /* the UI's knobs into a record */
     f->se_send = ui.se_send; f->rv_send = ui.rv_send;
     f->mx_ext = ui.mx_ext; f->mx_echo = ui.mx_echo; f->rv_lvl = ui.rv_lvl;
     f->siren_lvl = ui.siren_lvl; f->mx_int = ui.mx_int;
-    f->sir = (uint8_t)((ui.sr_tune | ui.sr_mode << 2 | ui.sr_rate << 4 | ui.sr_sync << 6) ^ SIR_DEF);
+    f->sir = (uint8_t)((ui.sr_tune | (ui.sr_mode & 3u) << 2 | ui.sr_rate << 4 | ui.sr_sync << 6) ^ SIR_DEF);
     memcpy(f->hpf, ui.hpf, sizeof f->hpf); memcpy(f->eq, ui.eq, sizeof f->eq);
     f->sw_mode = ui.sw_mode; f->sw_q = ui.sw_q; f->sw_f = ui.sw_f;
     f->mute_mode = ui.mute_mode; f->vc = ui.vc;
     f->tilt64 = ui.se_tilt ^ 64u; f->wowa64 = ui.se_wowa ^ 64u; f->flut64 = ui.se_flut ^ 64u;
     f->se_in = ui.se_in; f->se_sp = ui.se_sp; f->se_wow = ui.se_wow; f->se_sync = ui.se_sync; f->space = ui.space;
-    f->live = (uint8_t)((sc_eng.pre.kill & 15u) | (sc_eng.echo.held ? 16u : 0u));   /* (as heard: the engine's) */
+    f->live = (uint8_t)((sc_eng.pre.kill & 15u) | (sc_eng.echo.held ? 16u : 0u) | (ui.sr_mode >> 2) << 5);   /* (as heard: the engine's) */
     for (uint32_t i = 0; i < 4u; i++) f->mel[i] = ui.mel[i] ^ MEL_DEF[i];
+    f->g_have = (uint8_t)(((uint32_t)(ui.sr_fine + 21) ^ 21u) << 1);
     glob_snap_to(f);
 }
 static void fx_snap(void) { fx_snap_to(&set.fx); }   /* ...the saved one's (SAVE) */
@@ -3686,13 +3734,16 @@ static void fx_apply_(const fx_rec_t *to, const fx_rec_t *from)
     ui.se_send = to->se_send; ui.rv_send = to->rv_send;
     ui.mx_ext = to->mx_ext; ui.mx_echo = to->mx_echo; ui.rv_lvl = to->rv_lvl;
     ui.siren_lvl = to->siren_lvl; ui.mx_int = to->mx_int;
-    ui.sr_tune = (to->sir ^ SIR_DEF) & 3u; ui.sr_mode = (to->sir ^ SIR_DEF) >> 2 & 3u; ui.sr_rate = (to->sir ^ SIR_DEF) >> 4 & 3u; ui.sr_sync = (to->sir ^ SIR_DEF) >> 6 & 1u;
+    ui.sr_tune = (to->sir ^ SIR_DEF) & 3u; ui.sr_mode = (uint8_t)rec_sr_mode(to); ui.sr_fine = (int8_t)rec_sr_fine(to); ui.sr_rate = (to->sir ^ SIR_DEF) >> 4 & 3u; ui.sr_sync = (to->sir ^ SIR_DEF) >> 6 & 1u;
+    for (i = 0; i < SIR_PRES; i++)           /* (a siren preset's panel: PRESET goes on from it) */
+        if (SIR_PRE[i].tune == ui.sr_tune && SIR_PRE[i].mode == ui.sr_mode && SIR_PRE[i].rate == ui.sr_rate
+            && SIR_PRE[i].sync == ui.sr_sync && SIR_PRE[i].fine == ui.sr_fine) ui.sr_pre = (uint8_t)i;
     memcpy(ui.hpf, to->hpf, sizeof ui.hpf); memcpy(ui.eq, to->eq, sizeof ui.eq);
     ui.sw_mode = to->sw_mode; ui.sw_q = to->sw_q; ui.sw_f = to->sw_f;
     ui.mute_mode = to->mute_mode; ui.vc = to->vc;
     ui.se_tilt = to->tilt64 ^ 64u; ui.se_wowa = to->wowa64 ^ 64u; ui.se_flut = to->flut64 ^ 64u;
     ui.se_in = to->se_in; ui.se_sp = to->se_sp; ui.se_wow = to->se_wow; ui.se_sync = to->se_sync; ui.space = to->space;
-    if (to->g_have)                          /* the melodica (GLO SYNTH), a global: the player's records alone (an NPC's
+    if (G_HAVE(to))                          /* the melodica (GLO SYNTH), a global: the player's records alone (an NPC's
                                               * leaves the player's instrument as it is); all four posted (4 events) */
         for (i = 0; i < 4u; i++) { ui.mel[i] = to->mel[i] ^ MEL_DEF[i]; mel_post(i); }
 #define FX_POST(cc, v, dv) do { if ((v) != (dv)) fx_cc((uint8_t)(cc), (uint8_t)(v)); } while (0)
@@ -3706,8 +3757,8 @@ static void fx_apply_(const fx_rec_t *to, const fx_rec_t *from)
     FX_POST(SC_CC_EXT_LEVEL, ui.mx_ext, from->mx_ext); FX_POST(SC_CC_ECHO_VOL, ui.mx_echo, from->mx_echo);
     FX_POST(SC_CC_REVERB_LEVEL, ui.rv_lvl, from->rv_lvl); FX_POST(SC_CC_DSIREN_LEVEL, ui.siren_lvl, from->siren_lvl);
     FX_POST(SC_CC_INT_LEVEL, ui.mx_int, from->mx_int);
-    FX_POST(SC_CC_SIREN_TUNE, sir_cc3(ui.sr_tune), sir_cc3((from->sir ^ SIR_DEF) & 3u));
-    FX_POST(SC_CC_SIREN_MODE, sir_cc4(ui.sr_mode), sir_cc4((from->sir ^ SIR_DEF) >> 2 & 3u));
+    FX_POST(SC_CC_SIREN_TUNE, sir_tune_cc(ui.sr_tune, ui.sr_fine), sir_tune_cc((from->sir ^ SIR_DEF) & 3u, rec_sr_fine(from)));
+    FX_POST(SC_CC_SIREN_MODE, sir_mode_cc(ui.sr_mode), sir_mode_cc(rec_sr_mode(from)));
     FX_POST(SC_CC_SIREN_RATE, sir_rate_cc(ui.sr_rate, ui.sr_sync), sir_rate_cc((from->sir ^ SIR_DEF) >> 4 & 3u, (from->sir ^ SIR_DEF) >> 6 & 1u));
     FX_POST(SC_CC_HPF, ui.hpf[0], from->hpf[0]); FX_POST(SC_CC_SPRING_HPF, ui.hpf[1], from->hpf[1]);
     for (i = 0; i < SC_ISO_BANDS; i++) FX_POST(SC_CC_ISO_LVL + i, ui.eq[i], from->eq[i]);
@@ -3792,7 +3843,7 @@ static void fx_switch_to(const fx_rec_t *to)   /* the knobs as they are -> to */
     fx_rec_t cur;
     fx_snap_to(&cur);
     fx_let_go();
-    cur.live = 0;                        /* (let go: no kill, no HOLD) */
+    cur.live &= 0x60u;                   /* (let go: no kill, no HOLD; the siren's MODE kept) */
     fx_apply(to, &cur);
     ui.redraw = 1;
 }
@@ -3994,7 +4045,7 @@ static void pb_recall(uint32_t s)        /* slot s's knobs on the engine (diffed
     glob_apply(&p.fx);                       /* (a record without them leaves OCTAVE, WAVE, GLO, BPM SYNC as they are) */
     pb.active = (uint8_t)s;
     set.fx = p.fx;                           /* (SAVE unlit: the knobs are the slot's) */
-    if (!set.fx.g_have) glob_snap_to(&set.fx);
+    if (!G_HAVE(&set.fx)) glob_snap_to(&set.fx);
     if (pb_commit(PB_OWE_BANK | PB_OWE_SET)) app_say("SAVE", "FAILED");   /* now: the music rarely stops (a brief dropout) */
     pb_loads++;
     pb_say_slot("LOADED", s);
@@ -5141,6 +5192,8 @@ int app_expect(const char *what, int *got)
         *got = (int)(sc_eng.dsiren.lfo >> 24);
     else if (!strcmp(what, "sc_siren_eng"))  /* ...as the engine has it (the tone asked for) */
         *got = sc_eng.dsiren.tune * 1000 + sc_eng.dsiren.next * 100 + sc_eng.dsiren.rate * 10 + sc_eng.dsiren.man;
+    else if (!strcmp(what, "sc_siren_fine")) /* FINE + 21: the panel's * 100 + the engine's */
+        *got = (ui.sr_fine + 21) * 100 + sc_eng.dsiren.fine + 21;
     else if (!strcmp(what, "sc_siren_lvl"))  /* LFO's siren: its level knob (CC scale) */
         *got = ui.siren_lvl;
     else if (!strcmp(what, "sc_spring_hpf")) /* the spring send's HPF position (0 FLAT) */

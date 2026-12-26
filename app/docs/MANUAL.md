@@ -176,20 +176,22 @@ start, in the middle of the NPC's turn. Combos and their windows (CHOP THROW inc
 bars and beats.
 
 **The dub siren.** LFO is its trigger, and pressing it puts the siren's own panel on the knobs (the header shows
-SIREN and the tone's letter; FX, ENV, EDIT or GLO take the knobs back). Tap LFO and the siren sounds while you hold
+the siren's tone; FX, ENV, EDIT or GLO take the knobs back). Tap LFO and the siren sounds while you hold
 it (momentary). Hold it for half a second or more and it stays on when you let go (LATCH in the header) until you
 press LFO again.
 
 | Control | What it does |
 |---|---|
 | K1 TUNE | the oscillator's base pitch: LOW, MID (default), HIGH |
-| K2 MODE | the tone: A SINE 1 (the classic tone, round and fat), B SINE 2 (rawer and thinner, with more bite), C TEST TONE (the beep, keyed on and off by the LFO), D SQUARE (high-low: the pitch switched up and back) |
+| K2 MODE | the tone: SINE 1 (the classic tone, round and fat), SINE 2 (rawer and thinner, with more bite), TEST TONE (the beep, keyed on and off by the LFO), SQUARE (high-low: the pitch switched up and back). Then the lickshots, one shot each LFO cycle: LASER (a zap falling from two octaves up), MACHINE GUN (a burst of shots, 16 a second), AIR HORN (the synth air horn, each blast falling onto the pitch), RICOCHET (a crack, then the whistle falling away), and CLASSIC (the original LFO siren: a sine falling an octave in a second under a wobble at the LFO RATE) |
+| ALGO FINE | fine-tunes the oscillator: a quarter semitone a detent, about 5 semitones either way of TUNE's pitch (0 default) |
+| PRESET | the siren presets: CLASSIC, WAIL (default), RAW WAIL, TEST BEEP, HI-LO, LASER, PEW PEW, MACHINE GUN, AIR HORN, RICOCHET. Each sets TUNE, MODE, LFO RATE, TEMPO SYNC and FINE; every knob then works on it from there |
 | K3 LFO RATE | SLOW, MEDIUM (default), FAST, or MANUAL: the LFO stops and the two manual switches play the pitch. With TEMPO SYNC on, SLOW, MEDIUM and FAST become 1/4, 1/8 and 1/16 |
 | SELECT TEMPO SYNC | OFF (default) or ON (turn right): the LFO runs one cycle per 1/4, 1/8 or 1/16 note at the clock's tempo, locked to the beat, and follows tempo changes. Each trigger starts on the grid. MANUAL ignores it |
 | K4 VOLUME | its level (the same as the MIXER's siren level, CC 19) |
-| OCT- / OCT+ | the MANUAL MODULATION switches (in MANUAL). A and D take both: OCT+ held takes the pitch up (an octave on A, gliding; a fifth on D), OCT- down (an octave or a fifth under), neither back to the base. B and C take OCT+ alone: held, B jumps an octave up, C beeps |
+| OCT- / OCT+ | the MANUAL MODULATION switches (in MANUAL). SINE 1 and SQUARE take both: OCT+ held takes the pitch up (an octave on SINE 1, gliding; a fifth on SQUARE), OCT- down (an octave or a fifth under), neither back to the base. SINE 2 and TEST TONE take OCT+ alone: held, SINE 2 jumps an octave up, TEST TONE beeps. The lickshots in MANUAL: a trigger plays one shot and each OCT+ press another; on LASER, OCT- fires a rising zap; on MACHINE GUN, holding OCT+ keeps firing; AIR HORN holds its blast while triggered (OCT+ re-blasts); on CLASSIC, OCT+ falls again from the top |
 
-The siren holds for as long as it's triggered (latched, with no time limit). SAVE keeps TUNE, MODE, LFO RATE, TEMPO SYNC
+The siren holds for as long as it's triggered (latched, with no time limit). SAVE keeps TUNE, FINE, MODE, LFO RATE, TEMPO SYNC
 and VOLUME with the rest of the panel.
 
 **Rounds, CONTINUE? and the high score.** A clash lasts until you knock out every NPC you drew, or its songs (2
@@ -257,7 +259,7 @@ gives the draw: CC 105 = 2 does.)
 | --- | --- |
 | 18 | Dub siren: 64 or more fires it, under 64 releases it. The Space Echo and reverb sends (CC 26, 87) carry it. It stops on JUDGE, ABORT and all-notes-off. |
 | 19 | Dub siren level. |
-| 108 / 109 / 110 | Dub siren TUNE (0-42 LOW, 43-85 MID, 86-127 HIGH) / MODE (0-31 A, 32-63 B, 64-95 C, 96-127 D) / LFO RATE (SLOW, MEDIUM, FAST, MANUAL, in the same quarters; the upper half of each quarter turns TEMPO SYNC on, e.g. 0-15 SLOW, 16-31 1/4). |
+| 108 / 109 / 110 | Dub siren TUNE with FINE (0-41 LOW, 42-83 MID, 84-127 HIGH; within each 42, the value less 21 is FINE in quarter semitones) / MODE (14 values each: 0-13 A, 14-27 B, ... 112-127 I) / LFO RATE (SLOW, MEDIUM, FAST, MANUAL, in the same quarters; the upper half of each quarter turns TEMPO SYNC on, e.g. 0-15 SLOW, 16-31 1/4). |
 | 111 / 112 | Dub siren MANUAL MODULATION down (OCT-) / up (OCT+): 64 or more held, under 64 let go. A release of CC 18 lets them go too. |
 | 26-31, 85 | Space Echo (Bass Something 2's RE-201 tape): send, REPEAT RATE (0 slow, 175 ms .. 127 fast, 60 ms), INTENSITY (unity near 90), heads (v / 16: bit 0 head 1, bit 1 head 2, bit 2 head 3), PUSH (64 or more), HOLD (64 or more), tempo sync (0-15 free, then 1/16 .. 1/2, folded into 60-175 ms). |
 | 75-80 | Space Echo: ECHO VOLUME, INPUT (-12 .. +12 dB), BASS, TREBLE (64 flat), WOW, REVERB VOLUME (the RE-201's own spring, beside the tape; 0 off). |

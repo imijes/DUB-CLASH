@@ -1,5 +1,6 @@
 # The dub siren (siren.h): LFO its trigger (a tap momentary, held 0.5 s latched on until the next press) and its
-# panel on the knobs, the SIREN bank: K1 TUNE (LOW MID HIGH), K2 MODE (A SINE 1, B SINE 2, C TEST TONE, D SQUARE),
+# panel on the knobs, the SIREN bank: K1 TUNE (LOW MID HIGH), K2 MODE (A SINE 1, B SINE 2, C TEST TONE, D SQUARE, the
+# lickshots E LASER, F MACHINE GUN, G AIR HORN, H RICOCHET, I CLASSIC), ALGO FINE, PRESET the siren presets,
 # K3 LFO RATE (SLOW MEDIUM FAST MANUAL), K4 VOLUME; OCT- / OCT+ the MANUAL MODULATION switches (A and D both, B and C
 # OCT+ alone). sc_siren_ui / sc_siren_eng: TUNE * 1000 + MODE * 100 + RATE * 10 + the switches held (1 OCT-, 2 OCT+).
 wait 600
@@ -32,15 +33,13 @@ expect sc_siren_ui 2010
 expect sc_siren_eng 2010
 turn K2 1
 wait 30
-said SIREN MODE B SINE 2
-turn K2 1
-wait 30
+said SIREN MODE SINE 2
 turn K2 1
 wait 30
 turn K2 1
 wait 30
 expect sc_siren_ui 2310
-said SIREN MODE D SQUARE
+said SIREN MODE SQUARE
 turn K3 1
 wait 30
 turn K3 1
@@ -149,7 +148,7 @@ tap OCT+
 wait 30
 said HOLD OFF
 # MIDI (the FX channel): CC 109 MODE, CC 110 RATE, CC 108 TUNE set the engine's panel
-midi B9 6D 60
+midi B9 6D 2A
 wait 30
 midi B9 6E 00
 wait 30
@@ -172,3 +171,70 @@ wait 600
 expect sc_siren_ui 2130
 expect sc_siren_eng 2130
 expect sc_siren_sync 11
+# ALGO: FINE, a quarter semitone a detent (sc_siren_fine: (the panel's + 21) * 100 + the engine's + 21)
+tap LFO
+wait 150
+turn ALGO 1
+wait 30
+turn ALGO 1
+wait 30
+turn ALGO 1
+wait 30
+said SIREN FINE +0.75
+expect sc_siren_fine 2424
+turn ALGO -1
+wait 30
+said SIREN FINE +0.5
+# PRESET: the siren presets, on from the last picked (WAIL at boot): TUNE, MODE, RATE, SYNC and FINE at once
+turn PRESET 1
+wait 30
+said SIREN PRESET RAW WAIL
+expect sc_siren_eng 1120
+expect sc_siren_fine 2121
+turn PRESET 1
+wait 30
+turn PRESET 1
+wait 30
+said SIREN PRESET HI-LO
+turn PRESET 1
+wait 30
+turn PRESET 1
+wait 30
+said SIREN PRESET PEW PEW
+expect sc_siren_eng 1410
+expect sc_siren_sync 11
+turn PRESET 1
+wait 30
+said SIREN PRESET MACHINE GUN
+expect sc_siren_eng 510
+turn PRESET 1
+wait 30
+said SIREN PRESET AIR HORN
+expect sc_siren_eng 630
+expect sc_siren_fine 303
+expect sc_siren_sync 0
+turn PRESET 1
+wait 30
+turn PRESET 1
+wait 30
+said SIREN PRESET RICOCHET
+expect sc_siren_eng 700
+expect sc_siren_fine 3838
+# ...and the knobs still work on it: K2 MODE on to I CLASSIC, ALGO down a step
+turn K2 1
+wait 30
+said SIREN MODE CLASSIC
+turn ALGO -1
+wait 30
+expect sc_siren_eng 800
+expect sc_siren_fine 3737
+# SAVE keeps them (MODE past D and FINE: the record's spare bits)
+press SAVE
+wait 1100
+release SAVE
+wait 100
+reboot
+wait 600
+expect sc_siren_ui 800
+expect sc_siren_eng 800
+expect sc_siren_fine 3737

@@ -327,8 +327,10 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_SFX) { if (v) sc_sfx_fire(&e->sfx, v); else sc_sfx_stop(&e->sfx); return; }   // CC 42: a trick / combo sfx
     if (cc == SC_CC_DSIREN_LEVEL) { sc_siren_set_level(&e->dsiren, sc_cc_q15(v)); return; }
     if (cc >= SC_CC_SIREN_TUNE && cc <= SC_CC_SIREN_UP) {   // CC 108-112: the siren's panel (siren.h)
-        if (cc == SC_CC_SIREN_TUNE) sc_siren_set_tune(&e->dsiren, v * 3u >> 7);
-        else if (cc == SC_CC_SIREN_MODE) sc_siren_set_mode(&e->dsiren, v >> 5);
+        if (cc == SC_CC_SIREN_TUNE) {            // 42 values a TUNE: FINE + 21 within it
+            const uint32_t t = v / 42u < SC_SIREN_TUNES ? v / 42u : SC_SIREN_TUNES - 1u;
+            sc_siren_set_tune(&e->dsiren, t); sc_siren_set_fine(&e->dsiren, (int32_t)(v - t * 42u) - 21);
+        } else if (cc == SC_CC_SIREN_MODE) sc_siren_set_mode(&e->dsiren, v / 14u < SC_SIREN_MODES ? v / 14u : SC_SIREN_MODES - 1u);
         else if (cc == SC_CC_SIREN_RATE) { sc_siren_set_sync(&e->dsiren, v >> 4 & 1u); sc_siren_set_rate(&e->dsiren, v >> 5); }   // (each quarter's high half: TEMPO SYNC)
         else sc_siren_manual(&e->dsiren, cc == SC_CC_SIREN_UP ? SC_SIREN_MAN_UP : SC_SIREN_MAN_DOWN, v >= 64u);
         return;

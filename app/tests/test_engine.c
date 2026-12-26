@@ -964,6 +964,81 @@ static void test_siren_sync(void)
     sc_siren_set_rate(&s, SC_SIREN_FAST); sc_siren_set_sync(&s, 0); sc_siren_sync(&s, &c);
     CHECK("siren sync: off again: FAST's own 7 Hz", !s.sync && s.inc == s.lfo_inc[SC_SIREN_FAST]);
 }
+static uint32_t sr_on(sc_siren *s, uint32_t blocks, int lvl, uint32_t *edges)
+{   // blocks rendered on: the blocks louder than lvl, and the shots (quiet, under lvl / 4, -> louder than lvl)
+    int peak, step, armed = 1; uint32_t on = 0; *edges = 0;
+    for (uint32_t b = 0; b < blocks; b++) {
+        sr_zc(s, 1, &peak, &step); on += (uint32_t)(peak > lvl);
+        if (armed && peak > lvl) (*edges)++, armed = 0; else if (peak < lvl / 4) armed = 1;
+    }
+    return on;
+}
+static void test_siren_shots(void)   // the lickshot modes (E-H), I CLASSIC, FINE
+{
+    static sc_synth sy; static sc_siren s;
+    int peak, step; uint32_t ed;
+    sc_synth_init(&sy, 44100); sc_siren_init(&s, sy.inc_tab, 44100);
+    const uint32_t b0 = s.base;
+    sc_siren_set_fine(&s, 4);
+    CHECK("siren FINE: +4 quarters is a semitone up", s.base == sc_pitch_inc(sy.inc_tab, 75));
+    sc_siren_set_fine(&s, 2);
+    CHECK("siren FINE: +2 between", s.base > sc_pitch_inc(sy.inc_tab, 74) && s.base < sc_pitch_inc(sy.inc_tab, 75));
+    sc_siren_set_fine(&s, 99); const int8_t hi = s.fine; sc_siren_set_fine(&s, -99);
+    CHECK("siren FINE: clamped", hi == SC_SIREN_FINE_MAX && s.fine == SC_SIREN_FINE_MIN && s.base < b0);
+    sc_siren_set_fine(&s, 0);
+    // E LASER, SLOW: a zap falling, then silence till the next cycle
+    sc_siren_set_mode(&s, SC_SIREN_LASER); sc_siren_set_rate(&s, SC_SIREN_SLOW); sc_siren_set_tune(&s, SC_SIREN_HIGH);
+    sc_siren_fire(&s, 127); sr_prev = 0;
+    const uint32_t z0 = sr_zc(&s, 8, &peak, &step); int pk = peak;
+    sr_zc(&s, 120, &peak, &step);
+    const uint32_t z1 = sr_zc(&s, 8, &peak, &step);
+    CHECK("siren E LASER: the zap falls (pitch at ~100 ms well under its start), <= peak", z0 > z1 * 3 && pk > 2500 && pk <= SC_SIREN_PEAK);
+    sr_zc(&s, 150, &peak, &step); sr_zc(&s, 400, &peak, &step);
+    const int quiet = peak; sr_zc(&s, 1620, &peak, &step);
+    const uint32_t z2 = sr_zc(&s, 8, &peak, &step);
+    CHECK("siren E LASER: silent after the zap, the next cycle zaps again", quiet == 0 && z2 > z1 * 3);
+    // E in MANUAL: a shot a fire, another an OCT+ press; OCT- a rising one
+    sc_siren_set_rate(&s, SC_SIREN_MANUAL); sc_siren_fire(&s, 127); sr_zc(&s, 400, &peak, &step);
+    sr_zc(&s, 10, &peak, &step); const int mq = peak;
+    sc_siren_manual(&s, SC_SIREN_MAN_UP, 1); const uint32_t u0 = sr_zc(&s, 8, &peak, &step); sc_siren_manual(&s, SC_SIREN_MAN_UP, 0);
+    sr_zc(&s, 300, &peak, &step);
+    sc_siren_manual(&s, SC_SIREN_MAN_DOWN, 1); const uint32_t d0 = sr_zc(&s, 8, &peak, &step); sr_zc(&s, 120, &peak, &step);
+    const uint32_t d1 = sr_zc(&s, 8, &peak, &step); sc_siren_manual(&s, SC_SIREN_MAN_DOWN, 0);
+    CHECK("siren E MANUAL: silent between shots; OCT+ a zap down, OCT- a zap up", mq == 0 && u0 > d0 * 4 && d1 > d0 * 3);
+    sc_siren_release(&s); sr_zc(&s, 200, &peak, &step);
+    // F GUN, MEDIUM: shots at 16 a second in a burst, a gap at the cycle's end
+    sc_siren_set_mode(&s, SC_SIREN_GUN); sc_siren_set_rate(&s, SC_SIREN_MEDIUM); sc_siren_set_tune(&s, SC_SIREN_LOW);
+    sc_siren_fire(&s, 127); sr_prev = 0;
+    const uint32_t on = sr_on(&s, 1378, 1500, &ed);   // 1 s: two cycles
+    CHECK("siren F GUN: a burst of shots (crack and gap, ~12 in 1 s)", ed >= 10 && ed <= 16 && on > 100 && on < 1100);
+    sc_siren_set_rate(&s, SC_SIREN_MANUAL); sc_siren_fire(&s, 127); sc_siren_manual(&s, SC_SIREN_MAN_UP, 1);
+    sr_on(&s, 1378, 1500, &ed); sc_siren_manual(&s, SC_SIREN_MAN_UP, 0);
+    CHECK("siren F MANUAL: OCT+ held, rapid fire on (~16 shots a second)", ed >= 14 && ed <= 18);
+    sc_siren_release(&s); sr_zc(&s, 200, &peak, &step);
+    // G HORN, MANUAL: a blast falling onto the pitch, held as long as the trigger
+    sc_siren_set_mode(&s, SC_SIREN_HORN); sc_siren_set_fine(&s, -18);
+    sc_siren_fire(&s, 127); sr_prev = 0; sr_zc(&s, 2756, &peak, &step);
+    CHECK("siren G HORN: the blast held 2 s, <= peak, no click", peak > 2500 && peak <= SC_SIREN_PEAK && step < 2500 && !sc_siren_quiet(&s));
+    sc_siren_release(&s); sr_zc(&s, 200, &peak, &step);
+    CHECK("siren G HORN: the trigger off lets it go", sc_siren_quiet(&s));
+    // H RICO, SLOW: the crack, then the whistle falling
+    sc_siren_set_mode(&s, SC_SIREN_RICO); sc_siren_set_rate(&s, SC_SIREN_SLOW); sc_siren_set_fine(&s, 17);
+    sc_siren_fire(&s, 127); sr_prev = 0; sr_zc(&s, 40, &peak, &step);
+    const uint32_t r0 = sr_zc(&s, 40, &peak, &step); sr_zc(&s, 1220, &peak, &step);
+    const uint32_t r1 = sr_zc(&s, 40, &peak, &step);
+    CHECK("siren H RICOCHET: the whistle falls (~2 kHz -> ~900 Hz)", r0 * 10 > r1 * 18 && r0 * 10 < r1 * 28 && peak > 0);
+    sc_siren_release(&s); sr_zc(&s, 200, &peak, &step);
+    // I CLASSIC, MANUAL (no wobble): an octave's fall in 1 s
+    sc_siren_set_mode(&s, SC_SIREN_CLASSIC); sc_siren_set_rate(&s, SC_SIREN_MANUAL); sc_siren_set_fine(&s, 0); sc_siren_set_tune(&s, SC_SIREN_HIGH);
+    sc_siren_fire(&s, 127); sr_prev = 0; sr_zc(&s, 10, &peak, &step);
+    const uint32_t c0 = sr_zc(&s, 60, &peak, &step); sr_zc(&s, 1500, &peak, &step);
+    const uint32_t c1 = sr_zc(&s, 60, &peak, &step);
+    CHECK("siren I CLASSIC: an octave's fall, held there, no click", c0 * 10 > c1 * 18 && c0 * 10 < c1 * 21 && step < 1200);
+    sc_siren_manual(&s, SC_SIREN_MAN_UP, 1); sr_zc(&s, 2, &peak, &step);
+    const uint32_t c2 = sr_zc(&s, 60, &peak, &step);
+    CHECK("siren I CLASSIC: OCT+ falls again from the top", c2 * 10 > c1 * 17);
+    sc_siren_silence(&s);
+}
 static void test_siren(void)   // the dub siren (LFO's: siren.h's panel, CC 18 its trigger)
 {
     static sc_synth sy; static sc_siren s;
@@ -1024,7 +1099,7 @@ static void test_siren(void)   // the dub siren (LFO's: siren.h's panel, CC 18 i
     CHECK("siren: a release lets the manual switches go", !s.man);
     siren_run(&s, 400, &peak, &step, &z0, &z1);
     sc_siren_set_tune(&s, SC_SIREN_LOW); sc_siren_set_mode(&s, SC_SIREN_TEST); sc_siren_set_rate(&s, SC_SIREN_MANUAL);
-    sc_siren_set_tune(&s, 3); sc_siren_set_mode(&s, 4); sc_siren_set_rate(&s, 4);
+    sc_siren_set_tune(&s, 3); sc_siren_set_mode(&s, SC_SIREN_MODES); sc_siren_set_rate(&s, 4);
     CHECK("siren: idle, a tone change at once; out of range ignored", s.mode == SC_SIREN_TEST && s.tune == SC_SIREN_LOW
           && s.rate == SC_SIREN_MANUAL && s.base == sc_pitch_inc(sy.inc_tab, 67));
     sc_siren_set_mode(&s, SC_SIREN_SINE1); sc_siren_set_rate(&s, SC_SIREN_MEDIUM);
@@ -1699,6 +1774,14 @@ static void test_kill_pre_fx(void)
       for (int b = 0; b < 60; b++) { sc_engine_render(&e, out, SC_BLOCK); for (uint32_t i = 0; i < SC_BLOCK; i++) { int32_t a = e.dry[i] < 0 ? -e.dry[i] : e.dry[i]; if (a > sp) sp = a; } }
       CHECK("kill pre-FX: every band killed, the dub siren still sounds (in the dry block: the sends carry it)", e.pre.kill == 15u && sp > 2000);
       CC10X(SC_CC_DSIREN, 0); for (int b = 0; b < 4000 && !sc_siren_quiet(&e.dsiren); b++) sc_engine_render(&e, out, SC_BLOCK); }
+    CC10X(SC_CC_SIREN_TUNE, sc_siren_tune_cc(SC_SIREN_HIGH, -7)); CC10X(SC_CC_SIREN_MODE, sc_siren_mode_cc(SC_SIREN_RICO));
+    sc_engine_render(&e, out, SC_BLOCK);
+    { const int ok = e.dsiren.tune == SC_SIREN_HIGH && e.dsiren.fine == -7 && e.dsiren.next == SC_SIREN_RICO;
+      CC10X(SC_CC_SIREN_TUNE, sc_siren_tune_cc(SC_SIREN_LOW, SC_SIREN_FINE_MAX)); CC10X(SC_CC_SIREN_MODE, 127); sc_engine_render(&e, out, SC_BLOCK);
+      const int ok2 = e.dsiren.tune == SC_SIREN_LOW && e.dsiren.fine == SC_SIREN_FINE_MAX && e.dsiren.next == SC_SIREN_CLASSIC;
+      CC10X(SC_CC_SIREN_TUNE, 127); sc_engine_render(&e, out, SC_BLOCK);
+      CHECK("siren CCs: 108 TUNE + FINE, 109 MODE (A-I), the top clamped", ok && ok2 && e.dsiren.tune == SC_SIREN_HIGH && e.dsiren.fine == SC_SIREN_FINE_MAX);
+      CC10X(SC_CC_SIREN_TUNE, sc_siren_tune_cc(SC_SIREN_MID, 0)); CC10X(SC_CC_SIREN_MODE, sc_siren_mode_cc(SC_SIREN_SINE1)); sc_engine_render(&e, out, SC_BLOCK); }
     for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 0);
     tune_run(&e, out, 200, 0);
     CHECK("kill pre-FX: opened, the isolator settles out (bypassed again)", !e.pre.kill && !e.pre.iso_on);
@@ -3886,7 +3969,7 @@ int main(void)
     test_chord();
     test_status();
     test_clash();
-    test_guard(); test_siren(); test_siren_sync(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
+    test_guard(); test_siren(); test_siren_shots(); test_siren_sync(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
     test_route_cmds();
     test_hud();
     test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck();

@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech A88FCACF, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech 9E2F4F49, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,16 +16,16 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 557,020 B | 581,564 B | 24,544 B | 95.8 % | 4.2 % |
-| Fast-RAM code (`.ram_text`) | 25,956 B | 32,768 B | 6,812 B | 79.2 % | 20.8 % |
-| RAM variables (`.data` + `.bss`) | 66,388 B | 98,304 B | 31,916 B | 67.5 % | 32.5 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 559,816 B | 581,564 B | 21,748 B | 96.3 % | 3.7 % |
+| Fast-RAM code (`.ram_text`) | 27,452 B | 32,768 B | 5,316 B | 83.8 % | 16.2 % |
+| RAM variables (`.data` + `.bss`) | 66,452 B | 98,304 B | 31,852 B | 67.6 % | 32.4 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
 | Cache as RAM (`cache_ram_ways`, off: the data cache keeps it) | 0 B | 28,672 B | (off) | 0 % | |
 
 Hidden RAM slack: `ram_layout = "packed"` (base/tools/build.py) merges fast-RAM code, RAM variables and the pool into
-one 475,136 B budget. Today's use, 375,468 B, would leave 99,668 B (21.0 %) in one place, instead of three separate
+one 475,136 B budget. Today's use, 377,028 B, would leave 98,108 B (20.6 %) in one place, instead of three separate
 leftovers. Not enabled.
 
 ### By feature
@@ -36,7 +36,7 @@ Percentages are of the region's cap above.
 | Feature | Fast-RAM code | RAM vars | Pool | Flash |
 |---|---|---|---|---|
 | Melodica synth (synth.c, chord.c) | 3,628 (11.1 %) | 0 | 0 | 14,588 (2.5 %) |
-| Preamp + dub FX (preamp, echo, spring tank, reverb, sweep, phaser, siren, voice bus) | 13,712 (41.8 %) | 9 | 96,274 (28.0 %) | 26,307 (4.5 %) |
+| Preamp + dub FX (preamp, echo, spring tank, reverb, sweep, phaser, siren, voice bus) | 15,208 (46.4 %) | 9 | 96,274 (28.0 %) | 26,307 (4.5 %) |
 | Artwork + screens (HOME and stage sprites and backgrounds, boot screen, deflate decoder, canvas, fonts, UI drawing) | 0 | 606 (0.6 %) | 130,344 (37.9 %) | 226,591 (39.0 %) |
 | Speech callouts + SFX | 2,720 (8.3 %) | 0 | 0 | 10,510 (1.8 %) |
 | Bluetooth audio in (A2DP sink, SBC decoder, ring, resampler) | 0 | 2,126 (2.2 %) | 48,832 (14.2 %) | 24,139 (4.2 %) |
@@ -161,6 +161,8 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 3DAE4D2E | Match setup: ROUND row removed, volleys fixed at 16 bars (longer, a song could turn over inside side B's turn); `SC_CLASH_SETUP` refuses a length bit, `sc_clash_setup_arg(crew, songs)`; the card two rows (SET_R 81 high). Plain image 55020611: 509,624 B | -288 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 31CBF490 | SIREN bank: K3 LFO RATE, K4 VOLUME (swapped). Plain image 8816E587 | ±0 | ±0 | ±0 | ±0 |
 | 2026-12-26 | A88FCACF | Dub siren TEMPO SYNC (SELECT on the SIREN bank, ON/OFF): SLOW/MEDIUM/FAST become 1/4, 1/8, 1/16 on the clock; `sc_siren_sync` once a block (flash, float at block rate) sets the step and phase-locks the LFO (snap on a fire, else an eighth of the error a block). No new CC: CC 110's upper half of each quarter; kept in the preset's siren byte (bit 6), no layout change, no extra switch event. Plain image 9AFE9789: 509,948 B | +644 | ±0 | ±0 | ±0 |
+| 2026-12-26 | 03220B92 | Dub siren lickshots: MODE E LASER, F MACHINE GUN, G AIR HORN, H RICOCHET (breakpoint shots, control rate 16 samples, `shot_ctrl` in fast RAM), I CLASSIC (the original LFO siren); ALGO FINE (quarter semitones, in CC 108); PRESET 10 siren presets (app.c `SIR_PRE`); MODE's high bits and FINE in the record's spare bits (no layout change, no new CC) | +2,844 | +1,496 | +64 | ±0 |
+| 2026-12-26 | 9E2F4F49 | Siren MODE names without the A-I letters (the header shows the name: SIREN prefix dropped) | -48 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 
