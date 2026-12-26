@@ -18,6 +18,9 @@ backup = true                  # backup and restore over USB, as Bass Something 
 backup_ext = "dubclash"        # (the site's backup page: its files, what they hold)
 backup_holds = "the settings, presets 1 to 29 and the NPC unlocks"
 companion = true               # the companion services: the saved settings as a file for a page (app.h APP_FILE_OBJS)
+app_end = 0xDA000              # the bigger app slot (base README "A bigger app slot"): [0x4000, 0xDA000), an image up to
+                               # 872,380 B (was 581,564). Every save sits at or above 0xDA000 (app.h APP_STORE_MAP), so they
+                               # stay; no app_clear_end: [0xDA000, ...) holds the presets, panel and BLE bonds, never erased
 sd = true                      # m-card support (base docs/SD.md): files on a microSD card through the m-card board, which
                                # shares the LCD's SPI1; m-bootloader itself is a separate install in the boot area [0, 0x4000)
 crash_history = true           # crash records in flash across power-offs (FM1B_CRASHLOG; fm1_remote.py crashes)

@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 6EF90F96, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech 6A091BEF, app_end 0xDA000, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,8 +16,8 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 572,136 B | 581,564 B | 9,428 B | 98.4 % | 1.6 % |
-| Fast-RAM code (`.ram_text`) | 27,452 B | 32,768 B | 5,316 B | 83.8 % | 16.2 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 572,128 B | 872,380 B | 300,252 B | 65.6 % | 34.4 % |
+| Fast-RAM code (`.ram_text`) | 27,444 B | 32,768 B | 5,324 B | 83.8 % | 16.2 % |
 | RAM variables (`.data` + `.bss`) | 66,452 B | 98,304 B | 31,852 B | 67.6 % | 32.4 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
@@ -55,9 +55,7 @@ Percentages are of the region's cap above.
 | Range | Size | What | Used by DUB CLASH |
 |---|---|---|---|
 | 0x00000-0x04000 | 16,384 | Boot area: the boot head, then the SPL or **m-bootloader** (2.4: a 13,760 B image, at most 16,128 B) | m-bootloader is a **separate install** (the web installer), not part of our image; it costs the app slot nothing |
-| 0x04000-0x93000 | 585,728 | App area: directory 288 + app slot 581,564 + config tail 3,876 | the image above (572,136 B, 6EF90F96): **9,428 B free (1.6 %)** of the slot |
-| 0x93000-0x97000 | 16,384 | Extra data 0 (`PLAT_XDATA0`) | unused |
-| 0x97000-0xDA000 | 274,432 | Data area / resource region | **unused** |
+| 0x04000-0xDA000 | 876,544 | App area (`app_end = 0xDA000`, app/fm1.toml): directory 288 + app slot 872,380 + config tail 3,876 | the image above (572,128 B, 6A091BEF): **300,252 B free (34.4 %)** of the slot |
 | 0xDA000-0xE0000 | 24,576 | Store objects: presets 0xDA000, panel 0xDC000, BLE bonds 0xDE000 (8,192 each) | yes |
 | 0xE0000-0xE5000 | 20,480 | OTA staging, update records | the updater |
 | 0xE5000-0xE7000 | 8,192 | Autosave | fm1-base's |
@@ -65,11 +63,10 @@ Percentages are of the region's cap above.
 | 0xFC000-0xFF000 | 12,288 | Globals: the settings object | yes |
 | 0xFF000-0x100000 | 4,096 | Key area | the chip's |
 
-Hidden flash: 376,832 B (35.9 % of the chip) sits unused above the app area (both extra-data areas and the data
-area). Code can reach it only through a bigger slot (`app_end` in fm1.toml, base/README.md "A bigger app slot"): with
-the presets at 0xDA000, `app_end = 0xDA000` allows an 872,380 B image, 290,816 B more slot than today (300,244 B free with the 6EF90F96 image). Saves stay in place
-because they all sit at or above 0xDA000. Not enabled: it needs a hardware check that an install over the current
-slot and m-bootloader's MIDI-mode install both work.
+Bigger slot (2026-12-26, 6A091BEF): `app_end = 0xDA000` folds Extra data 0 and the data area into the app area, so the
+slot is 872,380 B (was 581,564). Every save sits at or above 0xDA000, so an install over the old slot keeps them; no
+`app_clear_end` (it would erase from 0xDA000: the presets). Hardware checks owed: an install over the 581,564 B slot,
+m-bootloader's MIDI-mode install, a rollback to the smaller slot. Still unused: Extra data 1, 86,016 B.
 
 ### m-bootloader and m-card
 
@@ -171,6 +168,7 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 59F1ECC4 | Match line-up: only the NPCs drawn for the match on the stage (1 V 1 one, 2 V 1 two, 3 V 1 three), from PLAY GO to the next setup | -112 | ±0 | ±0 | ±0 |
 | 2026-12-26 | DDF16D62 | Match positions: the match's NPCs to positions 1 (centre), 2 (left), 3 (right) in stage order, a per-character x offset (`sc_art_cdx`, `sc_art_frame_x` out of line, frames' characters in a 45 B table); cannabis venue now NPC1's + the default, the first stage NPC2's | +960 | ±0 | +64 | ±0 |
 | 2026-12-26 | 6EF90F96 | Venues: three packed streams (36,720 B): NPC1 + default the sequoia sound system, NPC2 the cannabis field (UFO), NPC3 the first stage backdrop (lossless from SC_ART_BG, whose raw 28,080 B no longer links); MATCH SETUP slides in from the stage's top and off its foot on PLAY GO (450 ms, eased) | -1,728 | ±0 | +32 | ±0 |
+| 2026-12-26 | 6A091BEF | Bigger app slot: `app_end = 0xDA000` (slot 581,564 -> 872,380 B); saves all above it, no `app_clear_end` | -8 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 
