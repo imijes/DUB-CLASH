@@ -18,6 +18,8 @@ backup = true                  # backup and restore over USB, as Bass Something 
 backup_ext = "dubclash"        # (the site's backup page: its files, what they hold)
 backup_holds = "the settings, presets 1 to 29 and the NPC unlocks"
 companion = true               # the companion services: the saved settings as a file for a page (app.h APP_FILE_OBJS)
+boot_pack = "upkr"             # .ram_text and .data stored UPKR-packed, unpacked at boot (base device/boot_upkr.h, a CRC16 per
+                               # section; as Bass Something 2's). Device builds need upkr: UPKR=~/.cargo/bin/upkr
 app_end = 0xDA000              # the bigger app slot (base README "A bigger app slot"): [0x4000, 0xDA000), an image up to
                                # 872,380 B (was 581,564). Every save sits at or above 0xDA000 (app.h APP_STORE_MAP), so they
                                # stay; no app_clear_end: [0xDA000, ...) holds the presets, panel and BLE bonds, never erased
