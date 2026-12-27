@@ -26,6 +26,7 @@
 #include "sfx.h"
 #include "speech.h"
 #include "usbroute.h"
+#include "tubby.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
 // Clash mode's tune (chain on, a clash running): NONE no Bluetooth stream seen (the round runs on the clock, the
 // player's own sound only); BT the Bluetooth stream is the volley's tune; DROP the stream paused, dropped or starved
@@ -56,7 +57,15 @@ typedef struct {
     sc_sfx    cue_sfx;            // a callout's sfx (engine.c's cues: a variant, or its THEN): in the dry block, through the FX
     uint8_t  co_then, co_vlast[SC_CALL_N];   // a cue's sfx owed after its phrase; each cue's last pick (+1; 0 none)
     uint16_t co_lfsr;
-    uint32_t co_sfx;              // cue sfx played (a variant or a THEN)
+    uint32_t co_sfx;              // cue sfx played (a variant or a THEN; a siren preset's too)
+    sc_siren cue_siren;           // a cue's dub siren preset (engine.c SC_CUE_SIR): its own voice (the player's untouched)
+    uint32_t co_sir_n;            // ...samples left before its trigger is let go (0: let go)
+#define SC_SMOKE_BONG_MS 4260u   // the smoke-out's bong hit (bong_pcm.h), ms: the app's smoke-in lasts it
+    uint8_t  call_mute;           // the callouts muted (SC_CALL_MUTE_* bits: GLO GLOBAL CALLOUTS)
+    uint8_t  call_vol;            // ...their volume, 0..SC_CALL_VOL_MAX (GLO GLOBAL CALLOUT VOLUME)
+    sc_ramp  co_vol;              // ...as a gain, ramped (no click as it turns)
+    uint8_t  smk_duck;            // the smoke-out (SC_CLASH_SMOKE): the dry music ducked
+    sc_tubby tubby;               // TUBBY DROP (tubby.h): SC_CLASH_TUBBY's gate, its hold and the snapshot put back
     sc_phaser phaser;             // Stage C: the phaser insert after the sweep (phaser.h); off by default
     sc_siren dsiren;              // Stage C: the dub siren (CC 18 fire / release, 19 level) in the dry block, so the
                                   // Space Echo and spring sends (CC 26 / 87) carry it

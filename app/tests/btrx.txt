@@ -358,3 +358,23 @@ expect bt_next_sent 3
 wait 1500
 expect bt_next_sent 3
 expect sc_btin_duck 32767
+# SEL's PULL-UP: the REWIND held as long as SEL is (past any beat count), released when let go; held 5 s, SATAN'S SCRUB
+wait 2000
+press SEL
+wait 600
+expect bt_hold 1
+wait 3000
+expect bt_hold 1
+release SEL
+wait 100
+expect bt_hold 2
+expect bt_hold_why 4
+unsaid SATAN'S SCRUB
+wait 2000
+press SEL
+wait 5600
+said SATAN'S SCRUB
+expect bt_hold 1
+release SEL
+wait 100
+expect bt_hold_why 4

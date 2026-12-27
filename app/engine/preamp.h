@@ -57,6 +57,7 @@ typedef struct {
     uint32_t clamps;            // insert samples clamped at SC_PRE_LIMIT
 } sc_preamp;
 
+void sc_preamp_restore(sc_preamp *p, uint8_t held, uint8_t latch, uint8_t solo, const int16_t *lvl);   // the keys and EQ as a snapshot had them (TUBBY DROP)
 void sc_preamp_init(sc_preamp *p);
 void sc_preamp_insert(void *ctx, int32_t *acc, uint32_t n);   // both stages (HPF, then the isolator): n <= SC_BLOCK
 // The mixer (engine.c): the isolator (the band kills) on the dry block, before the sends; the HPF on the echo's send

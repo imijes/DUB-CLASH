@@ -15,7 +15,7 @@ enum { SC_GM_NONE,                                                // the moves: 
        SC_GM_SINGLES,
        SC_GM_TUBBY = SC_GM_SINGLES, SC_GM_BLACK_ARK, SC_GM_WHEEL,   // (3 the first: their ids kept)
        SC_GM_VERSION, SC_GM_DEAD_AIR, SC_GM_TUBBY_QA, SC_GM_METRIC_FLIP, SC_GM_ARK_SWELL, SC_GM_HALF_TIME,
-       SC_GM_BERLIN, SC_GM_ONE_DROP, SC_GM_CHOP_THROW, SC_GM_SIREN_CHOP,
+       SC_GM_BERLIN, SC_GM_ONE_DROP, SC_GM_CHOP_THROW, SC_GM_SIREN_CHOP, SC_GM_SATAN, SC_GM_TUBBY_DROP,
        SC_GM_N };
 // CHOP THROW: the MIDS kill let go (SLAM BACK) and back on (DROP-OUT) inside SC_GEST_CHOP_WIN_MS, a vocal chop caught in
 // the echo: only while its longest head is at least SC_GEST_CHOP_MS late and INTENSITY at least SC_GEST_CHOP_FB (Q14;
@@ -72,7 +72,9 @@ typedef struct {
     uint8_t  hist[SC_GEST_HIST];         // the last moves (newest first) and when they landed
     uint32_t hist_t[SC_GEST_HIST];
     uint8_t  hist_cc[SC_GEST_HIST];      // ...the CC each landed on
-    uint8_t  echo;                       // the echo long and intense enough for CHOP THROW (sc_gest_echo)
+    uint8_t  echo;                       // the echo long and intense enough for CHOP THROW (sc_gest_echo); TUBBY DROP's too
+    uint8_t  td_kill, td_req;            // TUBBY DROP: the bands killed (as the kills' CCs said); a request out (taken once)
+    uint32_t td_at[4];                   // ...each band's kill (ms)
     uint8_t  sman, smask;                // SIREN CHOP: the manual switches held (1 DOWN, 2 UP); those that bend (sc_gest_siren)
     uint8_t  st_on, st_mod, st_n, st_tick, st_beat;   // ...the trigger down; a bending switch held at its press; the
                                          // taps so far; the run's first press (its tick, beat)
@@ -102,6 +104,16 @@ void    sc_gest_round(sc_gest *g, int rules);       // a new round: the uses cle
 void    sc_gest_echo(sc_gest *g, uint32_t delay_ms, uint32_t fb_q14);
 // before sc_gest_cc: the siren's manual switches that bend its pitch now (SIREN CHOP): 1 DOWN | 2 UP, 0 none (not MANUAL)
 void    sc_gest_siren(sc_gest *g, uint8_t mask);
+// SATAN'S SCRUB: SEL's PULL-UP held, the stream rewound SC_GEST_SATAN_MS on end (the app times it): a combo of its own
+#define SC_GEST_SATAN_MS 5000u
+int     sc_gest_satan(sc_gest *g, uint32_t ms, uint8_t tick);
+// TUBBY DROP: SUB, BASS, MIDS and TOPS all killed (CC 20-23, each its own DROP-OUT as before), the four kills inside
+// SC_GEST_TDROP_WIN_MS, with the echo already long and intense (sc_gest_echo: CHOP THROW's SC_GEST_CHOP_MS and
+// SC_GEST_CHOP_FB). sc_gest_cc reads it; sc_gest_tdrop_req hands the request on once (the app asks the engine, whose
+// tubby.h gates, holds and restores it); sc_gest_special lands the combo once the engine took it
+#define SC_GEST_TDROP_WIN_MS 2000u
+int     sc_gest_tdrop_req(sc_gest *g);
+int     sc_gest_special(sc_gest *g, uint8_t move, uint32_t ms, uint8_t tick);   // a combo its own detector read (SATAN, TUBBY DROP)
 const char *sc_gest_name(uint8_t move);
 const char *sc_gest_tag(uint8_t move);             // the lineage tag (combos) or the block (singles)
 uint8_t sc_gest_callout(uint8_t move);             // its speech callout (speech_cfg.h SC_CALL_*), 0 none; a combo's forced

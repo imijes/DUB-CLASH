@@ -1,0 +1,21 @@
+# The FINAL card's close-up (app.c final_begin, stage_turn; art.h sc_art_cam_want): at a match's end the camera goes
+# straight to the overall winner's face, the bars dark first, for the card's whole time (a knock-out fading off the
+# shot), then wide again. A whole 3 V 1 match played out, every round's verdict set by the host ("judge 2":
+# the NPC wins, its face (shot 6 + its index; sc_final 1 + 16 x it), after the CONTINUE? countdown).
+wait 600
+approach off
+judge 2
+midi B9 76 00
+wait 30
+tap SEQ
+wait 630
+tap PLAY
+wait 352000
+expect sc_clash 5
+expect sc_final 1
+expect sc_stage_shot 6
+shot final-face.png
+wait 10000
+expect sc_final 0
+# (the close-up let go: the camera back on the NPC that dubbed last)
+expect sc_stage_shot 2

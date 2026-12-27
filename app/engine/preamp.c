@@ -97,6 +97,12 @@ void sc_hpf_set(sc_hpf *h, uint8_t step)
 }
 void sc_preamp_hpf(sc_preamp *p, uint8_t step) { sc_hpf_set(&p->hpf, step); }
 
+void sc_preamp_restore(sc_preamp *p, uint8_t held, uint8_t latch, uint8_t solo, const int16_t *lvl)
+{
+    p->held = held & 0xFu; p->latch = latch & 0xFu; p->solo = solo > SC_ISO_BANDS ? SC_ISO_BANDS : solo;
+    for (uint32_t b = 0; b < SC_ISO_BANDS; b++) p->lvl[b] = lvl[b];
+    iso_apply(p);                            // (ramped, as a key)
+}
 void sc_preamp_reset(sc_preamp *p, int hpf)
 {
     p->held = p->latch = 0; p->solo = SC_ISO_BANDS;

@@ -24,6 +24,9 @@
 enum { SC_SCRUB_NONE, SC_SCRUB_BACK, SC_SCRUB_REWIND };
 #define SC_SCRUB_BEATS_DEF  2u      // a REWIND's hold when the command gives none (arg 0)
 #define SC_SCRUB_BEATS_MAX  8u
+#define SC_SCRUB_OPEN       127u    // a REWIND's beats: held till the player lets go (SEL's PULL-UP; sc_hold_in.let_go)
+#define SC_SCRUB_OPEN_TICKS 0xFFFFu // ...its tick count: none (the let-go, or the cap)
+#define SC_SCRUB_OPEN_CAP_MS 20000u // ...its wall-clock ceiling (never held for ever)
 #define SC_SCRUB_REFRESH_MS 1000u   // the held press repeated well inside the TG's ~2 s hold timeout (AVRCP 1.6 4.6.1)
 #define SC_SCRUB_CAP_MS     6000u   // a hold's wall-clock ceiling...
 #define SC_SCRUB_CAP_PAD_MS 250u    // ...else twice its length at the clock's tempo, plus this
@@ -38,6 +41,7 @@ typedef struct {
 } sc_scrub;
 static inline uint32_t sc_scrub_ticks(uint32_t beats)
 {
+    if (beats == SC_SCRUB_OPEN) return SC_SCRUB_OPEN_TICKS;
     return (beats ? beats > SC_SCRUB_BEATS_MAX ? SC_SCRUB_BEATS_MAX : beats : SC_SCRUB_BEATS_DEF) * SC_PPQN;
 }
 static inline int sc_scrub_try(sc_scrub *s, uint8_t why, uint8_t kind, uint32_t beats)
@@ -53,11 +57,12 @@ static inline void sc_scrub_cancel(sc_scrub *s) { s->cancel = s->cancel + 1u; }
 
 // ---- the main loop's hold ----
 enum { SC_HOLD_IDLE, SC_HOLD_ON, SC_HOLD_TAIL };
-enum { SC_REL_TICKS, SC_REL_CANCEL, SC_REL_LINK, SC_REL_CAP, SC_REL_NREASONS };
+enum { SC_REL_TICKS, SC_REL_CANCEL, SC_REL_LINK, SC_REL_CAP, SC_REL_LETGO, SC_REL_NREASONS };
 enum { SC_ACT_NONE, SC_ACT_BACK, SC_ACT_PRESS, SC_ACT_REFRESH, SC_ACT_RELEASE };
 typedef struct {
     uint32_t ms, tick, bpm_x100;    // the main loop's time, the engine clock's tick and tempo
     uint8_t  bt;                    // the link up and Bluetooth still the source (USB audio in not taken over)
+    uint8_t  let_go;                // the player's button up (an open hold's end: SC_SCRUB_OPEN)
 } sc_hold_in;
 typedef struct {
     uint32_t seen, seen_cancel;     // the last request / cancel taken
@@ -85,7 +90,8 @@ static inline uint8_t sc_hold_step(sc_hold *h, uint32_t req, uint32_t cancel, co
     if (h->st == SC_HOLD_ON) {
         if (cancelled) return sc_hold_release(h, in, SC_REL_CANCEL);
         if (!in->bt) return sc_hold_release(h, in, SC_REL_LINK);
-        if (in->tick - h->t0 >= h->ticks) return sc_hold_release(h, in, SC_REL_TICKS);
+        if (h->ticks == SC_SCRUB_OPEN_TICKS) { if (in->let_go) return sc_hold_release(h, in, SC_REL_LETGO); }   // open: till let go
+        else if (in->tick - h->t0 >= h->ticks) return sc_hold_release(h, in, SC_REL_TICKS);
         if (in->ms - h->ms0 >= h->cap_ms) return sc_hold_release(h, in, SC_REL_CAP);
         if (in->ms - h->last_ms >= SC_SCRUB_REFRESH_MS) { h->last_ms = in->ms; h->refreshes++; return SC_ACT_REFRESH; }
     }
@@ -98,14 +104,17 @@ static inline uint8_t sc_hold_step(sc_hold *h, uint32_t req, uint32_t cancel, co
     if ((req >> 16 & 0xFFu) != SC_SCRUB_REWIND) return SC_ACT_NONE;
     h->st = SC_HOLD_ON; h->presses++;
     h->ticks = req & 0xFFFFu; h->t0 = in->tick; h->ms0 = h->last_ms = in->ms;
-    h->cap_ms = 2u * sc_hold_ms(h->ticks, in->bpm_x100) + SC_SCRUB_CAP_PAD_MS;
-    if (h->cap_ms > SC_SCRUB_CAP_MS) h->cap_ms = SC_SCRUB_CAP_MS;
+    if (h->ticks == SC_SCRUB_OPEN_TICKS) h->cap_ms = SC_SCRUB_OPEN_CAP_MS;
+    else {
+        h->cap_ms = 2u * sc_hold_ms(h->ticks, in->bpm_x100) + SC_SCRUB_CAP_PAD_MS;
+        if (h->cap_ms > SC_SCRUB_CAP_MS) h->cap_ms = SC_SCRUB_CAP_MS;
+    }
     return SC_ACT_PRESS;
 }
 static inline void sc_hold_refused(sc_hold *h) { h->st = SC_HOLD_IDLE; h->presses--; }   // nothing pressed: nothing to release
 // the hold, + 1 beat after a release on its count or the cap; none after a cancel or the link / source gone
 static inline int sc_hold_duck(const sc_hold *h)
 {
-    return h->st == SC_HOLD_ON || (h->st == SC_HOLD_TAIL && (h->why == SC_REL_TICKS || h->why == SC_REL_CAP));
+    return h->st == SC_HOLD_ON || (h->st == SC_HOLD_TAIL && (h->why == SC_REL_TICKS || h->why == SC_REL_CAP || h->why == SC_REL_LETGO));
 }
 #endif

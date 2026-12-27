@@ -1685,6 +1685,142 @@ static void tune_run(sc_engine *e, int16_t *out, uint32_t blocks, int feed)
 {
     for (uint32_t i = 0; i < blocks; i++) { if (feed) bt_feed(e->bt, SC_BLOCK); sc_engine_render(e, out, SC_BLOCK); }
 }
+static void ho_cmd(sc_midi_router *r, const sc_engine *e, uint8_t cmd);
+// ---- TUBBY DROP: the gesture's read (gesture.h) and the engine's gate, hold and restore (tubby.h) ----
+static void td_kills(sc_midi_router *r, sc_engine *e, int16_t *out, uint8_t v, uint32_t gap_blocks)   // SUB..TOPS, a gap apart
+{
+    for (uint8_t b = 0; b < 4u; b++) {
+        sc_midi_ingress(r, SC_PORT_USB, e->clock.tick, 0xB9, (uint8_t)(SC_CC_ISO_SUB + b), v);
+        tune_run(e, out, gap_blocks ? gap_blocks : 1u, e->bt != 0);
+    }
+}
+static void test_tubby_gest(void)
+{
+    sc_gest g; sc_gest_hit h;
+    sc_gest_init(&g); sc_gest_echo(&g, 400, 16000);   // a long, intense echo already set
+    int ok = sc_gest_cc(&g, SC_CC_ISO_SUB, 127, 1000, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_DROPOUT;
+    sc_gest_cc(&g, SC_CC_ISO_BASS, 127, 1500, 0); sc_gest_cc(&g, SC_CC_ISO_MIDS, 127, 2200, 0);
+    ok &= !sc_gest_tdrop_req(&g);
+    sc_gest_cc(&g, SC_CC_ISO_TOPS, 127, 2900, 0);
+    CHECK("tdrop: the four kills inside 2 s, the echo long: asked (the first kill still its own DROP-OUT)", ok && sc_gest_tdrop_req(&g) && !sc_gest_tdrop_req(&g));
+    for (uint8_t b = 0; b < 4u; b++) sc_gest_cc(&g, (uint8_t)(SC_CC_ISO_SUB + b), 0, 4000u + b, 0);
+    for (uint8_t b = 0; b < 4u; b++) sc_gest_cc(&g, (uint8_t)(SC_CC_ISO_SUB + b), 127, 10000u + 700u * b, 0);   /* 2.1 s */
+    CHECK("tdrop: the four kills over 2.1 s: not asked", !sc_gest_tdrop_req(&g) && g.td_kill == 15u);
+    for (uint8_t b = 0; b < 4u; b++) sc_gest_cc(&g, (uint8_t)(SC_CC_ISO_SUB + b), 0, 13000u + b, 0);
+    sc_gest_echo(&g, 400, 9000);          /* INTENSITY under CHOP THROW's 80 */
+    for (uint8_t b = 0; b < 4u; b++) sc_gest_cc(&g, (uint8_t)(SC_CC_ISO_SUB + b), 127, 20000u + 300u * b, 0);
+    CHECK("tdrop: inside 2 s with no long delay set: not asked (plain DROP-OUTs)", !sc_gest_tdrop_req(&g));
+    sc_gest_init(&g);
+    CHECK("tdrop: lands as a KING TUBBY combo, its callout TUBBY", sc_gest_special(&g, SC_GM_TUBBY_DROP, 5000, 0) && sc_gest_take(&g, &h)
+          && h.move == SC_GM_TUBBY_DROP && h.combo && !strcmp(sc_gest_name(SC_GM_TUBBY_DROP), "TUBBY DROP")
+          && sc_gest_callout(SC_GM_TUBBY_DROP) == SC_CALL_TUBBY);
+}
+static void test_tubby(void)
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2);
+    sc_event n = { 0, SC_EV_NOTE_ON, 0, SC_PORT_LOCAL, 48, 110, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &n);
+    CC10X(SC_CC_ECHO_SEND, 127); CC10X(SC_CC_ECHO_RATE, 0); CC10X(SC_CC_ECHO_HEADS, 127); CC10X(SC_CC_ECHO_FB, 20);
+    CC10X(SC_CC_ISO_SUB + 1, 127); CC10X(SC_CC_ISO_SUB + 1, 0);   /* (a band killed and opened: the strip's "before" all open) */
+    tune_run(&e, out, 200, 0);
+    td_kills(&r, &e, out, 127, 40);
+    ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 0);
+    CHECK("tubby: no long delay already set: refused, the kills left in (plain DROP-OUTs)", !e.tubby.on && e.tubby.why == SC_TUBBY_NO_ECHO
+          && e.pre.kill == 15u && e.tubby.fires == 0);
+    td_kills(&r, &e, out, 0, 1);
+    CC10X(SC_CC_ECHO_FB, 110); tune_run(&e, out, 20, 0);
+    const int16_t l1 = e.pre.lvl[1];
+    td_kills(&r, &e, out, 127, 40);
+    ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 0);
+    CHECK("tubby: the four kills with the long delay set: TUBBY DROP, PUSH on, the strip held", e.tubby.on && e.tubby.fires == 1
+          && e.echo.push && e.pre.kill == 15u && !e.tubby.vol);
+    tune_run(&e, out, 200, 0);
+    int32_t ret = 0; for (uint32_t i = 0; i < SC_BLOCK; i++) ret |= e.fx_ret[i];
+    CHECK("tubby: the dry gone, the echo's tail ringing", e.tubby.on && ret);
+    for (int i = 0; i < 4000 && e.tubby.on; i++) tune_run(&e, out, 1, 0);
+    CHECK("tubby: a bar on, put back: the kills open, PUSH off as before, the EQ kept", !e.tubby.on && e.tubby.ends[SC_TUBBY_END_TAIL] == 1
+          && e.pre.kill == 0 && e.pre.held == 0 && !e.echo.push && e.pre.lvl[1] == l1
+          && e.clock.tick - e.tubby.t0 >= SC_TUBBY_TICKS && e.clock.tick - e.tubby.t0 <= SC_TUBBY_TICKS + 1u);
+    td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 0);
+    CHECK("tubby: again inside its cooldown (HOME): refused", !e.tubby.on && e.tubby.why == SC_TUBBY_TAKEN);
+    td_kills(&r, &e, out, 0, 1); tune_run(&e, out, 4u * 44100u / SC_BLOCK, 0);
+    td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 0);
+    CHECK("tubby: past it: taken", e.tubby.on && e.tubby.fires == 2);
+    sc_midi_ingress(&r, SC_PORT_USB, e.clock.tick, 0xB9, SC_CC_ISO_MIDS, 0); tune_run(&e, out, 2, 0);
+    CHECK("tubby: a band opened by the player: over early, PUSH back, the player's other kills kept",
+          !e.tubby.on && e.tubby.ends[SC_TUBBY_END_OPENED] == 1 && !e.echo.push && e.pre.kill == 0x0Bu);
+    td_kills(&r, &e, out, 0, 1); tune_run(&e, out, 4u * 44100u / SC_BLOCK, 0);
+    CC10X(SC_CC_ECHO_PUSH, 127); tune_run(&e, out, 2, 0);   /* PUSH already held: put back on */
+    td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 0);
+    const int on3 = e.tubby.on;
+    sc_event pu = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_REWIND, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &pu); tune_run(&e, out, 2, 0);
+    CHECK("tubby: a PULL-UP in it: let go at once, the kills open, PUSH as it was (held), no duck left", on3 && !e.tubby.on
+          && e.tubby.ends[SC_TUBBY_END_CANCEL] == 1 && e.pre.kill == 0 && e.echo.push && !e.scrub.duck);
+    CC10X(SC_CC_ECHO_PUSH, 0); tune_run(&e, out, 4u * 44100u / SC_BLOCK, 0);
+    sc_event lv = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_TUBBY, 0, SC_TRACK_GLOBAL };
+    CHECK("tubby: no kills in: refused", (sc_evq_push(&r.in, &lv), tune_run(&e, out, 2, 0), e.tubby.why == SC_TUBBY_NO_KILLS));
+}
+static void test_smoke(void)   // the smoke-out's engine half (SC_CLASH_SMOKE): the duck and the bong, the duck off
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
+    sc_event s1 = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 1, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &s1); tune_run(&e, out, 40, 0);
+    CHECK("smoke: the music ducked, the bong hit playing (4.26 s of it)", e.smk_duck && e.co_dry_duck.target == SC_CALL_DUCK_Q15
+          && !sc_sfx_quiet(&e.sfx) && e.sfx.slen == SC_SMOKE_BONG_MS * 8u);   /* (8 kHz) */
+    tune_run(&e, out, 4300u * 44100u / 1000u / SC_BLOCK, 0);
+    CHECK("smoke: the bong over, the duck held", sc_sfx_quiet(&e.sfx) && e.co_dry_duck.target == SC_CALL_DUCK_Q15);
+    sc_event s0 = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &s0); tune_run(&e, out, 400, 0);
+    CHECK("smoke: the music back (ramped to unity)", !e.smk_duck && e.co_dry_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_dry_duck));
+}
+static void test_tubby_clash(void)   // side A's volley on BT: once a volley; the DUBPLATE SLAM cuts it; a volley's end too
+{
+    static sc_midi_router r; static sc_engine e; static sc_btin b; static int16_t ring[2 * 4096]; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, SC_DUB_SEND_BYTES / 2); e.clash.cfg.chain = 1;
+    sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    CC10X(SC_CC_ECHO_SEND, 127); CC10X(SC_CC_ECHO_RATE, 0); CC10X(SC_CC_ECHO_HEADS, 127); CC10X(SC_CC_ECHO_FB, 110);
+    bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);
+    CC10X(SC_CC_CLASH_START, 127);
+    for (int i = 0; i < 20000 && e.clash.state != SC_CLASH_PLAYING; i++) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 200, 1);
+    td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 1);
+    const int on = e.tubby.on && e.tubby.vol == e.clash.round + 1u && e.clash.side == 0;
+    const uint32_t req = e.handoff.req, nx = e.slam_nexts;
+    ho_cmd(&r, &e, SC_CLASH_SLAM); tune_run(&e, out, 2, 1);
+    CHECK("tubby clash: side A's volley: taken; a DUBPLATE SLAM in it: let go at once, the kills open, one NEXT, the stream at full",
+          on && !e.tubby.on && e.tubby.ends[SC_TUBBY_END_CANCEL] == 1 && e.pre.kill == 0 && e.handoff.req == req + 1u
+          && e.slam_nexts == nx + 1u && b.duck.target == SC_Q15_ONE);
+    tune_run(&e, out, 40, 1);
+    CHECK("tubby clash: the NEXT sent once (AVRCP single-fire)", e.handoff.req == req + 1u);
+    td_kills(&r, &e, out, 0, 1); td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 1);
+    CHECK("tubby clash: again in the same volley: refused (once a volley)", !e.tubby.on && e.tubby.why == SC_TUBBY_TAKEN);
+    td_kills(&r, &e, out, 0, 1);
+    for (int i = 0; i < 200000 && e.clash.side == 0; i++) tune_run(&e, out, 1, 1);
+    for (int i = 0; i < 20000 && e.clash.state != SC_CLASH_PLAYING; i++) tune_run(&e, out, 1, 1);
+    td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 1);
+    CHECK("tubby clash: side B's volley: refused", !e.tubby.on && e.tubby.why == SC_TUBBY_GATE);
+    td_kills(&r, &e, out, 0, 1);
+    for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
+    td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 1);
+    CHECK("tubby clash: the judge (between volleys): refused", !e.tubby.on && e.tubby.why == SC_TUBBY_GATE);
+    td_kills(&r, &e, out, 0, 1);
+    ho_cmd(&r, &e, SC_CLASH_VERDICT);        /* (side A's round: the next pair's) */
+    for (int i = 0; i < 400000 && !(e.clash.side == 0 && e.clash.state == SC_CLASH_PLAYING); i++) tune_run(&e, out, 1, 1);
+    td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 1);
+    const int on2 = e.tubby.on; const uint32_t c0 = e.tubby.ends[SC_TUBBY_END_CANCEL];
+    for (int i = 0; i < 400000 && e.tubby.on; i++) { e.tubby.t0 = e.clock.tick; tune_run(&e, out, 1, 1); }   /* (held past its bar) */
+    CHECK("tubby clash: the next volley: taken again; held to the volley's end: cancelled there, put back, nothing left muted",
+          on2 && !e.tubby.on && e.tubby.ends[SC_TUBBY_END_CANCEL] == c0 + 1u && e.clash.side == 1 && e.pre.kill == 0);
+    for (int i = 0; i < 400000 && e.clash.state != SC_CLASH_JUDGE; i++) tune_run(&e, out, 1, 1);
+    ho_cmd(&r, &e, SC_CLASH_VERDICT);
+    for (int i = 0; i < 400000 && !(e.clash.side == 0 && e.clash.state == SC_CLASH_PLAYING); i++) tune_run(&e, out, 1, 1);
+    td_kills(&r, &e, out, 0, 1); td_kills(&r, &e, out, 127, 4); ho_cmd(&r, &e, SC_CLASH_TUBBY); tune_run(&e, out, 2, 1);
+    const int on4 = e.tubby.on;
+    CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 2, 1);
+    CHECK("tubby clash: ABORT (back to HOME) in it: put back, the kills open, not left on", on4 && !e.tubby.on && e.pre.kill == 0);
+}
 static void test_next_owed(void)   // hw 2026-12-23: a pull-up's duck on a volley boundary held its NEXT: the old tune played on
 {
     static sc_midi_router r; static sc_engine e; static sc_btin b; static int16_t ring[2 * 4096]; int16_t out[SC_BLOCK];
@@ -2036,7 +2172,34 @@ static void test_handoff(void)
 // ---- Clash mode v2 slice 3: BACK and the clock-gated REWIND hold (scrub.h) ----
 static uint8_t hstep(sc_hold *h, const sc_scrub *s, uint32_t ms, uint32_t tick, uint8_t bt)
 {
-    sc_hold_in in = { ms, tick, 12000u, bt }; return sc_hold_step(h, s->req, s->cancel, &in);   // 120 BPM: a tick 20.8 ms
+    sc_hold_in in = { ms, tick, 12000u, bt, 0 }; return sc_hold_step(h, s->req, s->cancel, &in);   // 120 BPM: a tick 20.8 ms
+}
+static void test_scrub_open(void)   // SEL's PULL-UP: an open REWIND, held till the player lets go (or the 20 s cap)
+{
+    sc_scrub s = { 0 }; sc_hold h = { 0 };
+    sc_hold_in in = { 100, 1000, 12000u, 1, 0 };
+    int ok = sc_scrub_ticks(SC_SCRUB_OPEN) == SC_SCRUB_OPEN_TICKS;
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, SC_SCRUB_OPEN);
+    ok &= sc_hold_step(&h, s.req, s.cancel, &in) == SC_ACT_PRESS && h.cap_ms == SC_SCRUB_OPEN_CAP_MS;
+    in.ms = 8100, in.tick = 1000 + 32u * SC_PPQN;   /* 8 s on, 32 beats: still held (past any beat count) */
+    { uint8_t a = sc_hold_step(&h, s.req, s.cancel, &in); ok &= (a == SC_ACT_REFRESH || a == SC_ACT_NONE) && h.st == SC_HOLD_ON; }
+    in.ms = 8200, in.let_go = 1;
+    ok &= sc_hold_step(&h, s.req, s.cancel, &in) == SC_ACT_RELEASE && h.why == SC_REL_LETGO && sc_hold_duck(&h);   /* + its beat's duck */
+    CHECK("scrub: an open REWIND (SEL's PULL-UP) holds past any beat count till let go, then its beat's duck", ok);
+    sc_hold h2 = { 0 }; sc_hold_in i2 = { 0, 0, 12000u, 1, 0 };
+    sc_scrub_try(&s, SC_HO_OK, SC_SCRUB_REWIND, SC_SCRUB_OPEN);
+    ok = sc_hold_step(&h2, s.req, s.cancel, &i2) == SC_ACT_PRESS;
+    for (i2.ms = 0; i2.ms <= SC_SCRUB_OPEN_CAP_MS && h2.st == SC_HOLD_ON; i2.ms += 500u) (void)sc_hold_step(&h2, s.req, s.cancel, &i2);
+    CHECK("scrub: an open REWIND never let go: released at its 20 s cap", ok && h2.st == SC_HOLD_TAIL && h2.why == SC_REL_CAP);
+}
+static void test_satan(void)   // SATAN'S SCRUB: the gesture side (the app times the 5 s hold)
+{
+    sc_gest g; sc_gest_hit h;
+    sc_gest_init(&g);
+    int ok = sc_gest_satan(&g, 20000u, 0) && sc_gest_take(&g, &h) && h.move == SC_GM_SATAN && h.combo && h.points > 0u;
+    CHECK("satan: lands as a combo, named, its callout", ok && !strcmp(sc_gest_name(SC_GM_SATAN), "SATAN'S SCRUB")
+          && sc_gest_callout(SC_GM_SATAN) == SC_CALL_BIG_TUNE && SC_GEST_SATAN_MS == 5000u);
+    CHECK("satan: again inside the combos' cooldown: not scored", !sc_gest_satan(&g, 21000u, 0));
 }
 static void test_scrub(void)
 {
@@ -3893,6 +4056,48 @@ static void test_chop_throw(void)
       CHECK("chop: ...a new round: scored again", chop(&g, SC_CC_ISO_MIDS, SC_CC_ISO_MIDS, 100000, 400, &h) && h.move == SC_GM_CHOP_THROW); }
 }
 
+// GLO GLOBAL CALLOUTS (SC_CLASH_CALL_MUTE): the callouts' robot voice and / or their SFX muted; READY (its phrase,
+// then the air horn) as each setting has it; nothing left: a no-op (no duck); the player's own voices untouched
+static void test_call_mute(void)
+{
+    static sc_midi_router r; static sc_engine e; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
+    sc_speech_test_table(sc_test_calls); tune_run(&e, out, 200, 0);
+#define MU(v) do { sc_event m_ = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_CALL_MUTE, (v), SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &m_); tune_run(&e, out, 2, 0); } while (0)
+#define SAY() do { sc_event c_ = { e.clock.tick, SC_EV_CALLOUT, 0, 0, SC_CALL_READY, 1, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &c_); } while (0)
+    uint32_t said, sfx, n; int talked, duck;
+#define RUN() do { said = e.co_said; sfx = e.co_sfx; talked = duck = 0; SAY(); \
+        for (n = 0; n < 60000u && (e.co_id || !sc_speech_quiet(&e.speech) || !sc_sfx_quiet(&e.cue_sfx) || e.co_then || n < 2000u); n++) { \
+            tune_run(&e, out, 1, 0); talked |= !sc_speech_quiet(&e.speech); duck |= e.co_dry_duck.target != SC_Q15_ONE; } \
+        tune_run(&e, out, 3000, 0); } while (0)
+    MU(SC_CALL_MUTE_ROBOT); RUN();
+    CHECK("call mute: ROBOT OFF: READY is the air horn alone (no words)", !talked && e.co_sfx == sfx + 1u && e.co_said == said + 1u);
+    MU(SC_CALL_MUTE_SFX); RUN();
+    CHECK("call mute: SFX OFF: READY is its words alone (no horn after)", talked && e.co_sfx == sfx && e.co_said == said + 1u);
+    MU(SC_CALL_MUTE_ROBOT | SC_CALL_MUTE_SFX); RUN();
+    CHECK("call mute: BOTH OFF: a no-op (nothing said, nothing played, no duck)", !talked && !duck && e.co_sfx == sfx && e.co_said == said);
+    MU(0); RUN();
+    CHECK("call mute: ON: READY's words, then the horn", talked && e.co_sfx == sfx + 1u && e.co_said == said + 1u);
+#define VOL(v) do { sc_event v_ = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_CALL_VOL, (v), SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &v_); tune_run(&e, out, 40, 0); } while (0)
+    VOL(5);
+    CHECK("call vol: 5 of 10: a quarter's gain (squared), ramped there", e.call_vol == 5u && sc_ramp_done(&e.co_vol)
+          && sc_ramp_gain(&e.co_vol) == (int16_t)((uint32_t)SC_Q15_ONE * 25u / 100u));
+    RUN();
+    CHECK("call vol: 5: READY still plays (its words, the horn)", talked && e.co_sfx == sfx + 1u && e.co_said == said + 1u);
+    VOL(0); RUN();
+    CHECK("call vol: 0: a no-op (nothing said, nothing played, no duck)", !talked && !duck && e.co_sfx == sfx && e.co_said == said);
+    VOL(SC_CALL_VOL_MAX);
+    CHECK("call vol: 10: unity (the level as tuned)", sc_ramp_gain(&e.co_vol) == SC_Q15_ONE);
+#undef VOL
+    MU(SC_CALL_MUTE_ROBOT | SC_CALL_MUTE_SFX);
+    sc_event sm = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 1, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &sm); tune_run(&e, out, 4, 0);
+    CHECK("call mute: BOTH OFF leaves the rest alone (the smoke-out's bong still plays)", !sc_sfx_quiet(&e.sfx) && e.smk_duck);
+#undef MU
+#undef SAY
+#undef RUN
+    sc_speech_test_table(0);
+}
 // Speech callouts (speech_cfg.h; the fixture's hand-made clips, run_tests.sh SC_SPEECH_HDR): the queue (one pending,
 // on the beat, the cooldown, no repeat unless forced), held through a pull-up, BT ducked as the groove, ABORT / panic
 static void test_callouts(void)
@@ -3986,15 +4191,18 @@ static void test_callouts(void)
           && !sc_gest_callout(SC_GM_DROPOUT) && !sc_gest_callout(SC_GM_PULL_UP) && !sc_gest_callout(SC_GM_N));
     {   /* cues: a callout's variants are its phrases and its sfx (engine.c CUES), one at random, never twice running */
         UNTIL(sc_speech_quiet(&e.speech), 4000u); tune_run(&e, out, 100, 1);
-        uint32_t last = 0, seen = 0; int twice = 0;
-        for (int i = 0; i < 8; i++) {
+        uint32_t last = 0, seen = 0; int twice = 0, sir_dry = 1;
+        for (int i = 0; i < 24; i++) {
             CO(SC_CALL_WHEEL, 1);
-            UNTIL(!sc_speech_quiet(&e.speech) || !sc_sfx_quiet(&e.cue_sfx), 8000u);
-            const uint32_t k = sc_sfx_quiet(&e.cue_sfx) ? 1u : 2u;   /* 1 its line, 2 the horn */
-            twice |= k == last; last = k; seen |= k;
-            UNTIL(sc_speech_quiet(&e.speech) && sc_sfx_quiet(&e.cue_sfx), 40000u); tune_run(&e, out, 60, 1);
+            UNTIL(!sc_speech_quiet(&e.speech) || !sc_sfx_quiet(&e.cue_sfx) || !sc_siren_quiet(&e.cue_siren), 8000u);
+            const uint32_t k = e.co_vlast[SC_CALL_WHEEL];   /* 1 its line, 2 the horn, 3 CLASSIC, 4 AIR HORN (sirens) */
+            if (k >= 3u) { tune_run(&e, out, 20, 1); sir_dry &= sc_ramp_gain(&e.co_dry_duck) == SC_CALL_DUCK_Q15 && e.dsiren.stage == SC_SIREN_IDLE; }
+            twice |= k == last; last = k; seen |= 1u << k;
+            UNTIL(sc_speech_quiet(&e.speech) && sc_sfx_quiet(&e.cue_sfx) && sc_siren_quiet(&e.cue_siren), 40000u); tune_run(&e, out, 60, 1);
         }
-        CHECK("cue: WHEEL plays its line or the air horn, at random, never the same twice running", !twice && seen == 3u);
+        CHECK("cue: WHEEL plays its line, the air horn or a siren preset, at random, never the same twice running", !twice && seen == 0x1Eu);
+        CHECK("cue: a siren preset: its own voice (the player's siren untouched), the dry music ducked, let go on its time",
+              sir_dry && sc_siren_quiet(&e.cue_siren) && !e.co_sir_n);
         /* READY: its phrase, then (THEN) the horn; the mix ducked through both, the gap too, back to unity after */
         CO(SC_CALL_READY, 1); UNTIL(!sc_speech_quiet(&e.speech), 8000u);
         const uint32_t f0 = e.co_sfx; int up = 0;
@@ -4035,7 +4243,7 @@ int main(void)
     test_guard(); test_siren(); test_siren_shots(); test_siren_sync(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_duck();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck();
     test_preamp();
     test_echo();
     test_reverb();

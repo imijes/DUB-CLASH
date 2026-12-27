@@ -10,8 +10,12 @@ DUB CLASH is MPL-2.0. These are the parts it is built on, and their authors.
 ## Samples
 
 - **The pull-up's record backspin** (`app/engine/backspin_pcm.h`): "backspin" by il112 on Freesound
-  (<https://freesound.org/s/182316/>), CC0 1.0. Cut to 0.755 s, 16 kHz mono, signed 8-bit by a local script (not
-  committed), played from flash by `app/engine/sfx.c`'s one-shot voice.
+  (<https://freesound.org/s/182316/>), CC0 1.0. Cut to 0.755 s, low-passed, 8 kHz mono, signed 8-bit by a local
+  script (not committed), played from flash by `app/engine/sfx.c`'s one-shot voice.
+- **The smoke-out's bong hit** (`app/engine/bong_pcm.h`): "Bong Hit" by OnionEye on Freesound
+  (<https://freesound.org/s/176748/>), licensed under CC BY 3.0 (<https://creativecommons.org/licenses/by/3.0/>).
+  Changed: trimmed to 4.26 s, low-passed, 8 kHz mono, signed 8-bit by a local script (not committed), played from
+  flash by `app/engine/sfx.c`'s one-shot voice.
 - The DUBPLATE SLAM, the air horn, the ricochet and the busy tone are synthesized by `app/engine/sfx.c`: no samples.
 
 ## Artwork
@@ -24,6 +28,9 @@ DUB CLASH is MPL-2.0. These are the parts it is built on, and their authors.
   boot screen; `app/ui/home_art.h`): generated with PixelLab for DUB CLASH by imijes, then cropped, mapped to the
   stage's palette and deflate-packed by a local script (not committed, nor are the source images). The deflate
   decoder (`app/engine/inflate.c`) is DUB CLASH's own, written from RFC 1951.
+- **The HOME <-> CLASH smoke-out's puff** (`app/ui/smoke_art.h`): made with PixelLab's VFX workbench for DUB CLASH by
+  imijes ("DUB CLASH smoke-out puff": its smoke_puff part), then packed to 2 bits a pixel by a local script (not
+  committed). The smoke laid over the screen (`app/app.c` smk_*) is DUB CLASH's own.
 
 ## The Clash stage's camera (`app/ui/art.h`)
 

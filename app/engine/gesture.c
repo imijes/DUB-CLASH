@@ -52,6 +52,8 @@ static const struct { const char *name, *tag; uint8_t block; uint16_t base; } MO
     {"BLACK ARK SWELL", "LEE PERRY", SC_GB_THROW, 700},   {"HALF-TIME ANCHOR", "STEPPERS", SC_GB_WARP, 800},
     {"BERLIN DUB CLOUD", "DUB TECHNO", SC_GB_RESET, 900}, {"ONE-DROP HAMMER", "SOUND SYSTEM", SC_GB_RESET, 800},
     {"CHOP THROW", "DUB WISE", SC_GB_THROW, 700},         {"SIREN CHOP", "SOUND SYSTEM", SC_GB_RESET, 700},
+    {"SATAN'S SCRUB", "SOUND SYSTEM", SC_GB_RESET, 900},
+    {"TUBBY DROP", "KING TUBBY", SC_GB_TAKEAWAY, 900},
 };
 // The catalog (gesture.h SC_GT_N): name, block | status << 2, the target phase (SC_GP_*, 0 sustained)
 #define TK SC_GB_TAKEAWAY
@@ -162,7 +164,7 @@ static const uint8_t CALLOUT[SC_GM_N] = {
     [SC_GM_VERSION] = SC_CALL_BIG_TUNE, [SC_GM_DEAD_AIR] = SC_CALL_BIG_TUNE, [SC_GM_TUBBY_QA] = SC_CALL_BIG_TUNE,
     [SC_GM_METRIC_FLIP] = SC_CALL_BIG_TUNE, [SC_GM_ARK_SWELL] = SC_CALL_BIG_TUNE, [SC_GM_HALF_TIME] = SC_CALL_BIG_TUNE,
     [SC_GM_BERLIN] = SC_CALL_BIG_TUNE, [SC_GM_ONE_DROP] = SC_CALL_BIG_TUNE, [SC_GM_CHOP_THROW] = SC_CALL_CHOP_THROW,
-    [SC_GM_SIREN_CHOP] = SC_CALL_SIREN_CHOP };
+    [SC_GM_SIREN_CHOP] = SC_CALL_SIREN_CHOP, [SC_GM_SATAN] = SC_CALL_BIG_TUNE, [SC_GM_TUBBY_DROP] = SC_CALL_TUBBY };
 uint8_t sc_gest_callout(uint8_t m) { return m < SC_GM_N ? CALLOUT[m] : 0u; }
 uint8_t sc_gest_block(uint8_t m) { return MOVE[m < SC_GM_N ? m : 0].block; }
 const char *sc_gest_tech_name(uint8_t t) { return TECH[t <= SC_GT_N ? t : 0].name; }
@@ -315,6 +317,7 @@ static int land(sc_gest *g, uint8_t move, uint8_t tick, uint8_t beat, uint32_t m
 }
 
 static int slot_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick);
+static void tdrop_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms);
 int sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
 {
     if (cc == SC_CC_SIREN_DOWN || cc == SC_CC_SIREN_UP) {   // SIREN CHOP's switches (no move of their own)
@@ -322,6 +325,7 @@ int sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
         g->sman = (uint8_t)(v >= 64u ? g->sman | b : g->sman & ~b);
         return 0;
     }
+    if (cc >= SC_CC_ISO_SUB && cc <= SC_CC_ISO_TOPS) tdrop_cc(g, cc, v, ms);   // (the DROP-OUT read on, unchanged)
     if (cc == SC_CC_DSIREN && siren_tap(g, v, ms, tick) && combo_ok(g, SC_GM_SIREN_CHOP, ms ? ms : 1u)) {
         uint32_t i;                                  // the run's last tap: the combo, in place of its stab
         for (i = 0; i < SC_GEST_SLOTS && SLOT[i].cc != cc; i++) {}
@@ -332,6 +336,25 @@ int sc_gest_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
     return slot_cc(g, cc, v, ms, tick);
 }
 void sc_gest_siren(sc_gest *g, uint8_t mask) { g->smask = mask & 3u; }
+int sc_gest_special(sc_gest *g, uint8_t move, uint32_t ms, uint8_t tick)   // landed now, on the beat it reaches
+{
+    if (move != SC_GM_SATAN && move != SC_GM_TUBBY_DROP) return 0;
+    g->cc = move == SC_GM_SATAN ? SC_CC_REWIND : SC_CC_ISO_TOPS;
+    return land_combo(g, move, tick, g->beat, ms);
+}
+int sc_gest_satan(sc_gest *g, uint32_t ms, uint8_t tick) { return sc_gest_special(g, SC_GM_SATAN, ms, tick); }
+static void tdrop_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms)   // TUBBY DROP's read of a kill key
+{
+    const uint8_t b = (uint8_t)(1u << (cc - SC_CC_ISO_SUB));
+    uint32_t i, first = ms;
+    if (v < 64u) { g->td_kill &= (uint8_t)~b; return; }
+    if (g->td_kill & b) return;                  // (held: not a new kill)
+    g->td_kill |= b; g->td_at[cc - SC_CC_ISO_SUB] = ms;
+    if (g->td_kill != 15u || !g->echo) return;   // (no long delay already set: the kills stay plain DROP-OUTs)
+    for (i = 0; i < 4u; i++) if (ms - g->td_at[i] > ms - first) first = g->td_at[i];
+    if (ms - first <= SC_GEST_TDROP_WIN_MS) g->td_req = 1;
+}
+int sc_gest_tdrop_req(sc_gest *g) { const int r = g->td_req; g->td_req = 0; return r; }
 
 static int slot_cc(sc_gest *g, uint8_t cc, uint8_t v, uint32_t ms, uint8_t tick)
 {

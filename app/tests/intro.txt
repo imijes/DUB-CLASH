@@ -24,7 +24,13 @@ expect intro_ph 6
 shot intro-play.png
 wait 1500
 expect sc_audible 1
-wait 7400
+# the opening credits over the theme (app.c cr_*): both lines in now, then drifted off before its last note
+expect credits 3
+shot intro-credits.png
+wait 2600
+expect intro_ph 6
+expect credits 0
+wait 4800
 expect intro_ph 7
 shot intro-iris.png
 wait 1300

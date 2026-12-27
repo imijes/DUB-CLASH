@@ -29,7 +29,23 @@ enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_RSVD3, SC_CLASH_VERDICT
        SC_CLASH_SLAM,
        // the NPC swap's NEXT (2 V 1, 3 V 1): side B's round-end NEXT held (next_held) till the stage has swapped its
        // NPC; this sends it (side A's start sends it anyway). The engine handles it
-       SC_CLASH_NEXT_NOW };
+       SC_CLASH_NEXT_NOW,
+       // TUBBY DROP (tubby.h): the four kills in and the echo long (the gesture's read, gesture.h): the strip held a bar
+       // on the ringing tape, then the kills, EQ and PUSH put back; once a volley, side A's (or HOME's). The engine's
+       SC_CLASH_TUBBY,
+       // the HOME <-> CLASH smoke-out (app.c smk_*): d2 1 the music ducked and the bong hit played (bong_pcm.h), 0 the music
+       // back. The engine's
+       SC_CLASH_SMOKE,
+       // GLO GLOBAL CALLOUTS (app.c settings_t.call_mute): d2 SC_CALL_MUTE_* bits, the callouts' robot voice and / or
+       // their SFX (the cue's sfx and siren presets, its THEN) muted; only the callouts: no synth voice, sample or trick
+       // sound the player plays. A callout left with nothing to play is a no-op (no duck). The engine's
+       SC_CLASH_CALL_MUTE,
+       // GLO GLOBAL K4 CALLOUT VOLUME: d2 0..SC_CALL_VOL_MAX, the callouts' robot voice and SFX together (squared:
+       // SC_CALL_VOL_MAX unity, the level as tuned; 0 none, a callout a no-op). The engine's
+       SC_CLASH_CALL_VOL };
+#define SC_CALL_VOL_MAX 10u
+#define SC_CALL_MUTE_ROBOT 1u
+#define SC_CALL_MUTE_SFX   2u
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_ROUND_END = 8u };
 #define SC_CLASH_BAR 96u           // a 4/4 bar in ticks (SC_PPQN 24): chained volleys start on multiples of it

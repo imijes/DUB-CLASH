@@ -1,0 +1,45 @@
+# TUBBY DROP (gesture.h's read, tubby.h's hold): in HOME, the echo set long and intense first, then SUB, BASS, MIDS and
+# TOPS killed inside 2 s (MIDI CC 20-23 on the one-shots' channel; sc_pop: the move up, 26 TUBBY DROP): the engine strips to the ringing tape a bar, the combo
+# scored, then the kills put back (nothing left muted). Without the long delay: four plain DROP-OUTs
+wait 600
+expect sc_home 1
+midi B9 1A 7F
+midi B9 1B 00
+midi B9 1D 7F
+midi B9 1C 14
+wait 200
+midi B9 14 7F
+wait 300
+midi B9 15 7F
+wait 300
+midi B9 16 7F
+wait 300
+midi B9 17 7F
+wait 100
+expect tubby_fires 0
+expect sc_iso_kill 15
+expect sc_pop 1
+midi B9 14 00
+midi B9 15 00
+midi B9 16 00
+midi B9 17 00
+wait 100
+expect sc_iso_kill 0
+# the long delay set: the four kills, TUBBY DROP
+midi B9 1C 6E
+wait 200
+midi B9 14 7F
+wait 300
+midi B9 15 7F
+wait 300
+midi B9 16 7F
+wait 300
+midi B9 17 7F
+wait 100
+expect tubby_fires 1
+expect tubby_on 1
+expect sc_pop 26
+# a bar at 120 BPM (2 s): put back, the kills open
+wait 2200
+expect tubby_on 0
+expect sc_iso_kill 0

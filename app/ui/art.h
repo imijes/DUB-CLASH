@@ -621,7 +621,9 @@ enum { SC_ART_HOLD_NONE, SC_ART_HOLD_WIDE, SC_ART_HOLD_P1, SC_ART_HOLD_FACE };  
                                      // on it (a combo); FACE + i: the clash's winner, close up
 static inline uint32_t sc_art_cam_want(const sc_art_cam *c, uint32_t side, uint32_t hold)
 {   // side: 0 A (wide), 1 B (the crew), 2 + i: B with NPC i dubbing (the camera on it)
-    return c->fade ? SC_ART_SHOT_KO + c->fade - 1u : hold >= SC_ART_HOLD_FACE ? SC_ART_SHOT_FACE + hold - SC_ART_HOLD_FACE
+    return hold >= SC_ART_HOLD_FACE ? SC_ART_SHOT_FACE + hold - SC_ART_HOLD_FACE   // (the winner's face first: a
+                                                                                 // knock-out fades off the shot)
+                   : c->fade ? SC_ART_SHOT_KO + c->fade - 1u
                    : hold == SC_ART_HOLD_P1 ? SC_ART_SHOT_P1
                    : hold || !side ? SC_ART_SHOT_WIDE : side >= 2u ? SC_ART_SHOT_KO + side - 2u : SC_ART_SHOT_CREW;
 }
@@ -640,7 +642,8 @@ static inline uint32_t sc_art_cam_tick(sc_art_cam *c, uint32_t side, uint32_t wi
         c->from = c->to = (uint8_t)sc_art_cam_want(c, side, 0);
         return SC_ART_CAM_FRAME;
     }
-    if (!c->fade && !hold && wins_a > c->wins) {   // side B lost a round: the next one standing goes
+    if (!c->fade && (!hold || hold >= SC_ART_HOLD_FACE) && wins_a > c->wins) {   // side B lost a round: the next one
+                                             // standing goes (under the winner's close-up too: off the shot)
         c->wins++;
         const uint32_t beaten = c->want_ko & ~c->ko & ((1u << SC_ART_PLAYER1) - 1u);   // the one who lost it, if told
         for (i = 0; i < SC_ART_PLAYER1 && (beaten ? !(beaten >> i & 1u) : (c->ko >> i & 1u)); i++) {}

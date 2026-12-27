@@ -150,6 +150,12 @@ EDIT leave it.
   computer or phone plays over USB goes through the preamp and FX like Bluetooth (no REWIND, NEXT or PLAY/STOP
   for it) and takes priority over Bluetooth. Off, USB audio in is not heard at all and Bluetooth stays the
   source; USB audio out still works, so you can record a dub session over USB while the music plays over Bluetooth.
+  K3 CALLOUTS: ON (the default), ROBOT OFF, SFX OFF or BOTH OFF. It mutes only the callouts that tricks and
+  combos (and the clash) set off: ROBOT OFF their robot voice, SFX OFF their sound effects (the air horn, the
+  ricochet, the siren presets). A callout left with nothing to play is skipped, music not ducked. The dub siren,
+  the melodica, the PULL-UP's backspin, the DUBPLATE SLAM and the smoke-out's bong hit are never muted by it.
+  K4 CALLOUT VOLUME: 0 to 10 (10, the default, is the level as tuned), the callouts' voice and SFX together; 0
+  skips them like BOTH OFF. Both are saved with SAVE.
 
 SAVE keeps all of them.
 
@@ -165,9 +171,15 @@ audio plays: the riddims, the synth, or a Bluetooth or USB stream that isn't sil
 below). SEQ goes straight to the clash page's stage view, and back. HOME goes back to the Home scene from any screen
 when no round is on. In a round, a tap does nothing, and holding HOME for a second aborts the clash.
 
-**Venues.** Each NPC has its own backdrop. A clash plays in front of its first NPC's; between clashes the clash page
-shows the venue of the last NPC you beat (kept through power-off), and at first NPC1's, the sound system in the
-sequoias. NPC2 plays in the cannabis field with the UFO; NPC3 plays on the original stage until its own is made.
+**The smoke-out.** Going between the Home scene and the clash page (SEQ, a HOME tap, or a HOME hold's abort) is a long
+bong hit: the music ducks under it, and the room slowly fills with smoke for the bong hit's 4.3 s. Then the smoke
+clears onto the new page, and the music
+comes back once it is drawn whole. SEQ and HOME wait while it runs.
+
+**Venues.** Each NPC has its own backdrop. A clash plays in front of its first NPC's. Between clashes, each time the
+clash page loads (under the smoke), it picks another venue at random, never the same one twice running, with that
+venue's NPC on the stage. NPC1 has the sound system in the sequoias, NPC2 the cannabis field with the UFO, and NPC3
+the original stage until its own is made.
 
 **The walk-up.** Entering the clash page, you hear the sound system from a distance: only the kick's sub comes
 through, with the bass, mids and tops dropped to barely audible (your EQ knobs keep their settings). Two seconds later
@@ -219,8 +231,12 @@ and VOLUME with the rest of the panel.
 rounds each: 10 rounds by default) at most. After the last song with an NPC still standing it asks CONTINUE? with a
 count from 9: PLAY plays as many songs again (your knock-outs kept, the VS bar back to 0); SEL, or the count running
 out, ends the clash. Your score at CONTINUE? and
-when a clash is won or ended counts toward the high score, shown at the top left of READY PLAYER 1 and kept through
+when a clash is won or ended counts toward the high score, shown centred at the top of READY PLAYER 1 and kept through
 power-off. An aborted clash (HOME held) never counts.
+
+**The FINAL card.** When a clash ends, the card names the overall winner ("WINS!", or DRAW), and the camera goes
+straight to the winner's face close up (the header and HUD going dark first) for the card's 10 s: Player1's if you
+won, the NPC's if it did. A last knock-out still happens, off the shot. On a draw the camera stays wide.
 
 **CHOP THROW (combo).** Kill MIDS (K3 on the kill page, or CC 22), let it through for a moment (SLAM BACK), then kill
 it again within 1.5 s (DROP-OUT), so a vocal chop gets caught in a long, repeating echo. It only counts while the
@@ -235,6 +251,19 @@ counts both kills, which must be at least 0.8 s apart (a DROP-OUT's cooldown).
 held, or a switch that bends nothing don't count. It scores 700 base points (SOUND SYSTEM, a RESET), takes the place
 of the last tap's SIREN STAB, says "SIREN CHOP" in receiver images, and follows the clash's rules: 3 a round, each
 worth less, and at most one every 4 s (the combos' cooldown).
+
+**TUBBY DROP (combo).** Set a long, intense echo first (delay 300 ms or more on the heads in use, INTENSITY 80 or
+more: CHOP THROW's threshold), then kill SUB, BASS, MIDS and TOPS (PREAMP MUTES K1-K4, or CC 20-23) with the four
+kills inside 2 s. The mix strips out to the ringing echo: PUSH comes on for a bar so the tail rings on, then the kills,
+the EQ levels and PUSH go back to how they were before the strip (nothing is left muted). Open a band yourself and it
+ends early (PUSH back, your other kills stay). Each kill still scores its own DROP-OUT. With no long echo set, or the
+kills spread over more than 2 s, they stay four plain DROP-OUTs. It scores 900 base points (KING TUBBY, a TAKEAWAY),
+says "TUBBY" in receiver images, and follows the clash's rules. In a clash it works only in your own volley (side A),
+once a volley, never in a reload or under live DAW MIDI; in HOME once every 4 s. A PULL-UP or a DUBPLATE SLAM during
+it, the volley's end, or leaving the clash cancels it at once and puts everything back (the slam's new tune lands at
+full level).
+(Cost: receiver image +1,048 B flash, +128 B RAM; plain image +1,560 B flash, +112 B RAM; `.ram_text` and the pool
+unchanged.)
 
 **The top row.** FX, SEL, ENV and LFO never change the screen. They only change what K1 to K4 control, and the
 header shows it: the knobs' bank on top (the FX page's name, PREAMP with the bands killed, or the siren's tone), SEL's deck
@@ -262,7 +291,10 @@ K1 to K3 turn the shown controls, over the clash page's knobs while a page is op
 engine's own value beside it, or the knob's value where the engine keeps none. Tap SEL to step through the deck
 tricks, PULL-UP and DUBPLATE SLAM, and hold SEL for half a second to fire the one shown.
 - **PULL-UP** (in a volley): a record's backspin plays, the Bluetooth tune rewinds, and the stream ducks for the
-  rewind, then comes back.
+  rewind, then comes back. Keep SEL held and the tune keeps rewinding until you let go (at most 20 s), then a beat
+  later the stream comes back.
+- **SATAN'S SCRUB (combo)**: keep SEL held on a PULL-UP for 5 s. It scores 900 base points (SOUND SYSTEM, a RESET),
+  says "BIG TUNE" in receiver images, and follows the clash's rules: 3 a round, each worth less, at most one every 4 s.
 - **DUBPLATE SLAM**: a needle crack and a low thump. In your own volley (side A) it cuts straight to the phone's next
   track, once a volley: the new tune plays on through side B's volley, and the round's end still moves on to the next
   song as usual. A pull-up in progress is let go, so the cut comes in at full level. Between volleys it asks for the
@@ -323,6 +355,11 @@ Bluetooth stream does.
 
 ## 9. Getting around, SAVE and the preset bank
 
+**The opening.** At power-on, Player1 walks into the redwoods and plays the theme on the melodica. While it plays,
+the credits run along the bottom: "a four2oh music production" slides in from the right, "github.com/imijes" slides
+in under it, and both drift off to the left before the theme's last note. Then the DUB CLASH title, READY PLAYER 1
+and PRESS ANY BUTTON. Any button skips ahead.
+
 **Pages.** The FM-1 starts on the Home scene. SEQ opens the clash page (the stage view) and goes back. HOME goes
 back to the Home scene from any screen when no round is on. In a round a HOME tap does nothing and a 1 s hold aborts
 the clash (back to the main page). SEQ in the middle of a round keeps the clash page: the screen says CLASH ON,
@@ -352,7 +389,13 @@ companion/ page instead; it holds no presets.
 ## 10. Callouts and SFX
 
 A cue (READY on SEQ into the clash page, a volley, a pull-up, a KO) picks at random from spoken phrases and SFX,
-sometimes a phrase then an SFX. READY is "READY PLAYER ONE", then the air horn.
+sometimes a phrase then an SFX. READY is "READY PLAYER ONE", then the air horn. The SFX include every dub siren
+preset, played on a siren of their own (yours keeps its settings and keeps playing):
+
+- the WHEEL: the air horn, CLASSIC or AIR HORN;
+- the other combos (BIG TUNE, SATAN'S SCRUB too): the air horn, WAIL, RAW WAIL or MACHINE GUN;
+- SLAM BACK (BOOM): the gunshot ricochet, RICOCHET, LASER or PEW PEW;
+- SIREN CHOP: TEST BEEP or HI-LO.
 
 - **Spoken callouts** play dry, over the whole mix, and the mix ducks while they talk. They wait while a NEXT is
   pending, so a duck is never taken for the end of a song.

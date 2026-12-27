@@ -34,7 +34,8 @@
                                           * BASS+ LEVEL 1..30, DRIVE 1..30, TUNE 120..400 Hz, KICK 0..10 (settings_t.bassp) */
 #define GLO_MIDI 3u                      /* ...MIDI: K1..K3 a live track's channel each (GLO_TRACK), K4 GROUP's */
 #define GLO_GLOBAL 4u                    /* ...GLOBAL: K1 BOOT TIPS ON / OFF (settings_t.tips_off), K2 USB AUDIO IN ON / OFF
-                                          * (settings_t.usb_off) */
+                                          * (settings_t.usb_off), K3 CALLOUTS ON / ROBOT OFF / SFX OFF / BOTH OFF
+                                          * (settings_t.call_mute), K4 CALLOUT VOLUME 0..10 (settings_t.call_vol10) */
 #define GLO_CHANS 3u                     /* (MIDI's track channels: the bass track is gone, v2-slim) */
 #define FX_PAGES 4u                      /* FX's subpages: ECHO, ECHO VOICE, REVERB, PHASER (the siren is LFO's; the HPFs PREAMP's) */
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
@@ -47,7 +48,8 @@ enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
-    uint8_t rsv_w;                       /* (was WAVE: the old synth's; 0 until used) */
+    uint8_t call_mute;                   /* GLO GLOBAL K3 CALLOUTS (CALL_*: the callouts' robot voice, their SFX muted; the
+                                          * byte that was WAVE's, a spare 0 in an older record: ON) */
     uint8_t ble_off;                     /* Bluetooth switched off (REC held); 0, the default: on */
     uint8_t chan[4];                     /* MIDI channel per track (SC_TRACK_*): 0..15, SC_CHAN_OFF, SC_CHAN_OMNI */
     uint8_t follow_chan, follow_track;   /* the follow channel (0..15 or SC_CHAN_OFF) and the track it plays */
@@ -88,6 +90,8 @@ typedef struct {
                                           * source); 0, the default (a spare 0 in an older record): ON, through the preamp + FX */
     uint8_t clash_bg;                    /* CLASH's backdrop between clashes: the last NPC beaten's (SC_ART_SPEAKER..MC; 0, the
                                           * default and a spare 0: NPC1's, the install's) (stage_bg_sync) */
+    uint8_t call_vol10;                  /* GLO GLOBAL K4 CALLOUT VOLUME (0..SC_CALL_VOL_MAX) XOR SC_CALL_VOL_MAX (the pad
+                                          * byte before hiscore: a spare 0 reads as 10, the level as tuned) */
     uint32_t hiscore;                    /* the high score: Player1's best clash total (the VS bar's, as a clash ended);
                                           * only ever raised (hi_score in RAM: a reset or a computer's record keeps it) (SCS8) */
 } settings_t;
@@ -120,6 +124,123 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/meter.h"
 #define SC_HOME_FLIP 0           /* 1: Player1 mirrored on HOME (art.h sc_art_mirror_x) */
 #include "ui/art.h"
+#include "ui/smoke_art.h"
+/* The HOME <-> CLASH smoke-out (ui/smoke_art.h: PixelLab's puff, 2x), a long bong hit: the music ducked and the bong
+ * played (engine SC_CLASH_SMOKE, bong_pcm.h), the room fills with smoke over the bong's length (puffs billowing in, a
+ * staggered start each, a fog thickening under them; its timeline SMK_IN_MS stretched to the sample's), then, the room
+ * full as the bong ends, the page swapped under the smoke (the CLASH venue picked then, unseen), the smoke clearing over SMK_OUT_MS (the puffs breaking up, the fog thinning), and
+ * the music back once the new scene is drawn whole and clean. It is laid over every strip the screen gets (smk_blit,
+ * every view's cv_blit): the scene under it keeps drawing, whole each frame (SMK_FRAME_MS). No pool, no buffer */
+#define SMK_IN_MS    800u
+#define SMK_HOLD_MS  150u
+#define SMK_OUT_MS   800u
+#define SMK_FRAME_MS 33u
+#define SMK_GROW_MS  70u                  /* a puff's growing frame (0..SMK_BIG), then held */
+#define SMK_GO_MS    80u                  /* ...a breaking-up frame (SMK_BIG+1 .. the last) */
+#define SMK_BIG      7u
+#define SMK_PUFFS    16u
+static struct { uint8_t on, ph, to, kind, paint, unduck; uint32_t t0, last, t, ph_t; } smk;
+enum { SMK_PH_IN, SMK_PH_OUT };
+#define SMK_BONG_MS SC_SMOKE_BONG_MS       /* the smoke-in: the bong hit's length (engine.h) */
+#ifdef PLAT_HOST
+static uint8_t smk_host;                  /* the host's scripts: off (a page at once), on by "smoke 1" (smoke.txt) */
+static uint8_t judge_host;                /* ...the judge's verdict set (0: by the scores, 1 Player1's, 2 the NPC's, 3 a draw) */
+static uint8_t bg_host;                   /* ...and the venue picked at random: off (NPC1's), on by "bgrand 1" (clashbg.txt) */
+#else
+static const uint8_t smk_host = 1, bg_host = 1;
+#endif
+static const struct { int16_t x, y; uint16_t in, out; } SMK_P[SMK_PUFFS] = {   /* centres on a 4 x 4 grid, jittered;
+                                          * each one's start into the smoke-out (ms) and into the clearing */
+    {28, 34, 0, 120}, {94, 22, 90, 300}, {150, 40, 30, 60}, {214, 26, 160, 240},
+    {40, 96, 120, 0}, {100, 86, 10, 180}, {166, 100, 200, 330}, {222, 90, 60, 90},
+    {22, 152, 70, 270}, {86, 160, 180, 30}, {148, 146, 40, 210}, {206, 158, 110, 360},
+    {44, 214, 220, 150}, {108, 222, 50, 0}, {170, 210, 140, 390}, {226, 220, 20, 120} };
+static const uint16_t SMK_C[4] = {0, (125 >> 3) << 11 | (121 >> 2) << 5 | (116 >> 3),
+                                  (179 >> 3) << 11 | (174 >> 2) << 5 | (166 >> 3), (230 >> 3) << 11 | (226 >> 2) << 5 | (218 >> 3)};
+/* Smoothed as HOME's, BOOT's and CLASH's moves are: every step a function of the time (no frame counted), eased
+ * (sc_art_ease: smoothstep), at whole pixels from the screen's own clock. A puff's frame is a position, Q8, cross-faded
+ * between its two nearest frames (no 370 ms steps on the bong's long timeline); it drifts up as the smoke builds,
+ * and spreads out from the screen's middle as it clears; the fog thickens and thins on the same curve */
+#define SMK_RISE   10                     /* a puff's drift up over the smoke-in, px */
+#define SMK_SPREAD 14                     /* ...and out from the middle as it clears, px */
+static int32_t smk_e(uint32_t t, uint32_t t0, uint32_t len)   /* eased 0..256 over [t0, t0 + len] */
+{
+    return t <= t0 ? 0 : t >= t0 + len ? 256 : sc_art_ease((int32_t)((t - t0) * 256u / len));
+}
+static uint32_t smk_fog(uint32_t t)       /* the fog's cover now, 0..256 */
+{
+    if (t < SMK_IN_MS) return (uint32_t)smk_e(t, 0, SMK_IN_MS);
+    if (t < SMK_IN_MS + SMK_HOLD_MS) return 256u;
+    return 256u - (uint32_t)smk_e(t, SMK_IN_MS + SMK_HOLD_MS, SMK_OUT_MS);
+}
+static int32_t smk_frame(uint32_t i, uint32_t t)   /* puff i's frame now, Q8 (-1: none) */
+{
+    if (t < SMK_IN_MS) {                  /* growing: frame 0 .. SMK_BIG, eased over its whole growth */
+        if (t < SMK_P[i].in) return -1;
+        return smk_e(t, SMK_P[i].in, SMK_BIG * SMK_GROW_MS) * (int32_t)SMK_BIG;
+    }
+    t -= SMK_IN_MS;
+    if (t < SMK_HOLD_MS + SMK_P[i].out) return (int32_t)SMK_BIG << 8;
+    const uint32_t f = ((SMK_BIG + 1u) << 8) + (t - SMK_HOLD_MS - SMK_P[i].out) * 256u / SMK_GO_MS;   /* breaking up */
+    return f < (SC_SMOKE_N - 1u) << 8 ? (int32_t)f : -1;
+}
+static void smk_at(uint32_t i, uint32_t t, int32_t *x, int32_t *y)   /* puff i's centre now (drifting) */
+{
+    const int32_t up = smk_e(t, 0, SMK_IN_MS + SMK_HOLD_MS + SMK_OUT_MS) * SMK_RISE >> 8;
+    const int32_t sp = t < SMK_IN_MS + SMK_HOLD_MS ? 0 : smk_e(t, SMK_IN_MS + SMK_HOLD_MS, SMK_OUT_MS) * SMK_SPREAD >> 8;
+    *x = SMK_P[i].x + ((SMK_P[i].x - 120) * sp / 120);
+    *y = SMK_P[i].y - up + ((SMK_P[i].y - 120) * sp / 120);
+}
+static uint16_t smk_mix(uint16_t c, uint16_t f, uint32_t a)   /* RGB565 c toward f by a / 256 */
+{
+    const int32_t r = (int32_t)(c >> 11), g = (int32_t)(c >> 5 & 63u), b = (int32_t)(c & 31u);
+    const int32_t R = (int32_t)(f >> 11), G = (int32_t)(f >> 5 & 63u), B = (int32_t)(f & 31u);
+    return (uint16_t)((r + ((R - r) * (int32_t)a >> 8)) << 11 | (g + ((G - g) * (int32_t)a >> 8)) << 5 | (b + ((B - b) * (int32_t)a >> 8)));
+}
+static uint16_t smk_lv(uint16_t c, uint32_t lv)   /* a puff's level over c: its rim see-through, its core solid */
+{
+    return !lv ? c : lv == 1u ? smk_mix(c, SMK_C[1], 110u) : lv == 2u ? smk_mix(c, SMK_C[2], 210u) : SMK_C[3];
+}
+static void smk_apply(uint32_t x0, uint32_t y0)   /* the smoke over the canvas strip about to go out at (x0, y0) */
+{
+    const uint32_t t = smk.t, a = smk_fog(t);
+    int32_t fq[SMK_PUFFS], px[SMK_PUFFS], py[SMK_PUFFS];
+    uint32_t i, x, y, n = 0;
+    uint8_t live[SMK_PUFFS];
+    for (i = 0; i < SMK_PUFFS; i++) {         /* the puffs this strip crosses */
+        fq[i] = smk_frame(i, t); smk_at(i, t, &px[i], &py[i]);
+        const int32_t top = py[i] - SC_SMOKE_H;
+        if (fq[i] >= 0 && top + 2 * SC_SMOKE_H > (int32_t)y0 && top < (int32_t)(y0 + cv_h)) live[n++] = (uint8_t)i;
+    }
+    if (!a && !n) return;
+    for (y = 0; y < cv_h; y++) {
+        const int32_t ay = (int32_t)(y0 + y);
+        uint16_t *row = cv_px + y * cv_w;
+        for (x = 0; x < cv_w; x++) {
+            const int32_t ax = (int32_t)(x0 + x);
+            uint32_t l0 = 0, l1 = 0, fr = 0, k = n;
+            while (k-- && !l0 && !l1) {       /* the last puff on top: its two nearest frames */
+                const uint32_t p = live[k];
+                int32_t u = (ax - (px[p] - SC_SMOKE_W)) >> 1;
+                const int32_t v = (ay - (py[p] - SC_SMOKE_H)) >> 1;
+                if (p & 1u) u = SC_SMOKE_W - 1 - u;   /* (every other one mirrored: no two alike side by side) */
+                if ((uint32_t)u < SC_SMOKE_W && (uint32_t)v < SC_SMOKE_H) {
+                    const uint32_t q = (uint32_t)v * SC_SMOKE_W + (uint32_t)u, f = (uint32_t)fq[p] >> 8;
+                    const uint32_t g = f + 1u < SC_SMOKE_N ? f + 1u : f;
+                    l0 = SC_SMOKE_PX[f * SC_SMOKE_FB + (q >> 2)] >> ((q & 3u) * 2u) & 3u;
+                    l1 = SC_SMOKE_PX[g * SC_SMOKE_FB + (q >> 2)] >> ((q & 3u) * 2u) & 3u;
+                    fr = (uint32_t)fq[p] & 255u;
+                }
+            }
+            uint16_t c = swap16(row[x]);
+            if (a) c = smk_mix(c, SMK_C[2], a);  /* the fog first, then a puff over it */
+            if (l0 || l1) c = l0 == l1 || !fr ? smk_lv(c, l0) : smk_mix(smk_lv(c, l0), smk_lv(c, l1), fr);   /* (cross-faded) */
+            row[x] = swap16(c);
+        }
+    }
+}
+static void smk_blit(uint32_t x, uint32_t y) { if (smk.on) smk_apply(x, y); cv_blit(x, y); }
+#define cv_blit smk_blit                  /* (every view's strips: the smoke over them while it runs) */
 _Static_assert(sizeof(settings_t) == SET_SCS7_BYTES + 4 && SET_SCS7_BYTES == SET_SCS6_BYTES && SET_SCS6_BYTES == SET_SCS5_BYTES + 4 && SET_SCS5_BYTES == SET_SCS4_BYTES + 4
                && SC_TRACK_COUNT == 4, "settings record SCS8: SCS2's 16 bytes, the knobs' 64, SPEAKER EQ's 8, the high score's 4");
 _Static_assert(sizeof(settings1_t) == SET_SCS1_BYTES, "settings record SCS1: 12 bytes (companion.txt)");
@@ -235,6 +356,11 @@ static void key_post(uint8_t type, int32_t note, uint32_t vel)   /* main loop on
 }
 /* Main loop: the router follows the saved channel settings (set.chan, set.follow_*), applied in the render (the
  * router's one writer, sc_midi_merge); a change fades held notes out, an unchanged one posts nothing. */
+static uint8_t call_vol(void)            /* GLO GLOBAL K4 CALLOUT VOLUME as kept (0..SC_CALL_VOL_MAX; out of range: the top) */
+{
+    const uint32_t v = set.call_vol10 ^ SC_CALL_VOL_MAX;
+    return (uint8_t)(v > SC_CALL_VOL_MAX ? SC_CALL_VOL_MAX : v);
+}
 static void route_post(void)
 {
     uint8_t t;
@@ -244,6 +370,10 @@ static void route_post(void)
     }
     sc_event f = sc_midi_follow_cmd(set.follow_chan, set.follow_track == SC_TRACK_BASS ? SC_TRACK_SYNTH : set.follow_track);
     sc_evq_push(&sc_keys_q, &f);
+    sc_event m = {0, SC_EV_CLASH, 0, SC_PORT_LOCAL, SC_CLASH_CALL_MUTE, (uint8_t)(set.call_mute & 3u), SC_TRACK_GLOBAL};
+    sc_evq_push(&sc_keys_q, &m);             /* (GLO GLOBAL CALLOUTS: the engine told with the routes, as the settings load) */
+    sc_event v = {0, SC_EV_CLASH, 0, SC_PORT_LOCAL, SC_CLASH_CALL_VOL, call_vol(), SC_TRACK_GLOBAL};
+    sc_evq_push(&sc_keys_q, &v);             /* (...and K4 CALLOUT VOLUME) */
 }
 static void note_on(int32_t note, uint32_t vel)
 {
@@ -586,6 +716,9 @@ static struct {
     uint32_t home_t;                     /* HOME went down on the clash page (held a second: ABORT) */
     sc_gest_hit pop;                     /* HOME's action popup: the hit shown, its parts up (POP_*), shown at pop_t */
     uint8_t pop_up;
+    uint8_t bg_rand;                     /* CLASH's venue between clashes: picked at random each time the page loads */
+    uint8_t sel_pull;                    /* SEL held on from a PULL-UP: the rewind held (SC_SCRUB_OPEN); 2 once SATAN'S SCRUB */
+    uint32_t sel_pull_t;                 /* ...since (plat_ms) */
     uint8_t count_up;                    /* the match's countdown on the stage: 3, 2, 1, 4 GO! (0: none) */
     uint32_t count_t;                    /* ...when GO! went up */
     uint8_t npc_fx;                      /* CLASH: the NPC preset on the knobs (1 + npc_preset's), 0 the player's */
@@ -1054,6 +1187,7 @@ static void glo_turn(int32_t d)          /* SELECT: SPEAKER's EQ (FLAT, BASS+, O
     }
     glo_say();
 }
+static void clash_send(sc_event e);
 static void glo_knob(uint32_t i, int32_t d)   /* K1..K4 on MIDI and GLOBAL */
 {
     if (ui.glo == GLO_GLOBAL) {
@@ -1063,8 +1197,20 @@ static void glo_knob(uint32_t i, int32_t d)   /* K1..K4 on MIDI and GLOBAL */
         } else if (i == 1u) {
             set.usb_off ^= 1u;               /* USB AUDIO IN: any detent flips it (the main loop follows: usb_in_poll) */
             app_say("USB AUDIO IN", set.usb_off ? "OFF" : "ON");
-        } else
-            return;
+        } else if (i == 2u) {                /* CALLOUTS: ON, ROBOT OFF, SFX OFF, BOTH OFF (a detent a step, held at the ends) */
+            static const char *const CN[4] = {"ON", "ROBOT OFF", "SFX OFF", "BOTH OFF"};
+            set.call_mute = (uint8_t)sc_art_clamp((int32_t)(set.call_mute & 3u) + (d > 0 ? 1 : -1), 0, 3);
+            sc_event m = {0, SC_EV_CLASH, 0, SC_PORT_LOCAL, SC_CLASH_CALL_MUTE, set.call_mute, SC_TRACK_GLOBAL};
+            clash_send(m);
+            app_say("CALLOUTS", CN[set.call_mute]);
+        } else {                             /* K4 CALLOUT VOLUME: 0..10, a detent a step, held at the ends */
+            char t[8];
+            set.call_vol10 = (uint8_t)(sc_art_clamp((int32_t)call_vol() + (d > 0 ? 1 : -1), 0, SC_CALL_VOL_MAX) ^ SC_CALL_VOL_MAX);
+            sc_event v = {0, SC_EV_CLASH, 0, SC_PORT_LOCAL, SC_CLASH_CALL_VOL, call_vol(), SC_TRACK_GLOBAL};
+            clash_send(v);
+            int_text((int32_t)call_vol(), t);
+            app_say("CALLOUT VOLUME", t);
+        }
     } else if (i < GLO_CHANS) {
         set.chan[GLO_TRACK[i]] = chan_step(set.chan[GLO_TRACK[i]], d, 1);
         route_post();
@@ -1316,13 +1462,16 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
  * clash command the engine gates: PULL-UP (REWIND: the BT tune rewound and ducked, the record's backspin) in a volley,
  * never in a reload or under live MIDI; DUBPLATE SLAM (engine.c slam: the slam, and in side A's volley a NEXT at once,
  * once a volley; between volleys the re-pull); refused ones counted and said as the page's commands are */
+static int gest_on(void);
 static const char *const TRICK_NAME[DECK_TRICKS] = {"PULL-UP", "DUBPLATE SLAM"};
 static void trick_fire(void)
 {
     sc_event e = sc_hud_event(SC_HUD_REPULL);
-    if (ui.trick == 0u) {                    /* REWIND, the pull-up (its default beats, as CC 92): mid-volley too */
+    if (ui.trick == 0u) {                    /* REWIND, the pull-up: mid-volley too; held till SEL is let go (CC 92: its default beats) */
         e.d1 = SC_CLASH_REWIND;
-        e.d2 = 0;
+        e.d2 = SC_SCRUB_OPEN;
+        ui.sel_pull = 1;
+        ui.sel_pull_t = plat_ms();
     } else e.d1 = SC_CLASH_SLAM, e.d2 = 0;   /* the DUBPLATE SLAM */
     clash_send(e);
     if (ui.trick == 0u) {                    /* the pull-up gesture */
@@ -1588,7 +1737,7 @@ static uint32_t bt_back_sent, bt_back_drop, bt_rew_drop;
 static void bt_scrub_sync(void)
 {
     sc_hold_in in = { plat_ms(), sc_eng.clock.tick, sc_eng.clock.bpm_x100,
-                      (uint8_t)(plat_bt_receiver_connected() && !sc_eng.usb_live) };
+                      (uint8_t)(plat_bt_receiver_connected() && !sc_eng.usb_live), (uint8_t)!ui.sel_pull };
     switch (sc_hold_step(&bt_hold, sc_eng.scrub.req, sc_eng.scrub.cancel, &in)) {
     case SC_ACT_BACK:
         if (in.bt && plat_bt_receiver_transport(PLAT_BT_BACK)) bt_back_sent++; else bt_back_drop++;
@@ -1608,6 +1757,59 @@ static void bt_scrub_sync(void)
 #endif
 static int intro_on(void);
 static int intro_button(void);
+/* The page switch (SEQ, HOME): PG_TOGGLE the SEQ key's (into the clash page: its venue picked, READY, the walk-up;
+ * out: the mix back), PG_OPEN a page alone (in a round), PG_HOME HOME's tap. Through the smoke-out: done under its
+ * cover (smk_turn), the venue picked unseen */
+enum { PG_TOGGLE, PG_OPEN, PG_HOME };
+static uint32_t bg_lfsr = 0x2545F491u;
+static void page_apply(uint8_t to, uint8_t kind)
+{
+    const int idle = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE;
+    if (to && idle && bg_host) {             /* CLASH's venue between clashes: another one, at random */
+        bg_lfsr ^= plat_ms(); bg_lfsr ^= bg_lfsr << 13; bg_lfsr ^= bg_lfsr >> 17; bg_lfsr ^= bg_lfsr << 5;
+        ui.bg_rand = (uint8_t)((ui.bg_rand + 1u + (bg_lfsr >> 7) % (SC_CLASH_CREW - 1u)) % SC_CLASH_CREW);
+    }
+    ui.page = ui.stage = to;
+    ui.redraw = 1;
+    if (kind == PG_HOME) { app_say("HOME", ""); return; }
+    if (kind != PG_TOGGLE) return;
+    app_say(to ? "CLASH" : "MAIN", "PAGE");
+    if (to) callout_post(SC_CALL_READY, 1);  /* in: the mix ducked, READY PLAYER ONE, the air horn */
+    if (to && approach_off) setup_open(plat_ms());   /* (the host tests': the setup at once) */
+    else if (to) approach_begin(plat_ms());  /* ...the walk-up: the sound system heard from afar, then the match setup
+                                              * over the stage once Player1 is in place */
+    else approach_end();
+}
+static void smk_cmd(uint8_t arg)         /* the engine's half of the smoke-out (SC_CLASH_SMOKE) */
+{
+    sc_event e = sc_hud_event(SC_HUD_REPULL);
+    e.d1 = SC_CLASH_SMOKE; e.d2 = arg;
+    clash_send(e);
+}
+static void page_go(uint8_t to, uint8_t kind)   /* to the page, through the smoke-out (the host's scripts: at once) */
+{
+    if (!smk_host) { page_apply(to, kind); return; }
+    smk.on = 1; smk.ph = SMK_PH_IN; smk.to = to; smk.kind = kind; smk.unduck = 0;
+    smk.t0 = smk.ph_t = plat_ms(); smk.last = 0; smk.t = 0;
+    smk_cmd(1);                              /* the music ducked, the bong hit */
+    ui.redraw = 1;
+}
+static void smk_turn(uint32_t now)       /* main loop: the smoke's phase and frame, the page swapped under its cover */
+{
+    if (!smk.on) return;
+    const uint32_t t = now - smk.ph_t;
+    if (smk.ph == SMK_PH_IN) {
+        smk.t = t * SMK_IN_MS / SMK_BONG_MS;   /* (the smoke's timeline, stretched to the bong's) */
+        if (t >= SMK_BONG_MS) {              /* the bong over, the room full: the new page under the smoke (its venue now) */
+            smk.ph = SMK_PH_OUT; smk.ph_t = now; smk.t = SMK_IN_MS + SMK_HOLD_MS;
+            page_apply(smk.to, smk.kind);
+        }
+    } else {
+        smk.t = SMK_IN_MS + SMK_HOLD_MS + t;
+        if (t >= SMK_OUT_MS) { smk.on = 0; smk.paint = 1; smk.unduck = 1; return; }   /* (the last: clean, then the music) */
+    }
+    if (now - smk.last >= SMK_FRAME_MS) { smk.last = now; smk.paint = 1; }
+}
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
@@ -1662,21 +1864,15 @@ static void input(void)
             continue;
         if (ui.pb && pb_button(k))           /* the bank up: its own buttons; another closes it, then does its own */
             continue;
-        if (k == B_SEQ) {                    /* the clash page, straight to its stage view */
+        if (k == B_SEQ) {                    /* the clash page, straight to its stage view (through the smoke-out) */
+            if (smk.on) continue;            /* (a page on its way already) */
             if (sc_eng.clash.state != SC_CLASH_IDLE && sc_eng.clash.state != SC_CLASH_DONE) {   /* in a round: the page */
-                if (!ui.page) { ui.page = ui.stage = 1u; ui.redraw = 1; }   /* stays (no READY: the match is on) */
+                if (!ui.page) page_go(1u, PG_OPEN);   /* stays (no READY: the match is on) */
                 app_say("CLASH ON", "HOLD HOME: ABORT");
                 continue;
             }
-            ui.page ^= 1u;
-            ui.stage = ui.page;
             ui.home_t = 0;                   /* (the knobs keep their bank) */
-            app_say(ui.page ? "CLASH" : "MAIN", "PAGE");
-            if (ui.page) callout_post(SC_CALL_READY, 1);   /* in: the mix ducked, READY PLAYER ONE, the air horn */
-            if (ui.page && approach_off) setup_open(plat_ms());   /* (the host tests': the setup at once) */
-            else if (ui.page) approach_begin(plat_ms());   /* ...the walk-up: the sound system heard from afar, then the
-                                                            * match setup over the stage once Player1 is in place */
-            else approach_end();
+            page_go((uint8_t)!ui.page, PG_TOGGLE);
             continue;
         }
         if (k == B_EDIT) {                   /* either page: K1..K4 and the encoders to the MIXER's levels, or back */
@@ -1865,6 +2061,15 @@ static void input(void)
     }
     if ((ui.sr_man & 1u) && !(btn >> B_OCTDN & 1u)) { ui.sr_man &= (uint8_t)~1u; fx_cc(SC_CC_SIREN_DOWN, 0); }   /* a manual switch let go */
     if ((ui.sr_man & 2u) && !(btn >> B_OCTUP & 1u)) { ui.sr_man &= (uint8_t)~2u; fx_cc(SC_CC_SIREN_UP, 0); }
+    if (ui.sel_pull && !(btn >> B_SEL & 1u)) ui.sel_pull = 0;   /* PULL-UP's SEL let go: the rewind ends (bt_scrub_sync) */
+    if (ui.sel_pull == 1u && plat_ms() - ui.sel_pull_t >= SC_GEST_SATAN_MS) {   /* scrubbed back 5 s: SATAN'S SCRUB */
+        ui.sel_pull = 2;
+        if (gest_on()) {
+            sc_gest_bar(&sc_gest_st, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
+            (void)sc_gest_satan(&sc_gest_st, plat_ms(), sc_eng.cauto.tick_in_beat);
+        }
+        app_say("TRICK", "SATAN'S SCRUB");
+    }
     if (ui.sel_t) {                          /* SEL: held 0.5 s, the trick fires; a tap, the next one */
         if (btn >> B_SEL & 1u) {
             if (plat_ms() - ui.sel_t >= 500u) {
@@ -1885,16 +2090,12 @@ static void input(void)
             if (round && plat_ms() - ui.home_t >= 1000u) {
                 ui.home_t = 0;
                 clash_post(SC_HUD_ABORT);
-                ui.page = ui.stage = 0;      /* the clash left: back to the main page */
-                ui.redraw = 1;
+                page_go(0, PG_OPEN);         /* the clash left: back to the main page (through the smoke-out) */
             }
         } else {
             ui.home_t = 0;
-            if (!round && ui.page) {         /* (the knobs keep their bank: HOME and CLASH map none of their own) */
-                ui.page = ui.stage = 0;
-                app_say("HOME", "");
-                ui.redraw = 1;
-            }
+            if (!round && ui.page && !smk.on)   /* (the knobs keep their bank: HOME and CLASH map none of their own) */
+                page_go(0, PG_HOME);
         }
     }
     for (k = 0; k < NE; k++) {               /* an encoder turned: its count */
@@ -2291,7 +2492,7 @@ static uint8_t stage_bg_npc(void)        /* the NPC whose venue the CLASH page s
 {
     static uint8_t first = 0xFFu;            /* the clash's first NPC (0xFF: no clash on) */
     const sc_clash *cl = &sc_eng.clash;
-    if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE) { first = 0xFFu; return set.clash_bg; }
+    if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE) { first = 0xFFu; return ui.bg_rand % SC_CLASH_CREW; }
     if (first == 0xFFu) first = (uint8_t)(npc_battler(cl) % SC_CLASH_CREW);
     return first;
 }
@@ -2476,7 +2677,7 @@ static int stage_swap_turn(uint32_t now)   /* 1: it drew this pass */
     const sc_clash *cl = &sc_eng.clash;
     const sc_art_cam *m = &ui.stage_cam;
     const int live = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;
-    const uint8_t want = (uint8_t)(live ? ui.battler % SC_CLASH_CREW : ui.lineup ? ui.stage_npc : set.clash_bg % SC_CLASH_CREW);
+    const uint8_t want = (uint8_t)(live ? ui.battler % SC_CLASH_CREW : ui.lineup ? ui.stage_npc : ui.bg_rand % SC_CLASH_CREW);
     uint32_t b, lvl;
     if (!ui.swap) {
         if (want == ui.stage_npc) return 0;
@@ -2594,9 +2795,9 @@ static void stage_turn(uint32_t now)
         return;
     }
     {
-        const uint32_t hold = ui.stage_p1 ? SC_ART_HOLD_WIDE : ui.stage_combo ? SC_ART_HOLD_P1
-                            : ui.final_up && ui.final_who != FINAL_DRAW && !m->fade && m->wins == cl->wins[0] ? SC_ART_HOLD_FACE + ui.final_who
-                            : SC_ART_HOLD_NONE;
+        const uint32_t hold = ui.final_up && ui.final_who != FINAL_DRAW ? SC_ART_HOLD_FACE + ui.final_who   /* the match's
+                                                 winner: close up at once, for the final card's whole time */
+                            : ui.stage_p1 ? SC_ART_HOLD_WIDE : ui.stage_combo ? SC_ART_HOLD_P1 : SC_ART_HOLD_NONE;
         const uint32_t side_cam = cl->side ? 2u + ui.battler : 0u;   /* side B: on its NPC dubbing */
         if (bars_turn(sc_art_cam_want(m, side_cam, hold), now))   /* a zoom: the bars to black first; wide again: back */
             return;
@@ -3181,6 +3382,10 @@ static void final_begin(const sc_clash *cl, uint32_t now)   /* the clash over: w
     ui.final_who = (uint8_t)(cl->over == 1u || ui.match_score[0] > ui.match_score[1] ? SC_ART_PLAYER1
                              : ui.match_score[1] > ui.match_score[0] ? ui.battler : FINAL_DRAW);
     ui.final_up = 1, ui.final_t = now | 1u;
+    if (ui.final_who != FINAL_DRAW) {        /* (the winner's close-up now: a round win's attack not yet begun, dropped) */
+        if (ui.stage_p1 == 1u) ui.stage_p1 = 0;
+        if (ui.stage_combo == 1u) ui.stage_combo = 0;
+    }
     if (cl->state == SC_CLASH_DONE)          /* won or ended: the high score (an abandoned clash, IDLE: never) */
         hi_record(ui.match_score[0]);
     if (ui.page && ui.stage_up) {
@@ -3410,6 +3615,14 @@ static void gest_echo(void)              /* CHOP THROW's echo: the longest head 
     const int32_t fb = e->push && e->fb_set < SC_ECHO_FB_PUSH ? SC_ECHO_FB_PUSH : e->fb_set;
     sc_gest_echo(&sc_gest_st, (uint32_t)(sc_echo_target(e) * k * (1000.0f / SC_ECHO_FS)), (uint32_t)fb);
 }
+static void tdrop_ask(void)              /* TUBBY DROP read (gesture.h): the engine asked (it gates, holds and restores) */
+{
+    if (sc_gest_tdrop_req(&sc_gest_st)) {
+        sc_event e = sc_hud_event(SC_HUD_REPULL);
+        e.d1 = SC_CLASH_TUBBY; e.d2 = 0;
+        clash_send(e);
+    }
+}
 static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC (its tick: the clock's now) */
 {
     if (gest_on() && !fx_applying) {         /* (the player's moves only: a saved kill posted at boot is no DROP-OUT) */
@@ -3418,6 +3631,7 @@ static void gest_cc(uint8_t cc, uint8_t v)  /* a local FX CC (its tick: the cloc
                       : sc_siren_both_switches(ui.sr_mode) ? SC_SIREN_MAN_DOWN | SC_SIREN_MAN_UP : SC_SIREN_MAN_UP);
         sc_gest_bar(&sc_gest_st, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
         sc_gest_cc(&sc_gest_st, cc, v, plat_ms(), sc_eng.cauto.tick_in_beat);
+        tdrop_ask();
     }
 }
 static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores from 0; JUDGE: the higher score wins */
@@ -3467,7 +3681,10 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
         final_end();
     /* the scores judge at once (no verdict by hand: JUDGE only passes through); equal, 0 - 0 too: a draw */
     if (cl->state == SC_CLASH_JUDGE && !ui.judge_sent) {
-        const uint32_t w = ui.clash_score[0] > ui.clash_score[1] ? 0u : ui.clash_score[1] > ui.clash_score[0] ? 1u : 2u;
+        uint32_t w = ui.clash_score[0] > ui.clash_score[1] ? 0u : ui.clash_score[1] > ui.clash_score[0] ? 1u : 2u;
+#ifdef PLAT_HOST
+        if (judge_host) w = judge_host - 1u;   /* (the host's scripts: a set verdict, "judge N") */
+#endif
         ui.judge_sent = 1;
         clash_send(sc_hud_event((uint8_t)(SC_HUD_WIN_A + w)));
     }
@@ -3475,7 +3692,15 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
 static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit shown, the popup animated and ended */
 {
     static uint8_t was;
+    static uint32_t td_seen;
     sc_gest_hit h;
+    if (sc_eng.tubby.fires != td_seen) {     /* TUBBY DROP taken by the engine: the combo lands (scored as the others) */
+        td_seen = sc_eng.tubby.fires;
+        if (gest_on()) {
+            sc_gest_bar(&sc_gest_st, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
+            (void)sc_gest_special(&sc_gest_st, SC_GM_TUBBY_DROP, now, sc_eng.cauto.tick_in_beat);
+        }
+    }
     while (gest_r != gest_w) {
         const uint32_t e = gest_ring[gest_r % GEST_RING];
         gest_r++;
@@ -3484,6 +3709,7 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
             gest_echo();
             sc_gest_bar(&sc_gest_st, (uint8_t)(e >> 24), sc_eng.clock.bpm_x100);
             sc_gest_cc(&sc_gest_st, (uint8_t)e, (uint8_t)(e >> 8), now, (uint8_t)(e >> 16));
+            tdrop_ask();
         }
     }
     if (sc_ok) {
@@ -3645,6 +3871,9 @@ static struct {
     uint16_t th_i;               /* the theme's next event */
     int32_t ax, ay, edge, iris;  /* the anchor; the wipe's edge (HOME right of it); the iris's radius */
     sc_bob bob;                  /* PLAY's bob, on the theme's notes (art.h) */
+    uint32_t cr_t0, cr_drawn, cr_tf;   /* the opening credits (PLAY's start; their last frame; its time into them) */
+    uint16_t cr_len;             /* ...their length: done before the theme's last note */
+    uint8_t cr_on;               /* ...running (their band redrawn each frame; 2: a last, clean one owed) */
     uint32_t t0, due, th_t, drawn;   /* the phase's start; the next step; the next event's time; the last full frame */
     tl_word w[2];
     uint16_t lut[2][80];         /* a word's fill colour by mask row (panel order) */
@@ -3690,6 +3919,62 @@ static void intro_iris_rows(sc_art_rect b)   /* the band's pixels outside the ir
             if (x < cx - h || x > cx + h) row[x - b.x0] = 0;
     }
 }
+/* The opening credits, over the melodica's theme (IN_PLAY), at the bottom of the forest: "a four2oh music production"
+ * slides in from the right (eased: fast, then settling), leaving room under it; "github.com/imijes" slides in below it;
+ * both hold, then drift off to the left (eased in: gathering speed), gone before the theme's last note (cr_len). The
+ * names glow (cr_glow: a pale gold face in an orange, then amber halo), the rest white, outlined. Drawn into the
+ * scene's own bands (intro_paint), their rows redrawn whole each frame while they move: no buffer */
+#define CR_Y1 196                 /* the lines' tops */
+#define CR_Y2 (CR_Y1 + 19)
+#define CR_BAND_Y0 (CR_Y1 - 5)
+#define CR_BAND_Y1 (CR_Y2 + 22 > 240 ? 240 : CR_Y2 + 22)
+#define CR_FRAME_MS 20u              /* (50 a second while they move: no step over ~8 px) */
+static const char *const CR_SEG[2][3] = {{"a ", "four2oh music", " production"}, {"github.com/", "imijes", ""}};
+static uint32_t cr_theme_last_on(void)   /* the theme's last note-on, ms after PLAY's start */
+{
+    uint32_t t = 0, last = 0;
+    for (uint32_t i = 0; i < SC_THEME_LEN; i++) { t += SC_THEME[i].dt; if (SC_THEME[i].type == 0x90u) last = t; }
+    return last;
+}
+static void cr_glow(int32_t x, int32_t y, const felucca_font_t *f, const char *s)   /* a name, glowing */
+{
+    static const int8_t R2[4][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}};   /* a slight glow: a hint of amber out, */
+    static const int8_t R1[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+    for (uint32_t i = 0; i < 4u; i++) cv_text(x + R2[i][0], y + R2[i][1], f, s, RGB(96, 40, 0));
+    for (uint32_t i = 0; i < 8u; i++) cv_text(x + R1[i][0], y + R1[i][1], f, s, RGB(214, 112, 16));   /* orange in, */
+    cv_text(x, y, f, s, RGB(255, 226, 130));                                                         /* a gold face */
+}
+static int32_t cr_line_w(uint32_t l)
+{
+    return text_w(&FONT_B, CR_SEG[l][0]) + text_w(&FONT_B, CR_SEG[l][1]) + text_w(&FONT_B, CR_SEG[l][2]);
+}
+static int32_t cr_x(uint32_t l, uint32_t t)   /* line l's left edge at t ms into the credits (>= 240: not in yet) */
+{
+    const uint32_t S = in.cr_len, a = l ? S * 21u / 100u : 0u, in_len = S * 19u / 100u, out0 = S * 60u / 100u;
+    const int32_t w = cr_line_w(l), home = (240 - w) / 2;
+    if (t < a) return 240;
+    if (t < a + in_len) { const int32_t q = 256 - sc_art_ease((int32_t)((t - a) * 256u / in_len)); return home + (240 - home) * q / 256; }
+    if (t < out0) return home;
+    const int32_t u = t >= S ? 256 : (int32_t)((t - out0) * 256u / (S - out0));
+    return home - (home + w + 4) * (u * u >> 8) / 256;   /* (eased in: drifting, then away) */
+}
+static void cr_draw(sc_art_rect b)        /* the credits over band b of the canvas */
+{
+    if (in.cr_on != 1u || b.y1 <= CR_BAND_Y0 || b.y0 >= CR_BAND_Y1) return;
+    const uint32_t t = in.cr_tf;          /* (the frame's time: Player1's box redrawn between frames matches the band) */
+    for (uint32_t l = 0; l < 2u; l++) {
+        int32_t x = cr_x(l, t) - b.x0;
+        const int32_t y = (l ? CR_Y2 : CR_Y1) - b.y0;
+        if (x >= b.x1 - b.x0) continue;
+        for (uint32_t k = 0; k < 3u; k++) {
+            const char *s = CR_SEG[l][k];
+            if (!*s) continue;
+            if (k == 1u) cr_glow(x, y, &FONT_B, s);
+            else text_fx(x, y, &FONT_B, s, C_WHITE, C_BLACK, 0, 0);
+            x += text_w(&FONT_B, s);
+        }
+    }
+}
 static void intro_paint(sc_art_rect r, int iris, const uint16_t *pal)   /* the scene in r (clipped to the screen), in bands */
 {
     if (r.x0 < 0) r.x0 = 0;
@@ -3702,6 +3987,7 @@ static void intro_paint(sc_art_rect r, int iris, const uint16_t *pal)   /* the s
         const sc_art_rect b = {r.x0, y, r.x1, y + hb < r.y1 ? y + hb : r.y1};
         cv_begin((uint32_t)w, (uint32_t)(b.y1 - b.y0), C_BLACK);
         sc_boot_draw_f(&home_mem, cv_px, b, in.f, in.ax, in.ay, pal, IN_FLIP);
+        cr_draw(b);                          /* (the opening credits over it, while they run) */
         if (iris) intro_iris_rows(b);
         cv_blit((uint32_t)b.x0, (uint32_t)b.y0);
     }
@@ -3772,7 +4058,7 @@ static void title_init(void)
     const int32_t cw = in.w[1].w ? in.w[1].w : 1;
     in.w[1].s = (224 << 8) / cw;             /* CLASH across the screen; DUB as large */
     in.w[0].s = in.w[1].s;
-    const int32_t hd = in.w[0].h * in.w[0].s >> 8, hc = in.w[1].h * in.w[1].s >> 8, top = 22;
+    const int32_t hd = in.w[0].h * in.w[0].s >> 8, hc = in.w[1].h * in.w[1].s >> 8, top = 28;   /* (under the high score's line) */
     in.w[0].cy = top + hd / 2;
     in.w[1].cy = top + hd - (TL_P * in.w[1].s >> 8) + hc / 2;
     in.logo_y0 = top;
@@ -3832,10 +4118,12 @@ static void title_paint(uint32_t t, uint32_t shine, int32_t y0, int32_t y1)
             cv_rect(50, sy + 2, 140, 2, RGB(240, 190, 20));
             cv_rect(50, sy + 4, 140, 2, RGB(20, 150, 60));
             static const char READY[] = "READY PLAYER 1", PRESS[] = "PRESS ANY BUTTON";
-            char hs[16];                     /* the high score, top left (arcade style): its label over it */
+            char hs[16];                     /* the high score, one line centred over the name (arcade style): its label,
+                                              * then the number, their feet level; clear of DUB at any size */
             num_text(hi_score, hs);
-            title_text(6, 4 - y, &FONT_XS, "HI SCORE", RASTA_GOLD);
-            title_text(6, 4 + FONT_XS.h + 1 - y, &FONT_B, hs, C_WHITE);
+            const int32_t wl = text_w(&FONT_XS, "HI SCORE"), wn = text_w(&FONT_B, hs), hx = (240 - wl - 6 - wn) / 2;
+            title_text(hx, 4 + FONT_B.h - FONT_XS.h - 1 - y, &FONT_XS, "HI SCORE", RASTA_GOLD);
+            title_text(hx + wl + 6, 4 - y, &FONT_B, hs, C_WHITE);
             title_text_c(in.ready_y - y, &FONT_B, READY, C_WHITE);
             if (!(in.ph == IN_READY && in.k)) title_text_c(in.press_y - y, &FONT_B, PRESS, RGB(255, 210, 40));
         }
@@ -3851,7 +4139,11 @@ static void intro_go(uint32_t ph, uint32_t now)
         intro_pose(now);
         intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
     }
-    if (ph == IN_PLAY) { in.th_i = 0; in.th_t = now + SC_THEME[0].dt; memset(&in.bob, 0, sizeof in.bob); }
+    if (ph == IN_PLAY) {
+        in.th_i = 0; in.th_t = now + SC_THEME[0].dt; memset(&in.bob, 0, sizeof in.bob);
+        const uint32_t last = cr_theme_last_on();   /* the credits: done 200 ms before the theme's last note */
+        in.cr_len = (uint16_t)(last > 1200u ? last - 200u : 1000u); in.cr_t0 = now; in.cr_tf = 0; in.cr_drawn = now - CR_FRAME_MS; in.cr_on = 1;
+    } else in.cr_on = 0;
     if (ph == IN_BLACK) { intro_notes_off(); lcd_fill(0, 0, 240, 240, C_BLACK); }
     if (ph == IN_TITLE) title_init();
     if (ph == IN_WIPE) in.edge = 240;
@@ -3918,6 +4210,12 @@ static void intro_frame(uint32_t now)
         if (in.ax != ax || in.ay != ay) intro_paint(sc_art_join(was, sc_boot_box_f(in.f, in.ax, in.ay, IN_FLIP)), 0, SC_ART_PAL);
     }
     if (in.ph == IN_PLAY) {                  /* the theme's notes, the head bobbing on them (art.h sc_bob) */
+        if (in.cr_on == 1u && now - in.cr_drawn >= CR_FRAME_MS) {   /* the credits moving: their band again */
+            in.cr_drawn = now; in.cr_tf = now - in.cr_t0;
+            if (now - in.cr_t0 >= (uint32_t)in.cr_len + CR_FRAME_MS) in.cr_on = 2;   /* (gone: one last, clean) */
+            intro_paint((sc_art_rect){0, CR_BAND_Y0, 240, CR_BAND_Y1}, 0, SC_ART_PAL);
+            if (in.cr_on == 2u) in.cr_on = 0;
+        }
         intro_theme(now);
         if (sc_bob_tick(&in.bob, now)) intro_bob(now);
         if (in.th_i >= SC_THEME_LEN && (int32_t)(now - in.th_t) >= (int32_t)IN_TAIL_MS) { in.ph = IN_IRIS; in.t0 = now; }
@@ -5227,6 +5525,28 @@ void app_stats(uint8_t out[PLAT_STATS_APP])   /* APP_STATS_LAYOUT (app.h): the s
 }
 #endif
 
+static void home_whole(void);
+static void stage_hud(void);
+static void header(uint32_t now);
+static int home_on(void);
+static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen again (the views paint only what moved) */
+{
+    smk.paint = 0;
+    if (smk.unduck && !smk.on) {             /* the last frame (clean) drawn below, whole: then the music back */
+        smk.unduck = 0;
+        smk_paint(now);
+        smk_cmd(0);
+        return;
+    }
+    header(now);
+    if (ui.page && ui.stage && ui.stage_up) {
+        stage_pending((sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y});
+        stage_hud();
+    } else if (!ui.page && ui.home_up && home_on()) {
+        ui.home_pend = (sc_art_rect){0, SC_ART_TOP, 240, SC_ART_TOP + (int32_t)SC_HOME_BG_H};
+        home_whole();
+    }
+}
 void app_frame(void)
 {
     static uint32_t last_pct, lit_until, last_ble, last_midi;
@@ -5340,9 +5660,12 @@ void app_frame(void)
         intro_frame(now);
         return;
     }
+    smk_turn(now);                           /* the smoke-out: a frame due (the whole screen again, under it) */
+    if (smk.paint && !ui.redraw) smk_paint(now);
     if (ui.redraw) {
         ui.redraw = 0;
         draw();
+        if (smk.paint) smk_paint(now);       /* (a page just swapped in: whole under the smoke too) */
     } else if (hdr_right_key() != hdr_seen || hdr_owed)
         header(now);                         /* its right side alone: the load past CPU_SHOW_PCT (4 times a second), the BPM */
     else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
@@ -5460,15 +5783,29 @@ int app_expect(const char *what, int *got)
         *got = (int)bt_hold.refreshes;
     else if (!strcmp(what, "bt_hold_busy"))
         *got = (int)bt_hold.busy;
-    else if (!strcmp(what, "bt_hold_why"))    /* SC_REL_*: 0 ticks, 1 cancel, 2 link / source, 3 wall cap */
+    else if (!strcmp(what, "bt_hold_why"))    /* SC_REL_*: 0 ticks, 1 cancel, 2 link / source, 3 wall cap, 4 let go */
         *got = bt_hold.why;
     else if (!strcmp(what, "bt_hold_rels"))   /* releases the main loop made, all reasons */
-        *got = (int)(bt_hold.rel[0] + bt_hold.rel[1] + bt_hold.rel[2] + bt_hold.rel[3]);
+        *got = (int)(bt_hold.rel[0] + bt_hold.rel[1] + bt_hold.rel[2] + bt_hold.rel[3] + bt_hold.rel[4]);
     else if (!strcmp(what, "bt_rew_press"))   /* the stand-in CT: presses taken, releases sent */
         *got = (int)rx_hold_press;
     else if (!strcmp(what, "bt_rew_rel"))
         *got = (int)rx_hold_rel;
 #endif
+    else if (!strcmp(what, "smoke"))         /* the smoke-out: 0 off, 1 thickening, 2 swapped (clearing) */
+        *got = smk.on ? 1 + (smk.ph == SMK_PH_OUT) : 0;
+    else if (!strcmp(what, "smoke_duck"))    /* the engine's smoke-out duck */
+        *got = sc_eng.smk_duck;
+    else if (!strcmp(what, "credits"))       /* the opening credits: 0 off; 1 + the lines in (on the screen) */
+        *got = in.cr_on ? 1 + (cr_x(0, in.cr_tf) < 240) + (cr_x(1, in.cr_tf) < 240) : 0;
+    else if (!strcmp(what, "bg_rand"))       /* CLASH's venue between clashes (the random pick) */
+        *got = ui.bg_rand;
+    else if (!strcmp(what, "tubby_fires"))   /* TUBBY DROP (tubby.h): taken; holding now; refused; the last refusal's why */
+        *got = (int)sc_eng.tubby.fires;
+    else if (!strcmp(what, "tubby_on"))
+        *got = sc_eng.tubby.on;
+    else if (!strcmp(what, "tubby_refused"))
+        *got = (int)sc_eng.tubby.refused;
     else if (!strcmp(what, "sc_btin_quiet"))
         *got = sc_btin_quiet(&sc_bt);
     else if (!strcmp(what, "sc_fallback"))   /* blocks CPU0 rendered: grows while CPU2 is not running */
@@ -5580,6 +5917,10 @@ int app_expect(const char *what, int *got)
     }
     else if (!strcmp(what, "set_vel"))       /* GLO SYNTH's VELOCITY (VC_*: 0 SOFT, 1 NORMAL, 2 HARD, 3 OFF) */
         *got = vcurve();
+    else if (!strcmp(what, "call_mute"))     /* GLO GLOBAL K3 CALLOUTS: the setting * 10 + the engine's (0 ON .. 3 BOTH OFF) */
+        *got = set.call_mute * 10 + sc_eng.call_mute;
+    else if (!strcmp(what, "call_vol"))      /* GLO GLOBAL K4 CALLOUT VOLUME: the setting * 100 + the engine's */
+        *got = call_vol() * 100 + sc_eng.call_vol;
     else if (!strcmp(what, "set_usb_off"))   /* USB AUDIO IN as kept (1 off) */
         *got = set.usb_off;
     else if (!strcmp(what, "set_tips_off"))  /* BOOT TIPS as kept (1 off) */
@@ -5913,6 +6254,14 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         sscanf(b, "%d,%d", &x0, &y0); sscanf(c, "%d,%d", &x1, &y1); sscanf(d, "%d,%d,%d", &ms, &fl, &sc);
         return efx_fire((uint32_t)atoi(a), x0, y0, x1, y1, (uint32_t)ms, fl, sc) >= 0 || 1;
     }
+    if (!strcmp(cmd, "judge")) {             /* judge N: every round's verdict set (0 by the scores, 1 Player1, 2 the NPC, 3 draw) */
+        judge_host = (uint8_t)atoi(a);
+        return 1;
+    }
+    if (!strcmp(cmd, "hiscore")) {           /* hiscore N: the high score in RAM (the title's layout tests: big numbers) */
+        hi_score = (uint32_t)atoi(a);
+        return 1;
+    }
     if (!strcmp(cmd, "clash_pts")) {         /* clash_pts N: Player1's points on the VS bar (the high score's tests) */
         ui.match_score[0] = (uint32_t)atoi(a);
         return 1;
@@ -5935,6 +6284,8 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         clash_send(e);
         return 1;
     }
+    if (!strcmp(cmd, "bgrand")) { bg_host = (uint8_t)(a && atoi(a) != 0); return 1; }   /* bgrand 1: the venue at random */
+    if (!strcmp(cmd, "smoke")) { smk_host = (uint8_t)(a && atoi(a) != 0); return 1; }   /* smoke 1: the smoke-out on (smoke.txt) */
     if (!strcmp(cmd, "pbank")) {             /* pbank wipe: no bank (as before it, the one saved preset only);
                                               * pbank old RS: the bank rewritten as an older firmware's, RS bytes a preset */
         static uint8_t o[sizeof pb];

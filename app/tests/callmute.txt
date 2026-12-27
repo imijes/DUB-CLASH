@@ -1,0 +1,68 @@
+# GLO GLOBAL K3 CALLOUTS (app.c settings_t.call_mute; engine SC_CLASH_CALL_MUTE): ON, ROBOT OFF, SFX OFF, BOTH OFF, a
+# detent a step, held at the ends; K4 CALLOUT VOLUME (settings_t.call_vol10; SC_CLASH_CALL_VOL) 0..10, 10 at first;
+# the engine told at once; kept with SAVE and sent again as the settings load (route_post), after a reboot too.
+# call_mute: the setting * 10 + the engine's; call_vol: the setting * 100 + the engine's.
+wait 600
+listen
+expect call_vol 1010
+expect call_mute 0
+tap GLO
+tap GLO
+tap GLO
+tap GLO
+wait 30
+expect sc_glo 4
+turn K3 1
+wait 30
+said CALLOUTS ROBOT OFF
+expect call_mute 11
+turn K3 1
+wait 30
+said CALLOUTS SFX OFF
+expect call_mute 22
+turn K3 1
+wait 30
+said CALLOUTS BOTH OFF
+expect call_mute 33
+turn K3 1
+wait 30
+expect call_mute 33
+turn K3 -1
+wait 30
+expect call_mute 22
+turn K3 -1
+turn K3 -1
+turn K3 -1
+wait 30
+said CALLOUTS ON
+expect call_mute 0
+# K4 CALLOUT VOLUME: down from 10, held at 0, up again
+turn K4 -1
+wait 30
+said CALLOUT VOLUME 9
+expect call_vol 909
+turn K4 -10
+wait 30
+expect call_vol 0
+said CALLOUT VOLUME 0
+turn K4 7
+wait 30
+expect call_vol 707
+# BOTH OFF, saved: kept through a reboot, the engine told again
+turn K3 1
+turn K3 1
+turn K3 1
+wait 30
+expect call_mute 33
+expect call_vol 707
+tap FX
+wait 30
+press SAVE
+wait 1100
+release SAVE
+wait 100
+reboot
+wait 3000
+expect call_mute 33
+expect call_vol 707
+expect sc_drops 0
