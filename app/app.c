@@ -2306,11 +2306,11 @@ static uint8_t stage_out(void)           /* the NPCs off the stage, a bit each: 
 }
 /* the match's NPC positions: its NPCs take them in the stage's order (1 V 1: position 1 alone); between clashes the
  * whole crew stands, as in a 3 V 1. A position: where its NPC's feet stand (their centre) and its size (Q8, 256 1:1):
- * 1 V 1 and 2 V 1 at 1:1; in a 3 V 1 the three smaller (they would not fit), position 3 further back, behind Player1's
+ * the one NPC (1 V 1, and each round's in 2 V 1, 3 V 1) at 1 / 1.5 (Q8 171); (two or three: unused, kept) in a 3 V 1 the three smaller (they would not fit), position 3 further back, behind Player1's
  * shoulder (higher on the stage, smaller still). Player1's place never moves */
 typedef struct { int16_t x, feet; uint16_t q; } stage_spot;
 static const stage_spot STAGE_SPOT[SC_CLASH_CREW][SC_CLASH_CREW] = {   /* by how many stand (1..3): positions 1, 2, 3 */
-    { {74, 194, 256} },
+    { {74, 194, 171} },                      /* (the one NPC on the stage: 1 / 1.5, to Player1's perspective) */
     { {92, 194, 256}, {40, 190, 256} },
     { {94, 194, 184}, {34, 190, 184}, {168, 172, 168} } };
 static void stage_place(uint32_t lined)  /* each NPC's place and size for the line-up (lined: stage_lined() << 8 | stage_out()) */
