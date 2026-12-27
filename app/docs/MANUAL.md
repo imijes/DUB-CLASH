@@ -330,7 +330,7 @@ HOLD HOME: ABORT, and READY does not play again.
 
 **SAVE: hold or tap.** A 1 s hold saves to the active slot. A tap opens the bank's browser and never saves.
 
-**The bank.** 32 slots, shown 1 to 32. Slots 1 to 29 are yours. Slots 30, 31 and 32 are the NPCs' (TUBBY-BOT,
+**The bank.** 32 slots, shown 1 to 32. Slots 1 to 29 are yours. A fresh install comes with two in them, 01 WET and 02 DRY (simple, good for testing), and starts on 01 WET; they are yours like any other slot, to store over, rename or erase. Slots 30, 31 and 32 are the NPCs' (TUBBY-BOT,
 ARK-201, PROF-VOX): read-only, and LOCKED until you beat that NPC in a clash; then the screen says PRESET UNLOCKED
 and the slot loads. An unlock is never lost: not by a reset, nor by putting a backup back. A preset keeps every panel
 setting: the FX, PREAMP and MIXER knobs, the band kills, the echo's HOLD, OCTAVE, the melodica's knobs, the GLO channels and group,

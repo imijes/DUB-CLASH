@@ -5,11 +5,20 @@ listen
 wait 600
 # (CLASH's walk-up off: approach.txt tests it; here the setup at once)
 approach off
-# a fresh unit: no bank yet, the one saved preset (defaults) its slot 0, nothing written at boot
+# a fresh install: no settings, no bank yet: the shipped presets WET and DRY in slots 01 and 02, WET active and on the
+# knobs (its ECHO INTENS 80), nothing written at boot (the other scripts boot on the defaults: shipping off on the host)
+pbank fresh
+reboot
+wait 600
+approach off
 expect pb_migrated 1
-expect pb_used 1
+expect pb_used 3
 expect pb_active 0
-expect store_writes 0
+expect pb_name0_0 87
+expect pb_name0_1 68
+expect sc_fxv1 80
+# (store_writes: the host's count; pbank fresh's two wipes are its first 2)
+expect store_writes 2
 # the knobs moved: ECHO INTENS (FX ECHO K2), SUB's EQ level (PREAMP EQ LEVELS K1)
 tap FX
 turn K2 2
@@ -17,13 +26,13 @@ tap ENV
 tap ENV
 turn K1 -2
 wait 60
-expect sc_fxv1 72
+expect sc_fxv1 88
 # a tap: the bank (nothing saved); tapped again it shuts
 tap SAVE
 wait 30
 expect pb_mode 1
 expect pb_cur 0
-expect store_writes 0
+expect store_writes 2
 tap SAVE
 wait 30
 expect pb_mode 0
@@ -34,8 +43,8 @@ said SAVED
 release SAVE
 wait 30
 expect pb_mode 0
-expect store_writes 2
-expect pb_fxv1_0 72
+expect store_writes 4
+expect pb_fxv1_0 88
 expect dirty 0
 # --- migration: an older firmware's state (the settings' one preset, no bank) comes back as slot 0
 pbank wipe
@@ -45,9 +54,9 @@ expect pb_migrated 1
 expect pb_from_ver 0
 expect pb_used 1
 expect pb_active 0
-expect pb_fxv1_0 72
+expect pb_fxv1_0 88
 expect pb_eq0_0 56
-expect sc_fxv1 72
+expect sc_fxv1 88
 # --- a shorter (older) preset record: its fields kept, the new tail default-filled (pb_fill)
 press SAVE
 wait 1050
@@ -63,10 +72,10 @@ expect pb_filled 29
 expect pb_used 1
 # (name + the first ten ECHO / VOICE / REVERB knobs kept; SUB's EQ, past byte 20, the default 64)
 expect pb_name0_0 80
-expect pb_fxv1_0 72
+expect pb_fxv1_0 88
 expect pb_eq0_0 64
 # the knobs boot from the settings (their mirror of the active slot), unchanged
-expect sc_fxv1 72
+expect sc_fxv1 88
 # --- the browser: slot 3 stored (empty: at once), the active one now
 tap SAVE
 turn PRESET 2
@@ -120,7 +129,7 @@ tap PLAY
 wait 30
 said COPIED
 expect pb_used 13
-expect pb_fxv1_3 72
+expect pb_fxv1_3 88
 # NAME: slot 4 renamed (K2 its first letter, A), EDIT keeps it
 turn PRESET 1
 tap EDIT
@@ -177,18 +186,18 @@ wait 30
 expect sc_save_refused 2
 expect pb_mode 0
 expect pb_active 2
-expect store_writes 13
+expect store_writes 15
 # the clash aborted: the player's knobs back, the active slot kept (the unlock already written, between rounds)
 midi B9 6A 7F
 wait 30
 expect sc_clash 0
 expect sc_npc_fx 0
-expect sc_fxv1 72
+expect sc_fxv1 88
 expect pb_active 2
 wait 3000
 expect pb_owe 0
 # (an aborted clash: no high score, nothing more written)
-expect store_writes 13
+expect store_writes 15
 expect hiscore 0
 reboot
 wait 600

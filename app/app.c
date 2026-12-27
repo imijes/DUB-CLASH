@@ -2387,11 +2387,13 @@ static void stage_band(void)             /* the next band of what is pending */
     overlays_into(r);
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
-static void stage_pending(sc_art_rect r)  /* r to be drawn, its first band now (nothing, if it is off the stage) */
+/* r to be drawn: whole, now, in canvas-sized bands (as BOOT's and HOME's: one pass, no half-drawn figure, the top of
+ * it the new frame and the rest the old: a jitter); nothing, if it is off the stage */
+static void stage_pending(sc_art_rect r)
 {
     ui.stage_pend = r;
     if (r.x0 < r.x1 && r.y0 < r.y1)
-        stage_band();
+        while (ui.stage_pend.y0 < ui.stage_pend.y1) stage_band();
     else
         ui.stage_pend.y0 = ui.stage_pend.y1 = 0;
 }
@@ -4342,15 +4344,49 @@ static void pb_head(void)                /* the header as this firmware writes i
     pb.magic = PB_MAGIC; pb.version = PB_VERSION; pb.rec_size = (uint16_t)sizeof(pb_preset);
     pb.hdr_len = PB_HDR; pb.nslots = PB_USER;
 }
-static void pb_fresh(void)               /* the bank made anew: slot 0 the one saved preset (settings_t.fx), the rest empty */
+/* the presets the firmware ships with, slots 01 and 02 of a fresh bank (the player's like any other: STORE, NAME,
+ * ERASE over them): WET and DRY, simple, good for testing. As a bank's version-1 presets (73 B: the name, then
+ * fx_rec_t as it was; pb_fill fills any field added since), taken from the author's FM-1 (2026-12-26) */
+#define PB_SHIP_N 2u
+#define PB_SHIP_REC 73u
+static const uint8_t PB_SHIP[PB_SHIP_N][PB_SHIP_REC] = {
+    {0x57,0x45,0x54,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x50,0x18,0x40,0x00,0x40,0x40,0x7f,0x7f,0x20,0x7c,0x7f,0x00,0x40,
+     0x00,0x00,0x06,0x04,0x00,0x14,0x00,0x40,0x7f,0x7f,0x7f,0x7f,0x4f,0x7f,0x37,0x40,0x48,0x40,0x40,0x2c,0x40,0x00,0x40,0x40,
+     0x00,0x00,0x40,0x7f,0x0d,0x03,0x7f,0x00,0x78,0x00,0x04,0x01,0x03,0x71,0x10,0x09,0x11,0x11,0x11,0x00,0x00,0x00,0x00,0x11,
+     0x00},
+    {0x44,0x52,0x59,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x50,0x18,0x40,0x00,0x40,0x40,0x7f,0x7f,0x20,0x7c,0x7f,0x00,0x40,
+     0x00,0x00,0x06,0x04,0x00,0x14,0x00,0x40,0x00,0x00,0x7f,0x7f,0x4f,0x7f,0x37,0x40,0x48,0x40,0x40,0x2c,0x40,0x00,0x40,0x40,
+     0x00,0x00,0x40,0x7f,0x0d,0x03,0x7f,0x00,0x78,0x00,0x04,0x01,0x03,0x71,0x10,0x09,0x11,0x11,0x11,0x00,0x00,0x00,0x00,0x11,
+     0x00}};
+_Static_assert(PB_SHIP_REC <= sizeof(pb_preset) && PB_SHIP_N + 1u <= PB_USER, "the shipped presets: a bank's presets");
+/* the bank made anew. A fresh install (no settings saved): WET and DRY in slots 01 and 02, WET the active one (on
+ * the knobs: settings_t.fx, posted at boot by fx_load). An older firmware's state (its settings' one saved preset, no
+ * bank yet): that preset slot 01 as PLAYER 1, the active one, as before (the player's own first) */
+#ifdef PLAT_HOST
+static uint8_t pb_ship_on;               /* the host's scripts: off (each boots as a fresh unit on the defaults), on by
+                                          * "pbank fresh" (presets.txt) */
+#else
+static const uint8_t pb_ship_on = 1;
+#endif
+static void pb_fresh(void)
 {
     uint32_t i;
     memset(&pb, 0, sizeof pb);
     pb_head();
     for (i = 0; i < PB_USER; i++) pb_defaults(&pb.p[i]);
-    pb.p[0].fx = set.fx;
-    pb_name_put(pb.p[0].name, "PLAYER 1");
-    pb.used = 1u;
+    if (plat_store_size(OBJ_SETTINGS) > 0 || !pb_ship_on) {
+        pb.p[0].fx = set.fx;
+        pb_name_put(pb.p[0].name, "PLAYER 1");
+        pb.used = 1u;
+        return;
+    }
+    for (i = 0; i < PB_SHIP_N; i++) {
+        memcpy(&pb.p[i], PB_SHIP[i], PB_SHIP_REC);
+        pb_fill(&pb.p[i], PB_SHIP_REC);
+        if (fx_rec_ok(&pb.p[i].fx)) pb.used |= 1u << i;
+        else pb_defaults(&pb.p[i]);          /* (never: the test checks them) */
+    }
+    if (pb.used & 1u) set.fx = pb.p[0].fx;   /* WET on the knobs, slot 01 active */
 }
 static void pb_move(void *d, const void *f, uint32_t n)   /* n bytes, d and f overlapping either way (no libc memmove here) */
 {
@@ -5903,6 +5939,11 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
                                               * pbank old RS: the bank rewritten as an older firmware's, RS bytes a preset */
         static uint8_t o[sizeof pb];
         if (!strcmp(a, "wipe")) { plat_store_save(OBJ_PRESETS, o, 0); return 1; }
+        if (!strcmp(a, "fresh")) {           /* pbank fresh: a fresh install's (no settings, no bank, the shipped presets) */
+            plat_store_save(OBJ_PRESETS, o, 0), plat_store_save(OBJ_SETTINGS, o, 0);
+            pb_ship_on = 1;
+            return 1;
+        }
         if (!strcmp(a, "unlock") && b) {     /* pbank unlock N: NPC N's preset unlocked, as a KO does (written now) */
             pb_unlock |= (uint8_t)(1u << (atoi(b) % (int)PB_NPCS));
             return pb_commit(PB_OWE_BANK | PB_OWE_SET) == 0;

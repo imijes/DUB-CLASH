@@ -506,28 +506,89 @@ static inline void sc_art_scene_v(uint16_t *dst, sc_art_rect r, const sc_art_sce
     }
     for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) sc_art_fx_v(dst, r, &sc->fx[i], ox, oy, s);   /* the effects over the cast */
 }
-// screen rect r (stage rows) through any view by sampling: the world rect under it drawn 1:1 into tmp (room for
-// tmp_px, at least (w + 1) x (h + 1)), then each screen px read from it, 16.16 (after Bass Something 2's zoom_blow)
+// a cast frame straight onto the screen through any view (v), at its own size and the view's together: each screen
+// px of its box read from the frame's own pixels (16.16), so a close-up shows the art's pixels, not the world's
+// (a 1 / 1.5 NPC at the 1.5x close-up: its art 1:1). Clipped to r, index 0 clear, dithered by keep, flip: mirrored
+static inline void sc_art_sprite_view(uint16_t *dst, sc_art_rect r, uint32_t f, int32_t p1dx, sc_art_view v,
+                                      const uint16_t *pal, uint32_t keep)
+{
+    const sc_art_frame a = sc_art_frame_at(f);
+    const uint32_t chr = sc_art_frame_chr(f) % SC_ART_CHARS, q = sc_art_cs[chr] ? sc_art_cs[chr] : 256u;
+    const sc_art_rect b = sc_art_shift(sc_art_box(f), p1dx);   /* (as sc_art_scene_v's ox - p1_dx) */
+    const uint8_t *px;
+    const int flip = sc_art_flipped(f);
+    sc_art_rect sb;
+    int32_t x, y, x0, x1, y0, y1, stride;
+    if (!sc_art_slot_px || keep == 0u || a.w == 0 || a.h == 0) return;
+    px = sc_art_slot_px + SC_ART_SLOT[chr] + a.off, stride = (a.w + 1) / 2;
+    sb = sc_art_on_screen(b, v);
+    x0 = sb.x0 > r.x0 ? sb.x0 : r.x0, x1 = sb.x1 < r.x1 ? sb.x1 : r.x1;
+    y0 = sb.y0 > r.y0 ? sb.y0 : r.y0, y1 = sb.y1 < r.y1 ? sb.y1 : r.y1;
+    if (x0 >= x1 || y0 >= y1) return;
+    {
+        const uint32_t inv = 65536u / q;                 /* the frame's px a world px, Q8 */
+        for (y = y0; y < y1; y++) {
+            const int32_t wy = v.y16 + (y - SC_ART_TOP) * v.step - (b.y0 << 16);
+            uint32_t vv;
+            const uint8_t *row, *bay = SC_ART_BAYER + (y & 3) * 4;
+            uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
+            if (wy < 0) continue;
+            vv = ((uint32_t)wy >> 8) * inv >> 16;
+            if (vv >= (uint32_t)a.h) continue;
+            row = px + vv * (uint32_t)stride;
+            for (x = x0; x < x1; x++) {
+                const int32_t wx = v.x16 + x * v.step - (b.x0 << 16);
+                uint32_t u, c;
+                if (wx < 0) continue;
+                u = ((uint32_t)wx >> 8) * inv >> 16;
+                if (u >= (uint32_t)a.w) continue;
+                c = sc_art_px(row, flip ? (uint32_t)a.w - 1u - u : u);
+                if (c && (keep >= 16u || bay[x & 3] < keep)) d[x] = pal[c];
+            }
+        }
+    }
+}
+// screen rect r (stage rows) through any view by sampling: the backdrop's world rect under it drawn 1:1 into tmp
+// (room for tmp_px, at least (w + 1) x (h + 1)), each screen px read from it, 16.16 (after Bass Something 2's
+// zoom_blow); the cast then straight at the screen's size (sc_art_sprite_view); the effects through tmp again, over it
+#define SC_ART_KEY 0x0120u                       /* (tmp's clear for the effects: no art colour) */
 static inline void sc_art_scene_sampled(uint16_t *dst, sc_art_rect r, const sc_art_scene *sc, sc_art_view v, uint16_t *tmp, uint32_t tmp_px)
 {
     sc_art_rect w = { (v.x16 + r.x0 * v.step) >> 16, (v.y16 + (r.y0 - SC_ART_TOP) * v.step) >> 16, 0, 0 };
     int32_t x, y, sw;
+    uint32_t i, k;
+    uint8_t o[SC_ART_CHARS];
     w.x1 = ((v.x16 + (r.x1 - 1) * v.step) >> 16) + 1, w.y1 = ((v.y16 + (r.y1 - 1 - SC_ART_TOP) * v.step) >> 16) + 1;
     sw = w.x1 - w.x0;
     if ((uint32_t)(sw * (w.y1 - w.y0)) > tmp_px)
         return;                                  /* (cannot happen with step <= 1x: tmp holds a band's rect and more) */
-    sc_art_scene_v(tmp, w, sc, 0, SC_ART_TOP, 0);
-    for (y = r.y0; y < r.y1; y++, dst += r.x1 - r.x0) {
+    sc_art_bg_v(tmp, w, SC_ART_PAL, 0, SC_ART_TOP, 0);
+    for (y = r.y0; y < r.y1; y++) {
         const uint16_t *row = tmp + (((v.y16 + (y - SC_ART_TOP) * v.step) >> 16) - w.y0) * sw;
+        uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0);
         int32_t xs = v.x16 + r.x0 * v.step - (w.x0 << 16);
-        for (x = 0; x < r.x1 - r.x0; x++, xs += v.step) dst[x] = row[xs >> 16];
+        for (x = 0; x < r.x1 - r.x0; x++, xs += v.step) d[x] = row[xs >> 16];
+    }
+    sc_art_order(sc->frame, o);
+    for (k = 0; k < SC_ART_CHARS; k++) {
+        i = o[k];
+        sc_art_sprite_view(dst, r, sc->frame[i], i == SC_ART_PLAYER1 ? (int32_t)sc->p1_dx : 0, v,
+                           sc->dim >> i & 1u ? SC_ART_PAL_DIM : SC_ART_PAL, sc->keep[i]);
+    }
+    if (!sc->nfx) return;
+    for (i = 0; i < (uint32_t)(sw * (w.y1 - w.y0)); i++) tmp[i] = SC_ART_KEY;
+    for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) sc_art_fx_v(tmp, w, &sc->fx[i], 0, SC_ART_TOP, 0);
+    for (y = r.y0; y < r.y1; y++) {
+        const uint16_t *row = tmp + (((v.y16 + (y - SC_ART_TOP) * v.step) >> 16) - w.y0) * sw;
+        uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0);
+        int32_t xs = v.x16 + r.x0 * v.step - (w.x0 << 16);
+        for (x = 0; x < r.x1 - r.x0; x++, xs += v.step) { const uint16_t c = row[xs >> 16]; if (c != SC_ART_KEY) d[x] = c; }
     }
 }
 static inline void sc_art_draw(uint16_t *dst, sc_art_rect r, const sc_art_scene *sc, sc_art_view v, uint16_t *tmp, uint32_t tmp_px)
 {
-    int32_t s = sc_art_view_shift(v);
-    if (s >= 0) sc_art_scene_v(dst, r, sc, v.x16 >> 16, v.y16 >> 16, (uint32_t)s);
-    else sc_art_scene_sampled(dst, r, sc, v, tmp, tmp_px);
+    if (sc_art_view_shift(v) == 0) sc_art_scene_v(dst, r, sc, v.x16 >> 16, v.y16 >> 16, 0);   /* 1x: the world as it is */
+    else sc_art_scene_sampled(dst, r, sc, v, tmp, tmp_px);   /* a zoom: the cast at the screen's size */
 }
 
 /* The camera's shots, by the clash: side A wide (1x), side B on the crew (2x: those standing). Each side A round win
