@@ -68,8 +68,11 @@ slot is 872,380 B (was 581,564). Every save sits at or above 0xDA000, so an inst
 `app_clear_end` (it would erase from 0xDA000: the presets). Checked on the FM-1 (2026-12-26, fm1_install, saves
 compared object by object with a backup taken first): over the 581,564 B slot (saves identical); to M-VAVE's stock V15
 and back (boots both ways; stock wipes the preset bank at 0xDA000, settings kept; the bank restored from the backup);
-a rollback to the small slot (6EF90F96) and up again (saves identical, no crash record). Still owed: m-bootloader's
-MIDI-mode install, BLE bonds' reconnect and a dropout check under a CLASH match on the bigger slot. Still unused: Extra data 1, 86,016 B.
+a rollback to the small slot (6EF90F96) and up again (saves identical, no crash record); m-bootloader 2.4 (the
+installer's option) and its MIDI-mode install (recovery menu, PLAY at power-on, MIDI mode: port "Felucca Update")
+of release 0.4 (010D936C, UPKR), the whole area written: boots, saves identical, no crash record. (REC at power-on is
+its USB update mode, "WL80UBOOT1.00", no MIDI.) A 1 V 1 one-song CLASH match with Bluetooth music on 0.4: worked,
+DROPOUTS 0, CPU0 peak 41 %, CPU1 peak 22 %, no crash record. Still owed: BLE bonds' reconnect. Still unused: Extra data 1, 86,016 B.
 
 ### m-bootloader and m-card
 
