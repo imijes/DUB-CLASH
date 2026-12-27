@@ -6,7 +6,10 @@
 #define SC_HOME_ART_H
 #include <stdint.h>
 #include "clash_art.h"
+#ifndef SC_ART_PACK_T   // (clash_art.h's too)
+#define SC_ART_PACK_T
 typedef struct { uint32_t z, zlen, len, crc; } sc_art_pack;   // a stream: its first byte in SC_HOME_Z, its length; unpacked: its length, CRC-32
+#endif
 typedef struct { int16_t dx, dy; uint8_t w, h; uint16_t off; uint8_t clip; } sc_boot_frame;   // a box from the anchor; its clip's stream
 #define SC_HOME_BG_H 208u      // the scene: screen rows 32..239, 240 wide, opaque (1:1)
 #define SC_HOME_SKY_H 32u      // the backdrop's rows above it: under the header (screen rows 0..31), drawn dimmed

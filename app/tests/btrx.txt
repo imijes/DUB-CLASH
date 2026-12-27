@@ -334,3 +334,27 @@ expect sc_clk_src 0
 btin off
 # the tutorial's pages (the phone's, in this build) fit the footer
 expect sc_tips_fit 1
+# the DUBPLATE SLAM on a pull-up's duck (engine.c slam): in side A's volley, mid pull-up (the stream at -18 dB, the
+# REWIND held), the slam cuts: the stream unducked at once, the hold released, exactly one NEXT to the phone
+btrx 1 1
+btin tone 16000
+wait 1000
+clash 1
+wait 4100
+expect sc_clash 2
+expect sc_clash_side 0
+expect bt_next_sent 2
+clash 10 6
+wait 100
+expect sc_scrub_duck 1
+expect sc_btin_duck 4096
+clash 14
+wait 30
+expect sc_btin_duck 32767
+expect sc_slams 101
+wait 300
+expect sc_scrub_duck 0
+expect bt_next_sent 3
+wait 1500
+expect bt_next_sent 3
+expect sc_btin_duck 32767

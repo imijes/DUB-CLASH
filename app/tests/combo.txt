@@ -15,15 +15,20 @@ tap PLAY
 wait 2300
 expect sc_clash 2
 expect sc_stage_combo 0
-# tier 1: the camera moves in, at rest on Player1, Attack1 (clip 8), then wide again
+# tier 1: the header and HUD fade to black (app.c bars_turn: 8 steps, ~0.3 s), then the camera moves in, at rest on
+# Player1, Attack1 (clip 8: for now HOME's TURNAROUND, as Attack2 and 3), then wide again, the bars back
 midi B9 14 7F
 wait 10
 midi B9 14 00
 wait 100
 expect sc_stage_combo 17
+expect sc_stage_shot 0
+expect bars_dark >0
+wait 300
+expect bars_dark 16
 expect sc_stage_shot 21
 expect sc_stage_clip_p1 6
-wait 600
+wait 800
 expect sc_stage_combo 18
 expect sc_stage_shot 5
 expect sc_stage_clip_p1 8
@@ -33,6 +38,8 @@ expect sc_stage_combo 16
 expect sc_stage_clip_p1 6
 wait 600
 expect sc_stage_shot 0
+wait 400
+expect bars_dark 0
 # tier 2: Attack2 (clip 9)
 wait 1400
 midi B9 15 7F
@@ -42,7 +49,7 @@ wait 10
 midi B9 1E 00
 wait 10
 midi B9 15 00
-wait 900
+wait 1200
 expect sc_stage_combo 34
 expect sc_stage_clip_p1 9
 wait 1500
@@ -56,11 +63,11 @@ wait 10
 midi B9 5C 7F
 wait 10
 midi B9 5C 00
-wait 700
+wait 1200
 expect sc_stage_combo 50
 expect sc_stage_clip_p1 10
 shot combo-attack3.png
-wait 1800
+wait 1600
 expect sc_stage_shot 0
 expect sc_stage_clip_p1 6
 # a fresh clash, a combo cut short (an abort; JUDGE takes the same way): its idle at once, then wide

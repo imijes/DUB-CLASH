@@ -9,14 +9,15 @@ wait 30
 tap SEQ
 wait 600
 expect sc_stage 1
-expect sc_stage_clip_p1 6
+# (Player1 still walking in: HOME's walk, clip 11, 1.8 s)
+expect sc_stage_clip_p1 11
 expect sc_stage_clip_mc 4
 # re-entered with no clash on: Player1 walks in; the clash started midway snaps it to its place
 tap SEQ
 wait 60
 tap SEQ
 wait 450
-expect sc_stage_walk 70
+expect sc_stage_walk 93
 tap PLAY
 wait 100
 expect sc_stage_walk 0
@@ -31,7 +32,7 @@ midi B9 14 7F
 wait 30
 midi B9 14 00
 wait 32000
-# side A wins the round on points: Player1 attacks (9 frames, 200 ms each), the camera wide though side B is up next
+# side A wins the round on points: Player1 attacks (for now HOME's TURNAROUND: 5 frames, 200 ms each), the camera wide though side B is up next
 expect sc_clash_wins0 1
 wait 300
 expect sc_stage_clip_p1 8
@@ -44,15 +45,16 @@ expect sc_stage_clip_p1 6
 # then the knock-out: the camera on the Speaker, its fade, then side B's shot on its NPC dubbing
 wait 1500
 expect sc_stage_ko 1
-# side B's round (armed a bar after the verdict): its NPC (the MC: the crew standing in turn) attacks on each of its tricks
+# side B's round (armed a bar after the verdict): its NPC (the MC: the crew standing in turn) would attack on each of its
+# tricks: off for now (app.c STAGE_NPC_ATTACKS 0: the new NPCs have no attack art yet), it stays on its idle
 expect sc_battler 2
-# its first trick (heard, scored for side B, a popup): its attack under the camera on it, then its idle again
+# its first trick (heard, scored for side B, a popup): the camera on it, its idle on
 wait 500
 expect sc_clash 2
 expect sc_stage_shot 4
 expect sc_stage_sway 0
 expect sc_npc_hits 1
-expect sc_stage_clip_mc 5
+expect sc_stage_clip_mc 4
 shot attack-mc.png
 wait 1500
 expect sc_stage_clip_mc 4

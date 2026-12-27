@@ -58,11 +58,11 @@ expect clash_cfg 31016
 expect npc_in 7
 expect sc_clash 1
 said R1A ARM
-# SEL's deck tricks: REWIND (the pull-up) and NEXT, a tap each to the next (the old RELOAD pull-up is gone)
+# SEL's deck tricks: REWIND (the pull-up) and the DUBPLATE SLAM, a tap each to the next (the old RELOAD pull-up is gone)
 tap SEL
 wait 30
 expect sc_trick 1
-said TRICK NEXT
+said TRICK DUBPLATE SLAM
 tap SEL
 wait 30
 expect sc_trick 0
@@ -78,6 +78,8 @@ wait 30
 expect sc_clash 2
 expect sc_clash_rej 0
 expect sc_scrub_pulls 1
+# ...and the record's backspin played (sfx.c's one-shot sample, backspin_pcm.h)
+expect sc_sfx_shots 1
 wait 600
 listen
 expect sc_clash 2

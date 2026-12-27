@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 86ECC24C, app_end 0xDA000, boot_pack upkr, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
+## Running tally: where every byte is (receiver + speech 63FC13D3, app_end 0xDA000, boot_pack upkr, m-card on, no overdub ring, HOME V4 art + opening scene; 2026-12-26)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,9 +16,9 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 557,560 B | 872,380 B | 314,820 B | 63.9 % | 36.1 % |
-| Fast-RAM code (`.ram_text`) | 27,444 B | 32,768 B | 5,324 B | 83.8 % | 16.2 % |
-| RAM variables (`.data` + `.bss`) | 66,452 B | 98,304 B | 31,852 B | 67.6 % | 32.4 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 540,812 B | 872,380 B | 331,568 B | 62.0 % | 38.0 % |
+| Fast-RAM code (`.ram_text`) | 27,612 B | 32,768 B | 5,156 B | 84.3 % | 15.7 % |
+| RAM variables (`.data` + `.bss`) | 66,628 B | 98,304 B | 31,676 B | 67.8 % | 32.2 % |
 | Pool (big buffers) | 307,476 B | 344,064 B | 36,588 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
@@ -55,7 +55,7 @@ Percentages are of the region's cap above.
 | Range | Size | What | Used by DUB CLASH |
 |---|---|---|---|
 | 0x00000-0x04000 | 16,384 | Boot area: the boot head, then the SPL or **m-bootloader** (2.4: a 13,760 B image, at most 16,128 B) | m-bootloader is a **separate install** (the web installer), not part of our image; it costs the app slot nothing |
-| 0x04000-0xDA000 | 876,544 | App area (`app_end = 0xDA000`, app/fm1.toml): directory 288 + app slot 872,380 + config tail 3,876 | the image above (557,560 B, 86ECC24C): **314,820 B free (36.1 %)** of the slot |
+| 0x04000-0xDA000 | 876,544 | App area (`app_end = 0xDA000`, app/fm1.toml): directory 288 + app slot 872,380 + config tail 3,876 | the image above (540,812 B, 63FC13D3): **331,568 B free (38.0 %)** of the slot |
 | 0xDA000-0xE0000 | 24,576 | Store objects: presets 0xDA000, panel 0xDC000, BLE bonds 0xDE000 (8,192 each) | yes |
 | 0xE0000-0xE5000 | 20,480 | OTA staging, update records | the updater |
 | 0xE5000-0xE7000 | 8,192 | Autosave | fm1-base's |
@@ -177,6 +177,8 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-26 | 6EF90F96 | Venues: three packed streams (36,720 B): NPC1 + default the sequoia sound system, NPC2 the cannabis field (UFO), NPC3 the first stage backdrop (lossless from SC_ART_BG, whose raw 28,080 B no longer links); MATCH SETUP slides in from the stage's top and off its foot on PLAY GO (450 ms, eased) | -1,728 | ±0 | +32 | ±0 |
 | 2026-12-26 | 6A091BEF | Bigger app slot: `app_end = 0xDA000` (slot 581,564 -> 872,380 B); saves all above it, no `app_clear_end` | -8 | ±0 | ±0 | ±0 |
 | 2026-12-26 | 86ECC24C | `boot_pack = "upkr"` (as Bass Something 2's): `.ram_text` + `.data` 31,232 B stored as 17,400 B, unpacked at boot (device builds need `UPKR=~/.cargo/bin/upkr`) | -14,568 | ±0 | ±0 | ±0 |
+| 2026-12-26 | B1ABB5A3 | SEL tricks: PULL-UP's record backspin (CC0 il112, `engine/backspin_pcm.h` 12,080 B, 16 kHz 8-bit, read from flash by `sfx.c`'s one-shot voice) and the DUBPLATE SLAM (NEXT: `SC_SFX_SLAM` synth, a NEXT at once in side A's volley, once a volley, the pull-up's duck let go). Plain build (AAC616D7 -> 66BE742F): flash +12,704, `.ram_text` +168, `.data`+`.bss` +80, pool ±0 | +12,764 | +168 | +80 | ±0 |
+| 2026-12-26 | 63FC13D3 | CLASH cast V2: the new NPC1..NPC3 (STANDING IDLE SOUTH-EAST) and HOME's Player1 (IDLE NORTH-WEST; its walk-in and, for now, its attack = HOME's own WALKING NW / TURN AROUND NW frames, no second copy), 1:1, made as HOME's (outfit layers, pack holes filled, every other frame of a 8-9 frame clip), deflate-packed a frame a stream into slots of HOME's clip buffer (51,768 of 55,461 B: no new pool); the old run-length cast (75,516 B) and the unused SC_ART_BG gone. 3 V 1 drawn smaller (Q8 184/168), the NPCs right to left. Plain build (66BE742F -> 77D9A209): flash -29,540, `.ram_text` ±0, `.data`+`.bss` +32, pool ±0 | -29,512 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

@@ -16,8 +16,7 @@
 #define SC_ART_W 240
 #define SC_ART_MTR0 26   // the meter strip's rows (meter.h): never drawn by the art
 #define SC_ART_MTR1 32
-_Static_assert(sizeof SC_ART_BG == (240u - (SC_ART_MTR1 - SC_ART_MTR0)) * SC_ART_W / 2u, "the background's rows");
-_Static_assert(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ
+_Static_assert(sizeof SC_ART_Z + sizeof SC_ART_FPACK + sizeof SC_ART_SLOT + sizeof SC_ART_SLOT_LEN + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ
                + sizeof SC_ART_IDLE + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM
                + sizeof SC_HOME_Z + sizeof SC_HOME_PACK + sizeof SC_BOOT_PACK + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_BOOT_FRAME
                + sizeof SC_GEST_ICON + sizeof SC_FX_KIND + sizeof SC_FX_FRAME + sizeof SC_FX_SPR <= SC_ART_BYTES,
@@ -112,6 +111,24 @@ static inline uint32_t sc_art_frame_of(uint32_t chr, uint32_t clip, uint32_t pos
     const sc_art_clip *c = sc_art_clip_of(chr, clip);
     return SC_ART_SEQ[c->seq + pos % c->frame_count];
 }
+/* ---- the cast's pixels, as HOME's (home_art.h): 4 bpp, deflate-packed, unpacked into HOME's clip buffer, a slot a
+ * character (clash_art.h SC_ART_SLOT; sc_art_stage_load: each one's frame now), drawn from there (sc_art_px4_world).
+ * Player1's walk-in is HOME's WALKING_NW, its attack (for now) HOME's TURNAROUND: the same frames, no second copy. A
+ * stage frame SC_ART_FRAMES + k is HOME's step k, its box moved by (SC_ART_P1_HOME_DX, SC_ART_P1_HOME_DY) onto the
+ * stage, its pixels HOME's clip unpacked whole into Player1's slot (the first: HOME's offsets). sc_art_slot_px: the
+ * buffer (0: nothing loaded, the cast not drawn) */
+static const uint8_t *sc_art_slot_px;
+static inline int sc_art_from_home(uint32_t f) { return f >= SC_ART_FRAMES; }
+static inline uint32_t sc_art_home_step(uint32_t f) { return (f - SC_ART_FRAMES) % SC_HOME_SEQ_LEN; }
+static inline sc_art_frame sc_art_frame_at(uint32_t f)   // frame f's box in the world (its own, or HOME's moved)
+{
+    sc_art_frame a;
+    if (!sc_art_from_home(f)) return SC_ART_FRAME[f % SC_ART_FRAMES];
+    a = SC_HOME_FRAME[SC_HOME_SEQ[sc_art_home_step(f)]];
+    a.x = (uint8_t)((int32_t)a.x + SC_ART_P1_HOME_DX), a.y = (uint8_t)((int32_t)a.y + SC_ART_P1_HOME_DY);
+    if (a.y + a.h > SC_ART_HUD_Y) a.h = (uint8_t)(SC_ART_HUD_Y - a.y);   /* (the stage's rows only, as its own frames) */
+    return a;
+}
 static uint8_t sc_art_chr_tab[SC_ART_FRAMES + 1u];   // each frame's character, + 1 (0: not yet looked up); [FRAMES]: filled
 static void sc_art_chr_fill(void)        // (once: the clips searched for each frame)
 {
@@ -119,6 +136,7 @@ static void sc_art_chr_fill(void)        // (once: the clips searched for each f
     for (c = 0; c < SC_ART_CLIPS; c++)
         if (SC_ART_CLIP[c].baked)
             for (k = 0; k < SC_ART_CLIP[c].frame_count; k++) {
+                if (sc_art_from_home(SC_ART_SEQ[SC_ART_CLIP[c].seq + k])) continue;   /* (Player1's: HOME's) */
                 uint8_t *t = &sc_art_chr_tab[SC_ART_SEQ[SC_ART_CLIP[c].seq + k] % SC_ART_FRAMES];
                 if (!*t) *t = (uint8_t)(SC_ART_CLIP[c].chr + 1u);
             }
@@ -127,6 +145,7 @@ static void sc_art_chr_fill(void)        // (once: the clips searched for each f
 static inline uint32_t sc_art_frame_chr(uint32_t f)   // whose frame f is (its clips': a frame is one character's)
 {
     uint8_t t;
+    if (sc_art_from_home(f)) return SC_ART_PLAYER1;
     if (!sc_art_chr_tab[SC_ART_FRAMES]) sc_art_chr_fill();
     t = sc_art_chr_tab[f % SC_ART_FRAMES];
     return t ? t - 1u : 0u;
@@ -140,19 +159,50 @@ static inline int sc_art_flipped(uint32_t f) { return SC_ART_FLIP ? (int)(SC_ART
 // each character's place on the stage: px right of where its art stands (the caller's: a match's NPCs to its
 // positions; 0, the crew's own places)
 static int8_t sc_art_cdx[SC_ART_CHARS];
+static int8_t sc_art_cdy[SC_ART_CHARS];      // ...px down from it
+static uint16_t sc_art_cs[SC_ART_CHARS];     // ...its size, Q8 (0 or 256: 1:1), about its feet (sc_art_feet: drawn by sampling)
+static int16_t sc_art_fx[SC_ART_CHARS], sc_art_fy[SC_ART_CHARS];   // each one's feet where its art stands: its idle's bottom centre
+static uint8_t sc_art_feet_ok;
+static void sc_art_feet(void)            // (once: each idle's frames' boxes joined)
+{
+    uint32_t c, k;
+    for (c = 0; c < SC_ART_CHARS; c++) {
+        const sc_art_clip *cl = &SC_ART_CLIP[SC_ART_IDLE[c]];
+        int32_t x0 = 240, x1 = 0, y1 = 0;
+        for (k = 0; k < cl->frame_count; k++) {
+            const sc_art_frame a = sc_art_frame_at(SC_ART_SEQ[cl->seq + k]);
+            if (a.x < x0) x0 = a.x;
+            if (a.x + a.w > x1) x1 = a.x + a.w;
+            if (a.y + a.h > y1) y1 = a.y + a.h;
+        }
+        sc_art_fx[c] = (int16_t)((x0 + x1) / 2), sc_art_fy[c] = (int16_t)y1;
+    }
+    sc_art_feet_ok = 1;
+}
 __attribute__((noinline)) static int32_t sc_art_frame_x(uint32_t f)   // frame f's left column in the world (mirrored, by SC_ART_FLIP)
 {
-    const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
+    const sc_art_frame a = sc_art_frame_at(f);
     const int fl = sc_art_flipped(f);
     const uint32_t chr = sc_art_frame_chr(f);
-    return sc_art_mirror_x(a->x, a->w, fl ? sc_art_axis2(chr) : 0, fl) + sc_art_cdx[chr % SC_ART_CHARS];
+    return sc_art_mirror_x(a.x, a.w, fl ? sc_art_axis2(chr) : 0, fl) + sc_art_cdx[chr % SC_ART_CHARS];
 }
 static inline sc_art_rect sc_art_box(uint32_t f)   // frame f on the screen
 {
-    const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
+    const sc_art_frame a = sc_art_frame_at(f);
     const int32_t x = sc_art_frame_x(f);
-    sc_art_rect r = { x, a->y, x + a->w, a->y + a->h };
-    return r;
+    const uint32_t chr = sc_art_frame_chr(f) % SC_ART_CHARS, q = sc_art_cs[chr];
+    const int32_t dy = sc_art_cdy[chr];
+    if (!q || q == 256u) {
+        sc_art_rect r = { x, a.y + dy, x + a.w, a.y + a.h + dy };
+        return r;
+    }
+    if (!sc_art_feet_ok) sc_art_feet();
+    {                                        /* smaller about its feet (moved with it) */
+        const int32_t fx = sc_art_fx[chr] + sc_art_cdx[chr], fy = sc_art_fy[chr];
+        const int32_t x0 = fx + (((x - fx) * (int32_t)q) >> 8), y0 = fy + dy + ((((int32_t)a.y - fy) * (int32_t)q) >> 8);
+        sc_art_rect r = { x0, y0, x0 + (int32_t)((a.w * q + 255u) >> 8), y0 + (int32_t)((a.h * q + 255u) >> 8) };
+        return r;
+    }
 }
 static inline sc_art_rect sc_art_join(sc_art_rect a, sc_art_rect b)   // the box around both
 {
@@ -204,11 +254,42 @@ static inline void sc_art_rle_v(uint16_t *dst, sc_art_rect r, const sc_art_frame
 {
     sc_art_rle_vf(dst, r, a, blob, a->x, ox, oy, s, pal, keep, 0);
 }
+// a 4 bpp box (sw x sh, its pixels at px, rows of (sw + 1) / 2 bytes) drawn into world box b (its size: sw x sh at q,
+// Q8, 256 1:1; smaller: sampled, nearest), as sc_art_rle_vf: through view (ox, oy, s), clipped to r, index 0 transparent,
+// dithered by keep; flip: mirrored in its box (the cast on the stage, as HOME's frames are drawn: sc_art_px4_vf)
+static inline void sc_art_px4_world(uint16_t *dst, sc_art_rect r, sc_art_rect b, int32_t sw, int32_t sh, const uint8_t *px,
+                                    int32_t ox, int32_t oy, uint32_t s, const uint16_t *pal, uint32_t keep, int flip, uint32_t q)
+{
+    const int32_t k = 1 << s, bx0 = (b.x0 - ox) * k, by0 = SC_ART_TOP + (b.y0 - oy) * k, stride = (sw + 1) / 2;
+    const uint32_t inv = q && q != 256u ? 65536u / q : 256u;   /* source px a world px, Q8 */
+    int32_t x, y, x0 = bx0 > r.x0 ? bx0 : r.x0, x1 = bx0 + (b.x1 - b.x0) * k, y0 = by0 > r.y0 ? by0 : r.y0;
+    int32_t y1 = by0 + (b.y1 - b.y0) * k;
+    if (x1 > r.x1) x1 = r.x1;
+    if (y1 > r.y1) y1 = r.y1;
+    if (x0 >= x1 || keep == 0u)
+        return;
+    for (y = y0; y < y1; y++) {
+        uint32_t v = ((uint32_t)((y - by0) >> s) * inv) >> 8;
+        const uint8_t *row, *bay = SC_ART_BAYER + (y & 3) * 4;
+        uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
+        if (v >= (uint32_t)sh) v = (uint32_t)sh - 1u;
+        row = px + v * (uint32_t)stride;
+        for (x = x0; x < x1; x++) {
+            uint32_t u = ((uint32_t)((x - bx0) >> s) * inv) >> 8, c;
+            if (u >= (uint32_t)sw) u = (uint32_t)sw - 1u;
+            c = sc_art_px(row, flip ? (uint32_t)sw - 1u - u : u);
+            if (c && (keep >= 16u || bay[x & 3] < keep)) d[x] = pal[c];
+        }
+    }
+}
 static inline void sc_art_sprite_v(uint16_t *dst, sc_art_rect r, uint32_t f, int32_t ox, int32_t oy, uint32_t s,
                                    const uint16_t *pal, uint32_t keep)   // mirrored by SC_ART_FLIP, about its idle
 {
-    const sc_art_frame *a = &SC_ART_FRAME[f % SC_ART_FRAMES];
-    sc_art_rle_vf(dst, r, a, SC_ART_SPR + a->off, sc_art_frame_x(f), ox, oy, s, pal, keep, sc_art_flipped(f));
+    const sc_art_frame a = sc_art_frame_at(f);   /* (its own: off 0 in its slot; HOME's: its offset in HOME's clip) */
+    const uint32_t chr = sc_art_frame_chr(f) % SC_ART_CHARS;
+    if (sc_art_slot_px)
+        sc_art_px4_world(dst, r, sc_art_box(f), a.w, a.h, sc_art_slot_px + SC_ART_SLOT[chr] + a.off, ox, oy, s, pal, keep,
+                         sc_art_flipped(f), sc_art_cs[chr]);
 }
 static inline void sc_art_sprite(uint16_t *dst, sc_art_rect r, uint32_t f) { sc_art_sprite_v(dst, r, f, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u); }
 // the next band of a step's dirty rect r from row y: as many rows as keep it within SC_ART_REDRAW_PX (one at least)
@@ -220,11 +301,24 @@ static inline sc_art_rect sc_art_band(sc_art_rect r, int32_t y)
     if (r.y1 > y + n) r.y1 = y + n;
     return r;
 }
-// the whole cast over dst (screen rect r), back to front: overlapping characters composite in SC_ART_CHARS order
+// the order the cast is drawn in, back to front: the NPCs right to left (they face south-east, their faces on their
+// right: each in front of its right-hand neighbour's back, at 1:1 they overlap), Player1 last, in front of all
+static inline void sc_art_order(const uint8_t frame[SC_ART_CHARS], uint8_t o[SC_ART_CHARS])
+{
+    uint32_t i, j;
+    for (i = 0; i < SC_ART_CHARS; i++) o[i] = (uint8_t)i;
+    for (i = 1; i < SC_ART_PLAYER1; i++)
+        for (j = i; j > 0 && sc_art_frame_x(frame[o[j]]) > sc_art_frame_x(frame[o[j - 1]]); j--) {
+            const uint8_t t = o[j]; o[j] = o[j - 1]; o[j - 1] = t;
+        }
+}
+// the whole cast over dst (screen rect r), back to front (sc_art_order)
 static inline void sc_art_cast(uint16_t *dst, sc_art_rect r, const uint8_t frame[SC_ART_CHARS])
 {
+    uint8_t o[SC_ART_CHARS];
     uint32_t i;
-    for (i = 0; i < SC_ART_CHARS; i++) sc_art_sprite(dst, r, frame[i]);
+    sc_art_order(frame, o);
+    for (i = 0; i < SC_ART_CHARS; i++) sc_art_sprite(dst, r, frame[o[i]]);
 }
 
 /* ---- the camera. A view: the world point at screen (0, SC_ART_TOP) and world px a screen px, both Q16 (1x 65536,
@@ -241,16 +335,17 @@ typedef struct { int32_t x16, y16, step; } sc_art_view;
  * bands as an overlay (app.c: a screen effect) */
 #define SC_ART_FX_MAX 4u
 typedef struct { uint8_t f, flip; int16_t x, y; } sc_art_fx_at;
-typedef struct { uint8_t frame[SC_ART_CHARS], keep[SC_ART_CHARS], dim; int8_t p1_dx; sc_art_fx_at fx[SC_ART_FX_MAX]; uint8_t nfx; } sc_art_scene;   // keep: 16
+typedef struct { uint8_t frame[SC_ART_CHARS], keep[SC_ART_CHARS], dim; int16_t p1_dx; sc_art_fx_at fx[SC_ART_FX_MAX]; uint8_t nfx; } sc_art_scene;   // keep: 16
              // whole, 0 not drawn, between: dithered; dim: a bit each, on SC_ART_PAL_DIM; p1_dx: Player1 that far right
-/* Player1's walk-in: the stage put up with no clash on, Player1 from wholly off the screen's right edge (its idle's
- * left at x 134) to its place, SC_ART_WALK_STEP px every SC_ART_WALK_MS, its idle playing on at its own pace */
-#define SC_ART_WALK_PX 106u
-#define SC_ART_WALK_STEP 9u
-#define SC_ART_WALK_MS 100u
+/* Player1's walk-in: HOME's (home_art.h WALKING_NW, art.h sc_home_walk_dx, SC_HOME_WALK_MS a step): the stage put up
+ * with no clash on, Player1 from SC_HOME_WALK_DX0 px right of its place (off the screen's edge) slid smoothly in by the
+ * clock, then its idle (no turn: the turn-around is its attack). app.c stage_walk_at */
 /* Player1's footwork at home (the camera wide, at rest; no walk, attack or fade): 0, -L, 0, then out to +R (the room
  * it has on the right, in two steps) and back, a phase each of its idle's steps, then a dwell of SC_ART_SWAY_MS + a
  * random part up to SC_ART_SWAY_RND before the next */
+#ifndef SC_ART_SWAY_ON
+#define SC_ART_SWAY_ON 0         // Player1's footwork at home (off: HOME's walk-in, then its idle looping, as asked 2026-12-26)
+#endif
 #define SC_ART_SWAY_L 4
 #define SC_ART_SWAY_R 12
 #define SC_ART_SWAY_PHASES 7u
@@ -283,7 +378,10 @@ static const uint16_t SC_ART_EXP2N[17] = { 65535, 62757, 60097, 57549, 55109, 52
 enum { SC_ART_SHOT_WIDE, SC_ART_SHOT_CREW, SC_ART_SHOT_KO };   // SC_ART_SHOT_KO + i: locked on NPC i
 #define SC_ART_SHOT_P1 (SC_ART_SHOT_KO + SC_ART_PLAYER1)         // ...and on Player1's combo attacks
 #define SC_ART_SHOT_FACE (SC_ART_SHOT_KO + SC_ART_CHARS)         // + i: the clash's winner, a ~3x close-up on its face
-#define SC_ART_FACE_L 406                                        // (its zoom: 2^(406/256) ~ 3x, a log level as the tween's)
+#define SC_ART_FACE_L 256                                        // (its zoom: 2^(256/256) 2x, a log level as the tween's)
+#ifndef SC_ART_ZOOM_L
+#define SC_ART_ZOOM_L 150                                        // the close-ups' (on an NPC, the crew, Player1): 2^(150/256) ~ 1.5x
+#endif
 #define SC_ART_FACE_DX (-16)                                        // its centre this far right of the idle's
 #define SC_ART_FACE_DY 33                                        // ...and this far under the idle's top
 static inline int32_t sc_art_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -309,6 +407,19 @@ static inline sc_art_rect sc_art_combo_box(void)
     return sc_art_join(sc_art_join(sc_art_clip_box(SC_ART_PLAYER1_ATTACK1), sc_art_clip_box(SC_ART_PLAYER1_ATTACK2)),
                        sc_art_clip_box(SC_ART_PLAYER1_ATTACK3));
 }
+// the close-ups' window (world px; it fills the stage's 240 x 166 screen px at the zoom's step)
+static inline int32_t sc_art_zoom_step(void) { return sc_art_lstep(SC_ART_ZOOM_L); }
+static inline int32_t sc_art_win_w(void) { return (int32_t)(((int64_t)SC_ART_W * sc_art_zoom_step()) >> 16); }
+static inline int32_t sc_art_win_h(void) { return (int32_t)(((int64_t)SC_ART_STAGE_H * sc_art_zoom_step()) >> 16); }
+// the NPCs standing (ko: those knocked out) fit the crew's close-up window (SC_ART_WIN_W x SC_ART_WIN_H world px), clear of Player1
+static inline int sc_art_crew_fits(uint32_t ko)
+{
+    sc_art_rect u = { 240, 240, 0, 0 };
+    uint32_t i, any = 0;
+    for (i = 0; i < SC_ART_PLAYER1; i++) if (!(ko >> i & 1u)) u = sc_art_join(u, sc_art_idle_box(i)), any = 1;
+    if (!any) u.x0 = u.x1 = 0, u.y0 = u.y1 = 0;   /* (none standing: the window from the left, still clear of Player1) */
+    return u.x1 - u.x0 <= sc_art_win_w() && u.y1 - u.y0 <= sc_art_win_h() && u.x0 + sc_art_win_w() <= sc_art_idle_box(SC_ART_PLAYER1).x0;
+}
 // a shot's view; ko: the NPCs knocked out (the crew's window left on the first one standing, Player1 kept out of it)
 static inline sc_art_view sc_art_shot(uint32_t shot, uint32_t ko)
 {
@@ -316,9 +427,10 @@ static inline sc_art_view sc_art_shot(uint32_t shot, uint32_t ko)
     if (shot == SC_ART_SHOT_CREW) {
         uint32_t i;
         for (i = 0; i < SC_ART_PLAYER1 && (ko >> i & 1u); i++) {}
+        if (!sc_art_crew_fits(ko)) return v;   /* (the cast at 1:1: the crew's 2x window too small for it, the wide shot) */
         if (i < SC_ART_PLAYER1)
-            v.x16 = sc_art_clamp(sc_art_idle_box(i).x0, 0, sc_art_idle_box(SC_ART_PLAYER1).x0 - SC_ART_WIN_W) << 16;
-        v.y16 = SC_ART_CREW_Y << 16, v.step = 32768;
+            v.x16 = sc_art_clamp(sc_art_idle_box(i).x0, 0, sc_art_idle_box(SC_ART_PLAYER1).x0 - sc_art_win_w()) << 16;
+        v.y16 = ((int32_t)SC_ART_HUD_Y - sc_art_win_h()) << 16, v.step = sc_art_zoom_step();
     } else if (shot >= SC_ART_SHOT_FACE) {  // the face: the window on the idle's top, inside the world's stage rows
         sc_art_rect b = sc_art_idle_box((shot - SC_ART_SHOT_FACE) % SC_ART_CHARS);
         v.step = sc_art_lstep(SC_ART_FACE_L);   // (the window in world px: 240 and 166 screen px at step)
@@ -327,9 +439,10 @@ static inline sc_art_view sc_art_shot(uint32_t shot, uint32_t ko)
                              ((int32_t)SC_ART_HUD_Y << 16) - SC_ART_STAGE_H * v.step);
     } else if (shot >= SC_ART_SHOT_KO) {    // the window centred on the NPC, inside the world's stage rows
         sc_art_rect b = shot == SC_ART_SHOT_P1 ? sc_art_combo_box() : sc_art_idle_box(shot - SC_ART_SHOT_KO);
-        v.x16 = sc_art_clamp((b.x0 + b.x1) / 2 - SC_ART_WIN_W / 2, 0, SC_ART_W - SC_ART_WIN_W) << 16;
-        v.y16 = sc_art_clamp((b.y0 + b.y1) / 2 - SC_ART_WIN_H / 2, SC_ART_TOP, SC_ART_CREW_Y) << 16;
-        v.step = 32768;
+        const int32_t ww = sc_art_win_w(), wh = sc_art_win_h();
+        v.x16 = sc_art_clamp((b.x0 + b.x1) / 2 - ww / 2, 0, SC_ART_W - ww) << 16;
+        v.y16 = sc_art_clamp((b.y0 + b.y1) / 2 - wh / 2, SC_ART_TOP, (int32_t)SC_ART_HUD_Y - wh) << 16;
+        v.step = sc_art_zoom_step();
     }
     return v;
 }
@@ -344,7 +457,8 @@ static inline int32_t sc_art_ease(int32_t u) { return u * u * (768 - 2 * u) >> 1
 static inline sc_art_view sc_art_tween(sc_art_view a, sc_art_view b, int32_t e)
 {
     sc_art_view v;
-    int32_t la = a.step < 32768 ? SC_ART_FACE_L : a.step < 65536 ? 256 : 0, lb = b.step < 32768 ? SC_ART_FACE_L : b.step < 65536 ? 256 : 0;
+    const int32_t mid = (sc_art_zoom_step() + sc_art_lstep(SC_ART_FACE_L)) / 2;   /* (a shot's step: wide, a close-up, the face) */
+    int32_t la = a.step >= 65536 ? 0 : a.step < mid ? SC_ART_FACE_L : SC_ART_ZOOM_L, lb = b.step >= 65536 ? 0 : b.step < mid ? SC_ART_FACE_L : SC_ART_ZOOM_L;
     int32_t l = la + (lb - la) * e / 256;
     int32_t cax = a.x16 + 120 * a.step, cay = a.y16 + SC_ART_STAGE_H / 2 * a.step;
     int32_t cx = cax + ((b.x16 + 120 * b.step - cax) >> 8) * e, cy = cay + ((b.y16 + SC_ART_STAGE_H / 2 * b.step - cay) >> 8) * e;
@@ -381,11 +495,15 @@ static inline sc_art_rect sc_art_on_screen(sc_art_rect b, sc_art_view v)
 }
 static inline void sc_art_scene_v(uint16_t *dst, sc_art_rect r, const sc_art_scene *sc, int32_t ox, int32_t oy, uint32_t s)
 {
-    uint32_t i;
+    uint32_t i, k;
+    uint8_t o[SC_ART_CHARS];
     sc_art_bg_v(dst, r, SC_ART_PAL, ox, oy, s);
-    for (i = 0; i < SC_ART_CHARS; i++)
+    sc_art_order(sc->frame, o);
+    for (k = 0; k < SC_ART_CHARS; k++) {
+        i = o[k];
         sc_art_sprite_v(dst, r, sc->frame[i], ox - (i == SC_ART_PLAYER1 ? (int32_t)sc->p1_dx : 0), oy, s,
                         sc->dim >> i & 1u ? SC_ART_PAL_DIM : SC_ART_PAL, sc->keep[i]);
+    }
     for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) sc_art_fx_v(dst, r, &sc->fx[i], ox, oy, s);   /* the effects over the cast */
 }
 // screen rect r (stage rows) through any view by sampling: the world rect under it drawn 1:1 into tmp (room for
@@ -632,6 +750,24 @@ static inline uint32_t sc_home_clip(uint32_t pos)
 {
     return pos < SC_HOME_TURNAROUND ? 0u : pos < SC_HOME_STANDING ? 1u : pos < SC_HOME_SITDOWN ? 2u : pos < SC_HOME_SITTING ? 3u
          : pos < SC_HOME_SIT_PUSHBUTTON ? 4u : pos < SC_HOME_RAISE ? 5u : pos < SC_HOME_PLAYING ? SC_HOME_RAISE_CLIP : SC_HOME_PLAYING_CLIP;
+}
+/* the stage's cast into buf (HOME's clip buffer, SC_HOME_CLIP_MAX B): each character's frame now unpacked into its slot,
+ * if the slot holds another (key: each slot's, the caller's: its frame + 1, HOME's clip 0x100 + clip; 0 nothing), as
+ * HOME's sc_home_load does its clip. Returns the streams that did not unpack whole (that slot zeroed: drawn as nothing) */
+_Static_assert(SC_ART_SLOTS_BYTES <= SC_HOME_CLIP_MAX, "the stage's cast: its slots in HOME's clip buffer");
+static inline uint32_t sc_art_stage_load(uint8_t *buf, uint16_t key[SC_ART_CHARS], const uint8_t frame[SC_ART_CHARS])
+{
+    uint32_t i, bad = 0;
+    for (i = 0; i < SC_ART_CHARS; i++) {
+        const uint32_t f = frame[i];
+        const uint32_t k = sc_art_from_home(f) ? 0x100u + sc_home_clip(sc_art_home_step(f)) : f + 1u;
+        if (key[i] == k) continue;
+        bad += sc_art_from_home(f) ? !sc_art_unpack(buf + SC_ART_SLOT[i], SC_ART_SLOT_LEN[i], &SC_HOME_PACK[1u + k - 0x100u])
+                                   : !sc_art_unpack_z(buf + SC_ART_SLOT[i], SC_ART_SLOT_LEN[i], &SC_ART_FPACK[f % SC_ART_FRAMES], SC_ART_Z);
+        key[i] = (uint16_t)k;
+    }
+    sc_art_slot_px = buf;
+    return bad;
 }
 /* ...tied to the tempo: SITTING once in two beats, its step locked to the clock's tick (24 a beat), while the music plays
  * untouched; the other clips' steps as long as SITTING's (2 beats / 4: 250 ms at 120 BPM), held to 80 .. 320 ms; the walk-in

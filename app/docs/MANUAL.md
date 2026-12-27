@@ -171,14 +171,19 @@ sequoias. NPC2 plays in the cannabis field with the UFO; NPC3 plays on the origi
 
 **The walk-up.** Entering the clash page, you hear the sound system from a distance: only the kick's sub comes
 through, with the bass, mids and tops dropped to barely audible (your EQ knobs keep their settings). Two seconds later
-Player1 walks in, and the full mix comes back with each step. Five seconds after Player1 is in place, the MATCH SETUP
-card comes up. Press PLAY at any time to bring it up sooner.
+Player1 walks in. Five seconds after Player1 is in place, the MATCH SETUP card comes up. Press PLAY at any time to
+bring it up sooner. The mix stays distant through the walk and the setup. PLAY GO starts an arcade countdown on the
+beat: 3, 2, 1 (big on the stage, a blip each), then GO! (a higher tone) as round 1 starts, and the full mix drops back
+in with your EQ as it is set now. Leave the page (HOME) before that and the mix comes back as you left it.
 
 **Match setup.** PLAY between clashes, or the walk-up's end, opens the MATCH SETUP card over the stage. It slides
 down from the top of the stage, and when PLAY starts the clash it slides on down off the screen. Once PLAY
-starts the clash, only the NPCs drawn for it stand on the stage (one in 1 V 1, two in 2 V 1, all three in 3 V 1)
-until the next setup. They take the match positions in order: position 1 centre stage, position 2 to its left,
-position 3 to its right, whichever NPCs were drawn. Player1 always stands in the same place. SEL moves to the next row, OCT- / OCT+ change it, PLAY starts the clash:
+starts the clash, one NPC stands on the stage at a time, centre stage: the one battling (between clashes, the
+venue's). In 2 V 1 and 3 V 1 the next round's NPC swaps in once side B's round is judged: the music drops to the
+walk-up's distant mix, the old NPC fades out (a knocked-out one is already gone) and the new one fades in, then the
+next song starts (the round's NEXT waits for the swap) and the full mix comes back with your EQ for side A. Player1
+always stands in the same place. When the camera zooms in, the header and the HUD at the foot fade to solid black first;
+back at the wide shot they fade back to their see-through. SEL moves to the next row, OCT- / OCT+ change it, PLAY starts the clash:
 
 | Row | Choices | Default |
 |---|---|---|
@@ -249,16 +254,21 @@ siren's trigger (see **The dub siren** below). It still stops on JUDGE, ABORT, a
 TOPS levels, CC 54-57: 0 off, noon 0 dB, 127 +6 dB; a mute still cuts its band), and again back to MUTES (FX, EDIT,
 HOME or SEQ close it). On both, PRESET is the Space Echo send's HPF (CC 25) and ALGO the reverb send's (CC 91), and OCT- turns the VOCAL CANCEL on or off (CC 17, on Bluetooth and USB audio). K1 to K4 kill SUB, BASS, MIDS and
 TOPS: turn right to kill a band, left to open it. These are the preamp's band kills (CC 20 to 23), in the mixer before the FX chain: they cut the
-synth, the riddims, and Bluetooth or routed USB audio alike, each over 10 ms with no click, while the Space Echo and
-reverb tails ring on. The mixer's order: the band kills on every source (the dub siren joins after them, so they never cut it), then two parallel
+riddims and Bluetooth or routed USB audio alike, each over 10 ms with no click, while the Space Echo and
+reverb tails ring on. The melodica bypasses them: kill the music under it and it plays on, whole. The mixer's order: the band kills on the music (the melodica and the dub siren join after them, so they never cut either), then two parallel
 sends, each through its own stepped HPF (Flat, then 70 Hz to 7.5 kHz) into the Space Echo or the reverb, and the
 sweep and the phaser last, on the whole mix.
 K1 to K3 turn the shown controls, over the clash page's knobs while a page is open. Each control shows the
 engine's own value beside it, or the knob's value where the engine keeps none. Tap SEL to step through the deck
-tricks: REWIND, NEXT, BACK and PULL-UP. Hold SEL for half a second to fire the one shown. The clash's usual rules
-apply: no trick mid-volley (PULL-UP only in one), NEXT held back under live MIDI, and nothing during a reload. On the
-clash page, FX, SEL, ENV and LFO no longer reload or judge: PULL-UP reloads, and CC 105 judges (0 gives side A the
-round, 1 side B). At CONTINUE?, CC 102 (START) continues and CC 104 ends the clash, as PLAY and SEL do.
+tricks, PULL-UP and DUBPLATE SLAM, and hold SEL for half a second to fire the one shown.
+- **PULL-UP** (in a volley): a record's backspin plays, the Bluetooth tune rewinds, and the stream ducks for the
+  rewind, then comes back.
+- **DUBPLATE SLAM**: a needle crack and a low thump. In your own volley (side A) it cuts straight to the phone's next
+  track, once a volley: the new tune plays on through side B's volley, and the round's end still moves on to the next
+  song as usual. A pull-up in progress is let go, so the cut comes in at full level. Between volleys it asks for the
+  next track as NEXT always did.
+Neither works during a reload or under live MIDI; a refused trick is said. On the clash page, FX, SEL, ENV and LFO
+no longer reload or judge: CC 105 judges (0 gives side A the round, 1 side B). At CONTINUE?, CC 102 (START) continues and CC 104 ends the clash, as PLAY and SEL do.
 
 **MIXER (EDIT, either page).** Tap EDIT for LEVELS, again for SENDS (K1 the echo send, K2 the reverb send, K3 the echo's TEMPO SYNC: FREE, 1/16, 1/8, 1/8D, 1/4, 1/4D or 1/2 at the
 engine's tempo, the internal clock's or an external MIDI clock's (a later BT / USB audio BPM will set the internal one);

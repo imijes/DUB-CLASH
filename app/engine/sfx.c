@@ -14,6 +14,8 @@
 // fast then slower, 415 -> ~304 Hz in ~230 ms (a short one only to ~330), then holds. Its spectrum (the take's
 // harmonics 1-30, fitted within 3.6 dB on average): a narrow pulse at the pitch (6 %), a pulse an octave up (42 %,
 // a hair sharp: a reed's beat) at half its level, through a resonant low-pass at 4.3 kHz (Q 1.3).
+// SLAM: the DUBPLATE SLAM (SEL's NEXT trick): a 30 ms noise burst (the needle's crack), then a low thump falling
+// 120 -> 50 Hz across 260 ms as it dies, with its octave (240 -> 100 Hz) mixed in for the FM-1's small speaker.
 // RICOCHET: a pistol shot's ricochet, modelled on a reference take (2026-12-23): a 20 ms crack (noise), then the
 // whistle: ~2 kHz for 40 ms, falling fast to 1.38 kHz, then slowly to 830 Hz across 1.7 s as it dies away (-30 dB),
 // a sine with a little of its octave (the take's second harmonic). (The take's ~50 Hz thump is left out: the FM-1's
@@ -32,6 +34,13 @@ const sc_sfx_preset sc_sfx_presets[SC_SFX_COUNT] = {
         { 2005, 0, 40, SIN, 0, 255, F }, { 2000, 1380, 40, SIN, 0, 128, F }, // the whistle: up, then falling fast
         { 1380, 1160, 100, SIN, 0, 118, F }, { 1160, 1050, 300, SIN, 0, 60, F }, { 1050, 960, 500, SIN, 0, 42, F },
         { 960, 900, 250, SIN, 0, 29, F }, { 900, 850, 300, SIN, 0, 16, F }, { 850, 830, 250, SIN, 0, 0, F } } },
+    [SC_SFX_SLAM] = { 2, 160, 95, 0, 0, 8192, 0, 0, {
+        { 1, 0, 30, NZ, 255, 0, 0 },                                          // the crack, at full
+        { 120, 50, 260, SIN, 0, 0, F } } },                                   // the thump (and its octave), dying from it
+    [SC_SFX_BLIP] = { 2, 200, 0, 128, 0, 8192, 0, 0, {                        // the countdown's 3, 2, 1: an arcade square blip (B5)
+        { 988, 0, 110, SAW, 230, 0, 0 }, { 988, 0, 40, SAW, 230, 0, F } } },
+    [SC_SFX_GO] = { 2, 200, 0, 128, 0, 8192, 0, 0, {                          // ...and its GO: an octave up, longer
+        { 1976, 0, 380, SAW, 240, 0, 0 }, { 1976, 0, 140, SAW, 240, 0, F } } },
 };
 #undef SAW
 #undef SIN
@@ -67,10 +76,21 @@ void sc_sfx_fire(sc_sfx *s, uint8_t id)
     s->d14 = s->p->q8 ? (int32_t)(4194304u / s->p->q8) : 16384;   // 1/Q: 2^22 / q8 = 2^14 * 256 / q8
     SC_FAR(start_step)(s);   // cold XIP to RAM code
 }
-void sc_sfx_stop(sc_sfx *s) { if (s->p) { sc_ramp_to(&s->env, 0, 4u * SC_RAMP_LEN); s->stopping = 1; } }
-void sc_sfx_silence(sc_sfx *s) { sc_ramp_set(&s->env, 0); s->p = 0; s->stopping = 0; }
+void sc_sfx_sample(sc_sfx *s, const int8_t *pcm, uint32_t len, uint32_t hz)
+{
+    if (!pcm || len < 2u || !s->rate) return;
+    s->smp = pcm; s->slen = len; s->spos = 0; s->sstop = 0; s->shots++;
+    s->sinc = (uint32_t)(((uint64_t)hz << 16) / s->rate);
+    sc_ramp_set(&s->senv, 0); sc_ramp_to(&s->senv, SC_SFX_PEAK, SC_RAMP_LEN);   // (in: no click)
+}
+void sc_sfx_stop(sc_sfx *s)
+{
+    if (s->p) { sc_ramp_to(&s->env, 0, 4u * SC_RAMP_LEN); s->stopping = 1; }
+    if (s->smp) { sc_ramp_to(&s->senv, 0, 4u * SC_RAMP_LEN); s->sstop = 1; }
+}
+void sc_sfx_silence(sc_sfx *s) { sc_ramp_set(&s->env, 0); s->p = 0; s->stopping = 0; sc_ramp_set(&s->senv, 0); s->smp = 0; s->sstop = 0; }
 void sc_sfx_set_level(sc_sfx *s, int16_t q15) { sc_ramp_to(&s->level, q15 < 0 ? 0 : q15, SC_RAMP_LEN); }
-int  sc_sfx_quiet(const sc_sfx *s) { return !s->p; }
+int  sc_sfx_quiet(const sc_sfx *s) { return !s->p && !s->smp; }
 
 SC_HOT static int32_t wave_at(uint8_t w, uint32_t p, uint32_t inc, uint8_t duty)   // a pulse: +-2 at most (two saws)
 {
@@ -78,8 +98,24 @@ SC_HOT static int32_t wave_at(uint8_t w, uint32_t p, uint32_t inc, uint8_t duty)
     return w == SC_WAVE_SAW ? sc_osc_saw_blep(p, inc) : w == SC_WAVE_TRI ? sc_osc_tri(p) : sc_osc_sine(p);
 }
 
+SC_HOT static void sample_render(sc_sfx *s, int32_t *acc, uint32_t n)   // the one-shot sample (s->smp set)
+{
+    const uint32_t end = (s->slen - 1u) << 16;
+    const int32_t lv = s->level.cur >> SC_RAMP_SHIFT;   // the bus level as it stands (the synth's loop ramps it)
+    for (uint32_t i = 0; i < n; i++) {
+        if (s->spos >= end) { s->smp = 0; return; }   // its last sample: out (the bake ends it quiet)
+        const uint32_t k = s->spos >> 16, fr = s->spos & 0xFFFFu;
+        const int32_t a = s->smp[k], b = s->smp[k + 1u];
+        const int32_t w = (a << 8) + ((((b - a) << 8) * (int32_t)(fr >> 1)) >> 15);   // 8-bit to +-32767, interpolated
+        const int32_t y = (w * sc_ramp_next(&s->senv)) >> 15;                         // |y| <= SC_SFX_PEAK
+        acc[i] += (y * lv) >> 15;
+        s->spos += s->sinc;
+        if (s->sstop && sc_ramp_done(&s->senv)) { s->smp = 0; return; }
+    }
+}
 SC_HOT void sc_sfx_render(sc_sfx *s, int32_t *acc, uint32_t n)
 {
+    if (s->smp) sample_render(s, acc, n);
     if (!s->p) return;
     for (uint32_t i = 0; i < n; i++) {
         int32_t w;

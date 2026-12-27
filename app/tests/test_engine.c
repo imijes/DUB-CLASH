@@ -7,6 +7,7 @@
 #include "../engine/voice_bus.h"
 #include "../engine/cpu2.h"
 #include "../engine/engine.h"
+#include "../engine/backspin_pcm.h"
 #include "../engine/btin_feed.h"
 #include "../engine/asrc_fir.h"
 #include "../engine/gesture.h"
@@ -896,6 +897,31 @@ static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 
         CHECK("sfx: RICOCHET lasts 1.8 s, <= -17 dBFS, its crack noisy", sc_sfx_quiet(&s) && m >= 79300u && m <= 79380u + SC_RAMP_LEN + SC_BLOCK
               && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 2 && z > 200u);
         CHECK("sfx: RICOCHET's whistle falls ~2 kHz -> ~850 Hz, ~20 dB quieter", p0 >= 21u && p0 <= 23u && p2 >= 51u && p2 <= 53u && e1 * 100 < e0);
+        /* SLAM (the DUBPLATE SLAM): a 30 ms noise crack, then the low thump dying (290 ms in all) */
+        SFX_RUN(SC_SFX_SLAM); hp = 0; z = 0;
+        for (uint32_t i = 0; i < m; i++) { int a = h[i] < 0 ? -h[i] : h[i]; if (a > hp) hp = a; }
+        for (uint32_t i = 1; i < 1300u; i++) z += (h[i - 1] < 0) != (h[i] < 0);   /* the crack: noise */
+        CHECK("sfx: SLAM lasts 0.29 s, <= -17 dBFS, a noisy crack first", sc_sfx_quiet(&s) && m >= 12780u && m <= 12800u + SC_RAMP_LEN + SC_BLOCK
+              && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 3 && z > 300u);
+        /* the one-shot sample (the pull-up's backspin, backspin_pcm.h at 16 kHz): its length at the engine's rate, under
+         * the sfx peak; a stop fades it out; the synth plays beside it */
+        {
+            static const int8_t ramp8[64] = { 0, 40, 80, 120, 80, 40, 0, -40, -80, -120, -80, -40 };
+            m = 0; hp = 0;
+            sc_sfx_sample(&s, SC_BACKSPIN_PCM, SC_BACKSPIN_LEN, SC_BACKSPIN_RATE);
+            while (!sc_sfx_quiet(&s) && m + SC_BLOCK <= 120000u) {
+                memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK);
+                for (unsigned i = 0; i < SC_BLOCK; i++) { int a = acc[i] < 0 ? -acc[i] : acc[i]; if (a > hp) hp = a; }
+                m += SC_BLOCK;
+            }
+            const uint32_t want = (uint32_t)((uint64_t)(SC_BACKSPIN_LEN - 1u) * 44100u / SC_BACKSPIN_RATE);
+            CHECK("sfx: the backspin sample plays its 0.755 s at the engine's rate, <= -17 dBFS",
+                  sc_sfx_quiet(&s) && s.shots == 1u && m + SC_BLOCK >= want && m <= want + SC_BLOCK && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 2);
+            sc_sfx_sample(&s, ramp8, 64, 1000u);   /* (a long one at 1 kHz: a stop ends it) */
+            memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK); sc_sfx_stop(&s);
+            for (int b = 0; b < 8 && !sc_sfx_quiet(&s); b++) { memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK); }
+            CHECK("sfx: a stop fades the sample out within 8 blocks", sc_sfx_quiet(&s));
+        }
 #undef SFX_RUN
 #undef PERIOD
     }
@@ -1775,6 +1801,12 @@ static void test_kill_pre_fx(void)
     for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 127);
     tune_run(&e, out, 40, 0);                // past the 10 ms ramps
     int32_t big = 0; ret = 0;
+    for (uint32_t i = 0; i < SC_BLOCK; i++) { const int32_t a = e.dry[i] < 0 ? -e.dry[i] : e.dry[i]; if (a > big) big = a; ret |= e.fx_ret[i]; }
+    CHECK("kill pre-FX: every band killed: the melodica (the synth) bypasses the kills, whole in the dry block",
+          e.pre.kill == 15u && big > 2000);
+    { sc_event f = { e.clock.tick, SC_EV_NOTE_OFF, 0, SC_PORT_LOCAL, 48, 0, SC_TRACK_SYNTH }; sc_evq_push(&r.in, &f); }
+    for (int b = 0; b < 4000 && !sc_synth_quiet(&e.synth); b++) sc_engine_render(&e, out, SC_BLOCK);
+    big = 0; ret = 0;
     for (uint32_t i = 0; i < SC_BLOCK; i++) { const int32_t a = e.dry[i] < 0 ? -e.dry[i] : e.dry[i]; if (a > big) big = a; ret |= e.fx_ret[i]; }
     CHECK("kill pre-FX: every band killed: the dry block (the sends' input) silent, the echo's tail rings on",
           e.pre.kill == 15u && big <= 2 && ret);
@@ -3052,6 +3084,17 @@ static void test_fx_c2(void)
 // the Clash stage's art: the cast stepped one character at a time (as app.c staggers them), each step drawn in bands
 // of at most SC_ART_REDRAW_PX, and the screen is what a full repaint gives. Player1 plays Attack1 and the MC its
 // attack (layered over their neighbours), the others their idles. Clips not baked are manifest entries only.
+static uint8_t t_slots[SC_HOME_CLIP_MAX];   // the cast's slots (app.c: HOME's clip buffer), loaded as app.c stage_load
+static uint16_t t_key[SC_ART_CHARS];
+static uint32_t t_load(const uint8_t f[SC_ART_CHARS]) { return sc_art_stage_load(t_slots, t_key, f); }
+static void t_load1(uint32_t frame)          // frame's character on it, the others on their idles' first
+{
+    uint8_t f[SC_ART_CHARS];
+    uint32_t i;
+    for (i = 0; i < SC_ART_CHARS; i++) f[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0);
+    f[sc_art_frame_chr(frame) % SC_ART_CHARS] = (uint8_t)frame;
+    t_load(f);
+}
 static void art_steps(uint16_t *scr, uint16_t *ref, uint16_t *cv, const uint8_t clip[SC_ART_CHARS], uint32_t steps,
                       uint32_t *most, uint32_t *step_most, int *same, int *inside)
 {
@@ -3061,6 +3104,7 @@ static void art_steps(uint16_t *scr, uint16_t *ref, uint16_t *cv, const uint8_t 
     for (i = 0; i < SC_ART_CHARS; i++) f[i] = (uint8_t)sc_art_frame_of(i, clip[i], 0);
     memset(scr, 0xA5, 240u * 240u * 2u);
     sc_art_bg(scr, all, SC_ART_PAL);
+    t_load(f);
     sc_art_cast(scr, all, f);
     for (step = 0; step < steps; step++) {
         sc_art_rect d, r;
@@ -3069,6 +3113,7 @@ static void art_steps(uint16_t *scr, uint16_t *ref, uint16_t *cv, const uint8_t 
         i = (step + SC_ART_PLAYER1) % SC_ART_CHARS;
         from = f[i];
         f[i] = (uint8_t)sc_art_frame_of(i, clip[i], ++pos[i]);
+        t_load(f);
         d = sc_art_dirty(from, f[i]);
         n = (uint32_t)((d.x1 - d.x0) * (d.y1 - d.y0));
         if (n > *step_most) *step_most = n;
@@ -3091,6 +3136,7 @@ static void art_steps(uint16_t *scr, uint16_t *ref, uint16_t *cv, const uint8_t 
         *same &= !memcmp(scr, ref, 240u * 240u * 2u);
     }
 }
+#define STAGE_HUD_Y_T ((int32_t)SC_ART_HUD_Y)
 static void test_art(void)
 {
     static uint16_t scr[240 * 240], ref[240 * 240], cv[240 * 144];
@@ -3099,25 +3145,21 @@ static void test_art(void)
     uint32_t most = 0, step_most = 0, i, j, k, off = 0, baked = 0;
     uint8_t idle[SC_ART_CHARS], fight[SC_ART_CHARS];
     sc_art_rect u[SC_ART_CHARS];
-    for (k = 0; k < SC_ART_FRAMES; k++) {      // frames end to end: row offsets, then runs that fill each row exactly
+    for (k = 0; k < SC_ART_FRAMES; k++) {      // HOME's packing: a stream a frame, end to end, each unpacking whole (4 bpp rows)
         const sc_art_frame *a = &SC_ART_FRAME[k];
-        const uint8_t *b = SC_ART_SPR + a->off;
-        uint32_t end = 2u * a->h, y;
-        blobs &= a->off == off;
-        for (y = 0; y < a->h; y++) {
-            uint32_t p = b[2u * y] | (uint32_t)b[2u * y + 1u] << 8, x = 0;
-            blobs &= p == end;
-            while (x < a->w) x += (b[p++] >> 4) + 1u;
-            blobs &= x == a->w;
-            end = p;
-        }
-        off += end;
+        const sc_art_pack *p = &SC_ART_FPACK[k];
+        const uint32_t chr = sc_art_frame_chr(k);
+        blobs &= p->z == off && p->len == (a->w + 1u) / 2u * a->h && p->len <= SC_ART_SLOT_LEN[chr] && a->off == 0u;
+        blobs &= sc_art_unpack_z(t_slots + SC_ART_SLOT[chr], SC_ART_SLOT_LEN[chr], p, SC_ART_Z) == 1;
+        off += p->zlen;
         inside &= a->x + a->w <= 240u && a->y >= SC_ART_MTR1 && a->y + a->h <= SC_ART_HUD_Y;
     }
     for (k = 0; k < SC_ART_FRAMES; k++) {      // a frame clipped to its box's left and right halves = the frame whole
         sc_art_rect b = sc_art_box(k), h0 = b, h1 = b;
         int32_t y, w;
         h0.x1 = h1.x0 = (b.x0 + b.x1 + 1) / 2;
+        memset(t_key, 0, sizeof t_key);
+        t_load1(k);
         memset(ref, 0, sizeof ref);
         sc_art_sprite(ref, all, k);
         for (i = 0; i < 2; i++) {
@@ -3135,7 +3177,8 @@ static void test_art(void)
                  == &SC_ART_CLIP[SC_ART_IDLE[c->chr]];
         baked += c->baked;
     }
-    clips &= SC_ART_CLIP[SC_ART_PLAYER1_ATTACK1].baked && SC_ART_CLIP[SC_ART_MC_ATTACK].baked;
+    clips &= SC_ART_CLIP[SC_ART_PLAYER1_ATTACK1].baked && SC_ART_CLIP[SC_ART_PLAYER1_WALK].baked && !SC_ART_CLIP[SC_ART_MC_ATTACK].baked;
+    for (i = 0; i < SC_ART_PLAYER1; i++) clips &= !SC_ART_CLIP[SC_ART_IDLE[i] + 1u].baked;   // the new NPCs: no attacks yet
     for (i = 0; i < SC_ART_CHARS; i++) {       // each character's idle box; no idle touches the player's
         const sc_art_clip *c = &SC_ART_CLIP[SC_ART_IDLE[i]];
         clips &= c->baked && c->chr == i;
@@ -3143,10 +3186,10 @@ static void test_art(void)
         for (k = 1; k < c->frame_count; k++) u[i] = sc_art_join(u[i], sc_art_box(SC_ART_SEQ[c->seq + k]));
         idle[i] = fight[i] = SC_ART_IDLE[i];
     }
-    for (i = 0; i < SC_ART_PLAYER1; i++)
-        apart &= u[i].x1 <= u[SC_ART_PLAYER1].x0 || u[i].y1 <= u[SC_ART_PLAYER1].y0;
+    for (i = 0; i < SC_ART_CHARS; i++)         // 1:1, the cast layers (drawn back to front): each idle on the stage
+        apart &= u[i].x0 >= 0 && u[i].x1 <= 240 && u[i].y0 >= SC_ART_MTR1 && u[i].y1 <= STAGE_HUD_Y_T;
     fight[SC_ART_PLAYER1] = SC_ART_PLAYER1_ATTACK1;
-    fight[SC_ART_MC] = SC_ART_MC_ATTACK;
+    fight[SC_ART_MC] = SC_ART_MC_IDLE;           // (no NPC attack art yet)
     memset(scr, 0xA5, sizeof scr);
     sc_art_bg(scr, all, SC_ART_PAL);
     for (k = 26u * 240u; k < 32u * 240u; k++) meter &= scr[k] == 0xA5A5u;
@@ -3154,16 +3197,16 @@ static void test_art(void)
     art_steps(scr, ref, cv, fight, 4u * 2u * 9u, &most, &step_most, &same, &inside);
     for (j = 0, k = 0; k < 240u * 240u; k++) j += scr[k] == 0xA5A5u;
     meter &= j == 6u * 240u;
-    printf("   art: %u B (sprites %u B run-length, %u frames, %u of %u clips baked), largest step %u px, band %u px\n",
-           (unsigned)(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ),
-           (unsigned)sizeof SC_ART_SPR, (unsigned)SC_ART_FRAMES, (unsigned)baked, (unsigned)SC_ART_CLIPS,
+    printf("   art: %u B (streams %u B deflate-packed, %u frames, %u of %u clips baked), largest step %u px, band %u px\n",
+           (unsigned)(sizeof SC_ART_Z + sizeof SC_ART_FPACK + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ),
+           (unsigned)sizeof SC_ART_Z, (unsigned)SC_ART_FRAMES, (unsigned)baked, (unsigned)SC_ART_CLIPS,
            (unsigned)step_most, (unsigned)most);
     CHECK("art: the meter's rows are never drawn", meter);
     CHECK("art: frames, steps and bands clear of the meter and the HUD band; no band over SC_ART_REDRAW_PX", inside);
-    CHECK("art: run-length frames: row offsets and runs fill each row, frames end to end", blobs && off == sizeof SC_ART_SPR);
+    CHECK("art: the cast packed as HOME's: a stream a frame, end to end, each unpacking whole into its slot", blobs && off == sizeof SC_ART_Z);
     CHECK("art: a frame clipped to either half of its box = the frame whole", clipx);
-    CHECK("art: clips: frame counts, idles + P1 Attack1 + MC Attack baked, the rest manifest-only (idle stands in)", clips);
-    CHECK("art: the NPCs' idle boxes stay clear of the player's (attacks may layer)", apart);
+    CHECK("art: clips: frame counts, idles + P1 Attack1 + P1 Walk baked, the NPC attacks manifest-only (idle stands in)", clips);
+    CHECK("art: every idle box on the stage (the cast layers at 1:1)", apart);
     CHECK("art: idle and attack steps in bands = full repaints", same && most <= SC_ART_REDRAW_PX);
 }
 
@@ -3179,6 +3222,7 @@ static void test_art_cam(void)
     uint32_t i, j, k, e, t, n8 = 0, n16 = 0, frames = 0;
     for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0), sc.keep[i] = 16;
     sc.dim = 0, sc.p1_dx = 0, sc.nfx = 0;
+    t_load(sc.frame);
     for (k = 0; k < 2u + SC_ART_PLAYER1; k++) {   // each shot: its integer path = the sampler, band by band
         sc_art_view v = sc_art_shot(k, 0);
         sc_art_rect d = stage;
@@ -3191,7 +3235,7 @@ static void test_art_cam(void)
             sc_art_scene_sampled(b, r, &sc, v, tmp, sizeof tmp / 2u);
             for (y = 0; y < r.y1 - r.y0; y++) same &= !memcmp(a + y * 240, b + y * 240, 480);
         }
-        same &= sc_art_view_shift(v) == (k == SC_ART_SHOT_WIDE ? 0 : 1);
+        same &= sc_art_view_shift(v) == (k == SC_ART_SHOT_WIDE || (k == SC_ART_SHOT_CREW && !sc_art_crew_fits(0)) ? 0 : -1);   // a close-up ~1.5x: sampled
     }
     for (i = 0; i < 2u + SC_ART_PLAYER1; i++)     // every move between two shots: in the world, its bands in tmp
         for (j = 0; j < 2u + SC_ART_PLAYER1; j++)
@@ -3211,14 +3255,18 @@ static void test_art_cam(void)
     for (k = 0; k < 8u; k++) {                    // each set of knock-outs: Player1 out of the crew's shot, those standing in it
         sc_art_view v = sc_art_shot(SC_ART_SHOT_CREW, k);
         sc_art_rect p = sc_art_on_screen(sc_art_idle_box(SC_ART_PLAYER1), v);
+        if (!sc_art_crew_fits(k)) {               /* (the cast at 1:1: the wide shot) */
+            off &= v.step == 65536 && v.x16 == 0;
+            continue;
+        }
         off &= p.x0 >= p.x1;
         for (i = 0; i < SC_ART_PLAYER1; i++) {
             sc_art_rect b = sc_art_idle_box(i), q = sc_art_on_screen(b, v);
             if (!(k >> i & 1u) && (k & 1u))      /* (Speaker down: the others whole) */
-                off &= q.x1 - q.x0 == 2 * (b.x1 - b.x0);
+                { const int32_t dw = (q.x1 - q.x0) - (int32_t)(((int64_t)(b.x1 - b.x0) << 16) / v.step); off &= dw >= -1 && dw <= 1; }   // (at the close-up's zoom)
         }
     }
-    off &= sc_art_shot(SC_ART_SHOT_CREW, 0).x16 == 0;   // the crew whole: the window agreed, the MC's edge cut
+    off &= sc_art_shot(SC_ART_SHOT_CREW, 0).x16 == 0;   // the crew whole: the window agreed (or wide), the MC's edge cut
     memset(&c, 0, sizeof c);                      // the shots and knock-outs, by the clash
     seq &= sc_art_cam_tick(&c, 0, 0, 0, 1000) == SC_ART_CAM_IDLE && c.to == SC_ART_SHOT_WIDE;
     seq &= sc_art_cam_tick(&c, 1, 0, 0, 1000) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_CREW && c.from == SC_ART_SHOT_WIDE;
@@ -3287,24 +3335,28 @@ static void test_art_cam(void)
     }
     {                                             // Player1's walk-in: from off the screen to its place, each step in <= 7 bands
         sc_art_rect p0 = sc_art_idle_box(SC_ART_PLAYER1);
-        uint32_t most = 0, bands = 0, dx = SC_ART_WALK_PX, walk = p0.x0 + (int32_t)SC_ART_WALK_PX >= 240;
+        uint32_t most = 0, bands = 0, dx = SC_HOME_WALK_DX0, walk = p0.x0 + (int32_t)SC_HOME_WALK_DX0 >= 240, t, steps = 0;
         sc_art_view w = sc_art_shot(SC_ART_SHOT_WIDE, 0);
-        while (dx) {
-            uint32_t nd = dx > SC_ART_WALK_STEP ? dx - SC_ART_WALK_STEP : 0, nb = 0;
+        for (t = 1; dx; t++) {                    // HOME's slide (sc_home_walk_dx, a step each SC_HOME_WALK_MS): never back
+            uint32_t nd = (uint32_t)sc_home_walk_dx(t / SC_HOME_WALK_MS, t % SC_HOME_WALK_MS), nb = 0;
+            if (nd == dx) continue;
+            walk &= nd < dx && dx - nd <= 2u;
+            if (p0.x0 + (int32_t)nd >= 240) { dx = nd; continue; }   /* (still off the screen: nothing drawn) */
             sc_art_rect d = sc_art_on_screen(sc_art_join(sc_art_shift(p0, (int32_t)dx), sc_art_shift(p0, (int32_t)nd)), w);
             uint32_t px = (uint32_t)((d.x1 - d.x0) * (d.y1 - d.y0));
             while (d.y0 < d.y1) { sc_art_rect b = sc_art_band(d, d.y0); d.y0 = b.y1; nb++;
                 walk &= (uint32_t)((b.x1 - b.x0) * (b.y1 - b.y0)) <= SC_ART_REDRAW_PX; }
             if (px > most) most = px;
             if (nb > bands) bands = nb;
-            dx = nd;
+            dx = nd, steps++;
         }
-        sc.p1_dx = SC_ART_WALK_PX;                // off the screen: nothing of Player1 drawn
+        walk &= t / SC_HOME_WALK_MS <= SC_HOME_TURNAROUND;   // (in place by the walk clip's end)
+        sc.p1_dx = SC_HOME_WALK_DX0;                // off the screen: nothing of Player1 drawn
         memset(a, 0, sizeof a), memset(b, 0, sizeof b);
         sc_art_sprite_v(a, (sc_art_rect){0, 0, 240, 240}, sc.frame[SC_ART_PLAYER1], -(int32_t)sc.p1_dx, SC_ART_TOP, 0, SC_ART_PAL, 16);
         for (k = 0; k < 240u * 240u; k++) walk &= a[k] == 0;
         sc.p1_dx = 0;
-        printf("   art walk-in: %u steps, largest %u px in %u bands\n", (unsigned)((SC_ART_WALK_PX + SC_ART_WALK_STEP - 1u) / SC_ART_WALK_STEP), (unsigned)most, (unsigned)bands);
+        printf("   art walk-in: %u slides, largest %u px in %u bands\n", (unsigned)steps, (unsigned)most, (unsigned)bands);
         {                                         // footwork: 0 -L 0 +R/2 +R +R/2 0, on the screen; a step's dirty in <= 7 bands
             uint32_t ph, rng = 1, lo = ~0u, hi = 0, sway = 1, nb;
             for (ph = 0; ph < SC_ART_SWAY_PHASES; ph++) {
@@ -3317,7 +3369,7 @@ static void test_art_cam(void)
                 sway &= nb <= 7u;
             }
             sway &= sc_art_sway_dx(0) == 0 && sc_art_sway_dx(1) < 0 && sc_art_sway_dx(2) == 0 && sc_art_sway_dx(4) == SC_ART_SWAY_R
-                    && sc_art_sway_dx(SC_ART_SWAY_PHASES - 1u) == 0 && p0.x1 + SC_ART_SWAY_R <= 240;   // still on the screen
+                    && sc_art_sway_dx(SC_ART_SWAY_PHASES - 1u) == 0 && (!SC_ART_SWAY_ON || p0.x1 + SC_ART_SWAY_R <= 240);   // still on the screen
             printf("   art footwork: Player1 x %d..%d, -%d / +%d px; largest step (or walk) %u px\n", (int)p0.x0, (int)p0.x1,
                    SC_ART_SWAY_L, SC_ART_SWAY_R, (unsigned)most);
             for (ph = 0; ph < 64u; ph++) { uint32_t d = sc_art_sway_dwell(&rng); if (d < lo) lo = d; if (d > hi) hi = d; }
@@ -3333,9 +3385,9 @@ static void test_art_cam(void)
         sc_art_view v = sc_art_shot(SC_ART_SHOT_P1, 0);
         sc_art_rect cb = sc_art_combo_box(), win;
         sc_art_cam c = {0};
-        uint32_t clip, pos, bands = 0, ok = sc_art_view_shift(v) == 1;   // an integer 2x: runs doubled, no sampling
+        uint32_t clip, pos, bands = 0, ok = sc_art_view_shift(v) == -1 && v.step == sc_art_zoom_step();   // the close-up's ~1.5x (sampled)
         win.x0 = (int32_t)(v.x16 >> 16), win.y0 = (int32_t)(v.y16 >> 16);
-        win.x1 = win.x0 + SC_ART_WIN_W, win.y1 = win.y0 + SC_ART_WIN_H;
+        win.x1 = win.x0 + sc_art_win_w(), win.y1 = win.y0 + sc_art_win_h();
         ok &= win.x0 <= cb.x0 && win.x1 >= cb.x1 && win.y0 >= SC_ART_TOP && win.y1 <= (int32_t)SC_ART_HUD_Y;   // all its swing across
         ok &= sc_art_combo_tier(0, 1) == 0 && sc_art_combo_tier(1, 1) == 1 && sc_art_combo_tier(2, 1) == 2
               && sc_art_combo_tier(3, 1) == 3 && sc_art_combo_tier(9, 1) == 3;                      // no bank: 1 / 2 / 3
@@ -3469,14 +3521,17 @@ static void test_home_art(void)   // the Home scene's and the opening scene's pa
             sc_art_px4_vf(fx, (sc_art_rect){0, 0, 240, 1}, 0, 0, 3, 1, (const uint8_t[]){0x12, 0x30}, SC_ART_PAL, 1, 1);
             ok &= fx[0] == SC_ART_PAL[3] && fx[1] == SC_ART_PAL[2] && fx[2] == SC_ART_PAL[1];   // (an odd width: its pad nibble never read)
         }
-        {   // CLASH's runs mirrored: every frame drawn in its box with flip, against the same frame without, read backwards
+        {   // CLASH's cast mirrored: every frame drawn in its box with flip, against the same frame without, read backwards
             static uint16_t ra[240 * 240], rb[240 * 240];
             uint32_t f, rdiff = 0, rlit = 0;
             for (f = 0; f < SC_ART_FRAMES; f++) {
                 const sc_art_frame *a = &SC_ART_FRAME[f];
+                const uint8_t *px = t_slots + SC_ART_SLOT[sc_art_frame_chr(f)];
+                t_load1(f);
                 memset(ra, 0, sizeof ra), memset(rb, 0, sizeof rb);
-                sc_art_rle_vf(ra, (sc_art_rect){0, 0, 240, 240}, a, SC_ART_SPR + a->off, a->x, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u, 0);
-                sc_art_rle_vf(rb, (sc_art_rect){0, 0, 240, 240}, a, SC_ART_SPR + a->off, a->x, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u, 1);
+                const sc_art_rect ab = { a->x, a->y, a->x + a->w, a->y + a->h };
+                sc_art_px4_world(ra, (sc_art_rect){0, 0, 240, 240}, ab, a->w, a->h, px, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u, 0, 256u);
+                sc_art_px4_world(rb, (sc_art_rect){0, 0, 240, 240}, ab, a->w, a->h, px, 0, SC_ART_TOP, 0, SC_ART_PAL, 16u, 1, 256u);
                 for (by = 0; by < a->h; by++)
                     for (bx = 0; bx < a->w; bx++) {
                         const uint32_t y = SC_ART_TOP + a->y + by;
@@ -3520,7 +3575,7 @@ static void test_home_art(void)   // the Home scene's and the opening scene's pa
         ok &= most <= 2;
     }
     printf("   home art: %u streams, %u B unpacked from %u B packed; the art in all %u B of SC_ART_BYTES %u B\n", packs, raw, zsum,
-           (unsigned)(sizeof SC_ART_BG + sizeof SC_ART_SPR + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ + sizeof SC_ART_IDLE
+           (unsigned)(sizeof SC_ART_Z + sizeof SC_ART_FPACK + sizeof SC_ART_SLOT + sizeof SC_ART_SLOT_LEN + sizeof SC_ART_FRAME + sizeof SC_ART_CLIP + sizeof SC_ART_SEQ + sizeof SC_ART_IDLE
                       + sizeof SC_ART_PAL + sizeof SC_ART_PAL_DIM + sizeof SC_HOME_Z + sizeof SC_HOME_PACK + sizeof SC_BOOT_PACK
                       + sizeof SC_HOME_FRAME + sizeof SC_HOME_SEQ + sizeof SC_BOOT_FRAME + sizeof SC_GEST_ICON), (unsigned)SC_ART_BYTES);
     CHECK("home art: every stream unpacks whole, as packed (CRC-32), a damaged one refused black; frames in their clips; drawn; boxes on the screen",

@@ -79,7 +79,8 @@ expect sc_npc_rides 0
 expect sc_clash_side 0
 expect sc_npc_fx 0
 expect sc_fxv1 64
-wait 62890
+# (each pair's end: a bar more before side A, the stage's NPC swap: 2 s at 120 BPM)
+wait 64890
 # judged at once by the scores (no verdict by hand): the NPCs' tricks (heard, scored) take both pairs, the crew in turn
 expect sc_clash 1
 expect sc_clash_round 4

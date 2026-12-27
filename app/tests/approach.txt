@@ -1,6 +1,7 @@
 # CLASH's walk-up (app.c approach_*): the page entered, the sound system heard from afar: the EQ's BASS, MIDS and TOPS
 # ducked to 14 (about -32 dB; SUB as set: the kick's sub alone) on the engine only; Player1's walk-in 2 s late, the
-# mix back as it walks; the match setup 5 s after it is in place. approach: on * 1000 + the engine's BASS (CC scale).
+# cut held as it walks and at the setup (5 s after it is in place), the whole mix back once the match starts (PLAY GO)
+# or the page is left (HOME). approach: 1 walking / 2 in place, * 1000 + the engine's BASS (CC scale).
 # sc_eq_lvl: the engine's SUB + BASS x 100000 (Q14: 16384 unity, 424 at 14)
 wait 600
 listen
@@ -14,29 +15,72 @@ expect setup 0
 # (the knobs keep theirs: nothing to SAVE)
 expect dirty 0
 wait 1500
-expect sc_stage_walk 106
+expect sc_stage_walk 131
 expect approach 1014
 shot approach-far.png
-# walking in: the mix coming back
+# walking in: still cut
 wait 1300
 expect sc_stage_walk >0
-expect approach >1014
-# in place: the whole mix; the setup not yet
+expect approach 1014
+# in place: still cut; the setup not yet
 wait 1500
 expect sc_stage_walk 0
-expect approach 64
-expect sc_eq_lvl 1638416384
+expect approach 2014
+expect sc_eq_lvl 42416384
 expect setup 0
 wait 3000
 expect setup 0
-# 5 s after it got there: the match setup
+# 5 s after it got there: the match setup, the mix still cut
 wait 1600
 expect setup 1
+expect approach 2014
 said MATCH SETUP PLAY: GO
-# out and back in: ducked again; out mid-walk: the mix back at once, no setup owed
+# out (HOME) at the setup: the mix back as it was
 tap SEQ
 wait 100
 expect sc_page 0
+expect approach 64
+expect sc_eq_lvl 1638416384
+# back in: cut again, held to the setup; PLAY GO: the whole mix back as the match starts
+tap SEQ
+wait 9000
+expect setup 1
+expect approach 2014
+wait 1500
+tap PLAY
+# PLAY GO: the countdown, 3, 2, 1 on the beat (a bar's arm at least: round 1 on a bar line), the mix still cut
+wait 30
+expect count 0
+expect approach 2014
+# (120 BPM: a beat 500 ms; round 1 3.5 s on) 3 ...
+wait 2170
+expect count 33
+expect approach 2014
+# ... 2 ...
+wait 500
+expect count 22
+# ... 1 ...
+wait 500
+expect count 11
+expect approach 2014
+shot countdown-1.png
+# ... GO!: round 1 on, the mix back as the knobs have it
+wait 500
+expect count 4
+expect sc_clash 2
+expect approach 64
+expect sc_eq_lvl 1638416384
+shot countdown-go.png
+wait 800
+expect count 0
+expect approach 64
+expect sc_eq_lvl 1638416384
+midi B9 6A 7F
+wait 2000
+tap SEQ
+wait 100
+expect sc_page 0
+# back in: ducked again; out mid-walk: the mix back at once, no setup owed
 tap SEQ
 wait 100
 expect approach 1014
@@ -47,7 +91,7 @@ expect approach 64
 expect sc_eq_lvl 1638416384
 wait 9000
 expect setup 0
-# the knobs' own EQ kept as set: BASS turned down, the walk-up brings it back to that, not to unity
+# the knobs' own EQ kept as set: BASS turned down, leaving brings it back to that, not to unity
 tap ENV
 wait 30
 turn K2 -4
@@ -55,5 +99,10 @@ wait 30
 expect sc_eq_lvl 508716384
 tap SEQ
 wait 5000
+expect approach 2014
+expect sc_eq_lvl 42416384
+tap SEQ
+wait 100
+expect sc_page 0
 expect approach 48
 expect sc_eq_lvl 508716384

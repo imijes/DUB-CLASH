@@ -22,38 +22,30 @@ expect sc_stage 1
 expect sc_glo 2
 expect sc_stage_frame 0
 expect sc_stage_pend 0
-# no clash on: Player1 walks in from the right (106 px off, one step in by now; 9 px a step every 100 ms, its idle on at 200 ms), the crew grooving
-expect sc_stage_walk 97
+# no clash on: Player1 walks in from the right (HOME's walk-in: 131 px off, slid by the clock, its walk clip a step each
+# 120 ms, 1.8 s in all; art.h sc_home_walk_dx), the crew grooving
+expect sc_stage_walk 122
 expect sc_stage_groove 1
 # side A: the wide shot, no one knocked out (the camera: art.h)
 expect sc_stage_shot 0
 expect sc_stage_ko 0
 expect sc_stage_speaker 0
 expect sc_stage_mc 0
-# the player steps first, then the speaker, the selector and the MC, each a quarter of a 200 ms frame after the last
+# the walk's steps (120 ms), then the one NPC on the stage on its idle (between clashes the venue's: the Speaker);
+# the others off it, not stepped
 wait 200
-expect sc_stage_frame 1
+expect sc_stage_frame 2
 wait 130
+expect stage_cast 1
 expect sc_stage_speaker 1
-expect sc_stage_selector 1
-expect sc_stage_mc 1
-wait 1200
+expect sc_stage_selector 0
+expect sc_stage_mc 0
+wait 1500
 expect sc_stage_walk 0
-# at home, the wide shot: Player1's footwork after its dwell (1.5 s + up to 2 s), then still again
-wait 1600
-expect sc_stage_sway 1
-# held at -4 (a random 0.4..0.9 s), then out to +12, held there too, and home
-wait 400
-expect sc_stage_sway 1
-wait 200
-expect sc_stage_sway 2
-wait 400
-expect sc_stage_sway 4
-wait 800
-expect sc_stage_sway 4
-wait 400
-expect sc_stage_sway 6
-wait 200
+# at home, the wide shot: Player1's idle looping, no footwork (art.h SC_ART_SWAY_ON 0: HOME's walk-in, then its idle)
+wait 1300
+expect sc_stage_sway 0
+wait 2400
 expect sc_stage_sway 0
 wait 1400
 expect sc_stage_sway 0

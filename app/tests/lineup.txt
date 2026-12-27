@@ -1,13 +1,22 @@
-# The match's line-up (app.c stage_out): from PLAY GO to the next setup only the NPCs drawn for the match stand on the
-# stage (1 V 1: one, 2 V 1: two, 3 V 1: all three); between clashes, at the setup, the whole crew. stage_cast: how many
+# The stage's one NPC (app.c stage_out, stage_swap_turn): one NPC on the stage at a time, centre stage at 1:1 (between
+# clashes the venue's, in a clash the one battling). stage_cast: how many stand; stage_npc: which * 100 + the swap's
+# phase * 10 + its fade's level / 2. 2 V 1, 3 V 1: the next round's NPC swaps in once side B's round is judged: the
+# music cut as on the walk-up, the old NPC faded out, the new one in, then the round-end NEXT (held for it) and the
+# whole mix back for side A. (BPM SYNC OFF: the rounds on the 120 BPM clock; a stream for NEXT to skip)
 wait 600
 approach off
+midi B9 28 00
+wait 30
+btin tone 16000
+wait 1000
 listen
 tap SEQ
 wait 600
 expect setup 1
-expect stage_cast 3
-# FORMAT 1 V 1 (OCT- twice from 3 V 1), PLAY: one NPC on the stage
+expect stage_cast 1
+expect stage_npc 0
+# FORMAT 1 V 1 (OCT- twice from 3 V 1), PLAY: its NPC alone, at position 1 (the draw here: the Selector, 17 px left
+# of where its art stands)
 tap OCT-
 wait 30
 tap OCT-
@@ -16,49 +25,51 @@ said FORMAT 1 V 1
 tap PLAY
 wait 100
 expect stage_cast 1
-# 1 V 1: its NPC at position 1, centre stage (the draw here: the Selector, whose own place it is)
-expect stage_dx 100100100
+expect stage_dx 100083100
 wait 4100
 expect sc_clash 2
-expect stage_cast 1
 shot lineup-1v1.png
-# aborted: still the match's line-up (its card), till the next setup
 midi B9 6A 7F
 wait 30
 expect sc_clash 0
-expect stage_cast 1
 tap PLAY
-wait 100
-expect setup 1
-expect stage_cast 3
-# 2 V 1 (the setup keeps 1 V 1: OCT+ once)
-wait 500
+wait 600
+# 2 V 1 (the setup keeps 1 V 1: OCT+ once): still one NPC
 tap OCT+
 wait 30
 said FORMAT 2 V 1
 tap PLAY
 wait 100
-expect stage_cast 2
+expect stage_cast 1
+expect sc_battler 1
+# side A, then side B (16 bars each, 32 s): side B's end holds its NEXT; judged at once: the next NPC up, the swap
+wait 66000
+expect sc_clash_side 1
+expect sc_next_held 0
+expect sc_handoff_req 0
+wait 700
+expect sc_next_held 1
+expect sc_battler 2
+expect approach 3014
+expect stage_npc >109
+shot lineup-swap.png
+# faded out, then the next in (600 ms each), then the NEXT and the mix back
+wait 1600
+expect stage_npc 200
+expect sc_next_held 0
+expect sc_handoff_req 1
+expect approach 64
+expect sc_clash 1
+# side A on the new song, on a bar line (a bar more for the swap)
+wait 2500
+expect sc_clash 2
+expect sc_clash_side 0
+shot lineup-2v1.png
+# between clashes, at the setup: the venue's NPC again
 midi B9 6A 7F
 wait 30
 tap PLAY
 wait 600
-tap OCT+
-wait 30
-said FORMAT 3 V 1
-tap PLAY
-wait 100
-expect stage_cast 3
-# the positions (app.c STAGE_POS_OF): 1 centre stage, 2 left, 3 right, taken in the stage's order; 3 V 1: the
-# Speaker to position 1 (+39 px), the Selector to 2 (-39), the MC to 3 (its own place)
-expect stage_dx 139061100
-wait 4100
-expect sc_clash 2
-shot lineup-3v1.png
-# between clashes, at the setup: the crew in its own places
-midi B9 6A 7F
-wait 30
-tap PLAY
-wait 100
 expect setup 1
-expect stage_dx 100100100
+expect stage_cast 1
+expect stage_npc 0

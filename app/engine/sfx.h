@@ -18,7 +18,7 @@
 #define SC_SFX_NOISE    3u        // a step's wave: white noise (after osc.h's SC_WAVE_SINE / _TRI / _SAW)
 #define SC_SFX_PULSE    4u        // ...a pulse (two band-limited saws a width apart: the preset's duty1, duty2)
 #define SC_SFX_FADE     1u        // a step's flag: its level glides to to_lvl across the whole step
-enum { SC_SFX_NONE = 0, SC_SFX_BUSY = 1, SC_SFX_AIRHORN = 2, SC_SFX_RICOCHET = 3, SC_SFX_COUNT };   // CC 42's value picks one (0 stops)
+enum { SC_SFX_NONE = 0, SC_SFX_BUSY = 1, SC_SFX_AIRHORN = 2, SC_SFX_RICOCHET = 3, SC_SFX_SLAM = 4, SC_SFX_BLIP = 5, SC_SFX_GO = 6, SC_SFX_COUNT };   // CC 42's value picks one (0 stops)
 typedef struct { uint16_t hz, to_hz, ms; uint8_t wave, lvl, to_lvl, flags; } sc_sfx_step;   // hz 0: a rest; to_hz 0: held;
                                            // lvl (or with SC_SFX_FADE, to_lvl): of SC_SFX_PEAK, /255
 typedef struct { uint8_t n, mix1, mix2, duty1, duty2; uint16_t ratio2, fc, q8; sc_sfx_step s[SC_SFX_MAXSTEPS]; } sc_sfx_preset;
@@ -33,6 +33,13 @@ typedef struct {
     const sc_sfx_preset *p;
     uint8_t  step, wave, stopping;
     uint32_t hits;
+    // the one-shot sample voice (sc_sfx_sample: the pull-up's backspin), beside the synth: 8-bit PCM read from flash,
+    // linear interpolation, 16.16 position; its own ramp (stop: faded); none: smp 0
+    const int8_t *smp;
+    uint32_t spos, sinc, slen;           // position and step (16.16), length (samples)
+    sc_ramp  senv;
+    uint8_t  sstop;
+    uint32_t shots;
 } sc_sfx;
 void sc_sfx_init(sc_sfx *s, uint32_t rate);
 void sc_sfx_fire(sc_sfx *s, uint8_t id);         // 0 or out of range: ignored
@@ -40,5 +47,6 @@ void sc_sfx_stop(sc_sfx *s);                     // out in SC_RAMP_LEN x 4
 void sc_sfx_silence(sc_sfx *s);                  // panic: off at gain 0, now
 void sc_sfx_set_level(sc_sfx *s, int16_t q15);
 int  sc_sfx_quiet(const sc_sfx *s);
-void sc_sfx_render(sc_sfx *s, int32_t *acc, uint32_t n);   // adds into acc (32-bit)
+void sc_sfx_sample(sc_sfx *s, const int8_t *pcm, uint32_t len, uint32_t hz);   // a sample one-shot, from its start
+void sc_sfx_render(sc_sfx *s, int32_t *acc, uint32_t n);   // adds into acc (32-bit): the synth, then the sample
 #endif

@@ -9,8 +9,10 @@ DUB CLASH is MPL-2.0. These are the parts it is built on, and their authors.
 
 ## Samples
 
-None. The sample bank and its record backspin ("backspin" by il112 on Freesound, CC0 1.0) were removed in v2-slim;
-the pull-up's REWIND is silent until a backspin made from the Bluetooth stream replaces it.
+- **The pull-up's record backspin** (`app/engine/backspin_pcm.h`): "backspin" by il112 on Freesound
+  (<https://freesound.org/s/182316/>), CC0 1.0. Cut to 0.755 s, 16 kHz mono, signed 8-bit by a local script (not
+  committed), played from flash by `app/engine/sfx.c`'s one-shot voice.
+- The DUBPLATE SLAM, the air horn, the ricochet and the busy tone are synthesized by `app/engine/sfx.c`: no samples.
 
 ## Artwork
 

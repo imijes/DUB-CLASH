@@ -23,7 +23,13 @@ enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_RSVD3, SC_CLASH_VERDICT
        SC_CLASH_CONTINUE, SC_CLASH_END,
        // the match setup (app.c's pop-over), d2 sc_clash_setup_arg's: the crew's size (1 V 1 .. 3 V 1) and the songs (a
        // song a pair of rounds: the cap, max_rounds, is songs * 2); volleys stay 16 bars; IDLE or DONE only, the next START's
-       SC_CLASH_SETUP };
+       SC_CLASH_SETUP,
+       // SEL's NEXT trick, the DUBPLATE SLAM: the slam's sfx, and in side A's volley a NEXT at once (a hard cut; once a
+       // volley; never in a reload or under live MIDI); between volleys, as REPULL. The engine handles it
+       SC_CLASH_SLAM,
+       // the NPC swap's NEXT (2 V 1, 3 V 1): side B's round-end NEXT held (next_held) till the stage has swapped its
+       // NPC; this sends it (side A's start sends it anyway). The engine handles it
+       SC_CLASH_NEXT_NOW };
 // cues for the engine (bitmask, taken once)
 enum { SC_CUE_ROUND_START = 1u, SC_CUE_RELOAD = 2u, SC_CUE_ROUND_END = 8u };
 #define SC_CLASH_BAR 96u           // a 4/4 bar in ticks (SC_PPQN 24): chained volleys start on multiples of it

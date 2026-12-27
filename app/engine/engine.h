@@ -108,7 +108,12 @@ typedef struct {
     uint32_t slam_lo_at, combo_rw_at, combos;
     // A volley boundary's NEXT held back only by a fade (a pull-up's duck ending on it): owed, taken the block the
     // fade is done while the next volley plays, at most SC_NEXT_OWED_TICKS on; else dropped (counted)
-    uint8_t  next_owed;
+    uint8_t  swap_hold;                  // the app's: hold side B's round-end NEXT (2 V 1, 3 V 1) for its NPC swap (off: sent at once)
+    uint8_t  next_owed, next_held;       // ...next_held: side B's round-end NEXT held for the stage's NPC swap (SC_CLASH_NEXT_NOW)
+    uint8_t  count_on, count_left;       // the match's countdown (a START from the setup): on; the beats to round 1 (3, 2, 1; 0 none)
+    uint8_t  slam_vol, slam_unduck;      // the DUBPLATE SLAM: the volley it was taken in (round + 1; 0 none); a pull-up's
+                                         // duck window ignored till it closes (the cut unducked)
+    uint32_t slams, slam_nexts;          // slams taken; of those, NEXTs sent
     uint32_t next_owed_by, next_late, next_lost;
 } sc_engine;
 

@@ -1,0 +1,66 @@
+# SEL's DUBPLATE SLAM (engine.c slam; sfx.c SC_SFX_SLAM) and the pull-up's backspin (sfx.c's one-shot sample,
+# backspin_pcm.h). In side A's volley the slam is a hard cut: its sfx, and a NEXT at once (past the mid-volley gate),
+# once a volley; the new song plays through side B; the round's end asks its own NEXT. sc_slams: taken * 100 + NEXTs
+# (BPM SYNC OFF, CC 40 0: the rounds on the 120 BPM clock. The pull-up's duck guard: btrx.txt, the receiver's AVRCP)
+wait 600
+approach off
+midi B9 28 00
+wait 30
+btin tone 16000
+wait 1000
+listen
+tap SEQ
+wait 2000
+tap PLAY
+wait 4100
+expect sc_clash 2
+expect sc_clash_side 0
+expect sc_source 1
+expect sc_handoff_req 0
+# SEL to the slam, held 0.5 s: the slam, and the NEXT now (mid-volley), the volley playing on
+tap SEL
+wait 30
+said TRICK DUBPLATE SLAM
+press SEL
+wait 520
+release SEL
+wait 30
+expect sc_slams 101
+expect sc_handoff_req 1
+# (the countdown's 3, 2, 1 and GO: 4 before it)
+expect sc_sfx_hits 5
+expect sc_clash 2
+expect sc_clash_rej 0
+said DUBPLATE SLAM GO
+# again in the same volley: refused (one a volley), no second NEXT
+press SEL
+wait 520
+release SEL
+wait 30
+expect sc_slams 101
+expect sc_clash_rej 1
+expect sc_handoff_req 1
+# side B's volley on the slammed song (no NEXT A to B); the round's end: its own NEXT, once the stage's NPC swap is
+# done (3 V 1: the next NPC faded in), and side A a bar later than it was
+wait 65200
+expect sc_clash_round 2
+expect sc_clash_side 0
+expect sc_handoff_req 2
+# round 2, side A: a pull-up (the backspin), then the slam: one NEXT for it, nothing doubled
+tap SEL
+wait 30
+press SEL
+wait 520
+release SEL
+wait 100
+expect sc_scrub_pulls 1
+expect sc_sfx_shots 1
+tap SEL
+wait 30
+press SEL
+wait 520
+release SEL
+wait 100
+expect sc_slams 202
+expect sc_handoff_req 3
+expect sc_dry_clips 0

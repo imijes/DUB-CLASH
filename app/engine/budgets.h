@@ -39,7 +39,7 @@
 
 /* Flash/ROM (read-only at runtime): template leaves about 372 KB; code growth needs the rest. */
 #define SC_FLASH_DATA_CAP     SC_KIB(370)     // the art's (v2-slim: the MC sample bank's 128 KiB gone, kept here for the CLASH art)
-#define SC_ART_BYTES          SC_KIB(246)     // the art, asserted in ui/art.h: the Clash stage (ui/clash_art.h) + the Home and opening scenes, deflate-packed (ui/home_art.h V4: 124,293 B) + the popup icons: 229,273 B, 22 KB spare
+#define SC_ART_BYTES          SC_KIB(246)     // the art, asserted in ui/art.h: the Clash stage's cast (ui/clash_art.h V2: 1:1, deflate-packed as HOME's, 44,430 B) + the Home and opening scenes (ui/home_art.h V4) + the popup icons: 177,427 B before the effects' art, ~68 KB spare
 #define SC_FLASH_DATA_TOTAL   SC_ART_BYTES
 
 _Static_assert(SC_RAM_TOTAL <= SC_RAM_CAP, "DUB CLASH RAM (.bss) caps exceed SC_RAM_CAP");
