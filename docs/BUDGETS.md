@@ -72,7 +72,8 @@ a rollback to the small slot (6EF90F96) and up again (saves identical, no crash 
 installer's option) and its MIDI-mode install (recovery menu, PLAY at power-on, MIDI mode: port "Felucca Update")
 of release 0.4 (010D936C, UPKR), the whole area written: boots, saves identical, no crash record. (REC at power-on is
 its USB update mode, "WL80UBOOT1.00", no MIDI.) A 1 V 1 one-song CLASH match with Bluetooth music on 0.4: worked,
-DROPOUTS 0, CPU0 peak 41 %, CPU1 peak 22 %, no crash record. Still owed: BLE bonds' reconnect. Still unused: Extra data 1, 86,016 B.
+DROPOUTS 0, CPU0 peak 41 %, CPU1 peak 22 %, no crash record. BLE MIDI to an iPhone: connects by hand, as it always has (it never reconnected by itself, before
+the bigger slot too): no regression. Still unused: Extra data 1, 86,016 B.
 
 ### m-bootloader and m-card
 
