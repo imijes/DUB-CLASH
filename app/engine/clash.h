@@ -42,7 +42,10 @@ enum { SC_CLASH_START = 1, SC_CLASH_CMD_RELOAD, SC_CLASH_RSVD3, SC_CLASH_VERDICT
        SC_CLASH_CALL_MUTE,
        // GLO GLOBAL K4 CALLOUT VOLUME: d2 0..SC_CALL_VOL_MAX, the callouts' robot voice and SFX together (squared:
        // SC_CALL_VOL_MAX unity, the level as tuned; 0 none, a callout a no-op). The engine's
-       SC_CLASH_CALL_VOL };
+       SC_CLASH_CALL_VOL,
+       // the title's version stamp landing (app.c st_*): the STAMP sfx (sfx.h SC_SFX_STAMP) on the one-shot voice
+       // (not a callout: never muted by the callout switches)
+       SC_CLASH_STAMP };
 #define SC_CALL_VOL_MAX 10u
 #define SC_CALL_MUTE_ROBOT 1u
 #define SC_CALL_MUTE_SFX   2u

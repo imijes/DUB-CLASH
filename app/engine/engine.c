@@ -382,6 +382,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
         if (e->co_id && !cue_playable(e, e->co_id)) e->co_id = 0;   // (a pending one with nothing left: gone)
         return;
     }
+    if (cmd == SC_CLASH_STAMP) { sc_sfx_fire(&e->sfx, SC_SFX_STAMP); return; }   // the title's version stamp
     if (cmd == SC_CLASH_CALL_VOL) {          // GLO GLOBAL CALLOUT VOLUME: squared, unity at the top
         e->call_vol = (uint8_t)(arg > SC_CALL_VOL_MAX ? SC_CALL_VOL_MAX : arg);
         const int16_t g = (int16_t)((uint32_t)SC_Q15_ONE * e->call_vol * e->call_vol / (SC_CALL_VOL_MAX * SC_CALL_VOL_MAX));

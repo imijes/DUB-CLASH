@@ -3755,8 +3755,13 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
           && sc_home_clip(SC_HOME_SITTING) == 4u && sc_home_clip(SC_HOME_SIT_PUSHBUTTON) == 5u && sc_home_clip(SC_HOME_RAISE - 1u) == 5u);
     for (h = 0, p = SC_HOME_STANDING, i = 0; p + 1u < SC_HOME_SITDOWN; i++) { uint32_t q = sc_home_next(p, 0, i & 1u, &h); ok &= q == p + 1u && !h; p = q; }
     ok &= sc_home_next(p, 0, 0, &h) == SC_HOME_STANDING && h;
-    for (i = 0; i < 20u; i++) ok &= sc_home_next(SC_HOME_STANDING, 0, i & 1u, &h) == SC_HOME_STANDING && h;
-    CHECK("home clips: STANDING once through in silence, then held on its first frame (a touch changes nothing)", ok);
+    for (p = SC_HOME_STANDING, i = 0; i < 20u; i++) {   /* ...and on round: the idle looping in silence (a touch changes nothing) */
+        const uint32_t q = sc_home_next(p, 0, i & 1u, &h);
+        ok &= q == (p + 1u < SC_HOME_SITDOWN ? p + 1u : SC_HOME_STANDING) && h; p = q;
+    }
+    ok &= sc_home_due_idle(SC_HOME_STANDING + 1u, 12000, 0) == SC_HOME_IDLE_MS && sc_home_due_idle(SC_HOME_STANDING + 1u, 12000, 1) == 250u
+          && sc_home_due_idle(SC_HOME_SITDOWN, 12000, 0) == 250u;
+    CHECK("home clips: STANDING loops in silence at its own pace (SC_HOME_IDLE_MS; a touch changes nothing)", ok);
     h = 0;
     ok = sc_home_next(SC_HOME_STANDING, 1, 0, &h) == SC_HOME_STANDING + 1u && sc_home_next(SC_HOME_SITDOWN - 1u, 1, 0, &h) == SC_HOME_STANDING && h
          && sc_home_next(SC_HOME_STANDING, 1, 0, &h) == SC_HOME_SITDOWN && !h;
@@ -3772,8 +3777,8 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
     CHECK("home clips: a touch: SIT_PUSHBUTTON once through, then SITTING (again while still touched)", ok);
     ok = sc_home_next(SC_HOME_SITTING + 1u, 0, 0, &h) == SC_HOME_SITTING + 2u && sc_home_next(SC_HOME_SIT_PUSHBUTTON - 1u, 0, 0, &h) == SC_HOME_SITTING - 1u;
     for (p = SC_HOME_SITTING - 1u, i = 0; p > SC_HOME_SITDOWN && i < 40u; i++) { uint32_t q = sc_home_next(p, 0, 0, &h); ok &= q == p - 1u; p = q; }
-    ok &= sc_home_next(SC_HOME_SITDOWN, 0, 0, &h) == SC_HOME_STANDING && h && sc_home_next(SC_HOME_STANDING, 0, 0, &h) == SC_HOME_STANDING;
-    CHECK("home clips: silence: SITTING's loop finished, SITDOWN backwards, held on STANDING's first frame", ok
+    ok &= sc_home_next(SC_HOME_SITDOWN, 0, 0, &h) == SC_HOME_STANDING && h && sc_home_next(SC_HOME_STANDING, 0, 0, &h) == SC_HOME_STANDING + 1u;
+    CHECK("home clips: silence: SITTING's loop finished, SITDOWN backwards, into STANDING's loop again", ok
           && sc_home_next(SC_HOME_SITDOWN + 1u, 0, 1, &h) == SC_HOME_SITDOWN && sc_home_next(SC_HOME_SITDOWN + 1u, 1, 0, &h) == SC_HOME_SITDOWN + 2u);
     ok = sc_home_step_ms(12000) == 250u && sc_home_step_ms(15000) == 200u && sc_home_step_ms(7500) == 320u && sc_home_step_ms(30000) == 100u
          && sc_home_step_ms(60000) == 80u && sc_home_step_ms(0) == SC_HOME_FRAME_MS
@@ -3798,7 +3803,7 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
         ok2 &= sc_home_next_k(SC_HOME_SEQ_LEN - 1u, 1, 0, 1, &k) == SC_HOME_PLAYING && sc_home_next_k(SC_HOME_PLAYING + 4u, 0, 0, 0, &k) == SC_HOME_PLAYING - 1u;
         for (q = SC_HOME_PLAYING - 1u; q > SC_HOME_RAISE; q--) ok2 &= sc_home_next_k(q, 0, 0, 0, &k) == q - 1u;
         ok2 &= sc_home_next_k(SC_HOME_RAISE, 1, 0, 0, &k) == SC_HOME_STANDING && k && sc_home_next_k(SC_HOME_STANDING, 1, 0, 0, &k) == SC_HOME_SITDOWN
-               && sc_home_next_k(SC_HOME_RAISE, 0, 0, 0, &k) == SC_HOME_STANDING && sc_home_next_k(SC_HOME_STANDING, 0, 0, 0, &k) == SC_HOME_STANDING;
+               && sc_home_next_k(SC_HOME_RAISE, 0, 0, 0, &k) == SC_HOME_STANDING && sc_home_next_k(SC_HOME_STANDING, 0, 0, 0, &k) == SC_HOME_STANDING + 1u;
         // sitting: SITTING's loop finished, then up (SITDOWN reversed) even with the music, then RAISE
         ok2 &= sc_home_next_k(SC_HOME_SITTING + 1u, 1, 0, 1, &k) == SC_HOME_SITTING + 2u && sc_home_next_k(SC_HOME_SIT_PUSHBUTTON - 1u, 1, 0, 1, &k) == SC_HOME_SITTING - 1u
                && sc_home_next_k(SC_HOME_SITDOWN + 1u, 1, 0, 1, &k) == SC_HOME_SITDOWN && sc_home_next_k(SC_HOME_SITDOWN, 1, 0, 1, &k) == SC_HOME_STANDING && k
@@ -4093,6 +4098,10 @@ static void test_call_mute(void)
     MU(SC_CALL_MUTE_ROBOT | SC_CALL_MUTE_SFX);
     sc_event sm = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 1, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &sm); tune_run(&e, out, 4, 0);
     CHECK("call mute: BOTH OFF leaves the rest alone (the smoke-out's bong still plays)", !sc_sfx_quiet(&e.sfx) && e.smk_duck);
+    { sc_event st = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_STAMP, 0, SC_TRACK_GLOBAL }; const uint32_t h0 = e.sfx.hits;
+      sc_evq_push(&r.in, &st); tune_run(&e, out, 4, 0);
+      CHECK("stamp: SC_CLASH_STAMP fires the STAMP sfx on the one-shot voice (no callout: never muted)",
+            e.sfx.hits == h0 + 1u && e.sfx.p == &sc_sfx_presets[SC_SFX_STAMP] && sc_sfx_presets[SC_SFX_STAMP].n == 3u); }
 #undef MU
 #undef SAY
 #undef RUN

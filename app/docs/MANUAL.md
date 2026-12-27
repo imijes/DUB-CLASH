@@ -165,9 +165,9 @@ goes to the next screen (DONE on the last), OCT- closes it; any other button or 
 and it closes by itself when audio starts. It shows once per startup. Turn K1 on GLO GLOBAL to switch it
 OFF or ON (default ON); SAVE keeps it.
 
-**Home, SEQ and HOME.** After the startup screen, the FM-1 opens on the Home scene: the bedroom sound system, with
-the player at the desk, filling the screen under the header. The player stands still in silence and moves while
-audio plays: the riddims, the synth, or a Bluetooth or USB stream that isn't silent (the 2 s silence gate, as
+**Home, SEQ and HOME.** After the startup screen, the FM-1 opens on the Home scene: Player1 in the redwood clearing,
+filling the screen under the header. In silence Player1 stands, looping its idle; when audio plays it sits down
+(and stands back up into the idle when it stops). Audio means the riddims, the synth, or a Bluetooth or USB stream that isn't silent (the 2 s silence gate, as
 below). SEQ goes straight to the clash page's stage view, and back. HOME goes back to the Home scene from any screen
 when no round is on. In a round, a tap does nothing, and holding HOME for a second aborts the clash.
 
@@ -176,9 +176,9 @@ bong hit: the music ducks under it, and the room slowly fills with smoke for the
 clears onto the new page, and the music
 comes back once it is drawn whole. SEQ and HOME wait while it runs.
 
-**Venues.** Each NPC has its own backdrop. A clash plays in front of its first NPC's. Between clashes, each time the
-clash page loads (under the smoke), it picks another venue at random, never the same one twice running, with that
-venue's NPC on the stage. NPC1 has the sound system in the sequoias, NPC2 the cannabis field with the UFO, and NPC3
+**Venues.** Each NPC has its own backdrop. Each time the clash page loads, it picks another venue at random while the
+smoke fully covers the screen, never the same one twice running, with that venue's NPC on the stage. A clash then
+plays in that venue: the backdrop never changes in view. NPC1 has the sound system in the sequoias, NPC2 the cannabis field with the UFO, and NPC3
 the original stage until its own is made.
 
 **The walk-up.** Entering the clash page, you hear the sound system from a distance: only the kick's sub comes
@@ -357,8 +357,9 @@ Bluetooth stream does.
 
 **The opening.** At power-on, Player1 walks into the redwoods and plays the theme on the melodica. While it plays,
 the credits run along the bottom: "a four2oh music production" slides in from the right, "github.com/imijes" slides
-in under it, and both drift off to the left before the theme's last note. Then the DUB CLASH title, READY PLAYER 1
-and PRESS ANY BUTTON. Any button skips ahead.
+in under it, and both drift off to the left before the theme's last note. An iris closes on Player1's mouth, then the
+DUB CLASH title, READY PLAYER 1 and PRESS ANY BUTTON. After READY PLAYER ONE and its air horn, the firmware's version
+is stamped in glowing red over the top right corner (VERSION over the number, both edge to edge), with a bass thud. Any button skips ahead.
 
 **Pages.** The FM-1 starts on the Home scene. SEQ opens the clash page (the stage view) and goes back. HOME goes
 back to the Home scene from any screen when no round is on. In a round a HOME tap does nothing and a 1 s hold aborts

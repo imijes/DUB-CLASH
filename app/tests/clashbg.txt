@@ -1,6 +1,7 @@
 # CLASH's venues (app.c stage_bg_sync): each NPC's backdrop, all packed (clash_bg.h). NPC1's: the sound system in the
 # sequoias (the install's default); NPC2's: the cannabis field, the UFO; NPC3's: the stage's first (a stand-in). A clash
-# plays on its first NPC's; between clashes, each time the page loads, another venue at random (bg_rand, never the same
+# plays on the venue picked as the page loaded (under the smoke-out's cover: never changed in view); each time the
+# page loads, another venue at random (bg_rand, never the same
 # twice running; app.c page_apply: "bgrand 1", the other scripts NPC1's), its NPC on the stage. stage_bg: a venue
 # unpacked (10) + its NPC
 wait 600
@@ -21,13 +22,13 @@ npc_beaten 1
 wait 30
 expect set_clash_bg 1
 expect stage_bg >10
-# a clash on: its first NPC's (3 V 1: the Speaker, NPC1: the sequoias)
+# a clash on: the page's venue kept (not the first NPC's: no backdrop change in view)
 tap PLAY
 wait 4100
 expect sc_clash 2
 expect sc_battler 0
-expect stage_bg 10
-# aborted: between clashes again, the page's pick back
+expect stage_bg >10
+# aborted: between clashes again, still the page's pick
 midi B9 6A 7F
 wait 30
 expect sc_clash 0

@@ -16,6 +16,9 @@
 // a hair sharp: a reed's beat) at half its level, through a resonant low-pass at 4.3 kHz (Q 1.3).
 // SLAM: the DUBPLATE SLAM (SEL's NEXT trick): a 30 ms noise burst (the needle's crack), then a low thump falling
 // 120 -> 50 Hz across 260 ms as it dies, with its octave (240 -> 100 Hz) mixed in for the FM-1's small speaker.
+// STAMP: the title's version stamp (app.c st_*): a bass thud, a wet kick drum's: an 8 ms soft click (noise), then the
+// body dropping fast 150 -> 55 Hz in 60 ms and on down to 38 Hz across 260 ms as it dies, through a dark, slightly
+// resonant low-pass (1.1 kHz, Q 1.4: the wet), its octave mixed in under it for the FM-1's small speaker.
 // RICOCHET: a pistol shot's ricochet, modelled on a reference take (2026-12-23): a 20 ms crack (noise), then the
 // whistle: ~2 kHz for 40 ms, falling fast to 1.38 kHz, then slowly to 830 Hz across 1.7 s as it dies away (-30 dB),
 // a sine with a little of its octave (the take's second harmonic). (The take's ~50 Hz thump is left out: the FM-1's
@@ -41,6 +44,10 @@ const sc_sfx_preset sc_sfx_presets[SC_SFX_COUNT] = {
         { 988, 0, 110, SAW, 230, 0, 0 }, { 988, 0, 40, SAW, 230, 0, F } } },
     [SC_SFX_GO] = { 2, 200, 0, 128, 0, 8192, 0, 0, {                          // ...and its GO: an octave up, longer
         { 1976, 0, 380, SAW, 240, 0, 0 }, { 1976, 0, 140, SAW, 240, 0, F } } },
+    [SC_SFX_STAMP] = { 3, 200, 75, 0, 0, 8192, 1100, 360, {
+        { 1, 0, 8, NZ, 150, 0, 0 },                                           // the click, soft
+        { 150, 55, 60, SIN, 255, 220, F },                                    // the body's fast drop
+        { 55, 38, 260, SIN, 220, 0, F } } },                                  // ...and its tail, dying
 };
 #undef SAW
 #undef SIN

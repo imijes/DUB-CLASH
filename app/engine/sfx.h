@@ -18,7 +18,7 @@
 #define SC_SFX_NOISE    3u        // a step's wave: white noise (after osc.h's SC_WAVE_SINE / _TRI / _SAW)
 #define SC_SFX_PULSE    4u        // ...a pulse (two band-limited saws a width apart: the preset's duty1, duty2)
 #define SC_SFX_FADE     1u        // a step's flag: its level glides to to_lvl across the whole step
-enum { SC_SFX_NONE = 0, SC_SFX_BUSY = 1, SC_SFX_AIRHORN = 2, SC_SFX_RICOCHET = 3, SC_SFX_SLAM = 4, SC_SFX_BLIP = 5, SC_SFX_GO = 6, SC_SFX_COUNT };   // CC 42's value picks one (0 stops)
+enum { SC_SFX_NONE = 0, SC_SFX_BUSY = 1, SC_SFX_AIRHORN = 2, SC_SFX_RICOCHET = 3, SC_SFX_SLAM = 4, SC_SFX_BLIP = 5, SC_SFX_GO = 6, SC_SFX_STAMP = 7, SC_SFX_COUNT };   // CC 42's value picks one (0 stops)
 typedef struct { uint16_t hz, to_hz, ms; uint8_t wave, lvl, to_lvl, flags; } sc_sfx_step;   // hz 0: a rest; to_hz 0: held;
                                            // lvl (or with SC_SFX_FADE, to_lvl): of SC_SFX_PEAK, /255
 typedef struct { uint8_t n, mix1, mix2, duty1, duty2; uint16_t ratio2, fc, q8; sc_sfx_step s[SC_SFX_MAXSTEPS]; } sc_sfx_preset;

@@ -761,11 +761,11 @@ static inline sc_art_rect sc_home_box_d(uint32_t pos, int32_t dx)   // Player1's
 }
 static inline sc_art_rect sc_home_box(uint32_t pos) { return sc_home_box_d(pos, 0); }
 /* Player1's clips (home_art.h SC_HOME_SEQ, in order): WALKING_NW (in from the screen's right to its centre), TURNAROUND,
- * STANDING (once: waiting for the music), SITDOWN, SITTING (looped while the music plays), SIT_PUSHBUTTON. A step each
- * frame. The walk-in and the turn play once, music or not; STANDING plays one loop, then holds its first frame (*held: 1)
- * until the music, which takes it on to SITDOWN (SITDOWN's first frame is STANDING's first pose, left out); music in the
- * loop: the loop finished first. SITDOWN goes on into SITTING, or back up in silence (reversed), ending held on
- * STANDING's first frame. SITTING: a knob or button touched within the last second (touched) plays SIT_PUSHBUTTON once,
+ * STANDING (the idle, looped while there is no music), SITDOWN, SITTING (looped while the music plays), SIT_PUSHBUTTON.
+ * A step each frame. The walk-in and the turn play once, music or not; STANDING loops in silence (at SC_HOME_IDLE_MS a
+ * step: no clock to keep), *held set once its first loop is done; the music takes it on to SITDOWN from the loop's
+ * first frame (SITDOWN's first frame is STANDING's first pose, left out): music mid-loop, the loop finished first.
+ * SITDOWN goes on into SITTING, or back up in silence (reversed), into STANDING's loop again. SITTING: a knob or button touched within the last second (touched) plays SIT_PUSHBUTTON once,
  * then SITTING again (once more if still touched); silence finishes SITTING's loop, then stands up (SITDOWN reversed).
  * Each clip's last frame leads into the next's first (the converter's frame choice). *held is the caller's: 0 at the
  * walk-in, kept between steps.
@@ -779,16 +779,16 @@ static inline uint32_t sc_home_next_k(uint32_t pos, int audible, int touched, in
     if (pos < SC_HOME_STANDING) { *held = 0; return pos + 1u; }
     if (pos < SC_HOME_SITDOWN) {
         if (keys) { *held = 0; return SC_HOME_RAISE; }   // the melodica up
-        if (pos == SC_HOME_STANDING && *held) { if (!audible) return pos; *held = 0; return SC_HOME_SITDOWN; }
+        if (pos == SC_HOME_STANDING && *held && audible) { *held = 0; return SC_HOME_SITDOWN; }   // the music: sat down
         if (pos + 1u < SC_HOME_SITDOWN) return pos + 1u;
-        *held = 1;                                   // the loop's end: back on its first frame, held
+        *held = 1;                                   // the loop's end: its first frame again (the idle loops on)
         return SC_HOME_STANDING;
     }
     *held = 0;
     if (pos < SC_HOME_SITTING) {
         if (audible && !keys) return pos + 1u;
         if (pos > SC_HOME_SITDOWN) return pos - 1u;
-        *held = 1;                                   // stood up: STANDING's first frame, held
+        *held = 1;                                   // stood up: into STANDING's loop again
         return SC_HOME_STANDING;
     }
     if (pos < SC_HOME_SIT_PUSHBUTTON) {
@@ -888,9 +888,15 @@ static inline uint32_t sc_home_step_ms(uint32_t bpm_x100)
     const uint32_t ms = bpm_x100 ? sc_art_beat_step_ms(bpm_x100, SC_HOME_SIT_PUSHBUTTON - SC_HOME_SITTING, SC_ART_LOOP_BEATS) : SC_HOME_FRAME_MS;
     return ms < 80u ? 80u : ms > 320u ? 320u : ms;
 }
+#define SC_HOME_IDLE_MS 260u     // STANDING's step in silence (the idle's own pace: four frames, about a second)
+static inline uint32_t sc_home_due_idle(uint32_t pos, uint32_t bpm_x100, int audible);
 static inline uint32_t sc_home_due_ms(uint32_t pos, uint32_t bpm_x100)   // how long step pos shows (timer-driven)
 {
     return pos < SC_HOME_STANDING || pos >= SC_HOME_RAISE ? SC_HOME_WALK_MS : sc_home_step_ms(bpm_x100);   // (RAISE, PLAYING: the keys' pace)
+}
+static inline uint32_t sc_home_due_idle(uint32_t pos, uint32_t bpm_x100, int audible)   // ...STANDING in silence: its own pace
+{
+    return !audible && pos >= SC_HOME_STANDING && pos < SC_HOME_SITDOWN ? SC_HOME_IDLE_MS : sc_home_due_ms(pos, bpm_x100);
 }
 // SITTING's step at this tick while it plays on (untouched, audio on); else SC_HOME_SEQ_LEN
 static inline uint32_t sc_home_loop_at(uint32_t pos, uint32_t tick, int audible, int touched)

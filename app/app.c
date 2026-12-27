@@ -2469,7 +2469,7 @@ static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its w
 }
 static void efx_scene(sc_art_scene *sc);
 /* CLASH's venues: each NPC's backdrop (clash_bg.h's, or clash_art.h's own: NPC1's, the install's default). A clash
- * plays on its first NPC's; between clashes, on the last NPC beaten's (set.clash_bg). A venue's unpacks into
+ * plays on the venue picked as the page loaded (under the smoke-out's cover), as between clashes. A venue's unpacks into
  * home_mem's backdrop buffer (img_ok 3 + its stream: HOME's unpacks over it when HOME next draws) */
 static uint32_t npc_battler(const sc_clash *cl);
 static void stage_pending(sc_art_rect r);
@@ -2488,13 +2488,11 @@ static const uint8_t NPC_BG[SC_CLASH_CREW] = {BG_SEQUOIA, BG_CANNABIS, BG_STAGE}
                                             * sound system in the sequoias), NPC2 (the cannabis field, the UFO), NPC3 (the
                                             * stage's first backdrop: a stand-in till its own) */
 _Static_assert(SC_CLASH_BGS == 3u, "NPC_BG names every venue stream");
-static uint8_t stage_bg_npc(void)        /* the NPC whose venue the CLASH page shows now */
+static uint8_t stage_bg_npc(void)        /* the NPC whose venue the CLASH page shows now: the one picked as the page
+                                          * loaded (under the smoke-out's full cover, page_apply), kept through a clash
+                                          * and after it: the backdrop never changes in view (no smoke over it) */
 {
-    static uint8_t first = 0xFFu;            /* the clash's first NPC (0xFF: no clash on) */
-    const sc_clash *cl = &sc_eng.clash;
-    if (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE) { first = 0xFFu; return ui.bg_rand % SC_CLASH_CREW; }
-    if (first == 0xFFu) first = (uint8_t)(npc_battler(cl) % SC_CLASH_CREW);
-    return first;
+    return ui.bg_rand % SC_CLASH_CREW;
 }
 static int stage_lined(void)             /* a match's line-up on the stage (PLAY GO to the next setup, or a clash on) */
 {
@@ -3803,7 +3801,7 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or Player
             const uint32_t to = sc_home_next_k(ui.home_pos, aud, tch, kys, &ui.home_held);
             if (to != ui.home_pos)
                 home_step(to, now);
-            ui.home_due = now + sc_home_due_ms(ui.home_pos, sc_eng.clock.bpm_x100);   /* (the walk-in at its own pace) */
+            ui.home_due = now + sc_home_due_idle(ui.home_pos, sc_eng.clock.bpm_x100, aud);   /* (the walk-in, the idle: their own pace) */
         }
     }
 }
@@ -3812,7 +3810,7 @@ static void home_draw(uint32_t now)       /* the scene fills the screen under th
     if (!ui.home_up) {                       /* the walk-in's first step (after it, STANDING), painted whole, a band a pass */
         ui.home_up = 1;
         ui.home_pos = ui.home_walked ? (uint8_t)SC_HOME_STANDING : 0u;
-        ui.home_held = ui.home_walked;       /* (back to HOME: on STANDING's first frame, held till the music) */
+        ui.home_held = ui.home_walked;       /* (back to HOME: into STANDING's loop, its first loop counted done) */
         ui.home_walked = 1;
         ui.home_whole = 0;
         ui.home_due = now + SC_HOME_FRAME_MS;
@@ -3878,6 +3876,9 @@ static struct {
     tl_word w[2];
     uint16_t lut[2][80];         /* a word's fill colour by mask row (panel order) */
     int32_t ready_y, press_y, logo_y0, logo_y1;
+    tl_word st;                  /* the version stamp's mask (st_init), its centre (cy; cx ST_CX) */
+    uint32_t st_t0, said_t;      /* ...its slam's start (0: not yet); READY's callout posted */
+    uint8_t st_heard, st_hit;    /* ...READY's voice heard; its landing's thud sent */
 } in;
 
 static void intro_notes_off(void)
@@ -3908,9 +3909,11 @@ static void intro_theme(uint32_t now)   /* the theme's events that are due, to t
         if (++in.th_i < SC_THEME_LEN) in.th_t += SC_THEME[in.th_i].dt;
     }
 }
+#define IN_MOUTH_DX 15           /* the iris's target: Player1's mouth (the melodica's mouthpiece), from the anchor */
+#define IN_MOUTH_DY 2
 static void intro_iris_rows(sc_art_rect b)   /* the band's pixels outside the iris to black */
 {
-    const int32_t cx = in.ax, cy = in.ay - 40, r2 = in.iris * in.iris, w = b.x1 - b.x0;
+    const int32_t cx = in.ax + (IN_FLIP ? -IN_MOUTH_DX : IN_MOUTH_DX), cy = in.ay + IN_MOUTH_DY, r2 = in.iris * in.iris, w = b.x1 - b.x0;
     for (int32_t y = b.y0; y < b.y1; y++) {
         uint16_t *row = cv_px + (y - b.y0) * w;
         const int32_t dy = y - cy, q = r2 - dy * dy;
@@ -4008,6 +4011,131 @@ static void intro_pose(uint32_t now)    /* the step's frame and anchor (the walk
 
 /* the title: each word FONT_L's, as a mask (0 clear, 1 the red ring, 2 the black outline, 3 the fill, 4 its top
  * edge, lit), drawn scaled (q8) through its centre */
+/* The version stamp (APP_VERSION), as the title's words are made and drawn: a mask in the clip buffer (after the
+ * words'), drawn scaled (q8) and turned through its centre, slammed from 4x to its size (eased: landing fast) in the
+ * top right corner, over DUB's corner a little, after READY PLAYER 1's callout (its voice, then the air horn: both
+ * over; none heard: ST_WAIT_MS on); landed, the STAMP sfx (engine SC_CLASH_STAMP) and the screen shaken a moment. The mask: 1 the ink (a box, the
+ * two lines: VERSION, small, and the number, larger, each justified to both edges), 0 bare; the ink speckled (a rubber stamp's: a hash knocks out a few pixels, more on the box) */
+#define ST_PAD 4                 /* the text's margin inside the box */
+#define ST_BOX 2                 /* the box's line */
+#define ST_GAP 3                 /* between its lines */
+#define ST_GLOW 2                /* the glow round its ink, px (as the credits': two rings) */
+#define ST_IN 4u                 /* a mask pixel's flag: inside the box (its low bits: 1 ink, 2, 3 the glow's rings) */
+#define ST_DARK 170u             /* the box's inside: what is under it darkened this much (/256) */
+#define ST_ASPECT 100            /* its text's width at least this x its height, /64 (a rectangle) */
+#define ST_CX 202                /* the stamp's centre: the top right corner, over DUB's corner a little */
+#define ST_CY 44
+#define ST_W 68                  /* its width landed, px (its size, q8, from the mask's: in.st.s) */
+#define ST_COS 253               /* its turn, q8: about 8 degrees (cos, sin; more breaks its small type) */
+#define ST_SIN 36
+#define ST_LAND 200u             /* the slam, ms */
+#define ST_SHAKE 180u            /* ...the shake after it */
+#define ST_WAIT_MS 2600u         /* READY's callout not heard (muted): the stamp this long after it */
+#define ST_CAP_MS 8000u          /* ...and never later than this */
+static int32_t st_line(const felucca_font_t *f, const char *t, int32_t x0, int32_t y0, int32_t w, int draw)
+{   /* a stamp line justified to both edges (x0..x0 + w): its glyphs' gaps share what is left over; its width natural
+     * (each glyph and a pixel apart) when not drawn */
+    int32_t n = 0, g = 0, k = 0;
+    for (const char *c = t; *c; c++) { const char one[2] = {*c, 0}; g += text_w(f, one); n++; }
+    if (!draw) return g + (n - 1);
+    for (int32_t x = 0; *t; t++, k++) {
+        const char one[2] = {*t, 0};
+        cv_text(x0 + x + (n > 1 ? (w - g) * k / (n - 1) : (w - g) / 2), y0, f, one, C_WHITE);
+        x += text_w(f, one);
+    }
+    return w;
+}
+static void st_init(uint32_t off)
+{
+    const char *v = APP_VERSION;
+    if (*v == 'v' || *v == 'V') v++;         /* (the number alone: the word over it says what it is) */
+    static const char WORD[] = "VERSION";
+    const int32_t yb = FONT_XS.h;            /* the canvas: VERSION's line, then the number's */
+    const int32_t ch = FONT_XS.h + FONT_B.h + 1;
+    int32_t tw = st_line(&FONT_B, v, 0, 0, 0, 0) + 1, w1 = st_line(&FONT_XS, WORD, 0, 0, 0, 0);
+    if (w1 > tw) tw = w1;
+    in.st.w = 0;
+    if (tw > 200) return;
+    for (int pass = 0; pass < 2; pass++) {   /* (1: the width again, once the lines' inked rows are known) */
+        cv_begin((uint32_t)tw, (uint32_t)ch, C_BLACK);
+        st_line(&FONT_XS, WORD, 0, 0, tw, 1);           /* VERSION, small, edge to edge */
+        st_line(&FONT_B, v, 0, yb, tw - 1, 1);          /* ...the number under it, larger, edge to edge (bold: +1) */
+        int32_t r0[2] = {ch, ch}, r1[2] = {-1, -1};     /* each line's inked rows (the fonts' blank ones trimmed) */
+        for (int32_t y = 0; y < ch; y++)
+            for (int32_t x = 0; x < tw; x++)
+                if ((swap16(cv_px[y * tw + x]) >> 5 & 63u) >= 28u) {
+                    const int l = y >= yb;
+                    if (y < r0[l]) r0[l] = y;
+                    if (y > r1[l]) r1[l] = y;
+                }
+        if (r1[0] < 0 || r1[1] < 0) return;
+        const int32_t h0 = r1[0] - r0[0] + 1, h1 = r1[1] - r0[1] + 1, th = h0 + ST_GAP + h1;
+        if (!pass && tw < th * ST_ASPECT / 64) { tw = th * ST_ASPECT / 64; continue; }   /* a rectangle, never a square */
+        const int32_t bw = tw + 2 * (ST_PAD + ST_BOX), bh = th + 2 * (ST_PAD + ST_BOX);   /* the box */
+        const int32_t mw = bw + 2 * ST_GLOW, mh = bh + 2 * ST_GLOW;   /* ...and the glow's reach round it */
+        if (off + (uint32_t)(mw * mh) > sizeof home_mem.clip) return;
+        uint8_t *m = home_mem.clip + off;
+        memset(m, 0, (size_t)(mw * mh));
+        for (int32_t y = 0; y < bh; y++)
+            for (int32_t x = 0; x < bw; x++) {
+                const int box = x < ST_BOX || y < ST_BOX || x >= bw - ST_BOX || y >= bh - ST_BOX;
+                const int32_t tx = x - ST_PAD - ST_BOX, my = y - ST_PAD - ST_BOX;
+                const int l = my >= h0 + ST_GAP;             /* the number's line */
+                const int32_t ty = l ? r0[1] + my - h0 - ST_GAP : my < h0 ? r0[0] + my : -1;
+                int ink = box;               /* the number's strokes thickened a pixel right (a stamp's: bold, still clear) */
+                for (int32_t k = 0; k < (l ? 2 : 1) && !ink; k++) {
+                    const int32_t ax = tx - k;
+                    ink = my >= 0 && ty >= 0 && ax >= 0 && ax < tw && ty < ch && (swap16(cv_px[ty * tw + ax]) >> 5 & 63u) >= 28u;
+                }
+                const uint32_t hsh = ((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u) * 2654435761u >> 24;   /* the speckle */
+                m[(y + ST_GLOW) * mw + x + ST_GLOW] = (uint8_t)(ST_IN | (ink && hsh >= (box ? 40u : l ? 6u : 0u)));
+            }
+        for (int32_t y = 0; y < mh; y++)     /* the glow: within a pixel of the ink, then two (a square reach) */
+            for (int32_t x = 0; x < mw; x++) {
+                uint8_t *p = &m[y * mw + x];
+                if ((*p & 3u) == 1u) continue;
+                uint32_t best = 9;
+                for (int32_t dy = -ST_GLOW; dy <= ST_GLOW; dy++)
+                    for (int32_t dx = -ST_GLOW; dx <= ST_GLOW; dx++) {
+                        const int32_t ax = x + dx, ay = y + dy;
+                        if (ax < 0 || ay < 0 || ax >= mw || ay >= mh || (m[ay * mw + ax] & 3u) != 1u) continue;
+                        const uint32_t d = (uint32_t)(dx < 0 ? -dx : dx) > (uint32_t)(dy < 0 ? -dy : dy) ? (uint32_t)(dx < 0 ? -dx : dx) : (uint32_t)(dy < 0 ? -dy : dy);
+                        if (d < best) best = d;
+                    }
+                if (best <= (uint32_t)ST_GLOW) *p = (uint8_t)((*p & ST_IN) | (best == 1u ? 2u : 3u));
+            }
+        in.st.w = (int16_t)mw, in.st.h = (int16_t)mh, in.st.off = (uint16_t)off, in.st.s = (ST_W << 8) / mw, in.st.cy = ST_CY;
+        return;
+    }
+}
+static void st_paint(int32_t y, int32_t h, int32_t dx, int32_t dy)   /* the stamp over canvas rows y..y+h (if slammed) */
+{
+    if (!in.st_t0 || !in.st.w) return;
+    const uint32_t el = plat_ms() - in.st_t0;
+    const int32_t e = el >= ST_LAND ? 256 : (int32_t)(el * 256u / ST_LAND), q = 256 - e;
+    const int32_t s = in.st.s + (3 * in.st.s * (q * q >> 8) >> 8);   /* 4x down to its size, landing fast (the words' curve) */
+    const int32_t inv = (256 << 8) / s, cx = ST_CX + dx, cy = ST_CY + dy, R = (in.st.w + in.st.h) * s / 512 + 2;
+    const uint8_t *m = home_mem.clip + in.st.off;
+    const uint16_t INK = RGB(255, 92, 72), GLOW1 = RGB(200, 16, 28), GLOW2 = RGB(84, 0, 8);   /* (as the credits': a hot
+                                              * face in a red, then a deep red halo) */
+    for (int32_t r = 0; r < h; r++) {
+        const int32_t sy = y + r - cy;
+        if (sy < -R || sy > R) continue;
+        uint16_t *row = cv_px + r * 240;
+        for (int32_t x = cx - R < 0 ? 0 : cx - R; x <= cx + R && x < 240; x++) {
+            const int32_t sx = x - cx;   /* the screen point back through the turn and the scale, into the mask */
+            const int32_t u = (((sx * ST_COS + sy * ST_SIN) >> 8) * inv >> 8) + in.st.w / 2;
+            const int32_t v = (((sy * ST_COS - sx * ST_SIN) >> 8) * inv >> 8) + in.st.h / 2;
+            if ((uint32_t)u >= (uint32_t)in.st.w || (uint32_t)v >= (uint32_t)in.st.h) continue;
+            const uint32_t k = m[v * in.st.w + u];
+            if (!k) continue;
+            uint16_t c = swap16(row[x]);
+            if (k & ST_IN) c = smk_mix(c, 0, ST_DARK);   /* the box's inside: what is under it darkened (the ink kept clear) */
+            c = (k & 3u) == 1u ? INK : (k & 3u) == 2u ? smk_mix(c, GLOW1, 200u) : (k & 3u) == 3u ? smk_mix(c, GLOW2, 150u) : c;
+            row[x] = swap16(c);
+        }
+    }
+}
 static void title_init(void)
 {
     static const char *const WORD[2] = {"DUB", "CLASH"};
@@ -4065,6 +4193,7 @@ static void title_init(void)
     in.logo_y1 = top + hd + hc;
     in.ready_y = in.logo_y1 + 14;
     in.press_y = in.ready_y + FONT_B.h + 10;
+    st_init(off);
 }
 static void title_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)   /* outlined in black, 2 px */
 {
@@ -4084,6 +4213,13 @@ static void title_paint(uint32_t t, uint32_t shine, int32_t y0, int32_t y1)
             flash |= t < LAND[i] + 50u;
             dx = ((int32_t)(t / 30u * 7u % 3u) - 1) * amp, dy = ((int32_t)(t / 30u * 5u % 3u) - 1) * amp;
         }
+    if (in.st_t0) {                          /* the stamp landed: a small shake, dying away */
+        const uint32_t el = plat_ms() - in.st_t0;
+        if (el >= ST_LAND && el < ST_LAND + ST_SHAKE) {
+            const int32_t amp = 3 * (int32_t)(ST_LAND + ST_SHAKE - el) / (int32_t)ST_SHAKE;
+            dx = ((int32_t)(el / 30u * 7u % 3u) - 1) * amp, dy = ((int32_t)(el / 30u * 5u % 3u) - 1) * amp;
+        }
+    }
     for (int32_t y = y0; y < y1; y += 120) {
         const int32_t h = y + 120 < y1 ? 120 : y1 - y;
         cv_begin(240, (uint32_t)h, flash ? C_WHITE : C_BLACK);
@@ -4127,6 +4263,7 @@ static void title_paint(uint32_t t, uint32_t shine, int32_t y0, int32_t y1)
             title_text_c(in.ready_y - y, &FONT_B, READY, C_WHITE);
             if (!(in.ph == IN_READY && in.k)) title_text_c(in.press_y - y, &FONT_B, PRESS, RGB(255, 210, 40));
         }
+        st_paint(y, h, dx, dy);              /* (the version stamp, on top) */
         cv_blit(0, (uint32_t)y);
     }
 }
@@ -4234,11 +4371,29 @@ static void intro_frame(uint32_t now)
     } else if (in.ph == IN_TITLE) {
         if (now - in.drawn < IN_FRAME_MS) return;
         in.drawn = now;
-        if (t >= TL_READY && !in.said) { in.said = 1; callout_post(SC_CALL_READY, 1); }
+        if (t >= TL_READY && !in.said) { in.said = 1; in.said_t = now; in.st_t0 = 0; in.st_heard = in.st_hit = 0; callout_post(SC_CALL_READY, 1); }
         title_paint(t > TL_SETTLE ? TL_SETTLE : t, t - TL_SHINE, 0, 240);
         if (t >= TL_SETTLE) { in.ph = IN_READY; in.t0 = now; in.k = 0; }
     } else if (in.ph == IN_READY) {      /* PRESS ANY BUTTON blinking; the shine now and then */
         const uint32_t blink = t / 500u & 1u, sh = t % TL_SHINE_EVERY;
+        if (in.said && !in.st_t0) {          /* the version stamp: once READY's callout is over, its voice and its air
+                                              * horn after it (pending, talking, the gap, the horn); none heard (muted):
+                                              * ST_WAIT_MS on; at most ST_CAP_MS */
+            const int talk = sc_eng.co_id == SC_CALL_READY || !sc_speech_quiet(&sc_eng.speech) || sc_eng.co_then
+                             || !sc_sfx_quiet(&sc_eng.cue_sfx);
+            in.st_heard |= (uint8_t)talk;
+            if ((in.st_heard && !talk) || (!in.st_heard && now - in.said_t >= ST_WAIT_MS) || now - in.said_t >= ST_CAP_MS) {
+                in.st_t0 = now; in.drawn = now - IN_FRAME_MS;
+            }
+        }
+        if (in.st_t0 && now - in.st_t0 < ST_LAND + ST_SHAKE + IN_FRAME_MS) {   /* slamming, shaking: whole frames */
+            if (now - in.drawn >= IN_FRAME_MS) { in.drawn = now; title_paint(TL_SETTLE, TL_SHINE_MS, 0, 240); }
+            if (!in.st_hit && now - in.st_t0 >= ST_LAND) {   /* landed: its thud */
+                in.st_hit = 1;
+                sc_event e = sc_hud_event(SC_HUD_REPULL); e.d1 = SC_CLASH_STAMP; e.d2 = 0; clash_send(e);
+            }
+            return;
+        }
         if (sh < TL_SHINE_MS + IN_FRAME_MS && t >= TL_SHINE_EVERY && now - in.drawn >= IN_FRAME_MS) {
             in.drawn = now;
             title_paint(TL_SETTLE, sh, in.logo_y0 - 4, in.logo_y1 + 4);
@@ -5796,6 +5951,12 @@ int app_expect(const char *what, int *got)
         *got = smk.on ? 1 + (smk.ph == SMK_PH_OUT) : 0;
     else if (!strcmp(what, "smoke_duck"))    /* the engine's smoke-out duck */
         *got = sc_eng.smk_duck;
+    else if (!strcmp(what, "stamp_wh"))      /* the stamp's mask: width * 1000 + height */
+        *got = in.st.w * 1000 + in.st.h;
+    else if (!strcmp(what, "stamp"))         /* the title's version stamp: 0 not yet, 1 slamming, 2 landed (its thud sent) */
+        *got = in.st_t0 ? 1 + in.st_hit : 0;
+    else if (!strcmp(what, "sfx_hits"))      /* the one-shot voice's synth sfx fired (the slam, GO, the stamp) */
+        *got = (int)sc_eng.sfx.hits;
     else if (!strcmp(what, "credits"))       /* the opening credits: 0 off; 1 + the lines in (on the screen) */
         *got = in.cr_on ? 1 + (cr_x(0, in.cr_tf) < 240) + (cr_x(1, in.cr_tf) < 240) : 0;
     else if (!strcmp(what, "bg_rand"))       /* CLASH's venue between clashes (the random pick) */

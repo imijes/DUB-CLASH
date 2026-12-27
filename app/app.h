@@ -39,6 +39,7 @@ enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_PRESETS, OBJ_NOBJ };
  * fm1_backup.py), as Bass Something 2's: the image checked whole and staged, then RESTORE FROM USB? asked on the
  * screen (SEL yes, HOME no), then committed whole or not at all. Never OBJ_PANEL or OBJ_BLE */
 #define APP_BACKUP_OBJS {OBJ_SETTINGS, OBJ_PRESETS}
+#define APP_VERSION "0.3.0"              /* the firmware's version (the title's stamp): bumped by hand at a release */
 #define APP_BACKUP_MAGIC 0x31424344u     /* "DCB1" */
 #define APP_BACKUP_VERSION 1u
 #define APP_BACKUP_VERSION_MIN 1u

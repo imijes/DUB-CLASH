@@ -41,6 +41,15 @@ shot intro-title.png
 wait 1200
 expect intro_ph 10
 shot intro-ready.png
+# the version stamp (app.c st_*): once READY's callout is over (its voice, then the air horn; here no words baked:
+# the horn alone), slammed in over the top right corner, then its thud (the STAMP sfx on the one-shot voice)
+expect stamp 0
+wait 1800
+expect stamp 0
+wait 900
+expect stamp 2
+expect sfx_hits 1
+shot intro-stamp.png
 tap PLAY
 wait 200
 expect intro_ph 11
