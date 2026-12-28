@@ -711,8 +711,11 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             else { e->co_sir_n = 0; sc_siren_release(&e->cue_siren); }
         }
         {   // a callout (its phrase or its sfx): the dry music ducked under it (before the FX: its own echo and reverb full)
-            const int16_t g = cue_sound_quiet(e) && !talk ? SC_Q15_ONE : SC_CALL_DUCK_Q15;
-            if (e->co_dry_duck.target != g) sc_ramp_to(&e->co_dry_duck, g, g == SC_Q15_ONE ? SC_CALL_DUCK_OUT : SC_CALL_DUCK_IN);
+            // (the smoke-out: faded out whole, SC_SMOKE_FADE_DOWN, and back in slowly from there, SC_SMOKE_FADE_UP)
+            const int16_t g = e->smk_duck ? 0 : cue_sound_quiet(e) && !talk ? SC_Q15_ONE : SC_CALL_DUCK_Q15;
+            if (e->co_dry_duck.target != g)
+                sc_ramp_to(&e->co_dry_duck, g, !g ? SC_SMOKE_FADE_DOWN : !e->co_dry_duck.target ? SC_SMOKE_FADE_UP
+                                             : g == SC_Q15_ONE ? SC_CALL_DUCK_OUT : SC_CALL_DUCK_IN);
             if (g != SC_Q15_ONE || !sc_ramp_done(&e->co_dry_duck)) sc_ramp_apply(&e->co_dry_duck, e->dry, k);
         }
         if (tap) {                    // BASS+'s copy: before the siren, sfx and callouts join (no bass to follow in them)

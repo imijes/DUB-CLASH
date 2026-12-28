@@ -124,22 +124,24 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/meter.h"
 #define SC_HOME_FLIP 0           /* 1: Player1 mirrored on HOME (art.h sc_art_mirror_x) */
 #include "ui/art.h"
-#include "ui/smoke_art.h"
-/* The HOME <-> CLASH smoke-out (ui/smoke_art.h: PixelLab's puff, 2x), a long bong hit: the music ducked and the bong
- * played (engine SC_CLASH_SMOKE, bong_pcm.h), the room fills with smoke over the bong's length (puffs billowing in, a
- * staggered start each, a fog thickening under them; its timeline SMK_IN_MS stretched to the sample's), then, the room
- * full as the bong ends, the page swapped under the smoke (the CLASH venue picked then, unseen), the smoke clearing over SMK_OUT_MS (the puffs breaking up, the fog thinning), and
- * the music back once the new scene is drawn whole and clean. It is laid over every strip the screen gets (smk_blit,
- * every view's cv_blit): the scene under it keeps drawing, whole each frame (SMK_FRAME_MS). No pool, no buffer */
+/* The HOME <-> CLASH smoke-out, drawn by code (no bitmap), a long bong hit: the music faded out and the bong played
+ * (engine SC_CLASH_SMOKE, bong_pcm.h), the room fills with smoke over the bong's length (SMK_IN_MS's timeline stretched
+ * to the sample's), then, the room full as the bong ends, the page swapped under the smoke (the CLASH venue picked
+ * then, unseen), the smoke clearing over SMK_OUT_MS, and the music faded back in once the new scene is drawn whole and
+ * clean. The smoke is a field, not a stamp: three octaves of value noise (64, 32 and 16 px cells), each drifting up and
+ * sideways at its own speed, the finer two warped by the coarsest (curling), seeded afresh each time (never the same
+ * smoke twice). A cover (0..256, eased) sets how much of the field shows: wisps first, thin and see-through, then
+ * billows, then the room solid at the swap; the bottom fills first, and the bottom clears first (the smoke rising off).
+ * Its density is worked out on a 4 px grid per strip and blended between (no per-pixel noise), its alpha the density
+ * (the thin parts clear, the thick ones solid), its shade lighter where it is thicker. Laid over every strip the screen
+ * gets (smk_blit, every view's cv_blit): the scene under it keeps drawing, whole each frame (SMK_FRAME_MS after the last
+ * one ended: the main loop's own time between, for the BT feed). No pool, no buffer */
 #define SMK_IN_MS    800u
 #define SMK_HOLD_MS  150u
 #define SMK_OUT_MS   800u
 #define SMK_FRAME_MS 33u
-#define SMK_GROW_MS  70u                  /* a puff's growing frame (0..SMK_BIG), then held */
-#define SMK_GO_MS    80u                  /* ...a breaking-up frame (SMK_BIG+1 .. the last) */
-#define SMK_BIG      7u
-#define SMK_PUFFS    16u
-static struct { uint8_t on, ph, to, kind, paint, unduck; uint32_t t0, last, t, ph_t; } smk;
+#define SMK_SPEED    2u                   /* the smoke's churn: twice the PixelLab puff's (the timeline's length kept) */
+static struct { uint8_t on, ph, to, kind, paint, unduck; uint32_t t0, last, t, ph_t, seed; } smk;
 enum { SMK_PH_IN, SMK_PH_OUT };
 #define SMK_BONG_MS SC_SMOKE_BONG_MS       /* the smoke-in: the bong hit's length (engine.h) */
 #ifdef PLAT_HOST
@@ -149,47 +151,50 @@ static uint8_t bg_host;                   /* ...and the venue picked at random: 
 #else
 static const uint8_t smk_host = 1, bg_host = 1;
 #endif
-static const struct { int16_t x, y; uint16_t in, out; } SMK_P[SMK_PUFFS] = {   /* centres on a 4 x 4 grid, jittered;
-                                          * each one's start into the smoke-out (ms) and into the clearing */
-    {28, 34, 0, 120}, {94, 22, 90, 300}, {150, 40, 30, 60}, {214, 26, 160, 240},
-    {40, 96, 120, 0}, {100, 86, 10, 180}, {166, 100, 200, 330}, {222, 90, 60, 90},
-    {22, 152, 70, 270}, {86, 160, 180, 30}, {148, 146, 40, 210}, {206, 158, 110, 360},
-    {44, 214, 220, 150}, {108, 222, 50, 0}, {170, 210, 140, 390}, {226, 220, 20, 120} };
-static const uint16_t SMK_C[4] = {0, (125 >> 3) << 11 | (121 >> 2) << 5 | (116 >> 3),
-                                  (179 >> 3) << 11 | (174 >> 2) << 5 | (166 >> 3), (230 >> 3) << 11 | (226 >> 2) << 5 | (218 >> 3)};
-/* Smoothed as HOME's, BOOT's and CLASH's moves are: every step a function of the time (no frame counted), eased
- * (sc_art_ease: smoothstep), at whole pixels from the screen's own clock. A puff's frame is a position, Q8, cross-faded
- * between its two nearest frames (no 370 ms steps on the bong's long timeline); it drifts up as the smoke builds,
- * and spreads out from the screen's middle as it clears; the fog thickens and thins on the same curve */
-#define SMK_RISE   10                     /* a puff's drift up over the smoke-in, px */
-#define SMK_SPREAD 14                     /* ...and out from the middle as it clears, px */
+static sc_btin_feed sc_bt_feed;           /* (defined below: the BT feed, polled between the smoke's strips) */
 static int32_t smk_e(uint32_t t, uint32_t t0, uint32_t len)   /* eased 0..256 over [t0, t0 + len] */
 {
     return t <= t0 ? 0 : t >= t0 + len ? 256 : sc_art_ease((int32_t)((t - t0) * 256u / len));
 }
-static uint32_t smk_fog(uint32_t t)       /* the fog's cover now, 0..256 */
+static uint32_t smk_fog(uint32_t t)       /* the smoke's cover now, 0..256 */
 {
-    if (t < SMK_IN_MS) return (uint32_t)smk_e(t, 0, SMK_IN_MS);
+    if (t < SMK_IN_MS) { const uint32_t u = t * 256u / SMK_IN_MS; return u * (512u - u) >> 8; }   /* (eased out: wisps at the hit) */
     if (t < SMK_IN_MS + SMK_HOLD_MS) return 256u;
     return 256u - (uint32_t)smk_e(t, SMK_IN_MS + SMK_HOLD_MS, SMK_OUT_MS);
 }
-static int32_t smk_frame(uint32_t i, uint32_t t)   /* puff i's frame now, Q8 (-1: none) */
+static uint32_t smk_h(int32_t x, int32_t y, uint32_t s)   /* a lattice point's value, 0..255 */
 {
-    if (t < SMK_IN_MS) {                  /* growing: frame 0 .. SMK_BIG, eased over its whole growth */
-        if (t < SMK_P[i].in) return -1;
-        return smk_e(t, SMK_P[i].in, SMK_BIG * SMK_GROW_MS) * (int32_t)SMK_BIG;
-    }
-    t -= SMK_IN_MS;
-    if (t < SMK_HOLD_MS + SMK_P[i].out) return (int32_t)SMK_BIG << 8;
-    const uint32_t f = ((SMK_BIG + 1u) << 8) + (t - SMK_HOLD_MS - SMK_P[i].out) * 256u / SMK_GO_MS;   /* breaking up */
-    return f < (SC_SMOKE_N - 1u) << 8 ? (int32_t)f : -1;
+    uint32_t h = (uint32_t)x * 0x27D4EB2Du ^ (uint32_t)y * 0x165667B1u ^ s;
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12;
+    return h >> 24;
 }
-static void smk_at(uint32_t i, uint32_t t, int32_t *x, int32_t *y)   /* puff i's centre now (drifting) */
+static int32_t smk_vn(int32_t X, int32_t Y, uint32_t cs, uint32_t s)   /* value noise at (X, Y) Q8 px, cells 1 << cs px */
 {
-    const int32_t up = smk_e(t, 0, SMK_IN_MS + SMK_HOLD_MS + SMK_OUT_MS) * SMK_RISE >> 8;
-    const int32_t sp = t < SMK_IN_MS + SMK_HOLD_MS ? 0 : smk_e(t, SMK_IN_MS + SMK_HOLD_MS, SMK_OUT_MS) * SMK_SPREAD >> 8;
-    *x = SMK_P[i].x + ((SMK_P[i].x - 120) * sp / 120);
-    *y = SMK_P[i].y - up + ((SMK_P[i].y - 120) * sp / 120);
+    const int32_t ix = X >> (8 + cs), iy = Y >> (8 + cs);
+    const int32_t fx = sc_art_ease((X >> cs) & 255), fy = sc_art_ease((Y >> cs) & 255);
+    const int32_t a = (int32_t)smk_h(ix, iy, s), b = (int32_t)smk_h(ix + 1, iy, s);
+    const int32_t c = (int32_t)smk_h(ix, iy + 1, s), d = (int32_t)smk_h(ix + 1, iy + 1, s);
+    const int32_t top = a + ((b - a) * fx >> 8), bot = c + ((d - c) * fx >> 8);
+    return top + ((bot - top) * fy >> 8);
+}
+/* the octaves' drift, Q8 px a ms of churn (up: + y), and the warp; the sideways signs flipped by the seed */
+static const int16_t SMK_VX[3] = {3, -5, 8}, SMK_VY[3] = {6, 11, 18};
+static void smk_pt(int32_t ax, int32_t ay, uint32_t ms, uint32_t cov, int32_t tilt, uint8_t *d, uint8_t *sh)
+{
+    const uint32_t s = smk.seed;
+    const int32_t m = (int32_t)ms, sx = s & 1u ? -1 : 1;
+    const int32_t ox = (int32_t)(s >> 8 & 0xFFFu) << 8, oy = (int32_t)(s >> 20 & 0xFFFu) << 8;
+    const int32_t X = ax << 8, Y = ay << 8;
+    const int32_t n1 = smk_vn(X + ox + sx * SMK_VX[0] * m, Y + oy + SMK_VY[0] * m, 6, s);
+    const int32_t w = (n1 - 128) * 40;    /* (the warp: +-20 px) */
+    const int32_t n2 = smk_vn(X + oy + sx * SMK_VX[1] * m + w, Y + ox + SMK_VY[1] * m - w, 5, s ^ 0x9E3779B9u);
+    const int32_t n3 = smk_vn(X + ox + sx * SMK_VX[2] * m - w, Y + oy + SMK_VY[2] * m + w, 4, s ^ 0x7F4A7C15u);
+    const int32_t n = (n1 * 4 + n2 * 2 + n3) / 7;
+    const int32_t c = (int32_t)cov + ((ay - 160) * tilt >> 8);   /* (the bottom first in, the bottom first clear) */
+    int32_t v = (n + c * 3 / 2 - 205) * 2;
+    v = v < 0 ? 0 : v > 255 ? 255 : v;
+    *d = (uint8_t)v;
+    *sh = (uint8_t)((v + n2 + n3 * 2) >> 2);   /* 0..255: lighter where thicker, the fine billows lit */
 }
 static uint16_t smk_mix(uint16_t c, uint16_t f, uint32_t a)   /* RGB565 c toward f by a / 256 */
 {
@@ -197,49 +202,57 @@ static uint16_t smk_mix(uint16_t c, uint16_t f, uint32_t a)   /* RGB565 c toward
     const int32_t R = (int32_t)(f >> 11), G = (int32_t)(f >> 5 & 63u), B = (int32_t)(f & 31u);
     return (uint16_t)((r + ((R - r) * (int32_t)a >> 8)) << 11 | (g + ((G - g) * (int32_t)a >> 8)) << 5 | (b + ((B - b) * (int32_t)a >> 8)));
 }
-static uint16_t smk_lv(uint16_t c, uint32_t lv)   /* a puff's level over c: its rim see-through, its core solid */
+#define SMK_RGB(r, g, b) (uint16_t)(((r) >> 3) << 11 | ((g) >> 2) << 5 | ((b) >> 3))
+static const uint16_t SMK_SH[16] = {      /* the smoke's shades: a warm dark grey to a pale one */
+    SMK_RGB(112, 108, 104), SMK_RGB(120, 116, 111), SMK_RGB(128, 124, 118), SMK_RGB(136, 132, 126),
+    SMK_RGB(144, 140, 133), SMK_RGB(152, 148, 141), SMK_RGB(160, 156, 148), SMK_RGB(168, 164, 156),
+    SMK_RGB(176, 172, 164), SMK_RGB(184, 180, 171), SMK_RGB(192, 188, 179), SMK_RGB(200, 196, 187),
+    SMK_RGB(208, 204, 195), SMK_RGB(216, 212, 203), SMK_RGB(224, 220, 211), SMK_RGB(232, 228, 219)};
+static const uint8_t SMK_DITH[4] = {0, 8, 12, 4};   /* (a 2x2 ordered dither between the shades: no bands) */
+#define SMK_GW 64u                        /* a strip's grid row: 240 px / 4 + 2 */
+static void smk_row(int32_t gx0, uint32_t gw, int32_t gy, uint32_t ms, uint32_t cov, int32_t tilt, uint8_t *d, uint8_t *sh)
 {
-    return !lv ? c : lv == 1u ? smk_mix(c, SMK_C[1], 110u) : lv == 2u ? smk_mix(c, SMK_C[2], 210u) : SMK_C[3];
+    for (uint32_t i = 0; i < gw; i++) smk_pt((gx0 + (int32_t)i) * 4, gy * 4, ms, cov, tilt, &d[i], &sh[i]);
 }
 static void smk_apply(uint32_t x0, uint32_t y0)   /* the smoke over the canvas strip about to go out at (x0, y0) */
 {
-    const uint32_t t = smk.t, a = smk_fog(t);
-    int32_t fq[SMK_PUFFS], px[SMK_PUFFS], py[SMK_PUFFS];
-    uint32_t i, x, y, n = 0;
-    uint8_t live[SMK_PUFFS];
-    for (i = 0; i < SMK_PUFFS; i++) {         /* the puffs this strip crosses */
-        fq[i] = smk_frame(i, t); smk_at(i, t, &px[i], &py[i]);
-        const int32_t top = py[i] - SC_SMOKE_H;
-        if (fq[i] >= 0 && top + 2 * SC_SMOKE_H > (int32_t)y0 && top < (int32_t)(y0 + cv_h)) live[n++] = (uint8_t)i;
-    }
-    if (!a && !n) return;
-    for (y = 0; y < cv_h; y++) {
+    const uint32_t t = smk.t, cov = smk_fog(t), ms = (plat_ms() - smk.t0) * SMK_SPEED;
+    if (!cov || !cv_w || !cv_h) return;
+    const uint32_t amax = 140u + (cov * cov * 116u >> 16);   /* see-through but at its thickest (the swap's cover: solid) */
+    const int32_t g = (int32_t)(cov * (256u - cov) >> 6);   /* the tilt: none at either end, most mid-way */
+    const int32_t tilt = (t < SMK_IN_MS + SMK_HOLD_MS ? g : -g) * 2 / 5;
+    const int32_t gx0 = (int32_t)x0 >> 2;
+    const uint32_t gw = ((x0 + cv_w - 1u) >> 2) - (uint32_t)gx0 + 2u;
+    if (gw > SMK_GW) return;
+    uint8_t d0[SMK_GW], d1[SMK_GW], s0[SMK_GW], s1[SMK_GW];
+    int32_t gy = (int32_t)y0 >> 2;
+    smk_row(gx0, gw, gy, ms, cov, tilt, d0, s0);
+    smk_row(gx0, gw, gy + 1, ms, cov, tilt, d1, s1);
+    for (uint32_t y = 0; y < cv_h; y++) {
         const int32_t ay = (int32_t)(y0 + y);
+        if (ay >> 2 != gy) {              /* the next grid row: the lower one up, a new one under it */
+            gy = ay >> 2;
+            for (uint32_t i = 0; i < gw; i++) { d0[i] = d1[i]; s0[i] = s1[i]; }
+            smk_row(gx0, gw, gy + 1, ms, cov, tilt, d1, s1);
+        }
+        const uint32_t fy = (uint32_t)ay & 3u;
         uint16_t *row = cv_px + y * cv_w;
-        for (x = 0; x < cv_w; x++) {
-            const int32_t ax = (int32_t)(x0 + x);
-            uint32_t l0 = 0, l1 = 0, fr = 0, k = n;
-            while (k-- && !l0 && !l1) {       /* the last puff on top: its two nearest frames */
-                const uint32_t p = live[k];
-                int32_t u = (ax - (px[p] - SC_SMOKE_W)) >> 1;
-                const int32_t v = (ay - (py[p] - SC_SMOKE_H)) >> 1;
-                if (p & 1u) u = SC_SMOKE_W - 1 - u;   /* (every other one mirrored: no two alike side by side) */
-                if ((uint32_t)u < SC_SMOKE_W && (uint32_t)v < SC_SMOKE_H) {
-                    const uint32_t q = (uint32_t)v * SC_SMOKE_W + (uint32_t)u, f = (uint32_t)fq[p] >> 8;
-                    const uint32_t g = f + 1u < SC_SMOKE_N ? f + 1u : f;
-                    l0 = SC_SMOKE_PX[f * SC_SMOKE_FB + (q >> 2)] >> ((q & 3u) * 2u) & 3u;
-                    l1 = SC_SMOKE_PX[g * SC_SMOKE_FB + (q >> 2)] >> ((q & 3u) * 2u) & 3u;
-                    fr = (uint32_t)fq[p] & 255u;
-                }
-            }
-            uint16_t c = swap16(row[x]);
-            if (a) c = smk_mix(c, SMK_C[2], a);  /* the fog first, then a puff over it */
-            if (l0 || l1) c = l0 == l1 || !fr ? smk_lv(c, l0) : smk_mix(smk_lv(c, l0), smk_lv(c, l1), fr);   /* (cross-faded) */
-            row[x] = swap16(c);
+        for (uint32_t x = 0; x < cv_w; x++) {
+            const uint32_t ax = x0 + x, i = (ax >> 2) - (uint32_t)gx0, fx = ax & 3u;
+            const uint32_t top = d0[i] * (4u - fx) + d0[i + 1] * fx, bot = d1[i] * (4u - fx) + d1[i + 1] * fx;
+            const uint32_t d = (top * (4u - fy) + bot * fy) >> 4;
+            if (!d) continue;
+            const uint32_t stp = s0[i] * (4u - fx) + s0[i + 1] * fx, sbt = s1[i] * (4u - fx) + s1[i + 1] * fx;
+            const uint32_t sh = ((stp * (4u - fy) + sbt * fy) >> 4) + SMK_DITH[(ax & 1u) | ((uint32_t)ay & 1u) << 1];
+            row[x] = swap16(smk_mix(swap16(row[x]), SMK_SH[sh > 255u ? 15u : sh >> 4], (d + (d >> 7)) * amax >> 8));
         }
     }
 }
-static void smk_blit(uint32_t x, uint32_t y) { if (smk.on) smk_apply(x, y); cv_blit(x, y); }
+static void smk_blit(uint32_t x, uint32_t y)
+{
+    if (smk.on) { smk_apply(x, y); sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0); }   /* (the BT ring kept fed mid-frame) */
+    cv_blit(x, y);
+}
 #define cv_blit smk_blit                  /* (every view's strips: the smoke over them while it runs) */
 _Static_assert(sizeof(settings_t) == SET_SCS7_BYTES + 4 && SET_SCS7_BYTES == SET_SCS6_BYTES && SET_SCS6_BYTES == SET_SCS5_BYTES + 4 && SET_SCS5_BYTES == SET_SCS4_BYTES + 4
                && SC_TRACK_COUNT == 4, "settings record SCS8: SCS2's 16 bytes, the knobs' 64, SPEAKER EQ's 8, the high score's 4");
@@ -728,6 +741,8 @@ static struct {
     uint32_t match_score[2];             /* ...and over the whole clash (the VS bar's) */
     uint32_t final_t;                    /* ...its end: the winner's card from then, FINAL_MS */
     uint8_t vs_up, final_up, final_who;  /* the VS bar up; the final card up, its winner (a character, FINAL_DRAW none) */
+    uint8_t final_hold;                  /* the match over: the winner's close-up kept past the card (till CLASH is entered again,
+                                          * the setup, or the next clash) */
     uint8_t cont_up, cont_n, cont_sent;  /* CONTINUE? (the round cap, clash.h SC_CLASH_CONT): its card up, the count shown, END sent */
     uint32_t cont_t;                     /* ...when it was asked (CONT_MS to answer, then the clash ends) */
     uint8_t battler;                     /* side B's NPC dubbing this volley (SC_ART_SPEAKER..MC) */
@@ -1762,12 +1777,18 @@ static int intro_button(void);
  * cover (smk_turn), the venue picked unseen */
 enum { PG_TOGGLE, PG_OPEN, PG_HOME };
 static uint32_t bg_lfsr = 0x2545F491u;
+static void final_off(void);
 static void page_apply(uint8_t to, uint8_t kind)
 {
     const int idle = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE;
     if (to && idle && bg_host) {             /* CLASH's venue between clashes: another one, at random */
         bg_lfsr ^= plat_ms(); bg_lfsr ^= bg_lfsr << 13; bg_lfsr ^= bg_lfsr >> 17; bg_lfsr ^= bg_lfsr << 5;
         ui.bg_rand = (uint8_t)((ui.bg_rand + 1u + (bg_lfsr >> 7) % (SC_CLASH_CREW - 1u)) % SC_CLASH_CREW);
+    }
+    if (to && kind == PG_TOGGLE) {           /* CLASH entered again: as at its first time (wide, the crew back, the walk-in) */
+        final_off();
+        ui.npc_ko = 0;
+        ui.stage_cam.ko = ui.stage_cam.want_ko = ui.stage_cam.fade = 0;
     }
     ui.page = ui.stage = to;
     ui.redraw = 1;
@@ -1791,7 +1812,9 @@ static void page_go(uint8_t to, uint8_t kind)   /* to the page, through the smok
     if (!smk_host) { page_apply(to, kind); return; }
     smk.on = 1; smk.ph = SMK_PH_IN; smk.to = to; smk.kind = kind; smk.unduck = 0;
     smk.t0 = smk.ph_t = plat_ms(); smk.last = 0; smk.t = 0;
-    smk_cmd(1);                              /* the music ducked, the bong hit */
+    bg_lfsr ^= smk.t0 * 0x9E3779B9u; bg_lfsr ^= bg_lfsr << 13; bg_lfsr ^= bg_lfsr >> 17; bg_lfsr ^= bg_lfsr << 5;
+    smk.seed = bg_lfsr;                      /* (a new smoke each time) */
+    smk_cmd(1);                              /* the music faded out, the bong hit */
     ui.redraw = 1;
 }
 static void smk_turn(uint32_t now)       /* main loop: the smoke's phase and frame, the page swapped under its cover */
@@ -2625,6 +2648,11 @@ static void stage_hud(void)              /* round and phase, reloads left, the p
 }
 
 static int cam_zoomed(uint32_t shot) { return sc_art_shot(shot, ui.stage_cam.ko).step != 65536; }
+static uint32_t stage_side_cam(void)     /* the clash's side shot: side B's NPC while a clash is on; over (or none), wide */
+{
+    const sc_clash *c = &sc_eng.clash;
+    return c->state != SC_CLASH_IDLE && c->state != SC_CLASH_DONE && c->side ? 2u + ui.battler : 0u;
+}
 static void stage_draw(uint32_t now)
 {
     uint32_t i;
@@ -2636,7 +2664,7 @@ static void stage_draw(uint32_t now)
             /* the player steps first, then the NPCs in order: one character's rectangle a step */
             ui.stage_due[i] = now + stage_step_ms(i) + (i + 1u) % SC_ART_CHARS * stage_step_ms(i) / SC_ART_CHARS;
         }
-        sc_art_cam_cut(&ui.stage_cam, sc_eng.clash.side ? 2u + ui.battler : 0u);   /* the shot the clash is in, cut to */
+        sc_art_cam_cut(&ui.stage_cam, stage_side_cam());   /* the shot the clash is in, cut to (none: wide) */
         ui.bars_dark = cam_zoomed(ui.stage_cam.to) ? 16u : 0u;   /* (the bars as that shot has them) */
         ui.stage_p1 = ui.stage_combo = 0;    /* (an attack under way is dropped: the idles from their first frame) */
         ui.stage_sway = 0, ui.stage_rng ^= now;
@@ -2793,10 +2821,10 @@ static void stage_turn(uint32_t now)
         return;
     }
     {
-        const uint32_t hold = ui.final_up && ui.final_who != FINAL_DRAW ? SC_ART_HOLD_FACE + ui.final_who   /* the match's
-                                                 winner: close up at once, for the final card's whole time */
+        const uint32_t hold = (ui.final_up || ui.final_hold) && ui.final_who != FINAL_DRAW ? SC_ART_HOLD_FACE + ui.final_who   /* the
+                                                 match's winner: close up at once, kept while the match is over */
                             : ui.stage_p1 ? SC_ART_HOLD_WIDE : ui.stage_combo ? SC_ART_HOLD_P1 : SC_ART_HOLD_NONE;
-        const uint32_t side_cam = cl->side ? 2u + ui.battler : 0u;   /* side B: on its NPC dubbing */
+        const uint32_t side_cam = stage_side_cam();   /* side B: on its NPC dubbing (the match over: never) */
         if (bars_turn(sc_art_cam_want(m, side_cam, hold), now))   /* a zoom: the bars to black first; wide again: back */
             return;
         k = sc_art_cam_tick(&ui.stage_cam, side_cam, cl->wins[0], hold, now);
@@ -3265,9 +3293,11 @@ static void setup_show(void)             /* the card (re)drawn, or taken off */
     else { pop_bg(SET_R); cv_blit((uint32_t)SET_R.x0, (uint32_t)SET_R.y0); }
 }
 static void final_end(void);
+static void final_off(void)
+{ ui.final_hold = 0; final_end(); }   /* the card and the winner's close-up gone */
 static void setup_open(uint32_t now)
 {
-    final_end();                             /* (the last clash's card off: this one in its place) */
+    final_off();                             /* (the last clash's card off: this one in its place, the camera wide) */
     ui.lineup = 0;                           /* (the whole crew back on the stage) */
     ui.setup_up = 1, ui.setup_t = now, ui.setup_row = SETUP_FORMAT;
     ui.setup_slide = 0;
@@ -3379,7 +3409,7 @@ static void final_begin(const sc_clash *cl, uint32_t now)   /* the clash over: w
         return;
     ui.final_who = (uint8_t)(cl->over == 1u || ui.match_score[0] > ui.match_score[1] ? SC_ART_PLAYER1
                              : ui.match_score[1] > ui.match_score[0] ? ui.battler : FINAL_DRAW);
-    ui.final_up = 1, ui.final_t = now | 1u;
+    ui.final_up = 1, ui.final_t = now | 1u, ui.final_hold = 1;
     if (ui.final_who != FINAL_DRAW) {        /* (the winner's close-up now: a round win's attack not yet begun, dropped) */
         if (ui.stage_p1 == 1u) ui.stage_p1 = 0;
         if (ui.stage_combo == 1u) ui.stage_combo = 0;
@@ -3668,7 +3698,7 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
             ui.judge_t = now, ui.judge_sent = 0;
         if ((cl->state == SC_CLASH_ARMED || cl->state == SC_CLASH_PLAYING) && (seen == SC_CLASH_IDLE || seen == SC_CLASH_DONE || seen == 0xFFu)) {
             ui.match_score[0] = ui.match_score[1] = 0;   /* a new clash: the VS bar from 0, the last one's card gone */
-            final_end();
+            final_off();
         }
         if ((cl->state == SC_CLASH_DONE || cl->state == SC_CLASH_IDLE) && seen != 0xFFu && seen != SC_CLASH_IDLE && seen != SC_CLASH_DONE)
             final_begin(cl, now);            /* the clash over (won, or stopped): the winner's card, its face close up */
@@ -5701,6 +5731,7 @@ static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen agai
         ui.home_pend = (sc_art_rect){0, SC_ART_TOP, 240, SC_ART_TOP + (int32_t)SC_HOME_BG_H};
         home_whole();
     }
+    smk.last = plat_ms();                    /* (the next frame SMK_FRAME_MS after this one ended: the main loop's own time) */
 }
 void app_frame(void)
 {

@@ -1,0 +1,27 @@
+# The match won on side B's verdict (app.c stage_side_cam, final_begin): the first round a draw ("judge 3"), then
+# Player1 wins each ("judge 1"), so the third knock-out lands as side B's volley ends. The clash is over (DONE, side B
+# last): the camera on Player1's face (shot 9), never on the empty spot the last NPC stood on, and kept past the card.
+wait 600
+approach off
+judge 3
+midi B9 76 00
+wait 30
+tap SEQ
+wait 630
+tap PLAY
+wait 40000
+judge 1
+wait 100000
+expect sc_clash 5
+expect sc_clash_side 1
+expect sc_final 49
+expect sc_stage_shot 9
+wait 12000
+expect sc_final 0
+expect sc_stage_shot 9
+tap HOME
+wait 300
+tap SEQ
+wait 300
+expect sc_stage_shot 0
+expect sc_stage_ko 0

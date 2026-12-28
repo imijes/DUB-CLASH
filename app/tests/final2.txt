@@ -1,6 +1,6 @@
 # The FINAL card's close-up (app.c final_begin, stage_turn; art.h sc_art_cam_want): at a match's end the camera goes
 # straight to the overall winner's face, the bars dark first, for the card's whole time (a knock-out fading off the
-# shot), then wide again. A whole 3 V 1 match played out, every round's verdict set by the host ("judge 2":
+# shot), held there while the match is over (past the card); CLASH entered again: wide, the walk-in. A whole 3 V 1 match played out, every round's verdict set by the host ("judge 2":
 # the NPC wins, its face (shot 6 + its index; sc_final 1 + 16 x it), after the CONTINUE? countdown).
 wait 600
 approach off
@@ -17,5 +17,16 @@ expect sc_stage_shot 6
 shot final-face.png
 wait 10000
 expect sc_final 0
-# (the close-up let go: the camera back on the NPC that dubbed last)
-expect sc_stage_shot 2
+# (the card gone: the winning NPC's close-up kept, never the side B shot)
+expect sc_stage_shot 6
+# HOME, then SEQ: CLASH from its start again (as after BOOT): wide, the whole crew back, Player1 walking in
+tap HOME
+wait 300
+expect sc_page 0
+tap SEQ
+wait 300
+expect sc_page 1
+expect sc_final 0
+expect sc_stage_shot 0
+expect sc_stage_ko 0
+expect sc_stage_walk >0

@@ -64,7 +64,7 @@ typedef struct {
     uint8_t  call_mute;           // the callouts muted (SC_CALL_MUTE_* bits: GLO GLOBAL CALLOUTS)
     uint8_t  call_vol;            // ...their volume, 0..SC_CALL_VOL_MAX (GLO GLOBAL CALLOUT VOLUME)
     sc_ramp  co_vol;              // ...as a gain, ramped (no click as it turns)
-    uint8_t  smk_duck;            // the smoke-out (SC_CLASH_SMOKE): the dry music ducked
+    uint8_t  smk_duck;            // the smoke-out (SC_CLASH_SMOKE): the dry music faded out
     sc_tubby tubby;               // TUBBY DROP (tubby.h): SC_CLASH_TUBBY's gate, its hold and the snapshot put back
     sc_phaser phaser;             // Stage C: the phaser insert after the sweep (phaser.h); off by default
     sc_siren dsiren;              // Stage C: the dub siren (CC 18 fire / release, 19 level) in the dry block, so the
@@ -168,6 +168,8 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_CALL_DUCK_Q15  8192          // -12 dB: the whole mix (dry, the FX returns: the dub tails too) under a callout
 #define SC_CALL_DUCK_IN   512u          // ~12 ms down
 #define SC_CALL_DUCK_OUT  6615u         // ~150 ms back up
+#define SC_SMOKE_FADE_DOWN 22050u       // the smoke-out: the music faded out whole, ~500 ms
+#define SC_SMOKE_FADE_UP   39690u       // ...and back in once the smoke has cleared, ~900 ms
 #define SC_CALL_STALE_TICKS (2u * SC_PPQN)   // a queued callout not said within two beats of its beat: dropped
 #define SC_CALL_PULL_TICKS (8u * SC_PPQN)    // a pull-up with no duck window (not BT): its callout after two bars
 #define SC_CC_SFX 42u         // 1..SC_SFX_COUNT-1 fires that one-shot sfx (sfx.h), 0 stops it (FX-gated)

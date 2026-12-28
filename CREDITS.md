@@ -28,9 +28,8 @@ DUB CLASH is MPL-2.0. These are the parts it is built on, and their authors.
   boot screen; `app/ui/home_art.h`): generated with PixelLab for DUB CLASH by imijes, then cropped, mapped to the
   stage's palette and deflate-packed by a local script (not committed, nor are the source images). The deflate
   decoder (`app/engine/inflate.c`) is DUB CLASH's own, written from RFC 1951.
-- **The HOME <-> CLASH smoke-out's puff** (`app/ui/smoke_art.h`): made with PixelLab's VFX workbench for DUB CLASH by
-  imijes ("DUB CLASH smoke-out puff": its smoke_puff part), then packed to 2 bits a pixel by a local script (not
-  committed). The smoke laid over the screen (`app/app.c` smk_*) is DUB CLASH's own.
+- **The HOME <-> CLASH smoke-out's smoke** (`app/app.c` smk_*): drawn by code (drifting value noise), DUB CLASH's own;
+  it replaced a PixelLab puff (imijes' "DUB CLASH smoke-out puff"), no longer shipped.
 
 ## The Clash stage's camera (`app/ui/art.h`)
 

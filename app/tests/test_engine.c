@@ -1767,12 +1767,12 @@ static void test_smoke(void)   // the smoke-out's engine half (SC_CLASH_SMOKE): 
     sc_midi_init(&r, 0x07, 0, 0xFFFF);
     sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
     sc_event s1 = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 1, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &s1); tune_run(&e, out, 40, 0);
-    CHECK("smoke: the music ducked, the bong hit playing (4.26 s of it)", e.smk_duck && e.co_dry_duck.target == SC_CALL_DUCK_Q15
+    CHECK("smoke: the music faded out, the bong hit playing (4.26 s of it)", e.smk_duck && e.co_dry_duck.target == 0
           && !sc_sfx_quiet(&e.sfx) && e.sfx.slen == SC_SMOKE_BONG_MS * 8u);   /* (8 kHz) */
     tune_run(&e, out, 4300u * 44100u / 1000u / SC_BLOCK, 0);
-    CHECK("smoke: the bong over, the duck held", sc_sfx_quiet(&e.sfx) && e.co_dry_duck.target == SC_CALL_DUCK_Q15);
-    sc_event s0 = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &s0); tune_run(&e, out, 400, 0);
-    CHECK("smoke: the music back (ramped to unity)", !e.smk_duck && e.co_dry_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_dry_duck));
+    CHECK("smoke: the bong over, the music still out", sc_sfx_quiet(&e.sfx) && e.co_dry_duck.target == 0 && sc_ramp_done(&e.co_dry_duck));
+    sc_event s0 = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &s0); tune_run(&e, out, SC_SMOKE_FADE_UP / SC_BLOCK + 8u, 0);
+    CHECK("smoke: the music faded back in (to unity)", !e.smk_duck && e.co_dry_duck.target == SC_Q15_ONE && sc_ramp_done(&e.co_dry_duck));
 }
 static void test_tubby_clash(void)   // side A's volley on BT: once a volley; the DUBPLATE SLAM cuts it; a volley's end too
 {

@@ -1,6 +1,6 @@
-# The HOME <-> CLASH smoke-out (app.c smk_*, ui/smoke_art.h; engine SC_CLASH_SMOKE, bong_pcm.h): the music ducked and
+# The HOME <-> CLASH smoke-out (app.c smk_*: drawn by code; engine SC_CLASH_SMOKE, bong_pcm.h): the music faded out and
 # the bong hit played; the room fills with smoke the bong's length (4.26 s); full as it ends, the page swapped under the smoke (the CLASH venue picked then, another one at random); the smoke clears
-# (800 ms); the new scene drawn whole and clean, the music back. SEQ and HOME pressed while it runs wait.
+# (800 ms); the new scene drawn whole and clean, the music faded back in. SEQ and HOME pressed while it runs wait.
 # smoke: 0 off, 1 filling, 2 clearing (the new page)
 wait 600
 approach off
