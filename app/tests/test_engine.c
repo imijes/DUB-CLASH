@@ -2932,7 +2932,7 @@ static void test_ride(void)   // the NPC's ride: 3 s red (flicker counted at hal
     CHECK("echo loop: one head at INTENS 90, FEEDBACK 64: ~99 %", sc_echo_loop_pct(90, 1, 64, 0) == 99u);
     CHECK("echo loop: ARK-201's old 58 / 56 / 72 on three heads ~180 %; its new 43 (SPACE 8's lift) / 48 / 24 ~85 %",
           sc_echo_loop_pct(58, 3, 56, 72) >= 175u && sc_echo_loop_pct(43, 3, 48, 24) <= 86u);
-    CHECK("echo loop: PROF-VOX's old (SPACE 32: 58) / 52 / 64 on two heads over unity; its new 52 / 48 / 40 under 85 %",
+    CHECK("echo loop: PROF-SCI's old (SPACE 32: 58) / 52 / 64 on two heads over unity; its new 52 / 48 / 40 under 85 %",
           sc_echo_loop_pct(58, 2, 52, 64) > 100u && sc_echo_loop_pct(52, 2, 48, 40) <= 85u);
     CHECK("echo loop: the INTENS for 80 % of ARK-201's three heads (48 / 24) is 40, and gives <= 80 %",
           sc_echo_intens_for(80, 3, 48, 24) == 40u && sc_echo_loop_pct(40, 3, 48, 24) <= 80u);
@@ -3508,7 +3508,7 @@ static void test_art_cam(void)
         sc_art_cam k2; uint32_t t2 = t;
         memset(&k2, 0, sizeof k2);
         sc_art_cam_tick(&k2, 0, 0, 0, t2);
-        k2.want_ko = 1u << SC_ART_MC;             // the MC (PROF-VOX) lost the first round
+        k2.want_ko = 1u << SC_ART_MC;             // the MC (PROF-SCI) lost the first round
         int kb = sc_art_cam_tick(&k2, 1, 1, 0, t2 += 20) == SC_ART_CAM_FRAME && k2.fade == SC_ART_MC + 1u;
         for (; k2.fade && t2 < 200000u; t2 += 20) sc_art_cam_tick(&k2, 1, 1, 0, t2);
         k2.want_ko |= 1u << SC_ART_SPEAKER;       // then the Speaker (TUBBY-BOT)
@@ -3668,7 +3668,7 @@ static void test_art_cam(void)
         ok &= c.fade == 1u;
         CHECK("art cam rules: wide default, a trick's body zoom (kept for its next), a combo wide at once, the cooldown, a reversal with no jump", ok);
     }
-    {   // the backpack layer (clash_art.h SC_ART_LAYER): in each frame's own box; on Player1 and TUBBY-BOT, off for ARK-201, PROF-VOX
+    {   // the backpack layer (clash_art.h SC_ART_LAYER): in each frame's own box; on Player1 and TUBBY-BOT, off for ARK-201, PROF-SCI
         uint32_t f, n = 0, ok = SC_ART_LAYER[SC_ART_PLAYER1].w > 0 && SC_ART_LAYER[SC_ART_SPEAKER].w > 0
                                && SC_ART_LAYER[SC_ART_SELECTOR].w == 0 && SC_ART_LAYER[SC_ART_MC].w == 0;
         for (f = 0; f < SC_ART_FRAMES; f++) {

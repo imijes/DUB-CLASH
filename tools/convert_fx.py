@@ -70,7 +70,7 @@ def coded():
     DUBPLATE  TUBBY-BOT's thrown record: a spinning dubplate, light rim, rasta label, a fire trail behind it
     PULSE     the sound waves out of a speaker stack (ATTACK1): thick rings, white to gold to orange, moving out
     BLAST     ARK-201's sound-wave blast: a hadouken-like ball of blue energy, white core, flame tail, rings round it
-    SHOCK     PROF-VOX's bass drop: a wall of fire rolling along the ground, a white crest, dust thrown up
+    SHOCK     PROF-SCI's bass drop: a wall of fire rolling along the ground, a white crest, dust thrown up
     HIT       the spark where an attack lands: a starburst, white then gold then orange, burning out"""
     C = {k: v for k, v in zip("KNGgRYVWwBbLlOD", [(0, 0, 0), (24, 40, 82), (90, 85, 74), (131, 117, 156), (255, 0, 74),
          (255, 238, 32), (0, 230, 49), (255, 242, 238), (197, 194, 197), (41, 174, 255), (24, 40, 82), (255, 206, 172),

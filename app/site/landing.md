@@ -3,7 +3,7 @@
 DUB CLASH turns the M-VAVE FM-1 into a dub sound system that clashes. Riddims play on the FM-1's own groove voices
 through a Dub Preamp (band kills and EQ levels), an RE-201-style Space Echo, a spring and five more reverbs, a phaser
 and a sweep filter, with a dub siren on LFO. Start a clash with SEQ, trade volleys with side B, pull up, rewind, and
-beat the three NPC sound systems (TUBBY-BOT, ARK-201, PROF-VOX) to unlock their presets.
+beat the three NPC sound systems (TUBBY-BOT, ARK-201, PROF-SCI) to unlock their presets.
 
 ![DUB CLASH while a key is held](manual/img/screen-playing.png "DUB CLASH on the FM-1's screen")
 

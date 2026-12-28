@@ -188,7 +188,7 @@ static inline int sc_art_flipped(uint32_t f) { return SC_ART_FLIP ? (int)(SC_ART
  * 4 bpp in flash (no pool), at each frame's own place in its box (SC_ART_FLAY). A frame's transparent pixel inside it
  * shows the layer's: the frame over its layer is the frame as drawn (lossless). Every cast drawer reads a frame's
  * pixels through sc_art_lay_px (the stage at any zoom, the ARP cards). A character without one (w 0; per character:
- * ARK-201, PROF-VOX) or a frame that opts out (255), HOME's frames: none, as before */
+ * ARK-201, PROF-SCI) or a frame that opts out (255), HOME's frames: none, as before */
 typedef struct { const uint8_t *px; int32_t x, y, w, h; } sc_art_lay;   // frame-local; px 0: none
 static inline sc_art_lay sc_art_lay_of(uint32_t f)
 {

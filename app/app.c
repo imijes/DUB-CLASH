@@ -41,7 +41,7 @@
 enum { FX_ECHO = 1, FX_VOICE, FX_REVERB, FX_PHASER };
 #define FX_CTLS 16u                      /* ...their controls, K1..K4 each at most */
 #define PB_SLOTS 32u                     /* the Dub Preamp preset bank (OBJ_PRESETS): its slots, the player's and the NPCs' */
-#define PB_NPCS 3u                       /* ...the last three the NPCs' (read-only: TUBBY-BOT, ARK-201, PROF-VOX) */
+#define PB_NPCS 3u                       /* ...the last three the NPCs' (read-only: TUBBY-BOT, ARK-201, PROF-SCI) */
 #define PB_USER (PB_SLOTS - PB_NPCS)     /* ...slots 0..28 the player's */
 #define PB_NAME_N 10u                    /* a slot's name: ASCII, fixed width (its unused end 0s) */
 #define DECK_TRICKS 2u                   /* SEL's deck tricks: REWIND (the pull-up: BT rewind + the scratch), NEXT */
@@ -124,7 +124,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/meter.h"
 #define SC_HOME_FLIP 0           /* 1: Player1 mirrored on HOME (art.h sc_art_mirror_x) */
 #include "ui/art.h"
-static const char *const NPC_NAME[SC_ART_CHARS] = {"TUBBY-BOT", "ARK-201", "PROF-VOX", "DUB-1"};   /* the Speaker, Selector, MC; the player (DUB-1) */
+static const char *const NPC_NAME[SC_ART_CHARS] = {"TUBBY-BOT", "ARK-201", "PROF-SCI", "DUB-1"};   /* the Speaker, Selector, MC; the player (DUB-1) */
 /* The HOME <-> CLASH smoke-out, drawn by code (no bitmap), a long bong hit: the music faded out and the bong played
  * (engine SC_CLASH_SMOKE, bong_pcm.h), the room fills with smoke over the bong's length (SMK_IN_MS's timeline stretched
  * to the sample's), then, the room full as the bong ends, the page swapped under the smoke (the CLASH venue picked
@@ -2789,7 +2789,7 @@ static int hit_step(sc_actor *a, uint32_t chr, int32_t sign, uint32_t now)
 }
 /* The NPCs' attacks' effects (fx_art.h, drawn in code: tools/convert_fx.py --coded), fired on their frames: ATTACK1
  * (a single: it taps its FM-1 at its waist) pumps sound waves out of its speaker stack; ATTACK2 (a combo, wide) throws
- * its own at Player1: TUBBY-BOT a dubplate, ARK-201 a sound-wave blast, PROF-VOX a bass drop's shockwave along the
+ * its own at Player1: TUBBY-BOT a dubplate, ARK-201 a sound-wave blast, PROF-SCI a bass drop's shockwave along the
  * ground. Points in the world from its idle's box (art.h sc_art_idle_box); ARP (no Player1): off the stage's right */
 static int efx_fire(uint32_t kind, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t ms, int flip, int screen);
 typedef struct { int8_t spk[2][2], hand[2]; uint8_t kind, at[2], ms, flip; } npc_fxp;
@@ -2797,7 +2797,7 @@ static const npc_fxp NPC_FXP[SC_CLASH_CREW] = {    /* its speakers (two), its th
     {{{58, 14}, {58, 34}}, {95, 87}, SC_FX_DUBPLATE, {5, 6}, 80, 0},   /* TUBBY-BOT: a record (x10 ms); its horns (at
                                                                          * the stage's edge: out to the right) */
     {{{10, 48}, {12, 80}}, {110, 67}, SC_FX_BLAST, {3, 5}, 85, 1},     /* ARK-201: the blast; its stack's back */
-    {{{12, 50}, {14, 82}}, {112, 114}, SC_FX_SHOCK, {3, 255}, 90, 1},  /* PROF-VOX: the ground's shockwave */
+    {{{12, 50}, {14, 82}}, {112, 114}, SC_FX_SHOCK, {3, 255}, 90, 1},  /* PROF-SCI: the ground's shockwave */
 };
 static uint32_t npc_fx_fired, npc_hits_fx;   /* attack effects fired, hit sparks (the host checks) */
 #define NPC_TAP0 4u                         /* ATTACK1's steps: 4 raising its FM-1 (edge-on), 8 tapping, 4 lowering */
@@ -5293,7 +5293,7 @@ static const npc_rec NPC_REC[NPC_PRESETS] = {
      * of unity (sc_echo_loop_pct; 58 / 56 / 72 was ~180 %: it swelled at once). Its RUNAWAY trick lifts it past, briefly */
     {{52, 40, 48, 0, 24, 72, 84, 84, 72, 48, 52, 0, 64, 36, 60, 28}, 10, SC_RV_SPRING, 86, 78, 116, 116, 84, 80, 90,
      {20, 24}, {70, 92, 84, 78}, 64, 82, 80, 46, SC_ECHO_D8D, 8, 46, 84, 76},
-    /* NPC_PRESET_PROF_VOX: Mad Professor's Ariwa / U-Sound: clean and hi-fi, bright mids and tops; the digital-era
+    /* NPC_PRESET_PROF_SCI: Mad Professor's Ariwa / U-Sound: clean and hi-fi, bright mids and tops; the digital-era
      * multi-tap (heads 2 + 3, no spring) on the eighth, little tape; a bright plate; the flanger set deep and quick; the
      * siren up front; the filter bank's Q set for its sweeps. Its two heads sum at the comb peaks (x 2): INTENS 40,
      * FEEDBACK 48, MULTI-HEAD 40 with SPACE 32's lift rest it at ~82 % of unity (48 / 52 / 64 was ~116 %); the
@@ -5369,7 +5369,7 @@ static uint8_t pb_owe;                   /* the store owed these (PB_OWE_*), wri
 static uint8_t pb_load_to;               /* a LOAD waiting for the keys queue's room (1 + its slot) */
 static uint8_t pb_from_ver, pb_migrated, pb_reset;   /* the last load: its version (0 none), made from the settings, refused */
 static uint32_t pb_filled, pb_ro_refused, pb_lock_refused, pb_loads;   /* ...its slots filled; refusals; LOADs done */
-static const char *const PB_NPC_NAME[PB_NPCS] = {"TUBBY-BOT", "ARK-201", "PROF-VOX"};   /* (NPC_SPEAKER, _SELECTOR, _MC) */
+static const char *const PB_NPC_NAME[PB_NPCS] = {"TUBBY-BOT", "ARK-201", "PROF-SCI"};   /* (NPC_SPEAKER, _SELECTOR, _MC) */
 static const char PB_CH[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.!#/";   /* NAME's letters, in K2's order */
 #define PB_NCH (sizeof PB_CH - 1u)
 
@@ -6041,7 +6041,7 @@ static const npc_trick NPC_TRICK[] = {
     {SC_GM_ARK_SWELL, 2, 6, {T_RT(0, 127), T_RT(12, 0), T_BASS(6, 127), T_BASS(30, 0), T_PUSH(48, 127), T_PUSH(6, 0)}},   /* BLACK ARK SWELL */
     {SC_GM_BERLIN, 4, 8, {T_PUSH(0, 127), T_PUSH(12, 0), T_(12, ECHO_RATE, BASE, 0), T_(2, ECHO_RATE, REL, 20),
          T_(2, ECHO_RATE, REL, 40), T_(24, ECHO_RATE, BASE, 0), T_SUB(6, 127), T_SUB(12, 0)}},     /* BERLIN DUB CLOUD */
-    /* PROF-VOX (the MC: mic, siren) */
+    /* PROF-SCI (the MC: mic, siren) */
     {SC_GM_SIREN_STAB, 0, 2, {T_SIR(0, 127), T_SIR(6, 0)}},                                       /* #7 SIREN STAB */
     {SC_GM_TAPE_GLIDE, 1, 3, {T_(0, ECHO_SYNC, BASE, 0), T_(2, ECHO_SYNC, REL, 20), T_(24, ECHO_SYNC, BASE, 0)}},   /* #13 STEPPERS DRIVE */
     {SC_GM_PHASER_SWEEP, 2, 4, {T_RISE(PHASER_DEPTH, 24, 48, 0)}},                               /* #14 PHASER WASHOUT */
