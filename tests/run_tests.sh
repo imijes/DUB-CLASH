@@ -13,7 +13,7 @@ w = wave.open("app/build/host/usbtone.wav", "wb"); w.setnchannels(2); w.setsampw
 w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(705600))))
 w.close()
 PY
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt app/tests/gestcool.txt app/tests/clashgest.txt app/tests/presets.txt app/tests/backup.txt app/tests/bootgest.txt app/tests/tips.txt app/tests/intro.txt app/tests/clashcap.txt app/tests/effects.txt app/tests/siren.txt app/tests/melodica.txt app/tests/clashbg.txt app/tests/approach.txt app/tests/lineup.txt app/tests/slide.txt app/tests/slam.txt app/tests/tubby.txt app/tests/smoke.txt app/tests/final1.txt app/tests/final2.txt app/tests/final3.txt app/tests/callmute.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt app/tests/gestcool.txt app/tests/clashgest.txt app/tests/presets.txt app/tests/backup.txt app/tests/bootgest.txt app/tests/tips.txt app/tests/intro.txt app/tests/clashcap.txt app/tests/effects.txt app/tests/siren.txt app/tests/melodica.txt app/tests/clashbg.txt app/tests/approach.txt app/tests/lineup.txt app/tests/slide.txt app/tests/slam.txt app/tests/tubby.txt app/tests/smoke.txt app/tests/final1.txt app/tests/final2.txt app/tests/final3.txt app/tests/venuespot.txt app/tests/arp.txt app/tests/npcatk.txt app/tests/npcatk2.txt app/tests/npchit.txt app/tests/npcfreeze.txt app/tests/camrule.txt app/tests/camcool.txt app/tests/vsturn.txt app/tests/callmute.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done
@@ -88,7 +88,7 @@ echo "== app/tests/test_engine.c"
 app/build/host/test_engine
 echo "== the A2DP sink build (tools/rx_build.sh: base export + platform/*.patch + platform/receiver, receiver host sim)"
 tools/rx_build.sh --host >/dev/null
-for t in app/tests/basic.txt app/tests/btin.txt app/tests/btrx.txt; do
+for t in app/tests/basic.txt app/tests/btin.txt app/tests/btrx.txt app/tests/btpause.txt; do
     echo "== rx $t"
     build/rx/app/build/host/dubclash_host "$t" build/rx/app/build/host
 done

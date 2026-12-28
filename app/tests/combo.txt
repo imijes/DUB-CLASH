@@ -1,7 +1,8 @@
 # Player1's attacks from side A's tricks (engine/gesture.h; app.c pop_show, stage_turn): each a 2x zoom on Player1 (the
 # camera at rest first), the attack, then wide again. A single trick (a kill and its release: DROP-OUT, SLAM BACK) is
 # Attack1; a combo bigger: TUBBY SPECIAL (drop, PUSH throw, back in) Attack2, SOUND SYSTEM WHEEL (siren stab, pull-up)
-# Attack3; a combo landing while the camera zooms in for a single upgrades the attack. sc_stage_combo: 0 none, 1 zooming
+# Attack3; a combo landing while the camera zooms in for a single upgrades the attack. (Now: a single Attack1, Player1
+# tapping its FM-1 held edge-on, close up; a combo one of ATTACK2..4 at random, wide, its throw hitting the NPC.) sc_stage_combo: 0 none, 1 zooming
 # in, 2 playing, + 16 x the tier; sc_stage_shot 5: on Player1 (+ 16 moving).
 wait 600
 # (CLASH's walk-up off: approach.txt tests it; here the setup at once)
@@ -15,15 +16,15 @@ tap PLAY
 wait 2300
 expect sc_clash 2
 expect sc_stage_combo 0
-# tier 1: the header and HUD fade to black (app.c bars_turn: 8 steps, ~0.3 s), then the camera moves in, at rest on
-# Player1, Attack1 (clip 8: for now HOME's TURNAROUND, as Attack2 and 3), then wide again, the bars back
+# tier 1 (a trick: art.h sc_art_cam_rule): the header and HUD cut to black at once (app.c bars_turn: no 0.3 s fade
+# for a trick), the camera moves in on Player1's full body at once, at rest on it, Attack1 (clip 8: for now HOME's TURNAROUND, as Attack2 and 3), then wide again, the bars back
 midi B9 14 7F
 wait 10
 midi B9 14 00
 wait 100
 expect sc_stage_combo 17
-expect sc_stage_shot 0
-expect bars_dark >0
+expect sc_stage_shot 21
+expect bars_dark 16
 wait 300
 expect bars_dark 16
 expect sc_stage_shot 21
@@ -49,13 +50,16 @@ wait 10
 midi B9 1E 00
 wait 10
 midi B9 15 00
-wait 1200
+wait 300
 expect sc_stage_combo 34
-expect sc_stage_clip_p1 9
-wait 1500
+expect sc_stage_clip_p1 >8
 expect sc_stage_shot 0
-# tier 3: Attack3 (clip 10)
-wait 2200
+# ...its throw landing on the NPC: it flashes white, knocked back (left, away from Player1)
+wait 1200
+expect p1_atk_fx >0
+expect npc_hurt_dx >0
+# tier 3: another combo at random (never the same twice running)
+wait 3400
 midi B9 12 7F
 wait 10
 midi B9 12 00
@@ -63,11 +67,11 @@ wait 10
 midi B9 5C 7F
 wait 10
 midi B9 5C 00
-wait 1200
+wait 300
 expect sc_stage_combo 50
-expect sc_stage_clip_p1 10
+expect sc_stage_clip_p1 >8
 shot combo-attack3.png
-wait 1600
+wait 2500
 expect sc_stage_shot 0
 expect sc_stage_clip_p1 6
 # a fresh clash, a combo cut short (an abort; JUDGE takes the same way): its idle at once, then wide
@@ -109,9 +113,16 @@ wait 100
 expect sc_clash 0
 expect sc_stage_combo 0
 expect sc_stage_clip_p1 6
-# stopped with points on the VS bar: the final card, Player1 the winner, its face close up (4x)
+# stopped with points on the VS bar: the final card, Player1 the winner: wide, it walks to centre stage (clip 11),
+# turns around (TURN, 13), stands facing out (HOME's STANDING, 14), then its face close up, centred
 expect sc_final 49
-wait 700
+wait 600
+expect sc_stage_clip_p1 11
+expect sc_stage_shot 0
+wait 1000
+expect sc_stage_clip_p1 13
+wait 2000
+expect sc_stage_clip_p1 14
 expect sc_stage_shot 9
 shot final-face.png
 expect sc_drops 0

@@ -124,6 +124,7 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "ui/meter.h"
 #define SC_HOME_FLIP 0           /* 1: Player1 mirrored on HOME (art.h sc_art_mirror_x) */
 #include "ui/art.h"
+static const char *const NPC_NAME[SC_ART_CHARS] = {"TUBBY-BOT", "ARK-201", "PROF-VOX", "DUB-1"};   /* the Speaker, Selector, MC; the player (DUB-1) */
 /* The HOME <-> CLASH smoke-out, drawn by code (no bitmap), a long bong hit: the music faded out and the bong played
  * (engine SC_CLASH_SMOKE, bong_pcm.h), the room fills with smoke over the bong's length (SMK_IN_MS's timeline stretched
  * to the sample's), then, the room full as the bong ends, the page swapped under the smoke (the CLASH venue picked
@@ -141,7 +142,8 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #define SMK_OUT_MS   800u
 #define SMK_FRAME_MS 33u
 #define SMK_SPEED    2u                   /* the smoke's churn: twice the PixelLab puff's (the timeline's length kept) */
-static struct { uint8_t on, ph, to, kind, paint, unduck; uint32_t t0, last, t, ph_t, seed; } smk;
+static struct { uint8_t on, ph, to, kind, paint, unduck; uint32_t t0, last, t, ph_t, seed, fms; } smk;   /* fms: the frame's
+                                              * churn time, one for all its strips (each strip's own: seams, a stutter) */
 enum { SMK_PH_IN, SMK_PH_OUT };
 #define SMK_BONG_MS SC_SMOKE_BONG_MS       /* the smoke-in: the bong hit's length (engine.h) */
 #ifdef PLAT_HOST
@@ -152,6 +154,9 @@ static uint8_t bg_host;                   /* ...and the venue picked at random: 
 static const uint8_t smk_host = 1, bg_host = 1;
 #endif
 static sc_btin_feed sc_bt_feed;           /* (defined below: the BT feed, polled between the smoke's strips) */
+/* ms from t0 to now, 0 while t0 is ahead of it: a stamp taken later in the pass than the caller's now (plat_ms() in
+ * an input handler, the loop's now read before it; the first pass after BOOT is a long one) never reads as ~49 days */
+static uint32_t ms_since(uint32_t now, uint32_t t0) { return (int32_t)(now - t0) > 0 ? now - t0 : 0u; }
 static int32_t smk_e(uint32_t t, uint32_t t0, uint32_t len)   /* eased 0..256 over [t0, t0 + len] */
 {
     return t <= t0 ? 0 : t >= t0 + len ? 256 : sc_art_ease((int32_t)((t - t0) * 256u / len));
@@ -216,7 +221,7 @@ static void smk_row(int32_t gx0, uint32_t gw, int32_t gy, uint32_t ms, uint32_t 
 }
 static void smk_apply(uint32_t x0, uint32_t y0)   /* the smoke over the canvas strip about to go out at (x0, y0) */
 {
-    const uint32_t t = smk.t, cov = smk_fog(t), ms = (plat_ms() - smk.t0) * SMK_SPEED;
+    const uint32_t t = smk.t, cov = smk_fog(t), ms = smk.fms;
     if (!cov || !cv_w || !cv_h) return;
     const uint32_t amax = 140u + (cov * cov * 116u >> 16);   /* see-through but at its thickest (the swap's cover: solid) */
     const int32_t g = (int32_t)(cov * (256u - cov) >> 6);   /* the tilt: none at either end, most mid-way */
@@ -710,15 +715,17 @@ static struct {
     sc_art_rect home_pend;               /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX */
     uint8_t stage;                       /* the clash page (SEQ): 1, its stage view (the art, the sound man turning) */
     uint8_t stage_up;                    /* ...its art is on the screen (0: paint it all, then only what changes) */
-    uint8_t stage_clip[SC_ART_CHARS];    /* ...each character's clip (ui/art.h: one not baked plays the idle) */
-    uint8_t stage_pos[SC_ART_CHARS];     /* ...its step in it */
-    uint32_t stage_due[SC_ART_CHARS];    /* ...when its next step is due */
+    sc_actor cast[SC_ART_CHARS];         /* ...each character's record (ui/art.h sc_actor: its clip, step, due, hit) */
     sc_art_rect stage_pend;              /* ...what is still to be drawn, in bands of SC_ART_REDRAW_PX from stage_pend.y0 */
     sc_art_cam stage_cam;                /* ...its camera: the shot by the clash's side, the crew's knock-outs (zero: wide) */
+    sc_art_trick cam_trick;              /* ...its trick zoom (art.h sc_art_cam_rule: on whom, its cooldown) */
     uint8_t stage_groove;                /* ...the crew grooving (1) or held on frame 0 (side A, under the hype unlock) */
     uint8_t stage_wins;                  /* ...side A's wins its Player1 has attacked for */
     uint8_t stage_p1;                    /* ...Player1's attack: 0 none, 1 due (the camera going wide), 2 playing */
-    uint8_t npc_atk;                     /* ...side B's NPC owed its attack (a popup of its trick) */
+    uint8_t npc_atk;                     /* ...side B's NPC owed its attack (a popup of its trick; ARP: a trick): 1 its
+                                            ATTACK1 (a single), 2 its ATTACK2 (a combo) */
+    uint8_t npc_combo;                   /* ...its ATTACK2: 0 none, 1 due (the camera going wide: Player1 in the shot),
+                                            2 playing */
     uint8_t stage_walk;                  /* ...Player1's walk-in: px still to its place (0: there) */
     uint32_t stage_walk_t;               /* ...when it starts (art.h sc_art_walk_dx: by the clock from then) */
     uint8_t stage_sway;                  /* ...Player1's footwork phase at home (art.h: 0 still, 1..6 under way) */
@@ -730,6 +737,10 @@ static struct {
     sc_gest_hit pop;                     /* HOME's action popup: the hit shown, its parts up (POP_*), shown at pop_t */
     uint8_t pop_up;
     uint8_t bg_rand;                     /* CLASH's venue between clashes: picked at random each time the page loads */
+    uint8_t arp, arp_cur, arp_npc;       /* ARP (arp_*): 0 off, ARP_PICK the player select, ARP_DUB an NPC dubbing; the
+                                            carousel's NPC; the one picked */
+    int16_t arp_pos;                     /* ...the carousel's turn (Q8 NPCs), eased toward arp_cur * 256 */
+    uint32_t arp_t;                      /* ...its last step */
     uint8_t sel_pull;                    /* SEL held on from a PULL-UP: the rewind held (SC_SCRUB_OPEN); 2 once SATAN'S SCRUB */
     uint32_t sel_pull_t;                 /* ...since (plat_ms) */
     uint8_t count_up;                    /* the match's countdown on the stage: 3, 2, 1, 4 GO! (0: none) */
@@ -741,6 +752,13 @@ static struct {
     uint32_t match_score[2];             /* ...and over the whole clash (the VS bar's) */
     uint32_t final_t;                    /* ...its end: the winner's card from then, FINAL_MS */
     uint8_t vs_up, final_up, final_who;  /* the VS bar up; the final card up, its winner (a character, FINAL_DRAW none) */
+    uint8_t final_turn;                  /* Player1 won the match: 1 walking to centre stage, 3 there (its turnaround owed,
+                                            wide), 2 the turnaround playing; 0 the close-up */
+    int16_t p1_goal;                     /* ...the walk's offset at its end (px, <= 0: left); sc_art_p1_cdx the offset now */
+    uint32_t p1_walk_t;                  /* ...its start (0: not yet) */
+    uint8_t npc_hurt_who, p1_last;       /* the NPC hit by Player1's combo (1 + its index; its knock-back in its record,
+                                            Player1's in its own); Player1's last combo */
+    uint32_t final_turn_t;               /* ...since (FINAL_TURN_MS at most: the close-up anyway) */
     uint8_t final_hold;                  /* the match over: the winner's close-up kept past the card (till CLASH is entered again,
                                           * the setup, or the next clash) */
     uint8_t cont_up, cont_n, cont_sent;  /* CONTINUE? (the round cap, clash.h SC_CLASH_CONT): its card up, the count shown, END sent */
@@ -755,6 +773,7 @@ static struct {
                                             its dither level (0..16) */
     uint32_t swap_t;                     /* ...when the swap's phase began */
     uint8_t lineup;                      /* the match's NPCs alone on the stage (npc_in): from PLAY GO to the next setup */
+    uint32_t spot_t;                     /* CLASH entered: the camera on its venue's focal point since (0: not), SPOT_MS */
     uint8_t approach, walk_delay;        /* CLASH's walk-up (approach_turn): 1 walking in, 2 in place (the setup), BASS, MIDS, TOPS cut till the match;
                                             walk_delay: Player1's walk-in held APPROACH_WAIT_MS (the page just entered) */
     uint8_t approach_lvl[SC_ISO_BANDS];  /* ...the EQ levels posted for it (CC scale) */
@@ -805,8 +824,18 @@ static int setup_button(uint32_t k, uint32_t now);
 static void setup_open(uint32_t now);
 static int setup_slide_step(uint32_t now);
 static void approach_begin(uint32_t now);
+enum { ARP_OFF, ARP_PICK, ARP_DUB };
+enum { PAGE_HOME, PAGE_CLASH, PAGE_PICK, PAGE_DUB };   /* page_go's targets (ARP's: PG_ARP) */
+static int arp_any(void);
+static void arp_said(void);
+static void arp_step(int32_t d);
+static void arp_choose(void);
+static void arp_draw(uint32_t now);
+static void arp_turn(uint32_t now);
 static void approach_end(void);
-#define APPROACH_WAIT_MS 2000u           /* CLASH entered: Player1's walk-in starts this late */
+#define SPOT_MS 3000u /* CLASH entered: the camera on the venue's focal point this long, then wide */
+#define FINAL_TURN_MS 4000u                  /* Player1's winning turnaround: its close-up after it, or after this at most */
+#define APPROACH_WAIT_MS (SPOT_MS + SC_ART_CAM_MS + 700u)   /* ...Player1's walk-in this late (the pan back done, the bars faded) */
 static uint8_t approach_off;             /* the host tests' "approach off": no walk-up, the setup at once (as before it) */
 static void callout_post(uint8_t id, int forced)   /* main loop: a move's speech callout to the engine (0: none) */
 {
@@ -1775,12 +1804,30 @@ static int intro_button(void);
 /* The page switch (SEQ, HOME): PG_TOGGLE the SEQ key's (into the clash page: its venue picked, READY, the walk-up;
  * out: the mix back), PG_OPEN a page alone (in a round), PG_HOME HOME's tap. Through the smoke-out: done under its
  * cover (smk_turn), the venue picked unseen */
-enum { PG_TOGGLE, PG_OPEN, PG_HOME };
+enum { PG_TOGGLE, PG_OPEN, PG_HOME, PG_ARP };   /* PG_ARP: ARP's player select or its dub (PAGE_PICK, PAGE_DUB) */
 static uint32_t bg_lfsr = 0x2545F491u;
 static void final_off(void);
 static void page_apply(uint8_t to, uint8_t kind)
 {
     const int idle = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE;
+    if (kind == PG_ARP) {                    /* ARP (between clashes): on the clash page, its stage ARP's own */
+        final_off();
+        approach_end();
+        ui.setup_due = 0, ui.lineup = 0;
+        ui.npc_ko = 0;
+        ui.stage_cam.ko = ui.stage_cam.want_ko = ui.stage_cam.fade = 0;
+        ui.arp = to == PAGE_DUB ? ARP_DUB : ARP_PICK;
+        ui.page = 1, ui.stage = ui.arp == ARP_DUB, ui.stage_up = 0;
+        if (ui.arp == ARP_DUB)               /* the NPC alone on its venue: its focal point first, as CLASH's opening */
+            ui.stage_npc = ui.battler = ui.arp_npc, ui.walk_delay = 1;
+        else
+            ui.arp_pos = (int16_t)(ui.arp_cur * 256), ui.arp_t = 0;
+        ui.redraw = 1;
+        arp_said();
+        return;
+    }
+    if (ui.arp) ui.stage_up = 0;             /* (ARP left: the stage from its start, CLASH's or none) */
+    ui.arp = ARP_OFF;
     if (to && idle && bg_host) {             /* CLASH's venue between clashes: another one, at random */
         bg_lfsr ^= plat_ms(); bg_lfsr ^= bg_lfsr << 13; bg_lfsr ^= bg_lfsr >> 17; bg_lfsr ^= bg_lfsr << 5;
         ui.bg_rand = (uint8_t)((ui.bg_rand + 1u + (bg_lfsr >> 7) % (SC_CLASH_CREW - 1u)) % SC_CLASH_CREW);
@@ -1801,6 +1848,9 @@ static void page_apply(uint8_t to, uint8_t kind)
                                               * over the stage once Player1 is in place */
     else approach_end();
 }
+#ifdef PLAT_HOST
+static uint32_t smk_skew;                 /* (the host checks: the smoke-out's stamp this far ahead of the loop's now) */
+#endif
 static void smk_cmd(uint8_t arg)         /* the engine's half of the smoke-out (SC_CLASH_SMOKE) */
 {
     sc_event e = sc_hud_event(SC_HUD_REPULL);
@@ -1812,6 +1862,9 @@ static void page_go(uint8_t to, uint8_t kind)   /* to the page, through the smok
     if (!smk_host) { page_apply(to, kind); return; }
     smk.on = 1; smk.ph = SMK_PH_IN; smk.to = to; smk.kind = kind; smk.unduck = 0;
     smk.t0 = smk.ph_t = plat_ms(); smk.last = 0; smk.t = 0;
+#ifdef PLAT_HOST
+    smk.t0 += smk_skew, smk.ph_t += smk_skew;
+#endif
     bg_lfsr ^= smk.t0 * 0x9E3779B9u; bg_lfsr ^= bg_lfsr << 13; bg_lfsr ^= bg_lfsr >> 17; bg_lfsr ^= bg_lfsr << 5;
     smk.seed = bg_lfsr;                      /* (a new smoke each time) */
     smk_cmd(1);                              /* the music faded out, the bong hit */
@@ -1820,25 +1873,27 @@ static void page_go(uint8_t to, uint8_t kind)   /* to the page, through the smok
 static void smk_turn(uint32_t now)       /* main loop: the smoke's phase and frame, the page swapped under its cover */
 {
     if (!smk.on) return;
-    const uint32_t t = now - smk.ph_t;
+    const uint32_t t = ms_since(now, smk.ph_t);   /* (real time from its own stamp: never ahead, never wrapped) */
     if (smk.ph == SMK_PH_IN) {
         smk.t = t * SMK_IN_MS / SMK_BONG_MS;   /* (the smoke's timeline, stretched to the bong's) */
         if (t >= SMK_BONG_MS) {              /* the bong over, the room full: the new page under the smoke (its venue now) */
             smk.ph = SMK_PH_OUT; smk.ph_t = now; smk.t = SMK_IN_MS + SMK_HOLD_MS;
+            smk_cmd(2);                      /* ...the robot coughs twice (SC_CALL_COUGH; the page's own callout after it) */
             page_apply(smk.to, smk.kind);
         }
     } else {
         smk.t = SMK_IN_MS + SMK_HOLD_MS + t;
         if (t >= SMK_OUT_MS) { smk.on = 0; smk.paint = 1; smk.unduck = 1; return; }   /* (the last: clean, then the music) */
     }
-    if (now - smk.last >= SMK_FRAME_MS) { smk.last = now; smk.paint = 1; }
+    if (ms_since(now, smk.last) >= SMK_FRAME_MS || !smk.last) { smk.last = now ? now : 1u; smk.paint = 1; }
 }
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
     int32_t e;
     const int locked = sc_ok && sc_eng.clash.state != SC_CLASH_CONT   /* (CONTINUE?: SEL its no, never held back) */
-                       && (ui.npc_fx || npc_on());   /* side B's volley: the NPC's knobs; the player's wait */
+                       && (ui.npc_fx || npc_on()) && !ui.arp;   /* side B's volley: the NPC's knobs; the player's wait
+                                              * (ARP's NPC: the player's too) */
     if (locked && ui.pb)                     /* side B's NPC set up: the bank shut (its knobs are the NPC's) */
         pb_close();
     if (locked)                              /* the top row's tricks (GLO kept) read as up; the bottom row and keys play */
@@ -1887,6 +1942,23 @@ static void input(void)
             continue;
         if (ui.pb && pb_button(k))           /* the bank up: its own buttons; another closes it, then does its own */
             continue;
+        if (ui.arp == ARP_PICK && (k == B_PLAY || k == B_OCTDN || k == B_OCTUP)) {   /* ARP's select: OCT- / OCT+ turn, PLAY picks */
+            if (smk.on) continue;
+            if (k == B_PLAY) arp_choose(); else arp_step(k == B_OCTUP ? 1 : -1);
+            continue;
+        }
+        if (k == B_ARP && (sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE)) {
+            if (smk.on) continue;            /* ARP out of a match (HOME or CLASH): its select (an NPC beaten first); there,
+                                              * back HOME (in a match, the clash page's ARP: NXT) */
+            if (!arp_any()) {
+                app_say("BEAT A SOUND SYSTEM IN", "CLASH MODE TO UNLOCK");
+                ui.msg_until = plat_ms() + 3000u;
+                continue;
+            }
+            ui.home_t = 0;
+            if (ui.arp == ARP_PICK) page_go(PAGE_HOME, PG_HOME); else page_go(PAGE_PICK, PG_ARP);
+            continue;
+        }
         if (k == B_SEQ) {                    /* the clash page, straight to its stage view (through the smoke-out) */
             if (smk.on) continue;            /* (a page on its way already) */
             if (sc_eng.clash.state != SC_CLASH_IDLE && sc_eng.clash.state != SC_CLASH_DONE) {   /* in a round: the page */
@@ -1895,7 +1967,7 @@ static void input(void)
                 continue;
             }
             ui.home_t = 0;                   /* (the knobs keep their bank) */
-            page_go((uint8_t)!ui.page, PG_TOGGLE);
+            page_go(ui.arp ? (uint8_t)PAGE_CLASH : (uint8_t)!ui.page, PG_TOGGLE);   /* (ARP: to CLASH) */
             continue;
         }
         if (k == B_EDIT) {                   /* either page: K1..K4 and the encoders to the MIXER's levels, or back */
@@ -1986,7 +2058,7 @@ static void input(void)
             ui.redraw = 1;
             continue;
         }
-        if (ui.page) {
+        if (ui.page && !ui.arp) {
             uint8_t a;
             for (a = 0; a < SC_HUD_ACTIONS && HUD_BTN[a] != k; a++)
                 ;
@@ -2136,6 +2208,10 @@ static void input(void)
         ui.redraw = 1;
         if (ui.pb && pb_turn(k, e))          /* the bank up: SELECT / PRESET / ALGO its cursor (NAME: K1, K2 too) */
             continue;
+        if (ui.arp == ARP_PICK && k == EN_SELECT) {   /* ARP's select: SELECT turns the carousel */
+            if (!smk.on) arp_step(e);
+            continue;
+        }
         if (ui.sir && k >= EN_K1 && k <= EN_K4) {   /* SIREN: K1 TUNE, K2 MODE, K3 LFO RATE, K4 VOLUME */
             siren_turn(k - EN_K1, e);
         } else if (ui.sir && !ui.glo && k == EN_SELECT) {   /* ...SELECT its LFO's TEMPO SYNC */
@@ -2214,7 +2290,7 @@ static void input(void)
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);                            /* the unlit buttons glow, readable in the dark */
-    plat_leds(btn | rec_led() | (!ui.npc_fx && (set_dirty || fx_unsaved()) ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
+    plat_leds(btn | rec_led() | ((!ui.npc_fx || ui.arp) && (set_dirty || fx_unsaved()) ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
 }
 
 void app_input_only(void) { input(); }
@@ -2250,7 +2326,7 @@ static uint32_t pb_active_slot(void);
 static const char *const PB_MODE[5] = {"", "PRESETS", "NAME", "COPY TO", "SURE?"};   /* the bank's modes (ui.pb) */
 #define HDR_SCENE_H 40u                  /* the header over a scene (its meter the last 6 rows) */
 static uint8_t hdr_owed;                 /* the scene's rows under the header drawn anew: the header owed */
-static int hdr_scene(void) { return ui.pb || (ui.page && ui.stage) || (!ui.page && ui.home_up); }   /* (SAVE: over the stage's backdrop) */
+static int hdr_scene(void) { return ui.pb || (ui.page && ui.stage) || (!ui.page && ui.home_up) || ui.arp == ARP_PICK; }   /* (SAVE: over the stage's backdrop) */
 static uint32_t hdr_h(void) { return hdr_scene() ? HDR_SCENE_H : (uint32_t)SC_ART_MTR1; }
 /* the scene's rows y0..y1 under the header, dimmed. HOME: its scene's (SC_ART_TOP..). The stage: its backdrop still
  * (the camera's moves not under it), the art's meter rows skipped: screen rows SC_ART_MTR0.. the world's SC_ART_MTR1.. */
@@ -2267,19 +2343,27 @@ static const uint16_t *scene_dim_pal(void)
     if (made != k) { sc_art_dim(pal, SC_ART_PAL, k); made = k; }
     return pal;
 }
+/* the bars (the header, the stage's HUD, HOME's tutorial footer) hidden while the smoke is up: their rows only the scene,
+ * undimmed, no lettering (the text redrawn each smoke frame stuttered it); drawn by the smoke's own frames alone, back
+ * whole with its last, clean one (smk_paint) */
+static int bars_hidden(void) { return smk.on; }
+static uint8_t smk_painting;             /* (smk_paint drawing its frame: the bars' rows owed it) */
+static uint32_t smk_bar_text;            /* (the host checks: a bar's lettering drawn while the smoke is up) */
+static const uint16_t *bar_pal(void) { return bars_hidden() ? SC_ART_PAL : scene_dim_pal(); }
 #define HDR_STAGE_OY (SC_ART_TOP + SC_ART_MTR1 - SC_ART_MTR0)
 static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)
 {
     const sc_art_rect r = {0, y0, 240, y1};
-    if (!ui.page && !ui.pb) sc_home_draw_d(&home_mem, dst, r, ui.home_pos, scene_dim_pal(), ui.home_dx);
-    else sc_art_bg_v(dst, r, scene_dim_pal(), 0, HDR_STAGE_OY, 0);
+    if (ui.arp == ARP_PICK && !ui.pb) return;   /* (ARP's select: black under its header) */
+    if (!ui.page && !ui.pb) sc_home_draw_d(&home_mem, dst, r, ui.home_pos, bar_pal(), ui.home_dx);
+    else sc_art_bg_v(dst, r, bar_pal(), 0, HDR_STAGE_OY, 0);
 }
 /* strips: the rows a bar takes from a scene, the header's at the top (hdr_h) and the tutorial footer's at the bottom
  * (HOME, as far as it has slid up). Each draws the scene dimmed under itself (scene_dim_pal); a scene band trimmed to
  * the rows between them (scene_clip) owes a strip it met its redraw (HOME's: the stage's backdrop under the header is
  * still) */
 static int32_t strip_top(void) { return (int32_t)hdr_h(); }
-static int32_t strip_bot(void) { return !ui.page && ui.tips_vis ? 240 - (int32_t)ui.tips_vis : 240; }
+static int32_t strip_bot(void) { return !ui.page && ui.tips_vis && !bars_hidden() ? 240 - (int32_t)ui.tips_vis : 240; }
 static int scene_clip(sc_art_rect *r)    /* r to the scene's own rows; 0: none left */
 {
     const int32_t t = strip_top(), b = strip_bot();
@@ -2360,9 +2444,20 @@ static int32_t pop_text_at(int align, int32_t x, int32_t y, const felucca_font_t
 {
     return text_fx_at(align, x + pox, y + poy, f, s, c, C_BLACK, shadow, POP_TX) - pox;
 }
+#ifdef PLAT_HOST
+static char hdr_seen_lab[24], hdr_seen_val[24], hdr_seen_left[40];   /* (the host checks: the centre's label, its last line shown) */
+#endif
 static void arc_col(int align, const char *label, uint16_t lc, const char *val, uint16_t vc)
 {
+    smk_bar_text += bars_hidden();
     const int32_t x = align == TX_LEFT ? 6 : align == TX_CENTRE ? 120 : 234;
+#ifdef PLAT_HOST
+    if (align == TX_CENTRE) {
+        snprintf(hdr_seen_lab, sizeof hdr_seen_lab, "%s", label);
+        if (val[0]) snprintf(hdr_seen_val, sizeof hdr_seen_val, "%s", val);
+    }
+    if (align == TX_LEFT) snprintf(hdr_seen_left, sizeof hdr_seen_left, "%s %s", label, val);
+#endif
     pop_text_at(align, x, 1, &FONT_XS, label, lc, C_BLACK);
     pop_text_at(align, x, 15, &FONT_B, val, vc, RASTA_RED);
 }
@@ -2376,14 +2471,18 @@ static void header(uint32_t now)
     const uint32_t ph = hdr_phase(now);
     const uint16_t fl = ph && ph < 32u && (ph & 1u) ? RASTA_GOLD : C_WHITE;   /* a changed number: gold and white by turns */
     const uint32_t hh = hdr_h();
+    if (bars_hidden() && !smk_painting) return;   /* (the smoke's frames draw it: bare) */
     cv_begin(240, hh, C_BLACK);
+    if (bars_hidden() && (ui.pb || ui.page)) { cv_blit(0, 0); return; }   /* (the stage hidden: black, as a zoom's bars;
+                                              * its still backdrop never matched the camera's shot) */
     if (ui.pb || (ui.page && ui.stage)) {    /* the stage's sky, dimmed under the text, its backdrop on down (still; SAVE's too) */
-        sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, SC_ART_MTR0}, scene_dim_pal());
+        sc_art_bg(cv_px, (sc_art_rect){0, 0, 240, SC_ART_MTR0}, bar_pal());
         hdr_under(cv_px + SC_ART_MTR0 * 240u, SC_ART_MTR0, (int32_t)hh);
     } else if (!ui.page && ui.home_up) {     /* HOME: the clearing's rows above the scene, dimmed the same */
-        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, 0, 240, SC_ART_TOP}, scene_dim_pal());
+        sc_home_sky(&home_mem, cv_px, (sc_art_rect){0, 0, 240, SC_ART_TOP}, bar_pal());
         if (hh > SC_ART_TOP) hdr_under(cv_px + SC_ART_TOP * 240u, SC_ART_TOP, (int32_t)hh);
     }
+    if (bars_hidden()) { cv_blit(0, 0); return; }   /* (hidden: the scene alone) */
     pox = poy = 0;
     if (now < ui.msg_until) {                /* a message: across the bar */
         pop_text(6, 1, &FONT_XS, ui.msg[0], RASTA_GOLD, C_BLACK);
@@ -2395,6 +2494,13 @@ static void header(uint32_t now)
             arc_col(TX_LEFT, "SAVE", RASTA_RED, PB_MODE[ui.pb < 5u ? ui.pb : 0u], C_WHITE);
             arc_col(TX_CENTRE, "SLOT", RASTA_GOLD, v, C_WHITE);
             right = 0;
+        } else if (ui.arp) {                 /* ARP: the select | the NPC dubbing */
+            if (ui.arp == ARP_PICK)
+                arc_col(TX_CENTRE, "DUB VERSION", RASTA_GOLD, ph == 33u ? "" : "SELECT NPC", C_WHITE);
+            else {
+                arc_col(TX_LEFT, "DUB", RASTA_RED, "VERSION", C_WHITE);   /* (the mode's name, as the select's DUB VERSION) */
+                arc_col(TX_CENTRE, "NOW DUBBING", RASTA_GOLD, NPC_NAME[ui.arp_npc % SC_ART_CHARS], C_WHITE);
+            }
         } else if (ui.page) {                /* the clash page: 1UP | ROUND | HI */
             num_text(ui.match_score[0], v);
             arc_col(TX_LEFT, "1UP", RASTA_RED, v, fl);
@@ -2463,15 +2569,26 @@ static void header(uint32_t now)
  * once. Painted whole when it comes up; then a frame's change redraws its dirty rectangle, a clash change the HUD band.
  * Main loop only: the render never waits for it. */
 #define STAGE_HUD_Y ((int32_t)SC_ART_HUD_Y)  /* the HUD band: rows 198..239, the art dimmed under it */
-#define STAGE_NPC_ATTACKS 0             /* 1: side B's NPC plays its attack on its trick (off: the new NPCs have no attack art
-                                         * yet; their clips are manifest-only, the trigger kept) */
-static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.stage_clip[i], ui.stage_pos[i]); }
+static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.cast[i].clip, ui.cast[i].pos); }
+/* the music on (sc_engine_audible: the BT / USB stream inside its 2 s silence gate, or the synth playing): HOME's
+ * Player1 sits for it; the stage's NPCs groove to it, else hold their key frame (their idle's frame 0, the attacks'
+ * start) till it plays again */
+static int music_on(void)
+{
+#ifdef APP_BT_RECEIVER
+    /* (the A2DP sink: BT paused, by PLAY here or on the phone (bt_transport_sync), is silence at once, not after the
+     * stream's 2 s gate: the NPCs freeze on their key frame, HOME's Player1 stands, on the pause itself) */
+    if (sc_ok && sc_engine_source(&sc_eng) == SC_SRC_BT && plat_bt_receiver_connected() && !bt_playing)
+        return !sc_synth_quiet(&sc_eng.synth);
+#endif
+    return sc_ok && sc_engine_audible(&sc_eng);
+}
 static uint32_t stage_step_ms(uint32_t i)   /* a character's frame time: its idle / groove loop on the beat (once in
                                               * SC_ART_LOOP_BEATS); an attack (a one-shot) at its own baked pace */
 {
-    const sc_art_clip *c = sc_art_clip_of(i, ui.stage_clip[i]);
+    const sc_art_clip *c = sc_art_clip_of(i, ui.cast[i].clip);
     uint32_t ms;
-    if (ui.stage_clip[i] != SC_ART_IDLE[i] || !sc_eng.clock.bpm_x100) return c->frame_ms;
+    if (ui.cast[i].clip != SC_ART_IDLE[i] || !sc_eng.clock.bpm_x100) return c->frame_ms;
     ms = sc_art_beat_step_ms(sc_eng.clock.bpm_x100, c->frame_count, SC_ART_LOOP_BEATS);
     return ms < SC_ART_LOOP_MS_MIN ? SC_ART_LOOP_MS_MIN : ms > SC_ART_LOOP_MS_MAX ? SC_ART_LOOP_MS_MAX : ms;
 }
@@ -2486,15 +2603,21 @@ static uint32_t stage_walk_at(uint32_t now, uint32_t *pos)   /* the walk-in at n
     *pos = dx ? p % SC_ART_CLIP[SC_ART_PLAYER1_WALK].frame_count : 0u;
     return dx;
 }
-static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its walk-in, its footwork */
+static int32_t stage_p1_dx(void)          /* Player1 drawn this far right: its walk-in, its footwork, its walk to centre */
 {
-    return (int32_t)ui.stage_walk + sc_art_sway_dx(ui.stage_sway);
+    return (int32_t)ui.stage_walk + sc_art_sway_dx(ui.stage_sway) + sc_art_p1_cdx + ui.cast[SC_ART_PLAYER1].hit_dx;
+}
+static sc_art_rect stage_box(uint32_t i, uint32_t f)   /* character i's frame f on the stage (Player1: moved by its offset) */
+{
+    return i == SC_ART_PLAYER1 ? sc_art_shift(sc_art_box(f), stage_p1_dx())
+         : sc_art_shift(sc_art_box(f), ui.cast[i % SC_ART_CHARS].hit_dx);
 }
 static void efx_scene(sc_art_scene *sc);
 /* CLASH's venues: each NPC's backdrop (clash_bg.h's, or clash_art.h's own: NPC1's, the install's default). A clash
  * plays on the venue picked as the page loaded (under the smoke-out's cover), as between clashes. A venue's unpacks into
  * home_mem's backdrop buffer (img_ok 3 + its stream: HOME's unpacks over it when HOME next draws) */
 static uint32_t npc_battler(const sc_clash *cl);
+static int npc_dub(void);
 static void stage_pending(sc_art_rect r);
 static uint16_t stage_key[SC_ART_CHARS];  /* the frame each cast slot of home_mem.clip holds (art.h sc_art_stage_load) */
 #define STAGE_CLIP_AT 0xFFu                /* home_mem.clip_at: the clip buffer is the stage cast's (HOME's draw reloads its own) */
@@ -2506,16 +2629,18 @@ static void stage_load(const uint8_t frame[SC_ART_CHARS])   /* the cast's frames
     }
     home_mem.bad += (uint16_t)sc_art_stage_load(home_mem.clip, stage_key, frame);
 }
-enum { BG_SEQUOIA, BG_CANNABIS, BG_STAGE };   /* the venues: their streams in SC_CLASH_BG_PACK */
-static const uint8_t NPC_BG[SC_CLASH_CREW] = {BG_SEQUOIA, BG_CANNABIS, BG_STAGE};   /* NPC1 (the install's default: the
-                                            * sound system in the sequoias), NPC2 (the cannabis field, the UFO), NPC3 (the
-                                            * stage's first backdrop: a stand-in till its own) */
+enum { BG_SEQUOIA, BG_CANNABIS, BG_MOUNTAIN };   /* the venues: their streams in SC_CLASH_BG_PACK */
+static const int16_t BG_SPOT[3][2] = {{75, 105}, {202, 118}, {230, 84}};   /* each venue's focal point (world px): the
+                                            * speaker stack, the UFO, the sun */
+static const uint8_t NPC_BG[SC_CLASH_CREW] = {BG_SEQUOIA, BG_CANNABIS, BG_MOUNTAIN};   /* NPC1 (the install's default: the
+                                            * sound system in the sequoias), NPC2 (the cannabis field, the UFO), NPC3
+                                            * (VENUE3: the cannabis field on a mountain top, the sun setting) */
 _Static_assert(SC_CLASH_BGS == 3u, "NPC_BG names every venue stream");
 static uint8_t stage_bg_npc(void)        /* the NPC whose venue the CLASH page shows now: the one picked as the page
                                           * loaded (under the smoke-out's full cover, page_apply), kept through a clash
                                           * and after it: the backdrop never changes in view (no smoke over it) */
 {
-    return ui.bg_rand % SC_CLASH_CREW;
+    return (ui.arp ? ui.arp_npc : ui.bg_rand) % SC_CLASH_CREW;   /* (ARP: its NPC's own venue) */
 }
 static int stage_lined(void)             /* a match's line-up on the stage (PLAY GO to the next setup, or a clash on) */
 {
@@ -2561,6 +2686,7 @@ static void stage_bg_sync(void)          /* main loop, each pass: the stage's ba
     static uint8_t bad;                      /* a venue that would not unpack (its CRC): not tried again, the stage blank */
     const uint32_t bg = NPC_BG[stage_bg_npc() % SC_CLASH_CREW];
     const uint8_t want = (uint8_t)(3u + bg);
+    sc_art_spot_x = BG_SPOT[bg % 3u][0], sc_art_spot_y = BG_SPOT[bg % 3u][1];   /* (the camera's opening shot on it) */
     if (ui.page && home_mem.img_ok != want && bad != want) {
         const int ok = sc_art_unpack_z(home_mem.img, sizeof home_mem.img, &SC_CLASH_BG_PACK[bg], SC_CLASH_BG_Z);
         home_mem.img_ok = ok ? want : 0u;
@@ -2582,8 +2708,14 @@ static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the ca
     stage_load(sc.frame);                    /* (each one's frame unpacked into its slot, as HOME's clip) */
     sc_art_cam_scene(&ui.stage_cam, &sc);
     for (i = 0; i < SC_ART_PLAYER1; i++) if (stage_out() >> i & 1u) sc.keep[i] = 0;   /* (not on the stage) */
+    if (ui.arp) sc.keep[SC_ART_PLAYER1] = 0;  /* (ARP: the NPC alone) */
     if (ui.swap && sc.keep[ui.stage_npc % SC_CLASH_CREW] > ui.swap_lvl) sc.keep[ui.stage_npc % SC_CLASH_CREW] = ui.swap_lvl;
     sc.p1_dx = (int16_t)stage_p1_dx();
+    if (ui.cast[SC_ART_PLAYER1].hit_fl && !ui.arp) sc.flash = 1u << SC_ART_PLAYER1;   /* (hit: white for a moment) */
+    if (ui.npc_hurt_who && !ui.arp) {        /* (the NPC Player1 hit: knocked back, white for a moment) */
+        sc.hit_who = ui.npc_hurt_who, sc.hit_dx = ui.cast[(ui.npc_hurt_who - 1u) % SC_ART_CHARS].hit_dx;
+        if (ui.cast[(ui.npc_hurt_who - 1u) % SC_ART_CHARS].hit_fl) sc.flash |= (uint8_t)(1u << (ui.npc_hurt_who - 1u));
+    }
     efx_scene(&sc);                          /* the world effects over the cast */
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
@@ -2622,19 +2754,186 @@ static void stage_pending(sc_art_rect r)
 static void stage_attack(uint32_t i, uint32_t clip, uint32_t now)   /* character i's attack from its first frame, now */
 {
     const uint32_t from = stage_frame(i);
-    ui.stage_clip[i] = (uint8_t)clip;
-    ui.stage_pos[i] = 0;
-    ui.stage_due[i] = now + stage_step_ms(i);
-    stage_pending(sc_art_on_screen(sc_art_dirty(from, stage_frame(i)), sc_art_cam_view(&ui.stage_cam)));
+    ui.cast[i].clip = (uint8_t)clip;     /* (stage_step_ms: by the clip) */
+    sc_actor_play(&ui.cast[i], clip, stage_step_ms(i), now);
+    stage_pending(sc_art_on_screen(sc_art_join(stage_box(i, from), stage_box(i, stage_frame(i))), sc_art_cam_view(&ui.stage_cam)));
 }
 
+/* Player1 hit by a combo's throw (arcade style, all in code: no frames of its own): white for a moment (twice), knocked
+ * back away from the NPC, stumbling a few steps, then eased home; t: ms since the throw landed */
+#define P1_HIT_MS 950u
+static int32_t p1_hit_at(uint32_t t, uint8_t *fl)
+{
+    static const int8_t STUMBLE[4] = {13, 17, 14, 16};   /* (its feet catching up, a step each 55 ms) */
+    *fl = (uint8_t)(t < 70u || (t >= 140u && t < 190u));
+    if (t < 110u) return (int32_t)(16 * sc_art_ease((int32_t)(t * 256u / 110u)) / 256);   /* the knock: fast */
+    if (t < 330u) return STUMBLE[(t - 110u) / 55u % 4u];
+    if (t < P1_HIT_MS) return (int32_t)(16 - 16 * sc_art_ease((int32_t)((t - 330u) * 256u / (P1_HIT_MS - 330u))) / 256);
+    return 0;
+}
+/* a hit's knock-back, one character's (Player1's: right, sign 1; the NPC's: left, -1): its offset and flash at now
+ * (p1_hit_at), the hit over at its end (*t 0); 1 when it moved or flashed (its box repainted, a pass of its own) */
+static int hit_step(sc_actor *a, uint32_t chr, int32_t sign, uint32_t now)
+{
+    uint8_t f;
+    const uint32_t e = ms_since(now, a->hit_t);
+    const int32_t d = sign * p1_hit_at(e, &f);
+    if (e >= P1_HIT_MS) a->hit_t = 0;
+    if (d == a->hit_dx && f == a->hit_fl) return 0;
+    {
+        const sc_art_rect was = stage_box(chr, stage_frame(chr));
+        a->hit_dx = (int8_t)d, a->hit_fl = f;
+        stage_pending(sc_art_on_screen(sc_art_join(was, stage_box(chr, stage_frame(chr))), sc_art_cam_view(&ui.stage_cam)));
+    }
+    return 1;
+}
+/* The NPCs' attacks' effects (fx_art.h, drawn in code: tools/convert_fx.py --coded), fired on their frames: ATTACK1
+ * (a single: it taps its FM-1 at its waist) pumps sound waves out of its speaker stack; ATTACK2 (a combo, wide) throws
+ * its own at Player1: TUBBY-BOT a dubplate, ARK-201 a sound-wave blast, PROF-VOX a bass drop's shockwave along the
+ * ground. Points in the world from its idle's box (art.h sc_art_idle_box); ARP (no Player1): off the stage's right */
+static int efx_fire(uint32_t kind, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t ms, int flip, int screen);
+typedef struct { int8_t spk[2][2], hand[2]; uint8_t kind, at[2], ms, flip; } npc_fxp;
+static const npc_fxp NPC_FXP[SC_CLASH_CREW] = {    /* its speakers (two), its throwing hand; ATTACK2's kind, its frames */
+    {{{58, 14}, {58, 34}}, {95, 87}, SC_FX_DUBPLATE, {5, 6}, 80, 0},   /* TUBBY-BOT: a record (x10 ms); its horns (at
+                                                                         * the stage's edge: out to the right) */
+    {{{10, 48}, {12, 80}}, {110, 67}, SC_FX_BLAST, {3, 5}, 85, 1},     /* ARK-201: the blast; its stack's back */
+    {{{12, 50}, {14, 82}}, {112, 114}, SC_FX_SHOCK, {3, 255}, 90, 1},  /* PROF-VOX: the ground's shockwave */
+};
+static uint32_t npc_fx_fired, npc_hits_fx;   /* attack effects fired, hit sparks (the host checks) */
+#define NPC_TAP0 4u                         /* ATTACK1's steps: 4 raising its FM-1 (edge-on), 8 tapping, 4 lowering */
+#define NPC_TAP1 12u
+#define NPC_HITS 3u
+static struct { uint32_t t; int16_t x, y; uint8_t on, who; } npc_hit[NPC_HITS];   /* who: 0 Player1, 1 + an NPC */   /* a hit spark due where a throw lands */
+static void hit_due(int32_t x, int32_t y, uint32_t at, uint32_t who)
+{
+    for (uint32_t k = 0; k < NPC_HITS; k++)
+        if (!npc_hit[k].on) {
+            npc_hit[k].on = 1, npc_hit[k].t = at, npc_hit[k].x = (int16_t)x, npc_hit[k].y = (int16_t)y, npc_hit[k].who = (uint8_t)who;
+            return;
+        }
+}
+#define npc_hit_due(x, y, at) hit_due(x, y, at, 0u)
+static int npc_hit_live(void)            /* a combo's throw still in the air, or Player1 still stumbling from it */
+{
+    for (uint32_t k = 0; k < NPC_HITS; k++) if (npc_hit[k].on) return 1;
+    return ui.cast[SC_ART_PLAYER1].hit_t != 0u || ui.npc_hurt_who != 0u;
+}
+static void npc_hit_turn(uint32_t now)    /* each pass: a throw landed on Player1: its hit spark (dropped off the stage) */
+{
+    for (uint32_t k = 0; k < NPC_HITS; k++)
+        if (npc_hit[k].on && (int32_t)(now - npc_hit[k].t) >= 0) {
+            npc_hit[k].on = 0;
+            if (ui.page && ui.stage && !ui.arp) {
+                npc_hits_fx += efx_fire(SC_FX_HIT, npc_hit[k].x, npc_hit[k].y, npc_hit[k].x, npc_hit[k].y, 330, 0, 0) >= 0;
+                if (!npc_hit[k].who) ui.cast[SC_ART_PLAYER1].hit_t = now | 1u;   /* (Player1 feels it: knocked back, stumbling: stage_turn) */
+                else ui.npc_hurt_who = npc_hit[k].who, ui.cast[(npc_hit[k].who - 1u) % SC_ART_CHARS].hit_t = now | 1u;   /* (...or the NPC, Player1's) */
+            }
+        }
+}
+/* a trick's sound waves (ATTACK1's taps), any actor's: aimed at its opponent (Player1 at the NPC dubbing, an NPC at
+ * Player1; ARP, no Player1: out to the right, off the stage's edge, where it ends), from the side of it facing them (a
+ * speaker on its far side: its near edge); kept inside the rows the shot shows (art.h sc_art_pulse_fit); 1 fired */
+static int32_t pulse_dir(uint32_t i)      /* +1 right, -1 left */
+{
+    const uint32_t b = ui.battler % SC_CLASH_CREW, opp = i == SC_ART_PLAYER1 ? b : SC_ART_PLAYER1;
+    const sc_art_rect a = stage_box(i, stage_frame(i));
+    if (i < SC_ART_PLAYER1 && ui.arp) return 1;
+    {
+        const sc_art_rect t = stage_box(opp, stage_frame(opp));
+        return t.x0 + t.x1 >= a.x0 + a.x1 ? 1 : -1;
+    }
+}
+static uint32_t pulse_dirs;               /* (the host checks: the last pulse's direction, + 2 for Player1's) */
+static int pulse_fire(uint32_t i, sc_art_rect o, int32_t x, int32_t y)
+{
+    const int32_t dir = pulse_dir(i), cx = (o.x0 + o.x1) / 2;
+    if (dir > 0 && x < cx) x = o.x1 - 12;   /* (behind it: from its front) */
+    else if (dir < 0 && x > cx) x = o.x0 + 12;
+    sc_art_pulse_fit(x, &y, dir, sc_art_shot(ui.stage_cam.to, ui.stage_cam.ko));
+    pulse_dirs = (dir > 0 ? 1u : 0u) + (i == SC_ART_PLAYER1 ? 2u : 0u);
+    return efx_fire(SC_FX_PULSE, x, y, x + dir * SC_ART_PULSE_DX, y - SC_ART_PULSE_DY, 560, dir < 0, 0) >= 0;
+}
+static void npc_atk_fx(uint32_t i, uint32_t now)   /* character i (an NPC) on its step: its attack's effects for this frame */
+{
+    const uint32_t clip = ui.cast[i].clip, pos = ui.cast[i].pos, n = i % SC_CLASH_CREW;
+    const npc_fxp *p = &NPC_FXP[n];
+    const sc_art_rect o = sc_art_idle_box(i);
+    if (clip == SC_ART_IDLE[i] + 1u && pos >= NPC_TAP0 && pos < NPC_TAP1 && !(pos & 1u)) {   /* each tap: its speakers pump */
+        const int8_t *k = p->spk[pos >> 1 & 1u];
+        npc_fx_fired += pulse_fire(i, o, o.x0 + k[0], o.y0 + k[1]);
+    } else if (clip == SC_ART_IDLE[i] + 2u && (pos == p->at[0] || pos == p->at[1])) {   /* its combo's throw */
+        const sc_art_rect t = ui.arp ? (sc_art_rect){SC_ART_W + 40, o.y0 + p->hand[1] - 12, SC_ART_W + 40, o.y1}
+                                     : stage_box(SC_ART_PLAYER1, stage_frame(SC_ART_PLAYER1));
+        const int32_t x = o.x0 + p->hand[0], y = o.y0 + p->hand[1], tx = (t.x0 + t.x1) / 2 - 6;
+        const uint32_t ms = p->ms * 10u;
+        int32_t ty;
+        if (p->kind == SC_FX_SHOCK) {        /* (along the ground: its base on the floor, from its feet to Player1's) */
+            ty = t.y1 - 24;                  /* (its base a little over the HUD band's top: all of it seen) */
+            npc_fx_fired += efx_fire(p->kind, x, o.y1 - 24, tx, ty, ms, 0, 0) >= 0;
+            ty = t.y1 - 40;
+        } else {
+            ty = (t.y0 + t.y1) / 2 + (pos == p->at[1] ? 10 : -4);
+            npc_fx_fired += efx_fire(p->kind, x, y, tx, ty, ms, 0, 0) >= 0;
+        }
+        if (!ui.arp) npc_hit_due(tx + 8, ty, now + ms - ms / 8u);   /* (landing: its spark on Player1) */
+    }
+}
+/* Player1's attacks' effects, as the NPCs' (on its frames): ATTACK1 (a single: its FM-1 tapped) pumps sound waves out
+ * of its backpack's speakers; its combos (ATTACK2..4, one at random, wide) hit the NPC: a dubplate thrown like a
+ * frisbee, the FM-1 fired like a siren cannon (a blast), a bass stomp (a shockwave along the ground) */
+static const struct { uint8_t at; int8_t hand[2]; uint8_t kind, ms; } P1_FXP[3] = {   /* its frame; its hand (from its idle box) */
+    {4, {4, 52}, SC_FX_DUBPLATE, 75},        /* ATTACK2: the frisbee (x10 ms) */
+    {3, {8, 50}, SC_FX_BLAST, 80},           /* ATTACK3: the siren cannon */
+    {3, {24, 92}, SC_FX_SHOCK, 85},          /* ATTACK4: the stomp */
+};
+static uint32_t p1_fx_fired;                 /* (the host checks) */
+static uint32_t p1_combo_clip(void)          /* a combo's attack at random (never the last one twice running) */
+{
+    uint32_t r;
+    ui.stage_rng = ui.stage_rng * 1664525u + 1013904223u;
+    r = (ui.stage_rng >> 24) % 2u;
+    ui.p1_last = (uint8_t)((ui.p1_last + 1u + r) % 3u);
+    return ui.p1_last == 2u ? SC_ART_PLAYER1_ATTACK4 : SC_ART_PLAYER1_ATTACK2 + ui.p1_last;
+}
+static void p1_atk_fx(uint32_t now)
+{
+    const uint32_t clip = ui.cast[SC_ART_PLAYER1].clip, pos = ui.cast[SC_ART_PLAYER1].pos;
+    const sc_art_rect o = sc_art_shift(sc_art_idle_box(SC_ART_PLAYER1), stage_p1_dx());
+    const uint32_t k = clip == SC_ART_PLAYER1_ATTACK2 ? 0u : clip == SC_ART_PLAYER1_ATTACK3 ? 1u
+                     : clip == SC_ART_PLAYER1_ATTACK4 ? 2u : 3u;
+    if (ui.arp) return;
+    if (clip == SC_ART_PLAYER1_ATTACK1 && pos >= NPC_TAP0 && pos < NPC_TAP1 && !(pos & 1u)) {   /* each tap: its backpack */
+        int32_t x, y;
+        sc_art_p1_pulse_at(o, pos >> 1 & 1u, &x, &y);
+        p1_fx_fired += pulse_fire(SC_ART_PLAYER1, o, x, y);
+    } else if (k < 3u && pos == P1_FXP[k].at) {   /* its combo: at the NPC dubbing against it */
+        const uint32_t b = ui.battler % SC_CLASH_CREW;
+        const sc_art_rect t = stage_box(b, stage_frame(b));
+        const int32_t x = o.x0 + P1_FXP[k].hand[0], y = o.y0 + P1_FXP[k].hand[1], tx = (t.x0 + t.x1) / 2 + 6;
+        const uint32_t ms = P1_FXP[k].ms * 10u;
+        const int32_t ty = P1_FXP[k].kind == SC_FX_SHOCK ? t.y1 - 24 : (t.y0 + t.y1) / 2;
+        p1_fx_fired += efx_fire(P1_FXP[k].kind, x, y, tx, ty, ms, 1, 0) >= 0;
+        hit_due(tx - 8, P1_FXP[k].kind == SC_FX_SHOCK ? t.y1 - 40 : ty, now + ms - ms / 8u, b + 1u);
+    }
+}
 static void stage_hud(void)              /* round and phase, reloads left, the phase's progress */
 {
     char t[SC_STATUS_LEN];
     const sc_clash *c = &sc_eng.clash;
     uint32_t den, at = sc_hud_progress(c, sc_eng.clock.tick, &den);
+    if (bars_hidden() && !smk_painting) return;   /* (the smoke's frames draw it: bare) */
     cv_begin(240, 240 - STAGE_HUD_Y, C_BLACK);
-    sc_art_bg(cv_px, (sc_art_rect){0, STAGE_HUD_Y, 240, 240}, scene_dim_pal());
+    if (bars_hidden()) { cv_blit(0, (uint32_t)STAGE_HUD_Y); return; }   /* (hidden: black, as the header's) */
+    sc_art_bg(cv_px, (sc_art_rect){0, STAGE_HUD_Y, 240, 240}, bar_pal());
+    if (ui.arp) {                            /* ARP: the NPC dubbing, freeform (no rounds, no score); its keys */
+        cv_text(10, 1, &FONT_B, NPC_NAME[ui.arp_npc % SC_ART_CHARS], RASTA_GOLD);
+        cv_text(230 - text_w(&FONT_XS, "ARP: SELECT NPC"), 5, &FONT_XS, "ARP: SELECT NPC", C_GRAY);   /* (ARP: back to the select) */
+        cv_text(10, 21, &FONT_XS, "FREEFORM DUB", C_HI);
+        cv_text(230 - text_w(&FONT_XS, "SAVE: KEEP ITS SET"), 21, &FONT_XS, "SAVE: KEEP ITS SET", C_WHITE);
+        cv_rect(10, 36, 220, 4, C_LINE);
+        cv_blit(0, STAGE_HUD_Y);
+        return;
+    }
     sc_hud_title(t, c);
     cv_text(10, 1, &FONT_B, t, C_WHITE);
     sc_hud_phase(t, c, sc_eng.clock.tick);
@@ -2648,10 +2947,10 @@ static void stage_hud(void)              /* round and phase, reloads left, the p
 }
 
 static int cam_zoomed(uint32_t shot) { return sc_art_shot(shot, ui.stage_cam.ko).step != 65536; }
-static uint32_t stage_side_cam(void)     /* the clash's side shot: side B's NPC while a clash is on; over (or none), wide */
+static uint32_t stage_side_cam(void)     /* the clash's side shot: wide, either side (art.h sc_art_cam_rule: the camera zooms
+                                          * only for a trick, on its actor); 2 + i would hold it on side B's NPC */
 {
-    const sc_clash *c = &sc_eng.clash;
-    return c->state != SC_CLASH_IDLE && c->state != SC_CLASH_DONE && c->side ? 2u + ui.battler : 0u;
+    return 0u;
 }
 static void stage_draw(uint32_t now)
 {
@@ -2659,19 +2958,28 @@ static void stage_draw(uint32_t now)
     if (!ui.stage_up) {                      /* the idles from their first frame, each a quarter frame apart */
         ui.stage_up = 1;
         for (i = 0; i < SC_ART_CHARS; i++) {
-            ui.stage_clip[i] = SC_ART_IDLE[i];
-            ui.stage_pos[i] = 0;
+            ui.cast[i].clip = SC_ART_IDLE[i];
             /* the player steps first, then the NPCs in order: one character's rectangle a step */
-            ui.stage_due[i] = now + stage_step_ms(i) + (i + 1u) % SC_ART_CHARS * stage_step_ms(i) / SC_ART_CHARS;
+            sc_actor_reset(&ui.cast[i], SC_ART_IDLE[i], now + stage_step_ms(i) + (i + 1u) % SC_ART_CHARS * stage_step_ms(i) / SC_ART_CHARS);
         }
         sc_art_cam_cut(&ui.stage_cam, stage_side_cam());   /* the shot the clash is in, cut to (none: wide) */
+        ui.spot_t = 0;
+        if (ui.walk_delay && (sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE)) {
+            ui.spot_t = now ? now : 1u;      /* CLASH entered: the venue's focal point first (the camera pans back wide; not
+                                              * now | 1: one ms ahead of now read as long past, the hold skipped) */
+            ui.stage_cam.from = ui.stage_cam.to = SC_ART_SHOT_SPOT;
+        }
         ui.bars_dark = cam_zoomed(ui.stage_cam.to) ? 16u : 0u;   /* (the bars as that shot has them) */
+        ui.cam_trick = (sc_art_trick){0, 0, 0, 0};   /* (no trick zoom, no cooldown) */
         ui.stage_p1 = ui.stage_combo = 0;    /* (an attack under way is dropped: the idles from their first frame) */
+        if (!ui.final_hold) sc_art_p1_cdx = 0, ui.final_turn = 0;   /* (Player1 in its place; a match won: kept there) */
+        ui.npc_hurt_who = 0;                 /* (a hit's knock-back: over) */
         ui.stage_sway = 0, ui.stage_rng ^= now;
         ui.stage_sway_due = now + sc_art_sway_dwell(&ui.stage_rng);
-        ui.stage_walk = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE ? (uint8_t)SC_HOME_WALK_DX0 : 0u;
+        ui.stage_walk = !ui.arp && (sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE)
+                      ? (uint8_t)SC_HOME_WALK_DX0 : 0u;   /* (ARP: no Player1) */
         if (ui.stage_walk)                   /* no clash on: Player1 walks in from the right (its walk clip, then its idle) */
-            ui.stage_clip[SC_ART_PLAYER1] = SC_ART_PLAYER1_WALK,
+            ui.cast[SC_ART_PLAYER1].clip = SC_ART_PLAYER1_WALK,
             ui.stage_walk_t = now + (ui.walk_delay ? APPROACH_WAIT_MS : 0u);
         ui.walk_delay = 0;
         ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};   /* painted whole, a band a pass */
@@ -2703,7 +3011,8 @@ static int stage_swap_turn(uint32_t now)   /* 1: it drew this pass */
     const sc_clash *cl = &sc_eng.clash;
     const sc_art_cam *m = &ui.stage_cam;
     const int live = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;
-    const uint8_t want = (uint8_t)(live ? ui.battler % SC_CLASH_CREW : ui.lineup ? ui.stage_npc : ui.bg_rand % SC_CLASH_CREW);
+    const uint8_t want = (uint8_t)(live ? ui.battler % SC_CLASH_CREW : ui.arp ? ui.arp_npc % SC_CLASH_CREW
+                                   : ui.lineup ? ui.stage_npc : ui.bg_rand % SC_CLASH_CREW);
     uint32_t b, lvl;
     if (!ui.swap) {
         if (want == ui.stage_npc) return 0;
@@ -2744,24 +3053,58 @@ static int stage_swap_turn(uint32_t now)   /* 1: it drew this pass */
 #define BARS_MS 35u
 #define BARS_STEP 2u
 static void header(uint32_t now);
-static int bars_turn(uint32_t want, uint32_t now)   /* 1: a step drawn (the camera held this pass) */
+static int bars_turn(uint32_t want, int trick, uint32_t now)   /* 1: a step drawn (the camera held this pass); trick: a
+                                                                 * trick's zoom (art.h sc_art_cam_rule): to black at once */
 {
     const sc_art_cam *m = &ui.stage_cam;
     const int zw = cam_zoomed(want), zc = cam_zoomed(m->from) || cam_zoomed(m->to);
     uint32_t d = ui.bars_dark;
-    if (zw && !zc && d < 16u) d = d + BARS_STEP > 16u ? 16u : d + BARS_STEP;
-    else if (!zw && !zc && d) d = d > BARS_STEP ? d - BARS_STEP : 0u;
+    if (zw && !zc && d < 16u) d = trick ? 16u : d + BARS_STEP > 16u ? 16u : d + BARS_STEP;
+    else if (!zw && !zc && d && !sc_art_trick_cool(&ui.cam_trick, now)) d = d > BARS_STEP ? d - BARS_STEP : 0u;   /* (dark through
+                                                    the cooldown: the next trick's zoom needs no step) */
     else return 0;
-    if (now - ui.bars_t < BARS_MS) return zw;    /* (between its steps: a zoom still held; back: the rest goes on) */
+    if (!trick && now - ui.bars_t < BARS_MS) return zw;   /* (between its steps: a zoom still held; back: the rest goes on) */
     ui.bars_t = now;
     ui.bars_dark = (uint8_t)d;
     header(now);
     stage_hud();
     return 1;
 }
+/* the match won: Player1 walks left to centre stage (HOME's walk, a stride a step), its face (standing) on the stage's
+ * middle, then the close-up centred on it; 1 a step drawn */
+#define P1_WALK_PX_MS 70u                    /* its pace: px per second / 1000 * 1000 (8.5 px a SC_HOME_WALK_MS step) */
+static int p1_centre_walk(uint32_t now)
+{
+    const uint32_t i = SC_ART_PLAYER1;
+    const sc_art_rect was = stage_box(i, stage_frame(i));
+    uint32_t t, pos;
+    int32_t dx;
+    if (!ui.p1_walk_t) {                     /* its goal: the face's centre (standing) on the stage's middle */
+        const sc_art_rect b = sc_art_box(SC_ART_FRAMES + SC_HOME_STANDING);
+        const int32_t face = (b.x0 + b.x1) / 2 + SC_ART_P1_FACE_DX;
+        ui.p1_goal = (int16_t)(face > SC_ART_W / 2 ? SC_ART_W / 2 - face : 0);
+        ui.p1_walk_t = now ? now : 1u;
+        if (!ui.p1_goal) { ui.final_turn = 3, ui.final_turn_t = now; return 0; }
+        ui.cast[i].clip = SC_ART_PLAYER1_WALK, ui.cast[i].pos = 0;
+    }
+    t = ms_since(now, ui.p1_walk_t);
+    dx = -(int32_t)(t * P1_WALK_PX_MS / 1000u);
+    pos = t / SC_HOME_WALK_MS % sc_art_clip_of(i, SC_ART_PLAYER1_WALK)->frame_count;
+    if (dx <= ui.p1_goal) {                  /* there: its idle, the turnaround next */
+        dx = ui.p1_goal;
+        ui.cast[i].clip = SC_ART_IDLE[i], ui.cast[i].pos = 0, ui.cast[i].due = now + stage_step_ms(i);
+        ui.final_turn = 3, ui.final_turn_t = now;
+    } else if (dx == sc_art_p1_cdx && pos == ui.cast[i].pos)
+        return 0;
+    else
+        ui.cast[i].pos = (uint8_t)pos;
+    sc_art_p1_cdx = (int16_t)dx;
+    stage_pending(sc_art_on_screen(sc_art_join(was, stage_box(i, stage_frame(i))), sc_art_cam_view(&ui.stage_cam)));
+    return 1;
+}
 static void stage_turn(uint32_t now)
 {
-    uint32_t i, from, k, groove;
+    uint32_t i, from, k, groove, want;
     const sc_art_clip *c;
     const sc_art_cam *m = &ui.stage_cam;
     const sc_clash *cl = &sc_eng.clash;
@@ -2781,11 +3124,19 @@ static void stage_turn(uint32_t now)
     }
     if (stage_swap_turn(now))                /* the NPC swap's fade: its step */
         return;
+    if (ui.cast[SC_ART_PLAYER1].hit_t && hit_step(&ui.cast[SC_ART_PLAYER1], SC_ART_PLAYER1, 1, now))
+        return;                              /* Player1 hit: its knock-back's step (a pass of its own when it moved) */
+    if (ui.npc_hurt_who) {                   /* ...the NPC hit by Player1's combo: the same, to the left */
+        sc_actor *const a = &ui.cast[(ui.npc_hurt_who - 1u) % SC_ART_CHARS];
+        const int moved = hit_step(a, (ui.npc_hurt_who - 1u) % SC_ART_CHARS, -1, now);
+        if (!a->hit_t) ui.npc_hurt_who = 0;
+        if (moved) return;
+    }
     if (ui.stage_walk && cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE) {   /* the clash on: snap to place */
         const sc_art_rect b = sc_art_box(stage_frame(SC_ART_PLAYER1));
         const int32_t dx = ui.stage_walk;
         ui.stage_walk = 0;
-        ui.stage_clip[SC_ART_PLAYER1] = SC_ART_IDLE[SC_ART_PLAYER1], ui.stage_pos[SC_ART_PLAYER1] = 0;   /* (b: the walk's frame) */
+        ui.cast[SC_ART_PLAYER1].clip = SC_ART_IDLE[SC_ART_PLAYER1], ui.cast[SC_ART_PLAYER1].pos = 0;   /* (b: the walk's frame) */
         stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(b, dx), b), sc_art_cam_view(m)));
         return;
     }
@@ -2799,8 +3150,8 @@ static void stage_turn(uint32_t now)
     if (ui.stage_combo && !live_a) {     /* the round over (judged, or side B's): the combo dropped */
         const uint32_t was = stage_frame(SC_ART_PLAYER1);
         ui.stage_combo = 0;
-        if (ui.stage_clip[SC_ART_PLAYER1] != SC_ART_IDLE[SC_ART_PLAYER1]) {   /* its idle again, a pass of its own */
-            ui.stage_clip[SC_ART_PLAYER1] = SC_ART_IDLE[SC_ART_PLAYER1], ui.stage_pos[SC_ART_PLAYER1] = 0;
+        if (ui.cast[SC_ART_PLAYER1].clip != SC_ART_IDLE[SC_ART_PLAYER1]) {   /* its idle again, a pass of its own */
+            ui.cast[SC_ART_PLAYER1].clip = SC_ART_IDLE[SC_ART_PLAYER1], ui.cast[SC_ART_PLAYER1].pos = 0;
             stage_pending(sc_art_on_screen(sc_art_dirty(was, stage_frame(SC_ART_PLAYER1)), sc_art_cam_view(m)));
             return;
         }
@@ -2808,11 +3159,11 @@ static void stage_turn(uint32_t now)
     if (!live_a)                             /* outside side A's round: no attack owed */
         ui.stage_tier = ui.atk_tier = 0;
     if (!ui.stage_combo && !ui.stage_p1 && !ui.stage_walk && !m->fade && live_a && m->to == SC_ART_SHOT_WIDE && m->from == m->to
-        && ui.stage_clip[SC_ART_PLAYER1] == SC_ART_IDLE[SC_ART_PLAYER1] && ui.atk_tier) {
+        && ui.cast[SC_ART_PLAYER1].clip == SC_ART_IDLE[SC_ART_PLAYER1] && ui.atk_tier) {
         ui.stage_tier = ui.atk_tier, ui.atk_tier = 0, ui.stage_combo = 1;   /* a popup's attack: the camera on Player1 first */
     }
     if (ui.stage_sway && (cl->side || m->fade || ui.stage_p1 || ui.stage_combo || m->from != m->to
-                          || ui.stage_clip[SC_ART_PLAYER1] != SC_ART_IDLE[SC_ART_PLAYER1])) {
+                          || ui.cast[SC_ART_PLAYER1].clip != SC_ART_IDLE[SC_ART_PLAYER1])) {
         const sc_art_rect b = sc_art_box(stage_frame(SC_ART_PLAYER1));   /* footwork stopped: home, a pass of its own */
         const int32_t dx = stage_p1_dx();
         ui.stage_sway = 0;
@@ -2821,11 +3172,35 @@ static void stage_turn(uint32_t now)
         return;
     }
     {
-        const uint32_t hold = (ui.final_up || ui.final_hold) && ui.final_who != FINAL_DRAW ? SC_ART_HOLD_FACE + ui.final_who   /* the
-                                                 match's winner: close up at once, kept while the match is over */
-                            : ui.stage_p1 ? SC_ART_HOLD_WIDE : ui.stage_combo ? SC_ART_HOLD_P1 : SC_ART_HOLD_NONE;
-        const uint32_t side_cam = stage_side_cam();   /* side B: on its NPC dubbing (the match over: never) */
-        if (bars_turn(sc_art_cam_want(m, side_cam, hold), now))   /* a zoom: the bars to black first; wide again: back */
+        const uint32_t b = ui.battler % SC_CLASH_CREW;
+        const int npc_live = ui.arp == ARP_DUB ? npc_dub() : cl->side && (cl->state == SC_CLASH_PLAYING || cl->state == SC_CLASH_RELOAD);
+        if (!npc_live)                       /* outside the NPC's dub (side B's round, ARP's): no attack owed */
+            ui.npc_atk = 0, ui.npc_combo = ui.npc_combo == 2u ? 2u : 0u;   /* (one playing: played out) */
+        else if (ui.npc_atk == 2u && !ui.npc_combo && ui.cast[b].clip == SC_ART_IDLE[b])
+            ui.npc_atk = 0, ui.npc_combo = 1;   /* a combo: its ATTACK2, wide (Player1 in the shot) */
+        if (ui.spot_t && (ms_since(now, ui.spot_t) >= SPOT_MS || (cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE)))
+            ui.spot_t = 0;                   /* the venue's focal point held long enough: the camera back wide */
+        if (ui.final_turn == 3u && ui.stage_p1 == 2u) ui.final_turn = 2;   /* Player1's winning turnaround: under way */
+        if ((ui.final_turn == 2u && !ui.stage_p1 && !m->fade) || (ui.final_turn > 1u && now - ui.final_turn_t >= FINAL_TURN_MS))
+            ui.final_turn = 0;               /* ...played (its standing idle now, a knock-out faded): the close-up */
+        /* the trick zoom (art.h sc_art_cam_rule): a trick owed, or playing while zoomed on it, by Player1 (side A's
+         * single) or the NPC dubbing (its ATTACK1); a combo owed or playing (either's, a round win's, its throws still
+         * landing, Player1's stumble out): wide, a zoom on cancelled */
+        const int p1_combo = ui.stage_p1 || (ui.stage_combo && ui.stage_tier > 1u) || ui.atk_tier > 1u;
+        const int npc_combo = ui.npc_combo || ui.npc_atk == 2u || (!ui.arp && npc_hit_live());
+        const int npc_single = ui.cast[b].clip == SC_ART_IDLE[b] + 1u;   /* (its ATTACK1 playing) */
+        const int32_t who = ui.stage_combo && ui.stage_tier == 1u && (ui.stage_combo == 1u || ui.cam_trick.on) ? (int32_t)SC_ART_PLAYER1
+                          : (ui.npc_atk == 1u && !ui.npc_combo) || (npc_single && ui.cam_trick.on) ? (int32_t)b : -1;
+        const uint32_t rule = sc_art_cam_rule(&ui.cam_trick, who, p1_combo || npc_combo, now);
+        const uint32_t hold = ui.final_turn ? (ui.final_turn != 2u || ui.stage_p1 ? SC_ART_HOLD_WIDE : SC_ART_HOLD_NONE)   /* Player1's
+                                                 walk to centre stage and its turnaround first, wide */
+                            : (ui.final_up || ui.final_hold) && ui.final_who != FINAL_DRAW ? SC_ART_HOLD_FACE + ui.final_who   /* the
+                                                 match's winner: close up, kept while the match is over */
+                            : ui.spot_t ? SC_ART_HOLD_SPOT : rule;
+        const uint32_t side_cam = stage_side_cam();   /* (wide, either side) */
+        want = sc_art_cam_want(m, side_cam, hold);
+        if (bars_turn(want, hold >= SC_ART_HOLD_BODY && !m->fade, now))   /* a zoom: the bars to black first (a trick's: at
+                                                                          * once); wide again: back, after the cooldown */
             return;
         k = sc_art_cam_tick(&ui.stage_cam, side_cam, cl->wins[0], hold, now);
     }
@@ -2839,59 +3214,78 @@ static void stage_turn(uint32_t now)
     }
     if (m->from != m->to)
         return;
-    if (ui.stage_combo == 1u && m->to == SC_ART_SHOT_P1) {   /* the camera on Player1, at rest: its combo attack */
+    if (ui.stage_combo == 1u && m->to == want && (want == SC_ART_SHOT_WIDE || want == SC_ART_SHOT_P1) && !m->fade) {   /* the
+                                              camera on Player1 (a combo, or a trick in the cooldown: wide), at rest: its attack */
         ui.stage_combo = 2;
-        stage_attack(SC_ART_PLAYER1, SC_ART_PLAYER1_ATTACK1 + ui.stage_tier - 1u, now);
+        stage_attack(SC_ART_PLAYER1, ui.stage_tier > 1u ? p1_combo_clip() : SC_ART_PLAYER1_ATTACK1, now);
         return;
     }
-    if (ui.stage_p1 == 1u && m->to == SC_ART_SHOT_WIDE && !m->fade) {   /* the camera wide, at rest: Player1 attacks */
+    if (ui.final_turn == 1u && m->to == SC_ART_SHOT_WIDE && !m->fade) {   /* the match won, wide: to centre stage (its walk) */
+        if (p1_centre_walk(now)) return;
+    }
+    if (ui.stage_p1 == 1u && m->to == SC_ART_SHOT_WIDE && !m->fade && ui.final_turn != 1u) {   /* the camera wide, at rest:
+                                                                                             * Player1 attacks */
         ui.stage_p1 = 2;
-        stage_attack(SC_ART_PLAYER1, SC_ART_PLAYER1_ATTACK1, now);
+        stage_attack(SC_ART_PLAYER1, ui.final_turn ? SC_ART_PLAYER1_TURN : p1_combo_clip(), now);   /* (the match won: its
+                                                                                       turnaround; a round: a combo) */
         return;
     }
-    if (!cl->side || (cl->state != SC_CLASH_PLAYING && cl->state != SC_CLASH_RELOAD))
-        ui.npc_atk = 0;                      /* outside side B's round: no NPC attack owed */
-    else if (STAGE_NPC_ATTACKS && ui.npc_atk && m->to == SC_ART_SHOT_KO + ui.battler && !(m->ko >> ui.battler & 1u)
-             && m->fade != ui.battler + 1u && ui.stage_clip[ui.battler] == SC_ART_IDLE[ui.battler]) {   /* side B: its trick's attack */
-        ui.npc_atk = 0;
-        stage_attack(ui.battler, SC_ART_IDLE[ui.battler] + 1u, now);   /* (its attack: the clip after its idle) */
-        return;
+    {
+        const uint32_t b = ui.battler % SC_CLASH_CREW;
+        const int ready = !(m->ko >> b & 1u) && m->fade != b + 1u && !m->fade && ui.cast[b].clip == SC_ART_IDLE[b]
+                          && !(stage_out() >> b & 1u);
+        if (ui.npc_combo == 1u && ready && m->to == SC_ART_SHOT_WIDE) {   /* wide, at rest: its ATTACK2 (its combo) */
+            ui.npc_combo = 2;
+            stage_attack(b, SC_ART_IDLE[b] + 2u, now);
+            return;
+        }
+        if (ui.npc_atk == 1u && !ui.npc_combo && ready && m->to == want && (want == SC_ART_SHOT_WIDE || want == SC_ART_SHOT_KO + b)) {
+            ui.npc_atk = 0;                  /* on its full body (in the cooldown: wide): its ATTACK1 (a single) */
+            stage_attack(b, SC_ART_IDLE[b] + 1u, now);
+            return;
+        }
     }
     for (i = 0; i < SC_ART_CHARS; i++) {     /* an NPC held: due at once while off its frame 0, then not at all */
-        const int held = i < SC_ART_PLAYER1 && (!groove || (side_b && i != ui.battler));
+        const int held = i < SC_ART_PLAYER1 && ui.cast[i].clip == SC_ART_IDLE[i] && (!groove || !music_on() || (side_b && i != ui.battler));
         if (i < SC_ART_PLAYER1 && (stage_out() >> i & 1u)) continue;   /* (off the stage: nothing to step) */
+        if (i == SC_ART_PLAYER1 && (ui.arp || ui.final_turn == 1u)) continue;   /* (ARP: not on it; walking to centre: its own) */
         if (i == SC_ART_PLAYER1 && ui.stage_walk) {   /* walking in: due when its slide or its step moved (after the NPCs) */
-            if ((int32_t)(now - ui.stage_walk_t) >= 0 && (stage_walk_at(now, &k) != ui.stage_walk || k != ui.stage_pos[i]))
+            if ((int32_t)(now - ui.stage_walk_t) >= 0 && (stage_walk_at(now, &k) != ui.stage_walk || k != ui.cast[i].pos))
                 break;
             continue;
         }
-        if (!(m->ko >> i & 1u) && m->fade != i + 1u && (held ? ui.stage_pos[i] != 0u : (int32_t)(now - ui.stage_due[i]) >= 0))
+        if (!(m->ko >> i & 1u) && m->fade != i + 1u && (held ? ui.cast[i].pos != 0u : (int32_t)(now - ui.cast[i].due) >= 0))
             break;
     }
     if (i == SC_ART_CHARS)
         return;
-    c = sc_art_clip_of(i, ui.stage_clip[i]);
+    c = sc_art_clip_of(i, ui.cast[i].clip);
     from = stage_frame(i);
     if (i == SC_ART_PLAYER1 && ui.stage_walk) {   /* walking in (HOME's): slid by the clock, its walk clip's step each
                                                    * SC_HOME_WALK_MS; in place: its idle from frame 0 */
         const int32_t odx = ui.stage_walk;
-        ui.stage_walk = (uint8_t)stage_walk_at(now, &k), ui.stage_pos[i] = (uint8_t)k;
+        ui.stage_walk = (uint8_t)stage_walk_at(now, &k), ui.cast[i].pos = (uint8_t)k;
         if (!ui.stage_walk) {
-            ui.stage_clip[i] = SC_ART_IDLE[i];
-            ui.stage_due[i] = now + stage_step_ms(i);
+            ui.cast[i].clip = SC_ART_IDLE[i];
+            ui.cast[i].due = now + stage_step_ms(i);
         }
         stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(sc_art_box(from), odx),
                                                    sc_art_shift(sc_art_box(stage_frame(i)), ui.stage_walk)), sc_art_cam_view(m)));
         return;
     }
-    if (i < SC_ART_PLAYER1 && (!groove || (side_b && i != ui.battler))) {   /* held: back on its idle's frame 0 */
-        ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
-    } else if (ui.stage_clip[i] != SC_ART_IDLE[i] && ui.stage_pos[i] + 1u >= c->frame_count) {   /* an attack played */
-        ui.stage_clip[i] = SC_ART_IDLE[i], ui.stage_pos[i] = 0;
+    if (i < SC_ART_PLAYER1 && ui.cast[i].clip == SC_ART_IDLE[i] && (!groove || !music_on() || (side_b && i != ui.battler))) {   /* held:
+                                                                                  * back on its idle's frame 0 */
+        ui.cast[i].clip = SC_ART_IDLE[i], ui.cast[i].pos = 0;
+    } else if (ui.cast[i].clip != SC_ART_IDLE[i] && ui.cast[i].clip != SC_ART_PLAYER1_STAND
+               && ui.cast[i].pos + 1u >= c->frame_count) {   /* an attack played (Player1's winning turnaround: standing
+                                                                * after it, facing out, as HOME's) */
+        ui.cast[i].clip = i == SC_ART_PLAYER1 && ui.final_turn ? (uint8_t)SC_ART_PLAYER1_STAND : SC_ART_IDLE[i], ui.cast[i].pos = 0;
         if (i == SC_ART_PLAYER1)
             ui.stage_p1 = ui.stage_combo = 0;   /* (the knock-out it was for, or the camera back, next) */
+        else if (ui.npc_combo == 2u)
+            ui.npc_combo = 0;                /* (its ATTACK2 played: the camera back on it) */
     } else {
-        ui.stage_pos[i] = (uint8_t)((ui.stage_pos[i] + 1u) % c->frame_count);
+        ui.cast[i].pos = (uint8_t)((ui.cast[i].pos + 1u) % c->frame_count);
         if (i == SC_ART_PLAYER1) {           /* footwork: a phase a step, at home in the wide shot only */
             const int32_t dx = stage_p1_dx();
             if (ui.stage_sway && (!sc_art_sway_end(ui.stage_sway) || (int32_t)(now - ui.stage_sway_due) >= 0)) {
@@ -2903,19 +3297,18 @@ static void stage_turn(uint32_t now)
                 ui.stage_sway = 1;
                 ui.stage_sway_due = now + sc_art_sway_hold(&ui.stage_rng);
             }
-            ui.stage_due[i] += stage_step_ms(i);
-            if ((int32_t)(now - ui.stage_due[i]) >= 0)
-                ui.stage_due[i] = now + stage_step_ms(i);
+            sc_actor_due(&ui.cast[i], stage_step_ms(i), now);
             stage_pending(sc_art_on_screen(sc_art_join(sc_art_shift(sc_art_box(from), dx),
                                                        sc_art_shift(sc_art_box(stage_frame(i)), stage_p1_dx())),
                                            sc_art_cam_view(m)));
+            p1_atk_fx(now);                  /* (its attack's effects: on its frames) */
             return;
         }
     }
-    ui.stage_due[i] += stage_step_ms(i);     /* keeps the quarter-frame stagger; after a stall, restart from now */
-    if ((int32_t)(now - ui.stage_due[i]) >= 0)
-        ui.stage_due[i] = now + stage_step_ms(i);
-    stage_pending(sc_art_on_screen(sc_art_dirty(from, stage_frame(i)), sc_art_cam_view(m)));   /* (off the shot: nothing) */
+    sc_actor_due(&ui.cast[i], stage_step_ms(i), now);   /* keeps the quarter-frame stagger; after a stall, from now */
+    stage_pending(sc_art_on_screen(sc_art_join(stage_box(i, from), stage_box(i, stage_frame(i))), sc_art_cam_view(m)));   /* (off
+                                              * the shot: nothing) */
+    if (i < SC_ART_PLAYER1) npc_atk_fx(i, now);   /* an attack's effects: on its frames */
 }
 
 /* the settings line and the last MIDI in (OCT, PRESET, VOL; MIDI IN, the clash), rows y and y + 12 of the canvas */
@@ -3090,8 +3483,8 @@ static void pop_clear(uint32_t which)    /* parts gone: their rows the scene's a
 static const sc_art_rect VS_R = {0, HDR_SCENE_H, 240, HDR_SCENE_H + 31};   /* the names, then the plates under them */
 static const sc_art_rect FIN_R = {0, 136, 240, 196};
 #define FINAL_MS 10000u
-static const char *const NPC_NAME[SC_ART_CHARS] = {"TUBBY-BOT", "ARK-201", "PROF-VOX", "DUB-1"};   /* the Speaker, Selector, MC; the player (DUB-1) */
-static int vs_on(void) { return ui.page && ui.stage_up && (sc_eng.clash.state != SC_CLASH_IDLE || ui.final_up); }
+static int vs_on(void) { return ui.page && !ui.arp && ui.stage_up && (sc_eng.clash.state != SC_CLASH_IDLE || ui.final_up); }
+static uint8_t vs_turn_drawn;               /* (the host checks: the name drawn big: 1 Player1's, 2 the NPC's, 0 none) */
 static void vs_draw(const sc_art_rect *band)   /* the bar, whole on the screen (band 0) or its share of a band */
 {
     const sc_clash *cl = &sc_eng.clash;
@@ -3107,8 +3500,14 @@ static void vs_draw(const sc_art_rect *band)   /* the bar, whole on the screen (
         pop_rect(2 + k, y, 98, 1, y == 11 || y == 28 ? (b ? RASTA_GOLD : C_BLACK) : RGB(0, 92, 36));
         pop_rect(140 - k, y, 98, 1, y == 11 || y == 28 ? (a ? RASTA_GOLD : C_BLACK) : RGB(120, 14, 24));
     }
-    pop_text(4, 0, &FONT_XS, NPC_NAME[ui.battler % SC_ART_CHARS], RASTA_GOLD, C_BLACK);   /* each name over its plate's outer end */
-    pop_text_at(TX_RIGHT, 234, 0, &FONT_XS, NPC_NAME[SC_ART_PLAYER1], RASTA_GOLD, C_BLACK);
+    {   /* each name over its plate's outer end; the side whose turn it is (a clash on): bigger and bolder (FONT_B, white,
+         * its plate gold-edged), the other's dimmed; no clash on: both alike */
+        const int a = live && !cl->side, b = live && cl->side;
+        const char *nb = NPC_NAME[ui.battler % SC_ART_CHARS], *na = NPC_NAME[SC_ART_PLAYER1];
+        pop_text(4, b ? -2 : 0, b ? &FONT_B : &FONT_XS, nb, b ? C_WHITE : a ? C_GRAY : RASTA_GOLD, C_BLACK);
+        pop_text_at(TX_RIGHT, 234, a ? -2 : 0, a ? &FONT_B : &FONT_XS, na, a ? C_WHITE : b ? C_GRAY : RASTA_GOLD, C_BLACK);
+        vs_turn_drawn = (uint8_t)(a ? 1u : b ? 2u : 0u);
+    }
     num_text(ui.match_score[1], t);          /* the NPC's (side B's) score */
     pop_text_at(TX_RIGHT, 96, 11, &FONT_B, t, C_WHITE, C_BLACK);
     num_text(ui.match_score[0], t);          /* Player1's (side A's) */
@@ -3294,7 +3693,18 @@ static void setup_show(void)             /* the card (re)drawn, or taken off */
 }
 static void final_end(void);
 static void final_off(void)
-{ ui.final_hold = 0; final_end(); }   /* the card and the winner's close-up gone */
+{
+    ui.final_hold = 0, ui.final_turn = 0;    /* the card and the winner's close-up gone (Player1 back on its idle) */
+    if (ui.cast[SC_ART_PLAYER1].clip == SC_ART_PLAYER1_STAND || sc_art_p1_cdx) {   /* (back in its place, on its idle) */
+        const sc_art_rect was = stage_box(SC_ART_PLAYER1, stage_frame(SC_ART_PLAYER1));
+        ui.cast[SC_ART_PLAYER1].clip = SC_ART_IDLE[SC_ART_PLAYER1], ui.cast[SC_ART_PLAYER1].pos = 0;
+        sc_art_p1_cdx = 0, ui.p1_walk_t = 0;
+        if (ui.page && ui.stage && ui.stage_up)
+            stage_pending(sc_art_on_screen(sc_art_join(was, stage_box(SC_ART_PLAYER1, stage_frame(SC_ART_PLAYER1))),
+                                           sc_art_cam_view(&ui.stage_cam)));
+    }
+    final_end();
+}
 static void setup_open(uint32_t now)
 {
     final_off();                             /* (the last clash's card off: this one in its place, the camera wide) */
@@ -3397,10 +3807,10 @@ static int setup_button(uint32_t k, uint32_t now)   /* 1: the card's key (taken,
 }
 static void setup_turn(const sc_clash *cl)   /* each pass: the card off once a clash runs (MIDI's START too), or off the page */
 {
-    if (!ui.page) ui.setup_slide = 0;        /* (off the page: no slide owed) */
-    if (ui.setup_up && (!ui.page || (cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE))) {
+    if (!ui.page || ui.arp) ui.setup_slide = 0;   /* (off the page, or ARP's: no slide owed) */
+    if (ui.setup_up && (!ui.page || ui.arp || (cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE))) {
         ui.setup_up = 0;
-        if (ui.page) setup_slide_start(2u, plat_ms());   /* (MIDI's START: off down the screen too) */
+        if (ui.page && !ui.arp) setup_slide_start(2u, plat_ms());   /* (MIDI's START: off down the screen too) */
     }
 }
 static void final_begin(const sc_clash *cl, uint32_t now)   /* the clash over: won (DONE), or stopped with points on the bar */
@@ -3410,7 +3820,20 @@ static void final_begin(const sc_clash *cl, uint32_t now)   /* the clash over: w
     ui.final_who = (uint8_t)(cl->over == 1u || ui.match_score[0] > ui.match_score[1] ? SC_ART_PLAYER1
                              : ui.match_score[1] > ui.match_score[0] ? ui.battler : FINAL_DRAW);
     ui.final_up = 1, ui.final_t = now | 1u, ui.final_hold = 1;
-    if (ui.final_who != FINAL_DRAW) {        /* (the winner's close-up now: a round win's attack not yet begun, dropped) */
+    ui.final_turn = 0;
+    if (ui.final_who == SC_ART_PLAYER1) {    /* Player1 won: its turnaround (HOME's) wide, back to its standing idle, then
+                                              * the close-up on its face (the round win's own attack: that one) */
+        if (ui.stage_combo == 1u) ui.stage_combo = 0;
+        if (ui.stage_p1 == 2u) {             /* (the round win's turnaround begun: after the walk instead) */
+            const sc_art_rect was = stage_box(SC_ART_PLAYER1, stage_frame(SC_ART_PLAYER1));
+            ui.cast[SC_ART_PLAYER1].clip = SC_ART_IDLE[SC_ART_PLAYER1], ui.cast[SC_ART_PLAYER1].pos = 0, ui.stage_p1 = 1;
+            if (ui.page && ui.stage && ui.stage_up)
+                stage_pending(sc_art_on_screen(sc_art_join(was, stage_box(SC_ART_PLAYER1, stage_frame(SC_ART_PLAYER1))),
+                                               sc_art_cam_view(&ui.stage_cam)));
+        }
+        if (!ui.stage_p1 && cl->wins[0] <= ui.stage_wins) ui.stage_p1 = 1;
+        ui.final_turn = 1, ui.final_turn_t = now, ui.p1_walk_t = 0;   /* (to centre stage first: FINAL_TURN_MS from its end) */
+    } else if (ui.final_who != FINAL_DRAW) { /* (an NPC's close-up now: a round win's attack not yet begun, dropped) */
         if (ui.stage_p1 == 1u) ui.stage_p1 = 0;
         if (ui.stage_combo == 1u) ui.stage_combo = 0;
     }
@@ -3433,7 +3856,7 @@ static void final_end(void)
     }
     vs_paint();
 }
-/* Effect objects (fx_art.h: fireballs, bursts, sparks; their art apart from the characters' clips): one fired from a
+/* Effect objects (fx_art.h: records, blasts, sparks; their art apart from the characters' clips): one fired from a
  * point to another over a time (eased), its frames looped at its kind's pace, mirrored or not. A world effect is in the
  * stage's world (CLASH, through the camera, over the cast: stage_paint); a screen effect an overlay over either scene's
  * bands (HOME too: efx_band). Each step that moves it or turns its frame repaints its old box and its new one at once
@@ -3442,7 +3865,8 @@ typedef struct { uint8_t on, kind, flip, screen; int16_t x0, y0, x1, y1; uint32_
 static fx_obj fxo[SC_ART_FX_MAX];
 static void efx_where(fx_obj *o, uint32_t now)   /* its frame and anchor at now */
 {
-    const uint32_t el = now - o->t0, u = el >= o->dur ? 256u : el * 256u / o->dur;
+    const uint32_t el = ms_since(now, o->t0), u = el >= o->dur ? 256u : el * 256u / o->dur;   /* (its stamp plat_ms(): may
+                                                    be ahead of the pass's now, never read as long past) */
     const int32_t e = sc_art_ease((int32_t)u);
     const sc_fx_kind *k = &SC_FX_KIND[o->kind % SC_FX_KINDS];
     o->cur.f = (uint8_t)(k->first + el / k->ms % k->n);
@@ -3490,10 +3914,11 @@ static int efx_fire(uint32_t kind, int32_t x0, int32_t y0, int32_t x1, int32_t y
 }
 static void efx_turn(uint32_t now)        /* each pass: each effect moved on, repainted where it changed; ended */
 {
+    npc_hit_turn(now);                       /* (a throw landed: its spark, first) */
     for (uint32_t i = 0; i < SC_ART_FX_MAX; i++) {
         fx_obj *o = &fxo[i];
         if (!o->on) continue;
-        if (now - o->t0 >= o->dur) { o->on = 0; if (pop_scene()) efx_paint_now(o->at); continue; }
+        if (ms_since(now, o->t0) >= o->dur) { o->on = 0; if (pop_scene()) efx_paint_now(o->at); continue; }
         const sc_art_fx_at was = o->cur;
         efx_where(o, now);
         if (!efx_up(o)) { o->at = (sc_art_rect){0, 0, 0, 0}; continue; }   /* (its scene not up: shown when it is) */
@@ -3502,6 +3927,11 @@ static void efx_turn(uint32_t now)        /* each pass: each effect moved on, re
         const sc_art_rect r = o->at.x0 < o->at.x1 ? (nb.x0 < nb.x1 ? sc_art_join(o->at, nb) : o->at) : nb;
         o->at = nb;
         efx_paint_now(r);
+        if (!o->screen) {                    /* (gone off the world's edge, its last box cleared: over; out of a zoom's
+                                              * shot alone it goes on) */
+            const sc_art_rect w = sc_art_fx_box(&o->cur);
+            if (w.x1 <= 0 || w.x0 >= SC_ART_W) { o->on = 0; o->at = (sc_art_rect){0, 0, 0, 0}; }
+        }
     }
 }
 static void efx_scene(sc_art_scene *sc)   /* the world effects into a stage scene */
@@ -3601,8 +4031,8 @@ static void pop_show(const sc_gest_hit *h, uint32_t now)
         ui.match_score[side] += h->points;
         ui.score_to = ui.match_score[side];
         vs_paint();
-        if (side)                            /* the NPC dubbing attacks */
-            ui.npc_atk = 1;
+        if (side)                            /* the NPC dubbing attacks: a combo its ATTACK2 (one owed kept: the bigger) */
+            ui.npc_atk = h->combo ? 2u : ui.npc_atk ? ui.npc_atk : 1u;
         if (!side) {                         /* Player1 attacks: a single Attack1, a combo bigger (the WHEEL the biggest) */
             const uint8_t t = (uint8_t)(!h->combo ? 1u : h->move == SC_GM_WHEEL ? 3u : 2u);
             if (ui.stage_combo == 1u && t > ui.stage_tier) ui.stage_tier = t;   /* still zooming in: the bigger attack */
@@ -3631,6 +4061,13 @@ static int clash_live(void)              /* the clash page in a round (playing o
 static int npc_on(void)                  /* side B's round in CLASH: its NPC's tricks */
 {
     return sc_ok && clash_live() && sc_eng.clash.side;
+}
+static int music_on(void);
+static int npc_dub(void)                 /* an NPC's tricks played: side B's round, or ARP's dub once its venue is shown and
+                                          * the music plays (none: it stands on its key frame, waiting; a trick under way
+                                          * cut short, its knobs back) */
+{
+    return npc_on() || (sc_ok && ui.arp == ARP_DUB && ui.stage_up && !smk.on && !ui.spot_t && music_on());
 }
 static int gest_on(void)                 /* the player's tricks read: HOME (practice), or side A's round in CLASH */
 {
@@ -3705,6 +4142,10 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
         seen = cl->state;
         vs_paint();
     }
+    {
+        static uint8_t side_seen;            /* the turn passed (side A <-> B, the state kept): the bar's big name moves */
+        if (cl->side != side_seen) { side_seen = cl->side; vs_paint(); }
+    }
     if (ui.final_up && now - ui.final_t >= FINAL_MS)
         final_end();
     /* the scores judge at once (no verdict by hand: JUDGE only passes through); equal, 0 - 0 too: a draw */
@@ -3747,6 +4188,9 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
     stage_bg_sync();
     approach_turn(plat_ms());
     count_turn(plat_ms());
+    if (!npc_on())                           /* the NPC's moves shown in side B's round only: ARP's dub's (its own reading, never
+                                              * shown) dropped, not popped on HOME later as if Player1's (a METRIC FLIP once) */
+        while (sc_gest_take(&npc_gest, &h)) {}
     if (!gest_on() && !npc_on() && !(ui.page && ui.pop_up)) {   /* out of HOME and side A's round: forgotten (a knob's value is new when it comes back) */
         if (was) { sc_gest_init(&sc_gest_st); ui.score_from = ui.score_to = 0; }
         was = 0;
@@ -3808,7 +4252,7 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or Player
     if (ui.home_pend.y0 < ui.home_pend.y1)
         home_band();
     else {                                   /* the tempo: the engine clock's (the audio's under BPM SYNC FOLLOW / AUTO) */
-        const int aud = sc_ok && sc_engine_audible(&sc_eng), tch = ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS;
+        const int aud = music_on(), tch = ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS;
         const int kys = ui.keys || (ui.keys_t && now - ui.keys_t < HOME_KEYS_MS);   /* the keys played: the melodica */
         const uint32_t loop = sc_home_loop_at(ui.home_pos, sc_eng.clock.tick, aud, tch || kys);
         sc_bob_tick(&ui.home_bob, now);
@@ -4444,6 +4888,154 @@ static void intro_frame(uint32_t now)
     }
 }
 
+/* ARP: the NPCs' own dub sessions, each unlocked by beating it in CLASH (pb_unlock, as its preset). ARP_PICK: a black
+ * arcade PLAYER SELECT, the whole roster on a turning carousel (faces close up; a locked one a silhouette), SELECT or
+ * OCT- / OCT+ turning it, PLAY picking. ARP_DUB: that NPC alone on its own venue (its focal point first, then wide),
+ * its stock preset on the knobs, dubbing the BT music with its tricks as in side B's volley (npc_turn) but freeform:
+ * no rounds, no bar limit, no score. The knobs stay the player's (a tweak is the NPC's setting till ARP is left; SAVE
+ * keeps it in a player's slot). ARP again: the select; HOME: HOME; SEQ: CLASH (each through the smoke-out) */
+#define ARP_ROSTER SC_CLASH_CREW               /* the roster: every NPC (a new one: its art, preset, tricks, venue) */
+#define ARP_CAR_Y 40                         /* the carousel's rows (screen), below the header */
+#define ARP_CAR_H 120
+#define ARP_FOOT_Y (ARP_CAR_Y + ARP_CAR_H)   /* ...then the name and the keys */
+#define ARP_CARD 92                          /* the front card's side (px); the others smaller with their depth */
+#define ARP_FACE_W 50                        /* the art's px across a card's face */
+#define ARP_RX 78                            /* the carousel's radius (px) */
+#define ARP_SPIN_MS 33u
+#define ARP_BLINK_MS 450u
+#define ARP_SIL RGB(58, 52, 84)              /* a locked NPC's silhouette */
+static const int8_t ARP_FACE[ARP_ROSTER][2] = {{19, -23}, {19, -23}, {19, -19}};   /* each face's centre from its idle
+                                              * frame 0's centre, art px (a new NPC: its own) */
+static uint16_t arp_dim(uint16_t c, uint32_t lvl)   /* a UI colour (RGB) dimmed: the art's dim, its bytes the other way */
+{
+    c = (uint16_t)(c >> 8 | c << 8);
+    c = sc_art_dim1(c, lvl);
+    return (uint16_t)(c >> 8 | c << 8);
+}
+static int arp_open(uint32_t n) { return pb_unlock >> (n % ARP_ROSTER) & 1u; }
+static int arp_any(void) { return (pb_unlock & ((1u << ARP_ROSTER) - 1u)) != 0; }
+static void arp_said(void) { app_say("ARP", ui.arp == ARP_DUB ? NPC_NAME[ui.arp_npc % SC_ART_CHARS] : "SELECT NPC"); }
+static int32_t arp_sin(int32_t a)            /* a: 1024 a turn; Q14 (Bhaskara's) */
+{
+    int32_t sg = 1, x;
+    a &= 1023;
+    if (a >= 512) a -= 512, sg = -1;
+    x = a * (512 - a);
+    return sg * (int32_t)(((int64_t)x << 18) / (5 * 262144 - 4 * x));
+}
+static int32_t arp_wrap(int32_t d)           /* a turn's difference, Q8 NPCs, the short way round */
+{
+    const int32_t n = (int32_t)ARP_ROSTER * 256;
+    d %= n;
+    if (d >= n / 2) d -= n;
+    if (d < -n / 2) d += n;
+    return d;
+}
+static void arp_card(int32_t cx, int32_t cy, int32_t side, uint32_t n, uint32_t lvl, int front)   /* into the canvas */
+{
+    const int open = arp_open(n);
+    const uint32_t f = sc_art_frame_of(n, SC_ART_IDLE[n], 0);
+    const sc_art_frame a = sc_art_frame_at(f);
+    const uint16_t edge = arp_dim(front ? (open ? RASTA_GOLD : RASTA_RED) : RGB(120, 116, 136), lvl);
+    const int32_t x0 = cx - side / 2, y0 = cy - side / 2, in = side - 4;
+    const int32_t fu = a.w / 2 + ARP_FACE[n][0], fv = a.h / 2 + ARP_FACE[n][1], stride = (a.w + 1) / 2;
+    uint16_t pal[16];
+    int32_t x, y;
+    for (x = 0; x < 16; x++)                 /* (the canvas holds the art's byte order: a UI colour swapped in) */
+        pal[x] = sc_art_dim1(open ? SC_ART_PAL[x] : (uint16_t)(ARP_SIL >> 8 | ARP_SIL << 8), lvl);
+    cv_rect(x0, y0, side, side, edge);
+    cv_rect(x0 + 2, y0 + 2, in, in, arp_dim(open ? RGB(26, 22, 40) : RGB(8, 6, 12), lvl));
+    if (!sc_art_slot_px || in <= 0) return;
+    {
+        const uint8_t *px = sc_art_slot_px + SC_ART_SLOT[n] + a.off;
+        const sc_art_lay l = sc_art_lay_of(f);   /* (its backpack under it) */
+        for (y = 0; y < in; y++) {
+            const int32_t sy = y0 + 2 + y, v = fv + (y - in / 2) * ARP_FACE_W / in;
+            if (sy < 0 || sy >= ARP_CAR_H || v < 0 || v >= a.h) continue;
+            uint16_t *d = cv_px + sy * 240;
+            for (x = 0; x < in; x++) {
+                const int32_t sx = x0 + 2 + x, u = fu + (x - in / 2) * ARP_FACE_W / in;
+                uint32_t c;
+                if (sx < 0 || sx >= 240 || u < 0 || u >= a.w) continue;
+                c = sc_art_lay_px(px + v * stride, &l, (uint32_t)u, (uint32_t)v);
+                if (c) d[sx] = pal[c];
+            }
+        }
+    }
+    if (!open && side >= 40)                 /* a locked one: who? */
+        text_fx_at(TX_CENTRE, cx, cy - 14, side >= 72 ? &FONT_L : &FONT_B, "?", arp_dim(RGB(200, 196, 220), lvl), C_BLACK, C_BLACK, 0);
+}
+static void arp_carousel(void)           /* the roster round the carousel, the back first, onto the screen */
+{
+    uint8_t fr[SC_ART_CHARS];
+    int32_t co[ARP_ROSTER], sn[ARP_ROSTER];
+    uint32_t ord[ARP_ROSTER], i, k;
+    for (i = 0; i < SC_ART_CHARS; i++) fr[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0);
+    stage_load(fr);                          /* (each one's idle frame in its slot: the faces) */
+    cv_begin(240, ARP_CAR_H, C_BLACK);
+    for (i = 0; i < 64u; i++)                /* the carousel's floor: a ring of lights */
+        cv_rect(120 + (ARP_RX + 18) * arp_sin((int32_t)i * 16) / 16384 - 1, 104 + 9 * arp_sin((int32_t)i * 16 + 256) / 16384, 2, 2,
+                i & 1u ? RASTA_RED : RGB(90, 70, 10));
+    for (i = 0; i < ARP_ROSTER; i++) {
+        const int32_t ang = arp_wrap((int32_t)i * 256 - ui.arp_pos) * 1024 / ((int32_t)ARP_ROSTER * 256);
+        sn[i] = arp_sin(ang), co[i] = arp_sin(ang + 256);
+        for (k = i; k && co[ord[k - 1u]] > co[i]; k--) ord[k] = ord[k - 1u];   /* (by depth: the back first) */
+        ord[k] = i;
+    }
+    for (k = 0; k < ARP_ROSTER; k++) {
+        const uint32_t n = ord[k];
+        const int32_t q = 128 + (co[n] + 16384) * 128 / 32768;   /* Q8: 0.5 at the back, 1 at the front */
+        arp_card(120 + ARP_RX * sn[n] / 16384, 54 - (16384 - co[n]) * 12 / 32768, ARP_CARD * q / 256, n,
+                 (uint32_t)(64 + (q - 128) * 192 / 128), n == ui.arp_cur && ui.arp_pos == (int16_t)(ui.arp_cur * 256));
+    }
+    cv_blit(0, ARP_CAR_Y);
+}
+static void arp_foot(uint32_t now)       /* the name under the front card, its state, the keys */
+{
+    const uint32_t n = ui.arp_cur % ARP_ROSTER;
+    const int open = arp_open(n), on = (now / ARP_BLINK_MS & 1u) == 0;
+    cv_begin(240, 240 - ARP_FOOT_Y, C_BLACK);
+    text_fx_at(TX_CENTRE, 120, 2, &FONT_L, open ? NPC_NAME[n] : "? ? ?", open ? RASTA_GOLD : C_GRAY, C_BLACK, RASTA_RED, POP_TX);
+    if (open && on) text_fx_at(TX_CENTRE, 120, 34, &FONT_B, "PRESS PLAY", C_WHITE, C_BLACK, RASTA_RED, POP_TX);
+    else if (!open) text_fx_at(TX_CENTRE, 120, 34, &FONT_B, "LOCKED", RASTA_RED, C_BLACK, C_BLACK, POP_TX);
+    cv_text(120 - text_w(&FONT_XS, open ? "SELECT TURN  PLAY DUB  ARP EXIT" : "BEAT IT IN CLASH TO UNLOCK") / 2, 60, &FONT_XS,
+            open ? "SELECT TURN  PLAY DUB  ARP EXIT" : "BEAT IT IN CLASH TO UNLOCK", C_GRAY);
+    cv_blit(0, ARP_FOOT_Y);
+}
+static void arp_draw(uint32_t now)       /* the select, whole (the header drawn) */
+{
+    const int32_t h = (int32_t)hdr_h();
+    if (h < ARP_CAR_Y) lcd_fill(0, h, 240, ARP_CAR_Y - h, C_BLACK);
+    arp_carousel();
+    arp_foot(now);
+}
+static void arp_turn(uint32_t now)       /* each pass on the select: the carousel turning, PRESS PLAY blinking */
+{
+    static uint32_t blink;
+    if (ui.arp != ARP_PICK || smk.on || ui.pb) return;
+    const int32_t d = arp_wrap((int32_t)ui.arp_cur * 256 - ui.arp_pos);
+    if (d && now - ui.arp_t >= ARP_SPIN_MS) {   /* eased: a third of the way a step, at least 24 */
+        int32_t st = d / 3;
+        if (st > -24 && st < 24) st = d > 0 ? (d < 24 ? d : 24) : (d > -24 ? d : -24);
+        ui.arp_pos = (int16_t)((ui.arp_pos + st + (int32_t)ARP_ROSTER * 256) % ((int32_t)ARP_ROSTER * 256));
+        ui.arp_t = now;
+        arp_carousel();
+    }
+    if (now / ARP_BLINK_MS != blink) { blink = now / ARP_BLINK_MS; arp_foot(now); }
+}
+static void arp_step(int32_t d)          /* the carousel turned d NPCs (SELECT, OCT- / OCT+) */
+{
+    const int32_t n = (int32_t)ARP_ROSTER;
+    ui.arp_cur = (uint8_t)((((int32_t)ui.arp_cur + d) % n + n) % n);
+    app_say(arp_open(ui.arp_cur) ? NPC_NAME[ui.arp_cur % SC_ART_CHARS] : "? ? ?", arp_open(ui.arp_cur) ? "PLAY: DUB" : "LOCKED");
+}
+static void arp_choose(void)             /* PLAY: the NPC at the front, to its venue (locked: said) */
+{
+    if (!arp_open(ui.arp_cur)) { app_say("LOCKED", "BEAT IT IN CLASH"); return; }
+    ui.arp_npc = ui.arp_cur;
+    page_go(PAGE_DUB, PG_ARP);
+}
+
 static void draw(void)
 {
     char t[SC_STATUS_LEN];               /* >= 24: the status lines and the rest */
@@ -4453,6 +5045,11 @@ static void draw(void)
     if (ui.pb) {                             /* the preset bank over either page (the scene painted whole after it) */
         ui.stage_up = ui.home_up = 0;        /* (the header over its rows: SAVE's own) */
         pb_draw();
+        return;
+    }
+    if (ui.arp == ARP_PICK) {                /* ARP's player select: the whole screen its own */
+        ui.stage_up = ui.home_up = 0;
+        arp_draw(now);
         return;
     }
     if (ui.page && ui.stage) {
@@ -5140,7 +5737,7 @@ static void pb_frame(void)               /* each frame: a LOAD waiting for room;
     const sc_clash *cl = &sc_eng.clash;
     const uint32_t now = plat_ms();
     if (pb_load_to) {
-        if (sc_ok && (ui.npc_fx || npc_on())) pb_load_to = 0;   /* (side B began: the NPC's knobs) */
+        if (sc_ok && (ui.npc_fx || npc_on()) && !ui.arp) pb_load_to = 0;   /* (side B began: the NPC's knobs) */
         else pb_recall(pb_load_to - 1u);
     }
     if (glob_owe && !pb_load_to && sc_evq_room(&sc_keys_q) >= GLOB_EVENTS) {   /* a LOAD's globals on the engine */
@@ -5294,6 +5891,7 @@ static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene d
     for (i = 0; h->txt[i] && i < sizeof s - 1u && i < k; i++) s[i] = h->txt[i];
     s[i] = 0;
     ui.tips_chars = (uint8_t)i;
+    if (bars_hidden()) return;               /* (the smoke up: HOME's scene to the bottom; owed, painted after it) */
     ui.tips_dirty = 0;
     if (!ui.tips_vis) return;
     cv_begin(240, ui.tips_vis, C_BLACK);
@@ -5367,7 +5965,8 @@ _Static_assert(SC_ART_SPEAKER == NPC_SPEAKER && SC_ART_SELECTOR == NPC_SELECTOR 
                "the NPCs: the stage's, the presets', the clash's crew");
 static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset from its turn on; side A's, the clash over: the player's saved */
 {
-    const uint8_t want = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && cl->side
+    const uint8_t want = ui.arp == ARP_DUB ? (uint8_t)(1u + ui.arp_npc % SC_CLASH_CREW)   /* ARP: its NPC's, stock */
+                       : cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && cl->side
                        ? (uint8_t)(1u + npc_battler(cl)) : 0u;
     static fx_rec_t p1;                  /* the player's knobs as side B found them (RAM; SAVE's record untouched) */
     static uint8_t p1_held;
@@ -5516,7 +6115,7 @@ static void npc_post(const npc_step *st, uint32_t now)
         npc.pulled = 1;
     } else if (st->kind != NS_QUIET) {
         if (st->cc == SC_CC_ECHO_RATE) rate_free(now);   /* (the NPC's rate heard too, as the player's) */
-        fx_cc(st->cc, (uint8_t)v);
+        fx_cc_quiet(st->cc, (uint8_t)v);     /* (the NPC's moves, never read as Player1's: npc_gest scores them) */
     }
     sc_gest_bar(&npc_gest, sc_eng.cauto.beat, sc_eng.clock.bpm_x100);
     sc_gest_cc(&npc_gest, st->cc, (uint8_t)v, now, sc_eng.cauto.tick_in_beat);
@@ -5527,20 +6126,21 @@ static void npc_stop(void)               /* a trick cut short: its knobs back, i
     npc.pulled = 0;
     if (!npc.t) return;
     for (k = npc.i; k < npc.t->n; k++)
-        if (npc.t->s[k].kind == NS_BASE || (npc.t->s[k].kind == NS_ABS && !npc.t->s[k].v)) fx_cc(npc.t->s[k].cc, npc.t->s[k].kind == NS_BASE ? npc_base(npc.t->s[k].cc) : 0u);
+        if (npc.t->s[k].kind == NS_BASE || (npc.t->s[k].kind == NS_ABS && !npc.t->s[k].v)) fx_cc_quiet(npc.t->s[k].cc, npc.t->s[k].kind == NS_BASE ? npc_base(npc.t->s[k].cc) : 0u);
     npc.t = 0;
 }
 static sc_ride npc_ride;
 static uint32_t npc_rides;                /* rides fired (the host checks) */
+static uint32_t npc_tricks;               /* tricks played through (the host checks) */
 static void npc_ride_down(void)          /* the meter red too long: the trick cut short, the echo under self-feedback */
 {
     const uint32_t h = sc_eng.echo.heads, n = (h & 1u) + (h >> 1 & 1u) + (h >> 2 & 1u);
     uint8_t cap;
     npc_stop();                              /* (its knobs back first: the setting is what gets ridden) */
-    if (ui.fxv[2] > 56u) { ui.fxv[2] = 56u; fx_cc(FX_CTL[2].cc, 56u); }   /* FEEDBACK x 0.94 at most */
+    if (ui.fxv[2] > 56u) { ui.fxv[2] = 56u; fx_cc_quiet(FX_CTL[2].cc, 56u); }   /* FEEDBACK x 0.94 at most */
     cap = sc_echo_intens_for(sc_ride_pct(&npc_ride), n, ui.fxv[2], ui.fxv[4]);
-    if (ui.fxv[1] > cap) { ui.fxv[1] = cap; fx_cc(FX_CTL[1].cc, cap); }  /* INTENS: the NPC's setting itself (later tricks ride on it) */
-    if (ui.space) { ui.space = 0; fx_cc(SC_CC_SPACE, 0); }
+    if (ui.fxv[1] > cap) { ui.fxv[1] = cap; fx_cc_quiet(FX_CTL[1].cc, cap); }  /* INTENS: the NPC's setting itself (later tricks ride on it) */
+    if (ui.space) { ui.space = 0; fx_cc_quiet(SC_CC_SPACE, 0); }
     npc_rides++;
     ui.redraw = 1;
     app_say("ECHO RIDE", NPC_NAME[ui.battler % NPC_PRESETS]);
@@ -5548,7 +6148,7 @@ static void npc_ride_down(void)          /* the meter red too long: the trick cu
 static void npc_turn(uint32_t now)
 {
     const uint32_t tick = sc_eng.clock.tick;
-    if (!npc_on() || ui.npc_fx != 1u + ui.battler) {   /* (its preset on the knobs first) */
+    if (!npc_dub() || ui.npc_fx != 1u + ui.battler) {   /* (its preset on the knobs first) */
         npc_stop();
         npc.next = 0;
         sc_ride_reset(&npc_ride, now);
@@ -5572,6 +6172,9 @@ static void npc_turn(uint32_t now)
                 if (npc_gest.uses[NPC_TRICK[c].move] < npc_gest.uses[NPC_TRICK[best].move]) best = c;
             }
             npc.t = &NPC_TRICK[best];
+            if (ui.arp)                      /* (ARP: no popups; a trick or a combo, its ATTACK1 alike: no Player1 to
+                                              * throw at, no wide combo) */
+                ui.npc_atk = 1u;
         }
         npc.i = 0;
         npc.heads0 = sc_eng.echo.heads;
@@ -5582,7 +6185,7 @@ static void npc_turn(uint32_t now)
     while (npc.t && (int32_t)(tick - npc.at) >= 0) {
         npc_post(&npc.t->s[npc.i], now);
         if (++npc.i >= npc.t->n) {
-            npc.t = 0;                       /* done: the next in a bar or two (after a pull-up, two or three: the
+            npc.t = 0, npc_tricks++;         /* done: the next in a bar or two (after a pull-up, two or three: the
                                               * rewind and its backspin heard out, the tune back in) */
             npc.next = tick + SC_CLASH_BAR * (npc.pulled ? 2u : 1u) + sc_art_rand(&npc.rng) % SC_CLASH_BAR;
             npc.pulled = 0;
@@ -5719,10 +6322,13 @@ static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen agai
     smk.paint = 0;
     if (smk.unduck && !smk.on) {             /* the last frame (clean) drawn below, whole: then the music back */
         smk.unduck = 0;
+        ui.tips_dirty = 1;                   /* (HOME's tutorial footer back too) */
         smk_paint(now);
         smk_cmd(0);
         return;
     }
+    smk.fms = ms_since(plat_ms(), smk.t0) * SMK_SPEED;   /* (the frame's: its header, its scene, its HUD alike) */
+    smk_painting = 1;
     header(now);
     if (ui.page && ui.stage && ui.stage_up) {
         stage_pending((sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y});
@@ -5730,7 +6336,9 @@ static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen agai
     } else if (!ui.page && ui.home_up && home_on()) {
         ui.home_pend = (sc_art_rect){0, SC_ART_TOP, 240, SC_ART_TOP + (int32_t)SC_HOME_BG_H};
         home_whole();
-    }
+    } else if (ui.arp == ARP_PICK)
+        arp_draw(now);
+    smk_painting = 0;
     smk.last = plat_ms();                    /* (the next frame SMK_FRAME_MS after this one ended: the main loop's own time) */
 }
 void app_frame(void)
@@ -5857,6 +6465,7 @@ void app_frame(void)
     else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
         meter_strip(now);                    /* the strip alone, at most 20 times a second */
     stage_turn(now);
+    arp_turn(now);
     efx_turn(now);
     gest_turn(now);
     home_turn(now);
@@ -5978,6 +6587,12 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "bt_rew_rel"))
         *got = (int)rx_hold_rel;
 #endif
+    else if (!strcmp(what, "hdr_dub_version"))   /* the header's centre: 1 "DUB VERSION", + 2 its line "SELECT NPC" */
+        *got = !strcmp(hdr_seen_lab, "DUB VERSION") + 2 * !strcmp(hdr_seen_val, "SELECT NPC");
+    else if (!strcmp(what, "hdr_left_dub_version"))   /* the header's left: 1 "DUB" over "VERSION" (ARP's dub) */
+        *got = !strcmp(hdr_seen_left, "DUB VERSION");
+    else if (!strcmp(what, "hdr_dub_clash"))     /* ...1 "DUB CLASH" (the clash page's) */
+        *got = !strcmp(hdr_seen_lab, "DUB CLASH");
     else if (!strcmp(what, "smoke"))         /* the smoke-out: 0 off, 1 thickening, 2 swapped (clearing) */
         *got = smk.on ? 1 + (smk.ph == SMK_PH_OUT) : 0;
     else if (!strcmp(what, "smoke_duck"))    /* the engine's smoke-out duck */
@@ -6286,33 +6901,83 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sc_stage"))      /* 1: the clash page's stage view (SEQ) */
         *got = ui.stage;
     else if (!strcmp(what, "sc_stage_frame"))  /* the player's idle step; the NPCs' below */
-        *got = ui.stage_pos[SC_ART_PLAYER1];
+        *got = ui.cast[SC_ART_PLAYER1].pos;
     else if (!strcmp(what, "sc_stage_speaker"))
-        *got = ui.stage_pos[SC_ART_SPEAKER];
+        *got = ui.cast[SC_ART_SPEAKER].pos;
     else if (!strcmp(what, "sc_stage_selector"))
-        *got = ui.stage_pos[SC_ART_SELECTOR];
+        *got = ui.cast[SC_ART_SELECTOR].pos;
     else if (!strcmp(what, "sc_stage_mc"))
-        *got = ui.stage_pos[SC_ART_MC];
+        *got = ui.cast[SC_ART_MC].pos;
     else if (!strcmp(what, "bars_dark"))     /* the header's and HUD's see-through faded toward black (0 .. 16 black) */
         *got = ui.bars_dark;
+    else if (!strcmp(what, "vs_turn"))       /* the VS bar's big name: 1 Player1's (side A's turn), 2 the NPC's, 0 none */
+        *got = vs_turn_drawn;
+    else if (!strcmp(what, "smk_bar_text"))  /* the header's lettering drawn while the smoke was up (0: hidden) */
+        *got = (int)smk_bar_text;
+    else if (!strcmp(what, "pulse_dir"))     /* the last pulse: 1 aimed right (0 left), + 2 Player1's */
+        *got = (int)pulse_dirs;
+    else if (!strcmp(what, "cam_zoom"))      /* the camera's zoom now, x 100 (100 wide) */
+        *got = (int)(6553600u / (uint32_t)sc_art_cam_view(&ui.stage_cam).step);
     else if (!strcmp(what, "sc_stage_shot"))   /* the camera's shot (0 wide, 1 crew, 2 + i: on NPC i); moving: 16 + it */
         *got = ui.stage_cam.to + (ui.stage_cam.from != ui.stage_cam.to ? 16u : 0u);
-    else if (!strcmp(what, "sc_stage_clip_p1"))   /* Player1's clip (clash_art.h: SC_ART_PLAYER1_ATTACK1 8, its idle 6) */
-        *got = ui.stage_clip[SC_ART_PLAYER1];
-    else if (!strcmp(what, "sc_stage_clip_mc"))   /* the MC's clip (SC_ART_MC_ATTACK 5, its idle 4) */
-        *got = ui.stage_clip[SC_ART_MC];
+    else if (!strcmp(what, "sc_stage_clip_p1"))   /* Player1's clip from 6 (its idle; ATTACK1 8, WALK 11, STAND 12) */
+        *got = ui.cast[SC_ART_PLAYER1].clip - SC_ART_PLAYER1_IDLE + 6;
+    else if (!strcmp(what, "sc_stage_clip_mc"))   /* the MC's clip from 4 (its idle; ATTACK1 5, ATTACK2 6) */
+        *got = ui.cast[SC_ART_MC].clip - SC_ART_MC_IDLE + 4;
+    else if (!strcmp(what, "npc_clip"))      /* the NPC dubbing's clip: 0 its idle, 1 ATTACK1, 2 ATTACK2 */
+        *got = ui.cast[ui.battler % SC_CLASH_CREW].clip - SC_ART_IDLE[ui.battler % SC_CLASH_CREW];
+    else if (!strcmp(what, "npc_combo"))     /* its ATTACK2: 0 none, 1 due (going wide), 2 playing */
+        *got = ui.npc_combo;
+    else if (!strcmp(what, "npc_atk_fx"))    /* attack effects fired */
+        *got = (int)npc_fx_fired;
+    else if (!strcmp(what, "npc_hit_fx"))    /* hit sparks on Player1 (its throws landing) */
+        *got = (int)npc_hits_fx;
+    else if (!strcmp(what, "npc_hurt_dx"))   /* the NPC's knock-back now (px left), + 100 while it flashes */
+        *got = ui.npc_hurt_who ? -ui.cast[(ui.npc_hurt_who - 1u) % SC_ART_CHARS].hit_dx + 100 * ui.cast[(ui.npc_hurt_who - 1u) % SC_ART_CHARS].hit_fl : 0;
+    else if (!strcmp(what, "atk_tier"))      /* Player1's attack owed (its tier: 0 none) */
+        *got = ui.atk_tier;
+    else if (!strcmp(what, "p1_atk_fx"))     /* Player1's attack effects fired */
+        *got = (int)p1_fx_fired;
+    else if (!strcmp(what, "p1_hit_dx"))     /* Player1's knock-back now (px right), + 100 while it flashes */
+        *got = ui.cast[SC_ART_PLAYER1].hit_dx + 100 * ui.cast[SC_ART_PLAYER1].hit_fl;
     else if (!strcmp(what, "sc_stage_combo"))  /* Player1's combo: 0 none, 1 zooming in, 2 playing; + 16 x its tier */
         *got = ui.stage_combo + 16u * ui.stage_tier;
     else if (!strcmp(what, "sc_stage_sway"))   /* Player1's footwork phase (0 still, 1..6) */
         *got = ui.stage_sway;
     else if (!strcmp(what, "sc_stage_walk"))   /* Player1's walk-in: px still to go (0: in place) */
         *got = ui.stage_walk;
+    else if (!strcmp(what, "music_on"))       /* the music on (HOME sits, the NPCs groove): 1 */
+        *got = music_on();
     else if (!strcmp(what, "sc_stage_groove")) /* the crew's groove (1) or their stare-down (0) */
         *got = ui.stage_groove;
     else if (!strcmp(what, "sc_stage_ko"))     /* the NPCs knocked out, a bit each */
         *got = ui.stage_cam.ko;
     else if (!strcmp(what, "sc_stage_pend"))   /* rows of the stage still to be drawn */
         *got = (uint32_t)(ui.stage_pend.y1 > ui.stage_pend.y0 ? ui.stage_pend.y1 - ui.stage_pend.y0 : 0);
+    else if (!strcmp(what, "fx_hash")) {     /* the knobs as SAVE would keep them (fx_snap_to), hashed (FNV-1a, 24 bits) */
+        fx_rec_t r;
+        uint32_t h = 2166136261u, i;
+        memset(&r, 0, sizeof r);
+        fx_snap_to(&r);
+        for (i = 0; i < sizeof r; i++) h = (h ^ ((const uint8_t *)&r)[i]) * 16777619u;
+        *got = (int)(h & 0xFFFFFFu);
+    } else if (!strcmp(what, "final_turn"))  /* Player1's match win: 1 walking to centre, 3 there, 2 turning; 0 the close-up */
+        *got = ui.final_turn;
+    else if (!strcmp(what, "p1_stand_box")) {   /* Player1's standing frame on the stage: x0 * 1000 + x1 (y: + 1e6 * y0) */
+        const sc_art_rect b = sc_art_box(SC_ART_FRAMES + SC_HOME_STANDING);
+        *got = (int)(b.y0 * 1000000 + b.x0 * 1000 + b.x1);
+    } else if (!strcmp(what, "p1_cdx"))        /* ...its walk's offset now (px, <= 0) */
+        *got = sc_art_p1_cdx;
+    else if (!strcmp(what, "sc_stage_p1"))   /* Player1's attack: 0 none, 1 due, 2 playing */
+        *got = ui.stage_p1;
+    else if (!strcmp(what, "arp"))           /* ARP: 0 off, 1 the player select, 2 an NPC dubbing */
+        *got = ui.arp;
+    else if (!strcmp(what, "arp_cur"))       /* ...the carousel's NPC */
+        *got = ui.arp_cur;
+    else if (!strcmp(what, "npc_fx"))        /* the NPC preset on the knobs (1 + its NPC), 0 the player's */
+        *got = ui.npc_fx;
+    else if (!strcmp(what, "npc_tricks"))    /* the NPC's tricks played through (side B's, ARP's) */
+        *got = (int)npc_tricks;
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
     else if (!strcmp(what, "sc_vs"))         /* CLASH: the VS bar up; the final card up (+ 16 x its winner: a character, 15 a draw) */
@@ -6477,7 +7142,8 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
     if (!strcmp(cmd, "bgrand")) { bg_host = (uint8_t)(a && atoi(a) != 0); return 1; }   /* bgrand 1: the venue at random */
-    if (!strcmp(cmd, "smoke")) { smk_host = (uint8_t)(a && atoi(a) != 0); return 1; }   /* smoke 1: the smoke-out on (smoke.txt) */
+    if (!strcmp(cmd, "smoke")) { smk_host = (uint8_t)(a && atoi(a) != 0); return 1; }
+    if (!strcmp(cmd, "smkskew")) { smk_skew = (uint32_t)atoi(a); return 1; }   /* smkskew MS: the smoke's stamp ahead (smoke.txt) */   /* smoke 1: the smoke-out on (smoke.txt) */
     if (!strcmp(cmd, "pbank")) {             /* pbank wipe: no bank (as before it, the one saved preset only);
                                               * pbank old RS: the bank rewritten as an older firmware's, RS bytes a preset */
         static uint8_t o[sizeof pb];

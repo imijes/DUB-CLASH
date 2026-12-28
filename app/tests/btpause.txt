@@ -1,0 +1,22 @@
+# The A2DP sink build (tools/rx_build.sh): BT paused (the phone's pause: AVDTP streaming off) freezes the NPCs on their
+# key frame at once (app.c music_on: bt_playing, not the stream's 2 s silence gate); playing again, they groove. (The
+# paced tone's feed comes and goes on the stage in the simulator: only the pause's own checks read music_on)
+wait 600
+approach off
+midi B9 76 00
+wait 30
+tap SEQ
+wait 2600
+expect sc_stage 1
+btin tone 16000
+btrx 1 1
+wait 1000
+expect sc_stage_speaker >0
+btrx 1 0
+wait 100
+expect music_on 0
+wait 500
+expect sc_stage_speaker 0
+btrx 1 1
+wait 800
+expect sc_stage_speaker >0

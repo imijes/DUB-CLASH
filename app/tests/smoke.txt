@@ -37,3 +37,21 @@ expect sc_page 0
 wait 1000
 expect smoke 0
 expect smoke_duck 0
+# the first CLASH after BOOT (a long pass: the smoke's stamp, plat_ms(), ahead of the loop's now): the smoke still
+# lasts the bong (app.c ms_since; it once read as long past: the smoke-in over at once). (The venue's focal point's
+# hold, the same fix: venuespot.txt; approach off here skips it)
+smkskew 40
+tap SEQ
+wait 2000
+expect smoke 1
+expect sc_page 0
+wait 2400
+expect smoke 2
+expect sc_page 1
+wait 1000
+expect smoke 0
+smkskew 0
+# the bars hidden while the smoke was up (their lettering never drawn: it stuttered the smoke), back with its last frame
+expect smk_bar_text 0
+wait 1500
+expect hdr_dub_clash 1

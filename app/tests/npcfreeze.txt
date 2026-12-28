@@ -1,0 +1,23 @@
+# The NPCs groove only to music (app.c music_on, HOME's sc_engine_audible: the stream inside its 2 s silence gate, or
+# the synth): silent, they hold their key frame (their idle's frame 0); the music on, they step; its end (the stream
+# silent 2 s): held again. The computer's 1 kHz tone over USB (usbroute.txt's, 16 s: run_tests.sh writes it)
+wait 600
+approach off
+midi B9 76 00
+wait 30
+tap SEQ
+wait 2600
+expect sc_stage 1
+expect music_on 0
+expect sc_stage_speaker 0
+wait 700
+expect sc_stage_speaker 0
+usb_play usbtone.wav
+wait 600
+expect music_on 1
+wait 100
+expect sc_stage_speaker >0
+wait 17850
+expect music_on 0
+wait 600
+expect sc_stage_speaker 0

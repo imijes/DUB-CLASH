@@ -1,5 +1,6 @@
 # Effect objects (app.c efx_fire, fx_art.h): fired from a point to another, eased, looped frames; a screen effect over
-# HOME's bands (an overlay), a world one in the stage (through the camera); each gone, its last box repainted, as it ends
+# HOME's bands (an overlay), a world one in the stage (through the camera); each gone, its last box repainted, as it ends.
+# Kind 0: the DUBPLATE (fx_art.h SC_FX_DUBPLATE, drawn in code: ui/fx_draw.h)
 wait 600
 midi B9 76 00
 wait 3000
@@ -19,14 +20,16 @@ expect sc_fx_on 1
 shot fx-stage.png
 wait 700
 expect sc_fx_on 0
-# all four slots busy: a fifth refused
+# all six slots busy: a seventh refused
 fx 0 20,120 200,120 2000,0,0
 fx 0 20,130 200,130 2000,0,0
 fx 0 20,140 200,140 2000,0,0
 fx 0 20,150 200,150 2000,0,0
 fx 0 20,160 200,160 2000,0,0
+fx 0 20,170 200,170 2000,0,0
+fx 0 20,180 200,180 2000,0,0
 wait 30
-expect sc_fx_on 4
+expect sc_fx_on 6
 wait 2100
 expect sc_fx_on 0
 # SAVE's bank: its header the HOME and CLASH bars' (SAVE, SLOT, ACTIVE over the stage's backdrop dimmed)

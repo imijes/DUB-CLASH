@@ -35,9 +35,10 @@ expect sc_stage_mc 0
 # the others off it, not stepped
 wait 200
 expect sc_stage_frame 2
-wait 130
+# the others off it, not stepped; no music here: it holds its key frame (its idle's frame 0: npcfreeze.txt)
 expect stage_cast 1
-expect sc_stage_speaker 1
+expect sc_stage_speaker 0
+expect music_on 0
 expect sc_stage_selector 0
 expect sc_stage_mc 0
 wait 1500

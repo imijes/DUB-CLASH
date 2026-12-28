@@ -1,0 +1,18 @@
+# CLASH entered (app.c stage_draw, BG_SPOT; art.h SC_ART_SHOT_SPOT): the camera starts on the venue's focal point (shot
+# 10: the speaker stack, the UFO, the sun) with the bars dark, holds SPOT_MS, pans back wide (the bars faded as any
+# zoom's), then Player1 walks in (APPROACH_WAIT_MS) and the walk-up goes on as before
+wait 600
+bgrand 1
+tap SEQ
+wait 400
+expect sc_page 1
+expect sc_stage_shot 10
+expect bars_dark 16
+wait 2400
+expect sc_stage_shot 10
+expect sc_stage_walk >0
+wait 1500
+expect sc_stage_shot 0
+expect bars_dark 0
+wait 900
+expect sc_stage_walk >0

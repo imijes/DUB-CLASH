@@ -192,9 +192,10 @@ midi B9 6A 7F
 wait 30
 expect sc_clash 0
 expect sc_quiet 1
+# ARP on HOME: locked till an NPC is beaten in CLASH (its message; arp.txt the rest)
 tap ARP
 wait 30
-said BUTTON ARP
+said BEAT A SOUND SYSTEM IN CLASH MODE TO UNLOCK
 # MASTER turned while a note plays: the gain glides, so no sample jumps further than the wave itself does
 midi 90 45 64
 wait 100

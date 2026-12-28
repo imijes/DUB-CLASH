@@ -1,0 +1,47 @@
+# The stage camera's rules (art.h sc_art_cam_rule): wide by default; Player1's trick (a single: ATTACK1) zooms on its
+# full body at once (the bars cut to black: no 0.3 s fade), and a combo landing while it plays cancels the zoom at once
+# (the move reversed from where it is: shot 16 + 0), ATTACK1 played out wide, then the combo (ATTACK2..4), wide.
+# Its waves aimed at the NPC (pulse_dir 2: Player1's, left); the zoom ~1.5x (cam_zoom x 100).
+# sc_stage_combo: 0 none, 1 zooming in, 2 playing, + 16 x the tier; sc_stage_shot 5 on Player1, + 16 moving
+wait 600
+# (CLASH's walk-up off: approach.txt tests it; here the setup at once)
+approach off
+midi B9 76 00
+wait 30
+tap SEQ
+wait 30
+wait 600
+tap PLAY
+wait 2300
+expect sc_clash 2
+expect sc_stage_combo 0
+midi B9 14 7F
+wait 10
+midi B9 14 00
+wait 100
+expect sc_stage_combo 17
+expect sc_stage_shot 21
+expect bars_dark 16
+wait 900
+expect sc_stage_shot 5
+expect sc_stage_combo 18
+expect sc_stage_clip_p1 8
+expect cam_zoom >145
+expect pulse_dir 2
+midi B9 15 7F
+wait 10
+midi B9 1E 7F
+wait 10
+midi B9 1E 00
+wait 10
+midi B9 15 00
+wait 50
+expect sc_stage_shot 16
+expect sc_stage_clip_p1 8
+wait 450
+expect sc_stage_shot 0
+expect sc_stage_combo 18
+wait 1250
+expect sc_stage_combo 34
+expect sc_stage_clip_p1 >8
+expect sc_stage_shot 0

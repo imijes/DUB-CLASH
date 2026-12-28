@@ -54,7 +54,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_clash_init(&e->clash, 0);
     sc_preamp_init(&e->pre); sc_hpf_init(&e->spring_hpf);
     sc_bus_set_insert(&e->bus, bus_insert, e);   // the preamp, then the sweep (B4)
-    sc_phaser_init(&e->phaser, rate); sc_siren_init(&e->dsiren, e->synth.inc_tab, rate); sc_sfx_init(&e->sfx, rate); sc_sfx_init(&e->cue_sfx, rate); sc_siren_init(&e->cue_siren, e->synth.inc_tab, rate); e->co_sir_n = 0; e->smk_duck = 0; e->tubby = (sc_tubby){0}; e->tubby.pre_solo = e->tubby.s_solo = SC_ISO_BANDS; sc_speech_init(&e->speech, rate); sc_ramp_set(&e->co_dry_duck, SC_Q15_ONE);
+    sc_phaser_init(&e->phaser, rate); sc_siren_init(&e->dsiren, e->synth.inc_tab, rate); sc_sfx_init(&e->sfx, rate); sc_sfx_init(&e->cue_sfx, rate); sc_siren_init(&e->cue_siren, e->synth.inc_tab, rate); e->co_sir_n = 0; e->smk_duck = e->smk_say = 0; e->tubby = (sc_tubby){0}; e->tubby.pre_solo = e->tubby.s_solo = SC_ISO_BANDS; sc_speech_init(&e->speech, rate); sc_ramp_set(&e->co_dry_duck, SC_Q15_ONE);
     e->slam_lo = 0; e->combo_armed = e->combo_pending = 0; e->slam_lo_at = e->combo_rw_at = e->combos = 0;
     e->co_id = e->co_forced = e->co_last = e->co_pull = e->co_pull_duck = e->co_aud = 0; e->co_at = e->co_last_at = e->co_pull_at = e->co_said = e->co_dropped = e->co_repeats = 0;
     e->co_then = 0; e->call_mute = 0; e->call_vol = SC_CALL_VOL_MAX; sc_ramp_set(&e->co_vol, SC_Q15_ONE); e->co_lfsr = 0xACE1u; e->co_sfx = 0; for (uint32_t i = 0; i < SC_CALL_N; i++) e->co_vlast[i] = 0;
@@ -68,7 +68,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; e->bpm_hp[0] = e->bpm_hp[1] = 0; e->bpm_say = 0; sc_clkauto_init(&e->cauto); e->hold = e->fallback_blocks = e->dry_clips = 0;
     fx_clear(e); e->fx_n = 0; e->fx_jobs = e->fx_drops = 0;
     e->starts = 0;
-    e->tune = SC_TUNE_NONE; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = 0;
+    e->tune = SC_TUNE_NONE; e->tune_at = 0; e->tune_pending = 0; e->bt_dry = e->bt_live = e->st_dry = e->st_live = 0; e->st_usb = 0;
     e->tune_falls = e->tune_backs = 0;
     { static const sc_handoff ho0; e->handoff = ho0; } { static const sc_scrub sc0; e->scrub = sc0; } e->usb_live = 0; e->live = 0; e->live_cut = 0; e->live_muted = 0;   // v2: no handoff yet, no USB audio in
     return 1;
@@ -88,7 +88,7 @@ void sc_engine_panic(sc_engine *e)
     sc_synth_silence(&e->synth);
     sc_siren_silence(&e->dsiren); sc_sfx_silence(&e->sfx); sc_sfx_silence(&e->cue_sfx); sc_siren_silence(&e->cue_siren); e->co_sir_n = 0; sc_speech_silence(&e->speech); sc_ramp_set(&e->co_dry_duck, SC_Q15_ONE); e->co_id = e->co_pull = e->co_then = 0; sc_phaser_panic(&e->phaser); e->combo_armed = e->combo_pending = 0;
     sc_clash_reset(&e->clash);    // a panic ends the clash too: back to IDLE, no cue left over
-    e->smk_duck = 0;                     // (the smoke-out's duck gone)
+    e->smk_duck = e->smk_say = 0;        // (the smoke-out's duck gone, its cough's wait)
     e->tubby.on = 0; e->tubby.vol = 0;   // (a TUBBY DROP gone: the bands open below, the echo's PUSH with its panic)
     sc_preamp_reset(&e->pre, 1); sc_hpf_set(&e->spring_hpf, 0);  // bands open, the HPFs Flat (ramped; snapped at rest when the master reopens)
     e->tune = SC_TUNE_NONE; e->tune_pending = 0;
@@ -132,8 +132,9 @@ void sc_engine_dub_send(sc_engine *e, int16_t q15) { sc_echo_set_send(&e->echo, 
 static int clash_live(const sc_clash *c);
 uint8_t sc_engine_source(const sc_engine *e)
 {
-    const int bt = e->bt && (e->clash.cfg.chain && clash_live(&e->clash) ? e->tune == SC_TUNE_BT : e->bt_live >= SC_TUNE_RECOVER(e->clock.rate));
-    return sc_src_pick(e->usb_live, bt);
+    const int tuned = e->clash.cfg.chain && clash_live(&e->clash);   // (a chained clash: the stream counts only as its tune)
+    const int bt = e->bt && (tuned ? e->tune == SC_TUNE_BT && !e->st_usb : e->bt_live >= SC_TUNE_RECOVER(e->clock.rate));
+    return sc_src_pick(e->usb_live && (!tuned || e->tune == SC_TUNE_BT), bt);
 }
 // Source priority for live MIDI notes: USB audio or the BT stream while audible (2 s of silence: a paused
 // phone still sends clean, silent frames, and live notes play again). USB only with the route on: off, the
@@ -275,6 +276,9 @@ static void callout_step(sc_engine *e)   // each block, after the clash's cues
             if (e->co_id == SC_CALL_PULL_UP) e->co_at = t;   // now, off the grid (the backspin is not on it)
         }
     }
+    if (e->smk_say && sc_speech_quiet(&e->speech)) e->smk_say = 0;
+    if (e->smk_say) { if (e->co_id) e->co_at = (t / SC_PPQN + 1u) * SC_PPQN; return; }   // the smoke's cough said out
+                                         // first (the line after it on the next beat, not stale)
     if (!e->co_id || (int32_t)(t - e->co_at) < 0) return;
     if (e->combo_pending || e->next_owed) { e->co_at = (t / SC_PPQN + 1u) * SC_PPQN; return; }   // a NEXT on its way: the
                                          // line waits for the new tune (its BT duck would read as a fade and hold the NEXT)
@@ -391,8 +395,12 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
         return;
     }
     if (cmd == SC_CLASH_SMOKE) {             // the smoke-out: its duck and bong, its end
-        if (arg == 1u) { e->smk_duck = 1; sc_sfx_sample(&e->sfx, SC_BONG_PCM, SC_BONG_LEN, SC_BONG_RATE); }
+        if (arg == 1u) { e->smk_duck = 1; sc_sfx_sample_adpcm(&e->sfx, SC_BONG_ADPCM, SC_BONG_LEN, SC_BONG_RATE); }
         else if (!arg) e->smk_duck = 0;
+        else if (arg == 2u && cue_playable(e, SC_CALL_COUGH)) {   // the bong over: the robot's cough now (off the grid)
+            cue_stop(e);
+            if (cue_fire(e, SC_CALL_COUGH)) { e->smk_say = 1; e->co_said++; }
+        }
         return;
     }
     if (cmd == SC_CLASH_SLAM) { tubby_end(e, SC_TUBBY_END_CANCEL); if (!slam(e)) sc_clash_refuse(&e->clash); return; }
@@ -402,7 +410,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
         else if (cmd == SC_CLASH_REWIND) {   // a pull-up: a callout talking fades, its own is said after the rest;
             tubby_end(e, SC_TUBBY_END_CANCEL);   // (a TUBBY DROP let go first: the kills, EQ and PUSH put back)
             cue_stop(e); e->co_id = 0;       // the record's backspin now (backspin_pcm.h, from flash)
-            sc_sfx_sample(&e->sfx, SC_BACKSPIN_PCM, SC_BACKSPIN_LEN, SC_BACKSPIN_RATE);
+            sc_sfx_sample_adpcm(&e->sfx, SC_BACKSPIN_ADPCM, SC_BACKSPIN_LEN, SC_BACKSPIN_RATE);
             e->co_pull = 1; e->co_pull_duck = 0; e->co_pull_at = e->clock.tick;
         }
         return;
@@ -421,7 +429,7 @@ static void clash_cmd(sc_engine *e, uint8_t cmd, uint8_t arg)
     if (cmd == SC_CLASH_START) {             // GO: the stream, if it runs clean, is the tune
         e->starts++;
         e->count_on = 1, e->count_left = 0;  // the match's countdown: its last three beats before round 1 (count_step)
-        e->tune = e->clash.cfg.chain && e->bt && e->bt_live >= SC_TUNE_RECOVER(e->clock.rate) ? SC_TUNE_BT : SC_TUNE_NONE;
+        e->tune = e->clash.cfg.chain && e->st_live >= SC_TUNE_RECOVER(e->clock.rate) ? SC_TUNE_BT : SC_TUNE_NONE;
         e->tune_pending = 0;
     }
 }
@@ -622,25 +630,35 @@ static void clash_cues(sc_engine *e)
 static uint32_t sat_add(uint32_t a, uint32_t b) { return a + b < a ? 0xFFFFFFFFu : a + b; }
 static int reached(uint32_t tick, uint32_t at) { return (int32_t)(tick - at) >= 0; }
 
-// Clash mode's tune, once a block after the stream has mixed (its starved flag is this block's): dropped past the
-// grace (held silent, the round runs on), faded back in at a bar line once the stream runs clean. Counters only.
+// Clash mode's tune, once a block after the streams have mixed (their starved flags this block's): the source's
+// stream's (USB's while live: starved with no frames or no route this block; else Bluetooth's), the same rules for
+// both: dropped past the grace (held silent, the round runs on), faded back in at a bar line once it runs clean
 static void tune_block(sc_engine *e, uint32_t k)
 {
-    if (!e->bt) return;
-    const int dry = e->bt->starved;
-    e->bt_dry = dry ? sat_add(e->bt_dry, k) : 0; e->bt_live = dry ? 0 : sat_add(e->bt_live, k);
+    if (e->bt) {
+        const int d = e->bt->starved;
+        e->bt_dry = d ? sat_add(e->bt_dry, k) : 0; e->bt_live = d ? 0 : sat_add(e->bt_live, k);
+    }
+    const uint8_t usb = e->usb_live;
+    if (!usb && !e->bt) return;
+    if (usb != e->st_usb) { e->st_usb = usb; e->st_dry = e->st_live = 0; }   // (the other stream: counted afresh)
+    const int dry = usb ? !e->usb_src || !e->usbr.route : e->bt->starved;
+    e->st_dry = dry ? sat_add(e->st_dry, k) : 0; e->st_live = dry ? 0 : sat_add(e->st_live, k);
     if (!e->clash.cfg.chain || !clash_live(&e->clash)) { e->tune = SC_TUNE_NONE; e->tune_pending = 0; return; }
     const uint32_t t = e->clock.tick;
-    const int clean = e->bt_live >= SC_TUNE_RECOVER(e->clock.rate);
+    const int clean = e->st_live >= SC_TUNE_RECOVER(e->clock.rate);
     if (e->tune == SC_TUNE_BT) {
-        if (e->bt_dry >= SC_TUNE_GRACE(e->clock.rate)) { e->tune = SC_TUNE_DROP; e->tune_falls++; e->tune_pending = 0; }
+        if (e->st_dry >= SC_TUNE_GRACE(e->clock.rate)) { e->tune = SC_TUNE_DROP; e->tune_falls++; e->tune_pending = 0; }
         return;
     }
     if (e->tune == SC_TUNE_NONE) { if (clean) e->tune = SC_TUNE_BT; return; }   // running clean (from GO, or first heard): the tune
     if (e->tune_pending != 2u && clean) { e->tune_pending = 2; e->tune_at = (t / SC_CLASH_BAR + 1u) * SC_CLASH_BAR; }
     else if (e->tune_pending == 2u && dry) e->tune_pending = 0;           // it dropped again before the bar: still held
     else if (e->tune_pending == 2u && reached(t, e->tune_at)) {           // the bar line: the stream fades back in
-        if (e->tune == SC_TUNE_DROP) e->tune_backs++;
+        if (e->tune == SC_TUNE_DROP) {
+            e->tune_backs++;
+            if (usb && e->usbr.in.target) { sc_ramp_set(&e->usbr.in, 0); sc_ramp_to(&e->usbr.in, SC_USBR_LEVEL, SC_BTIN_HOLD_LEN); }   // (USB: faded in as BT's)
+        }
         e->tune = SC_TUNE_BT; e->tune_pending = 0;
     }
 }
@@ -691,9 +709,10 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
                 sc_btin_duck(e->bt, e->tune == SC_TUNE_DROP ? SC_BTIN_HOLD                  // dropped: held silent
                                   : e->scrub.duck && !e->usb_live && !e->slam_unduck ? SC_BTIN_SCRUB : 0);   // scrubbed: -18 dB (a callout ducks the dry music: co_dry_duck)
                 sc_btin_mix(e->bt, xb, k, &e->dry_clips);
-                tune_block(e, k);
             }
-            SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src ? e->usb_src + e->usb_off : 0, xb, k, &e->dry_clips);   // B5: -6 dB
+            SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src && !(e->st_usb && e->tune == SC_TUNE_DROP) ? e->usb_src + e->usb_off : 0,
+                                    xb, k, &e->dry_clips);   // B5: -6 dB (dropped: held silent, as BT's)
+            tune_block(e, k);
             if (e->bpm && !bpm_hold) bpm_e = sc_bpm_energy(e->bpm_hp, xb, k);
             if (sc_ramp_done(&e->ext) && e->ext.target == SC_Q15_ONE)   // at unity: as it was, bit for bit
                 for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], xb[i], &e->dry_clips);

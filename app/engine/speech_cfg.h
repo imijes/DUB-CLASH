@@ -29,5 +29,6 @@ enum { SC_CALL_NONE = 0,
        SC_CALL_READY,            // the clash page entered (SEQ): "READY PLAYER ONE", then the air horn (engine.c's cues)
        SC_CALL_CHOP_THROW,       // the CHOP THROW combo
        SC_CALL_SIREN_CHOP,       // the SIREN CHOP combo
+       SC_CALL_COUGH,            // the smoke-out: as the bong hit ends ("COUGH, COUGH"); the next callout waits for it
        SC_CALL_N };
 #endif

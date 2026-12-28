@@ -2,12 +2,14 @@
 // Host-simulator checks for app/engine and app/midi (built and run by tests/run_tests.sh).
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "../engine/clock.h"
 #include "../engine/evq.h"
 #include "../engine/voice_bus.h"
 #include "../engine/cpu2.h"
 #include "../engine/engine.h"
 #include "../engine/backspin_pcm.h"
+#include "../engine/bong_pcm.h"
 #include "../engine/btin_feed.h"
 #include "../engine/asrc_fir.h"
 #include "../engine/gesture.h"
@@ -908,7 +910,7 @@ static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 
         {
             static const int8_t ramp8[64] = { 0, 40, 80, 120, 80, 40, 0, -40, -80, -120, -80, -40 };
             m = 0; hp = 0;
-            sc_sfx_sample(&s, SC_BACKSPIN_PCM, SC_BACKSPIN_LEN, SC_BACKSPIN_RATE);
+            sc_sfx_sample_adpcm(&s, SC_BACKSPIN_ADPCM, SC_BACKSPIN_LEN, SC_BACKSPIN_RATE);
             while (!sc_sfx_quiet(&s) && m + SC_BLOCK <= 120000u) {
                 memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK);
                 for (unsigned i = 0; i < SC_BLOCK; i++) { int a = acc[i] < 0 ? -acc[i] : acc[i]; if (a > hp) hp = a; }
@@ -917,6 +919,18 @@ static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 
             const uint32_t want = (uint32_t)((uint64_t)(SC_BACKSPIN_LEN - 1u) * 44100u / SC_BACKSPIN_RATE);
             CHECK("sfx: the backspin sample plays its 0.755 s at the engine's rate, <= -17 dBFS",
                   sc_sfx_quiet(&s) && s.shots == 1u && m + SC_BLOCK >= want && m <= want + SC_BLOCK && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 2);
+            {   /* adpcm.h decodes both samples as the baker's own decode did (its SUM); the bong at its full length */
+                const struct { const uint8_t *z; uint32_t len, sum; } A[2] = {
+                    { SC_BACKSPIN_ADPCM, SC_BACKSPIN_LEN, SC_BACKSPIN_SUM }, { SC_BONG_ADPCM, SC_BONG_LEN, SC_BONG_SUM } };
+                int ok = 1;
+                for (unsigned j = 0; j < 2u; j++) {
+                    sc_adpcm d = { 0, 0 };
+                    uint32_t sum = 0;
+                    for (uint32_t k = 0; k < A[j].len; k++) sum += (uint32_t)sc_adpcm_step(&d, sc_adpcm_code(A[j].z, k));
+                    ok &= sum == A[j].sum;
+                }
+                CHECK("sfx: adpcm.h decodes the baked one-shots exactly as baked (backspin, bong)", ok);
+            }
             sc_sfx_sample(&s, ramp8, 64, 1000u);   /* (a long one at 1 kHz: a stop ends it) */
             memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK); sc_sfx_stop(&s);
             for (int b = 0; b < 8 && !sc_sfx_quiet(&s); b++) { memset(acc, 0, sizeof acc); sc_sfx_render(&s, acc, SC_BLOCK); }
@@ -1769,6 +1783,8 @@ static void test_smoke(void)   // the smoke-out's engine half (SC_CLASH_SMOKE): 
     sc_event s1 = { 0, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 1, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &s1); tune_run(&e, out, 40, 0);
     CHECK("smoke: the music faded out, the bong hit playing (4.26 s of it)", e.smk_duck && e.co_dry_duck.target == 0
           && !sc_sfx_quiet(&e.sfx) && e.sfx.slen == SC_SMOKE_BONG_MS * 8u);   /* (8 kHz) */
+    sc_event s2 = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 2, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &s2); tune_run(&e, out, 4, 0);
+    CHECK("smoke: the bong over, the cough (unbaked here: nothing said, nothing held)", !e.smk_say && e.smk_duck && sc_speech_quiet(&e.speech));
     tune_run(&e, out, 4300u * 44100u / 1000u / SC_BLOCK, 0);
     CHECK("smoke: the bong over, the music still out", sc_sfx_quiet(&e.sfx) && e.co_dry_duck.target == 0 && sc_ramp_done(&e.co_dry_duck));
     sc_event s0 = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_SMOKE, 0, SC_TRACK_GLOBAL }; sc_evq_push(&r.in, &s0); tune_run(&e, out, SC_SMOKE_FADE_UP / SC_BLOCK + 8u, 0);
@@ -1875,6 +1891,35 @@ static void test_live_bt(void)   // hw 2026-12-21: a paused phone's silent frame
           && e.live_muted == 1 && act == 1);
 }
 
+static void usb_tune_run(sc_engine *e, int16_t *out, const int16_t *src, uint32_t blocks, int feed)
+{
+    for (uint32_t i = 0; i < blocks; i++) { sc_usbroute_block(&e->usbr, SC_BLOCK); sc_engine_usb_block(e, feed ? src : 0); sc_engine_render(e, out, SC_BLOCK); }
+}
+static void test_tune_usb(void)   // Clash mode: the USB stream under the Bluetooth stream's tune rules (no BT attached)
+{
+    static sc_midi_router r; static sc_engine e; static int16_t src[SC_BLOCK]; int16_t out[SC_BLOCK];
+    for (uint32_t i = 0; i < SC_BLOCK; i++) src[i] = (int16_t)(i & 1u ? 8000 : -8000);
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); e.clash.cfg.chain = 1;
+    sc_engine_usb_in(&e, 1); sc_usbroute_want(&e.usbr, 1);
+    usb_tune_run(&e, out, src, 1000, 1);   // the route open, ~0.7 s clean
+    CHECK("usb tune: no clash: NONE, USB the source", e.tune == SC_TUNE_NONE && e.st_usb && sc_engine_source(&e) == SC_SRC_USB);
+    CC10X(SC_CC_CLASH_START, 127); usb_tune_run(&e, out, src, 1, 1);
+    CHECK("usb tune: GO with USB running clean: it is the tune", e.tune == SC_TUNE_BT);
+    while (e.clash.state != SC_CLASH_PLAYING) usb_tune_run(&e, out, src, 1, 1);
+    usb_tune_run(&e, out, src, 100, 1);
+    for (int i = 0; i < 2000 && e.tune == SC_TUNE_BT; i++) usb_tune_run(&e, out, src, 1, 0);
+    CHECK("usb tune: no frames past the grace: DROP, the round runs on", e.tune == SC_TUNE_DROP && e.tune_falls == 1
+          && e.st_dry >= SC_TUNE_GRACE(44100u) && e.st_dry < SC_TUNE_GRACE(44100u) + SC_BLOCK && e.clash.state == SC_CLASH_PLAYING);
+    usb_tune_run(&e, out, src, 700, 1);
+    CHECK("usb tune: back clean: held silent till the bar (not the source)", e.tune == SC_TUNE_DROP && e.tune_pending == 2
+          && sc_engine_source(&e) == SC_SRC_SYNTH);
+    for (int i = 0; i < 6000 && e.tune != SC_TUNE_BT; i++) usb_tune_run(&e, out, src, 1, 1);
+    CHECK("usb tune: on the bar line it fades back in", e.tune == SC_TUNE_BT && e.tune_backs == 1 && e.clock.tick % SC_CLASH_BAR < 2u
+          && e.usbr.in.target == SC_USBR_LEVEL && sc_ramp_gain(&e.usbr.in) < SC_USBR_LEVEL && sc_engine_source(&e) == SC_SRC_USB);
+    usb_tune_run(&e, out, src, 200, 1);
+    CHECK("usb tune: open again (ramped)", sc_ramp_gain(&e.usbr.in) == SC_USBR_LEVEL);
+}
 static void test_tune(void)   // Clash mode: the Bluetooth stream as the volley's tune; a dropout held silent, faded back
 {
     static sc_midi_router r; static sc_engine e; static int16_t ring[2 * 4096]; static sc_btin b; int16_t out[SC_BLOCK];
@@ -3247,7 +3292,7 @@ static void test_fx_c2(void)
 // the Clash stage's art: the cast stepped one character at a time (as app.c staggers them), each step drawn in bands
 // of at most SC_ART_REDRAW_PX, and the screen is what a full repaint gives. Player1 plays Attack1 and the MC its
 // attack (layered over their neighbours), the others their idles. Clips not baked are manifest entries only.
-static uint8_t t_slots[SC_HOME_CLIP_MAX];   // the cast's slots (app.c: HOME's clip buffer), loaded as app.c stage_load
+static uint8_t t_slots[SC_HOME_CLIP_BUF];   // the cast's slots (app.c: HOME's clip buffer), loaded as app.c stage_load
 static uint16_t t_key[SC_ART_CHARS];
 static uint32_t t_load(const uint8_t f[SC_ART_CHARS]) { return sc_art_stage_load(t_slots, t_key, f); }
 static void t_load1(uint32_t frame)          // frame's character on it, the others on their idles' first
@@ -3340,8 +3385,10 @@ static void test_art(void)
                  == &SC_ART_CLIP[SC_ART_IDLE[c->chr]];
         baked += c->baked;
     }
-    clips &= SC_ART_CLIP[SC_ART_PLAYER1_ATTACK1].baked && SC_ART_CLIP[SC_ART_PLAYER1_WALK].baked && !SC_ART_CLIP[SC_ART_MC_ATTACK].baked;
-    for (i = 0; i < SC_ART_PLAYER1; i++) clips &= !SC_ART_CLIP[SC_ART_IDLE[i] + 1u].baked;   // the new NPCs: no attacks yet
+    clips &= SC_ART_CLIP[SC_ART_PLAYER1_ATTACK1].baked && SC_ART_CLIP[SC_ART_PLAYER1_WALK].baked;
+    for (i = 0; i < SC_ART_PLAYER1; i++)       // each NPC: its ATTACK1 and ATTACK2 the clips after its idle (app.c)
+        clips &= SC_ART_CLIP[SC_ART_IDLE[i] + 1u].baked && SC_ART_CLIP[SC_ART_IDLE[i] + 1u].chr == i
+                 && SC_ART_CLIP[SC_ART_IDLE[i] + 2u].baked && SC_ART_CLIP[SC_ART_IDLE[i] + 2u].chr == i;
     for (i = 0; i < SC_ART_CHARS; i++) {       // each character's idle box; no idle touches the player's
         const sc_art_clip *c = &SC_ART_CLIP[SC_ART_IDLE[i]];
         clips &= c->baked && c->chr == i;
@@ -3384,7 +3431,7 @@ static void test_art_cam(void)
     int same = 1, inworld = 1, fits = 1, seq = 1, grain = 0, off = 1;
     uint32_t i, j, k, e, t, n8 = 0, n16 = 0, frames = 0;
     for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0), sc.keep[i] = 16;
-    sc.dim = 0, sc.p1_dx = 0, sc.nfx = 0;
+    sc.dim = 0, sc.flash = 0, sc.p1_dx = 0, sc.hit_dx = 0, sc.hit_who = 0, sc.nfx = 0;
     t_load(sc.frame);
     for (k = 0; k < 2u + SC_ART_PLAYER1; k++) {   // each shot: its integer path = the sampler, band by band
         sc_art_view v = sc_art_shot(k, 0);
@@ -3546,12 +3593,13 @@ static void test_art_cam(void)
     }
     {                                             // Player1's combo zoom: tiers, its 2x shot, an attack step's bands there
         sc_art_view v = sc_art_shot(SC_ART_SHOT_P1, 0);
-        sc_art_rect cb = sc_art_combo_box(), win;
+        sc_art_rect cb = sc_art_body_box(SC_ART_PLAYER1), win;   // its trick's: its full body (idle + ATTACK1)
         sc_art_cam c = {0};
-        uint32_t clip, pos, bands = 0, ok = sc_art_view_shift(v) == -1 && v.step == sc_art_zoom_step();   // the close-up's ~1.5x (sampled)
+        uint32_t clip, pos, bands = 0, ok = sc_art_view_shift(v) == -1 && v.step >= sc_art_zoom_step() && v.step < 65536;   // up to ~1.5x (sampled)
         win.x0 = (int32_t)(v.x16 >> 16), win.y0 = (int32_t)(v.y16 >> 16);
-        win.x1 = win.x0 + sc_art_win_w(), win.y1 = win.y0 + sc_art_win_h();
-        ok &= win.x0 <= cb.x0 && win.x1 >= cb.x1 && win.y0 >= SC_ART_TOP && win.y1 <= (int32_t)SC_ART_HUD_Y;   // all its swing across
+        win.x1 = win.x0 + (int32_t)((240 * (int64_t)v.step) >> 16), win.y1 = win.y0 + (int32_t)((SC_ART_STAGE_H * (int64_t)v.step) >> 16);
+        ok &= win.x0 <= cb.x0 && win.x1 + 1 >= (cb.x1 < 240 ? cb.x1 : 240) && win.y0 >= SC_ART_TOP && win.y1 <= (int32_t)SC_ART_HUD_Y
+              && win.y1 + 1 >= (cb.y1 < (int32_t)SC_ART_HUD_Y ? cb.y1 : (int32_t)SC_ART_HUD_Y);   // its full body (to the world's edge)
         ok &= sc_art_combo_tier(0, 1) == 0 && sc_art_combo_tier(1, 1) == 1 && sc_art_combo_tier(2, 1) == 2
               && sc_art_combo_tier(3, 1) == 3 && sc_art_combo_tier(9, 1) == 3;                      // no bank: 1 / 2 / 3
         ok &= sc_art_combo_tier(2, 3) == 0 && sc_art_combo_tier(3, 3) == 1 && sc_art_combo_tier(4, 3) == 2
@@ -3560,7 +3608,7 @@ static void test_art_cam(void)
         ok &= sc_art_cam_want(&c, 2u + SC_ART_SELECTOR, 0) == SC_ART_SHOT_KO + SC_ART_SELECTOR;   // side B: on the NPC dubbing
         c.fade = 1;
         ok &= sc_art_cam_want(&c, 0, SC_ART_HOLD_P1) == SC_ART_SHOT_KO;                              // a knock-out first
-        for (clip = SC_ART_PLAYER1_IDLE; clip <= SC_ART_PLAYER1_ATTACK3; clip++) {
+        for (clip = SC_ART_PLAYER1_IDLE; clip <= SC_ART_PLAYER1_ATTACK1; clip++) {   // (its trick's clips: the combos are wide)
             const sc_art_clip *cl = &SC_ART_CLIP[clip];
             if (cl->seq == 65535u) continue;      // not baked
             for (pos = 0; pos < cl->frame_count; pos++) {
@@ -3578,6 +3626,123 @@ static void test_art_cam(void)
                (int)win.x0, (int)win.x1, (int)win.y0, (int)win.y1, (int)cb.x0, (int)cb.x1, (int)cb.y0, (int)cb.y1, (unsigned)bands);
         CHECK("art combo: tiers 1/2/3 (no bank), 3/4/5 (bank); 2x integer shot on Player1; steps <= 7 bands of <= SC_ART_REDRAW_PX",
               ok && bands <= 7u);
+    }
+    {   // the stage camera's rules (art.h sc_art_cam_rule): wide by default, a trick's full-body zoom, a combo's override,
+        // the zoom cooldown; the body shots; a move reversed mid-way (no jump); a knock-out held off by a trick
+        sc_art_trick z = {0, 0, 0, 0};
+        sc_art_cam c = {0};
+        sc_art_view v0, v1;
+        uint32_t i, ok = sc_art_cam_rule(&z, -1, 0, 1000) == SC_ART_HOLD_NONE && !z.on;          // nothing: wide
+        ok &= sc_art_cam_want(&c, 0, SC_ART_HOLD_NONE) == SC_ART_SHOT_WIDE && sc_art_cam_want(&c, 0, SC_ART_HOLD_WIDE) == SC_ART_SHOT_WIDE;
+        ok &= sc_art_cam_rule(&z, SC_ART_SELECTOR, 0, 1000) == SC_ART_HOLD_BODY + SC_ART_SELECTOR && z.on;   // a trick: on it
+        ok &= sc_art_cam_want(&c, 0, SC_ART_HOLD_BODY + SC_ART_SELECTOR) == SC_ART_SHOT_KO + SC_ART_SELECTOR;
+        ok &= sc_art_cam_rule(&z, SC_ART_SELECTOR, 0, 1500) == SC_ART_HOLD_BODY + SC_ART_SELECTOR;   // its next: kept in
+        ok &= sc_art_cam_rule(&z, SC_ART_SELECTOR, 1, 1600) == SC_ART_HOLD_WIDE && !z.on;          // a combo: wide at once
+        ok &= sc_art_cam_rule(&z, SC_ART_SELECTOR, 0, 1700) == SC_ART_HOLD_NONE && !z.on;          // cooling: played wide
+        ok &= sc_art_trick_cool(&z, 1599u + SC_ART_ZOOM_COOL_MS) && !sc_art_trick_cool(&z, 1600u + SC_ART_ZOOM_COOL_MS);
+        ok &= sc_art_cam_rule(&z, SC_ART_PLAYER1, 0, 1600u + SC_ART_ZOOM_COOL_MS) == SC_ART_HOLD_BODY + SC_ART_PLAYER1;   // then in
+        ok &= sc_art_cam_rule(&z, SC_ART_SPEAKER, 0, 4000) == SC_ART_HOLD_NONE && !z.on;          // another's: out, cooling
+        ok &= SC_ART_ZOOM_COOL_MS > SC_ART_CAM_MS;                                                  // (the zoom out done first)
+        for (i = 0; i < SC_ART_CHARS; i++) {      // each body shot: zoomed (up to the close-ups'), its full body in it, in the world
+            const sc_art_view v = sc_art_shot(SC_ART_SHOT_KO + i, 0);
+            const sc_art_rect b = sc_art_body_box(i);
+            const int32_t x0 = v.x16 >> 16, y0 = v.y16 >> 16, x1 = (v.x16 + 240 * v.step) >> 16, y1 = (v.y16 + SC_ART_STAGE_H * v.step) >> 16;
+            ok &= v.step < 65536 && v.step >= sc_art_zoom_step() && x0 >= 0 && x1 <= 240 && y0 >= SC_ART_TOP && y1 <= (int32_t)SC_ART_HUD_Y;
+            ok &= x0 <= (b.x0 > 0 ? b.x0 : 0) && x1 + 1 >= (b.x1 < 240 ? b.x1 : 240) && y0 <= b.y0 && y1 + 1 >= (b.y1 < (int32_t)SC_ART_HUD_Y ? b.y1 : (int32_t)SC_ART_HUD_Y);
+            printf("   art body shot %u: %.2fx, window x %d..%d y %d..%d on x %d..%d y %d..%d\n", (unsigned)i, 65536.0 / v.step,
+                   (int)x0, (int)x1, (int)y0, (int)y1, (int)b.x0, (int)b.x1, (int)b.y0, (int)b.y1);
+        }
+        memset(&c, 0, sizeof c);                  // a zoom in cut short by a combo: reversed from the view it is at
+        ok &= sc_art_cam_tick(&c, 0, 0, SC_ART_HOLD_BODY + SC_ART_SPEAKER, 1000) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_KO + SC_ART_SPEAKER;
+        sc_art_cam_tick(&c, 0, 0, SC_ART_HOLD_BODY + SC_ART_SPEAKER, 1200);
+        v0 = sc_art_cam_view(&c);
+        ok &= sc_art_cam_tick(&c, 0, 0, SC_ART_HOLD_WIDE, 1200) == SC_ART_CAM_FRAME && c.to == SC_ART_SHOT_WIDE && c.from == SC_ART_SHOT_KO + SC_ART_SPEAKER;
+        v1 = sc_art_cam_view(&c);
+        ok &= abs(v1.step - v0.step) < 1024 && abs(v1.x16 - v0.x16) < (2 << 16) && abs(v1.y16 - v0.y16) < (2 << 16);
+        for (i = 1220; c.from != c.to && i < 3000; i += 20) sc_art_cam_tick(&c, 0, 0, SC_ART_HOLD_WIDE, i);
+        ok &= c.to == SC_ART_SHOT_WIDE && i <= 1200u + 220u;  // (back in the 200 ms it had gone in, not a whole move)
+        memset(&c, 0, sizeof c);                  // a knock-out waits for a trick's zoom, not for the winner's close-up
+        ok &= sc_art_cam_tick(&c, 0, 1, SC_ART_HOLD_BODY + SC_ART_PLAYER1, 1000) == SC_ART_CAM_FRAME && c.fade == 0u;
+        memset(&c, 0, sizeof c);
+        sc_art_cam_tick(&c, 0, 1, SC_ART_HOLD_FACE + SC_ART_PLAYER1, 1000);
+        ok &= c.fade == 1u;
+        CHECK("art cam rules: wide default, a trick's body zoom (kept for its next), a combo wide at once, the cooldown, a reversal with no jump", ok);
+    }
+    {   // the backpack layer (clash_art.h SC_ART_LAYER): in each frame's own box; on Player1 and TUBBY-BOT, off for ARK-201, PROF-VOX
+        uint32_t f, n = 0, ok = SC_ART_LAYER[SC_ART_PLAYER1].w > 0 && SC_ART_LAYER[SC_ART_SPEAKER].w > 0
+                               && SC_ART_LAYER[SC_ART_SELECTOR].w == 0 && SC_ART_LAYER[SC_ART_MC].w == 0;
+        for (f = 0; f < SC_ART_FRAMES; f++) {
+            const sc_art_lay l = sc_art_lay_of(f);
+            const sc_art_frame a = sc_art_frame_at(f);
+            if (!l.px) continue;
+            n++;
+            ok &= l.x + l.w <= a.w && l.y + l.h <= a.h && (sc_art_frame_chr(f) == SC_ART_PLAYER1 || sc_art_frame_chr(f) == SC_ART_SPEAKER);
+        }
+        printf("   art layer: %u frames over a layer, %u B of layer pixels\n", (unsigned)n, (unsigned)sizeof SC_ART_LPX);
+        CHECK("art layer: only the opted-in characters, each frame's layer inside its box", ok && n > 0u);
+    }
+    {   // Player1's trick's sound waves: at 1x (as drawn) clear of the HUD and the header; at 1.7x a flag, not a failure
+        const sc_art_rect o = sc_art_idle_box(SC_ART_PLAYER1);
+        uint32_t k, ok = 1, clip17 = 0;
+        for (k = 0; k < 2u; k++) {
+            int32_t x, y;
+            sc_art_p1_pulse_at(o, k, &x, &y);
+            const sc_art_rect r1 = sc_art_pulse_box_d(o.x0 + 12, y, -1, 256u), r17 = sc_art_pulse_box_d(o.x0 + 12, y, -1, 435u);   // (aimed left, at the NPC)
+            ok &= r1.y0 >= SC_ART_TOP && r1.y1 <= (int32_t)SC_ART_HUD_Y;
+            clip17 |= (uint32_t)(r17.y0 < SC_ART_TOP) | (uint32_t)(r17.y1 > (int32_t)SC_ART_HUD_Y) << 1 | (uint32_t)(r17.x0 < 0) << 2;
+            printf("   art P1 pulse tap %u: 1x rows %d..%d cols %d..%d; 1.7x rows %d..%d cols %d..%d\n", (unsigned)k,
+                   (int)r1.y0, (int)r1.y1, (int)r1.x0, (int)r1.x1, (int)r17.y0, (int)r17.y1, (int)r17.x0, (int)r17.x1);
+        }
+        if (clip17) printf("   FLAG art P1 pulse at 1.7x: %s%s%s\n", clip17 & 1u ? "over the header " : "",
+                           clip17 & 2u ? "into the HUD " : "", clip17 & 4u ? "off the left edge" : "");
+        CHECK("art P1 pulse: its rings at 1x clear of the header and the HUD", ok);
+    }
+    {   // the pulses aimed (sc_art_pulse_box_d: mirrored to the left), kept inside the shot's rows (sc_art_pulse_fit), the
+        // flash accent (fx_draw.h: every other frame white-hot); Player1's in its trick's zoom: all seen; at 1.7x: trimmed
+        const sc_art_rect o = sc_art_idle_box(SC_ART_PLAYER1);
+        const sc_art_view vp = sc_art_shot(SC_ART_SHOT_P1, 0);
+        sc_art_view v17 = vp;
+        int32_t x, y, y0, trim = 0, ok = 1;
+        uint32_t k, lit0 = 0, hot1 = 0, n1 = 0;
+        sc_fx_ctx c0 = {SC_FX_PULSE, 0, {0}}, c1 = {SC_FX_PULSE, 1, {0}};
+        const sc_art_rect r = sc_art_pulse_box_d(100, 100, 1, 256u), l = sc_art_pulse_box_d(100, 100, -1, 256u);
+        ok &= r.x0 + l.x1 == 200 && r.x1 + l.x0 == 200 && r.y0 == l.y0 && r.y1 == l.y1;   // left: the right one mirrored
+        for (k = 0; k < 2u; k++) {
+            sc_art_p1_pulse_at(o, k, &x, &y);
+            x = o.x0 + 12;                        // (aimed left at the NPC: from its front)
+            y0 = y;
+            ok &= sc_art_pulse_fit(x, &y, -1, vp) == 0;
+            {
+                const sc_art_rect b = sc_art_pulse_box_d(x, y, -1, 256u);
+                ok &= b.y0 >= (vp.y16 >> 16) && b.y1 <= ((vp.y16 + SC_ART_STAGE_H * vp.step) >> 16);
+            }
+            printf("   art P1 pulse tap %u in its zoom: row %d -> %d (moved %d)\n", (unsigned)k, (int)y0, (int)y, (int)(y - y0));
+        }
+        v17.step = 65536 * 10 / 17;               // a 1.7x shot: its window shorter than the rings' path
+        v17.y16 = (((int32_t)SC_ART_HUD_Y << 16) - SC_ART_STAGE_H * v17.step);
+        sc_art_p1_pulse_at(o, 1, &x, &y);
+        trim = sc_art_pulse_fit(o.x0 + 12, &y, -1, v17);
+        printf("   art P1 pulse at a 1.7x shot: %d rows trimmed (rings %d tall, window %d)\n", (int)trim,
+               (int)(sc_art_pulse_box_d(0, 100, -1, 256u).y1 - sc_art_pulse_box_d(0, 100, -1, 256u).y0), (int)((SC_ART_STAGE_H * v17.step) >> 16));
+        for (y = 0; y < 100; y++)
+            for (x = 0; x < 54; x++) {
+                const uint32_t a0 = sc_fx_px(&c0, x, y), a1 = sc_fx_px(&c1, x, y);
+                lit0 += a0 != 0u;
+                if (a1) n1++, hot1 += a1 == FXC_W || a1 == FXC_Y;
+            }
+        ok &= lit0 > 0u && n1 > 0u && hot1 == n1;   // the flash frame: all white / yellow
+        CHECK("art pulse: aimed (mirrored), inside its shot's rows (trimmed only past ~1.5x), every other frame white-hot", ok && trim > 0);
+    }
+    {   // a trick's zoom on the 2/3-scale stage (one NPC on it: Q8 171 about its feet): ~1.5x (the close-ups' cap)
+        uint32_t i, ok = 1;
+        for (i = 0; i < SC_ART_PLAYER1; i++) {
+            sc_art_cs[i] = 171;
+            const sc_art_view v = sc_art_shot(SC_ART_SHOT_KO + i, 0);
+            printf("   art body shot %u at 2/3: %.2fx\n", (unsigned)i, 65536.0 / v.step);
+            ok &= 65536 * 100 / v.step >= 145;
+            sc_art_cs[i] = 0;
+        }
+        CHECK("art body shots at the stage's 2/3: ~1.5x", ok);
     }
     CHECK("art cam: the KO dither keeps about half at 8, its grain finer than a 2x pixel", n8 * 10u > n16 * 4u && n8 * 10u < n16 * 6u && grain > 50);
 }
@@ -4252,7 +4417,7 @@ int main(void)
     test_guard(); test_siren(); test_siren_shots(); test_siren_sync(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_tune_usb(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck();
     test_preamp();
     test_echo();
     test_reverb();

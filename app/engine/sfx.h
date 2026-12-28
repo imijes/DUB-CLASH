@@ -11,6 +11,7 @@
 #ifndef SC_SFX_H
 #define SC_SFX_H
 #include <stdint.h>
+#include "adpcm.h"
 #include "ramp.h"
 #include "osc.h"
 #define SC_SFX_PEAK     4600      // -17 dBFS
@@ -33,10 +34,15 @@ typedef struct {
     const sc_sfx_preset *p;
     uint8_t  step, wave, stopping;
     uint32_t hits;
-    // the one-shot sample voice (sc_sfx_sample: the pull-up's backspin), beside the synth: 8-bit PCM read from flash,
-    // linear interpolation, 16.16 position; its own ramp (stop: faded); none: smp 0
-    const int8_t *smp;
+    // the one-shot sample voice (sc_sfx_sample: the pull-up's backspin, the bong), beside the synth: 8-bit PCM or 4-bit
+    // IMA ADPCM (adpcm.h; decoded as it plays, forward only) read from flash, linear interpolation, 16.16 position; its
+    // own ramp (stop: faded); none: smp 0
+    const void *smp;
     uint32_t spos, sinc, slen;           // position and step (16.16), length (samples)
+    sc_adpcm sdec;                       // ADPCM: the decoder; the two samples either side of the position (sdk: sb's)
+    int32_t  sa, sb;
+    uint32_t sdk;
+    uint8_t  sfmt;                       // 0 8-bit PCM, 1 ADPCM
     sc_ramp  senv;
     uint8_t  sstop;
     uint32_t shots;
@@ -48,5 +54,6 @@ void sc_sfx_silence(sc_sfx *s);                  // panic: off at gain 0, now
 void sc_sfx_set_level(sc_sfx *s, int16_t q15);
 int  sc_sfx_quiet(const sc_sfx *s);
 void sc_sfx_sample(sc_sfx *s, const int8_t *pcm, uint32_t len, uint32_t hz);   // a sample one-shot, from its start
+void sc_sfx_sample_adpcm(sc_sfx *s, const uint8_t *z, uint32_t len, uint32_t hz);   // ...4-bit IMA ADPCM (len: samples)
 void sc_sfx_render(sc_sfx *s, int32_t *acc, uint32_t n);   // adds into acc (32-bit): the synth, then the sample
 #endif

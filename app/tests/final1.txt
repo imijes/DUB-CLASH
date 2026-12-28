@@ -10,10 +10,13 @@ wait 30
 tap SEQ
 wait 630
 tap PLAY
-wait 103000
+wait 105000
 expect sc_clash 5
 expect sc_final 49
 expect sc_stage_shot 9
+# (Player1 walked to centre stage, turned around, standing facing out: HOME's STANDING)
+expect p1_cdx -71
+expect sc_stage_clip_p1 14
 shot final-face.png
 wait 12000
 expect sc_final 0
@@ -30,3 +33,4 @@ expect sc_final 0
 expect sc_stage_shot 0
 expect sc_stage_ko 0
 expect sc_stage_walk >0
+expect p1_cdx 0

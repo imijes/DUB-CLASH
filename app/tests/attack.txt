@@ -32,10 +32,10 @@ midi B9 14 7F
 wait 30
 midi B9 14 00
 wait 32000
-# side A wins the round on points: Player1 attacks (for now HOME's TURNAROUND: 5 frames, 200 ms each), the camera wide though side B is up next
+# side A wins the round on points: Player1 attacks (a combo at random: ATTACK2..4, 7 frames, 120 ms each), the camera wide though side B is up next
 expect sc_clash_wins0 1
 wait 300
-expect sc_stage_clip_p1 8
+expect sc_stage_clip_p1 >8
 expect sc_stage_shot 0
 expect sc_stage_ko 0
 wait 800
@@ -45,18 +45,20 @@ expect sc_stage_clip_p1 6
 # then the knock-out: the camera on the Speaker, its fade, then side B's shot on its NPC dubbing
 wait 1500
 expect sc_stage_ko 1
-# side B's round (armed a bar after the verdict): its NPC (the MC: the crew standing in turn) would attack on each of its
-# tricks: off for now (app.c STAGE_NPC_ATTACKS 0: the new NPCs have no attack art yet), it stays on its idle
+# side B's round (armed a bar after the verdict): its NPC (the MC: the crew standing in turn) attacks on each of its
+# tricks: a single its ATTACK1 (the FM-1 up to its waist, tapped; sound waves pumping out of its speaker stack, in its
+# close-up), a combo its ATTACK2 (wide)
 expect sc_battler 2
-# its first trick (heard, scored for side B, a popup): the camera on it, its idle on
+# its first trick (heard, scored for side B, a popup): the camera on it, its ATTACK1 (clip 5)
 wait 500
 expect sc_clash 2
 expect sc_stage_shot 4
 expect sc_stage_sway 0
 expect sc_npc_hits 1
-expect sc_stage_clip_mc 4
+expect sc_stage_clip_mc 5
 shot attack-mc.png
-wait 1500
+wait 2000
+expect npc_atk_fx >0
 expect sc_stage_clip_mc 4
 expect sc_drops 0
 expect sc_dry_clips 0

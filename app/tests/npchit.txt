@@ -1,0 +1,20 @@
+# A combo's throw landing on Player1 (app.c npc_hit_turn, p1_hit_at): its hit spark, Player1 flashing white and knocked
+# back away from the NPC (stumbling), eased home; the camera wide till it has (PROF-VOX's bass drop, round 2's side B,
+# the match of final1.txt). Its combo cancels the zoom on its trick under way (art.h sc_art_cam_rule: reversed mid-move)
+wait 600
+approach off
+judge 1
+midi B9 76 00
+wait 30
+tap SEQ
+wait 630
+tap PLAY
+wait 46400
+expect npc_hit_fx >0
+expect p1_hit_dx >100
+expect sc_stage_shot 0
+shot npchit.png
+wait 300
+expect p1_hit_dx >12
+wait 700
+expect p1_hit_dx 0

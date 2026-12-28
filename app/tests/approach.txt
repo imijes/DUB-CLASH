@@ -1,5 +1,5 @@
 # CLASH's walk-up (app.c approach_*): the page entered, the sound system heard from afar: the EQ's BASS, MIDS and TOPS
-# ducked to 14 (about -32 dB; SUB as set: the kick's sub alone) on the engine only; Player1's walk-in 2 s late, the
+# ducked to 14 (about -32 dB; SUB as set: the kick's sub alone) on the engine only; Player1's walk-in ~4 s late (the venue's focal point first), the
 # cut held as it walks and at the setup (5 s after it is in place), the whole mix back once the match starts (PLAY GO)
 # or the page is left (HOME). approach: 1 walking / 2 in place, * 1000 + the engine's BASS (CC scale).
 # sc_eq_lvl: the engine's SUB + BASS x 100000 (Q14: 16384 unity, 424 at 14)
@@ -14,7 +14,7 @@ expect sc_eq_lvl 42416384
 expect setup 0
 # (the knobs keep theirs: nothing to SAVE)
 expect dirty 0
-wait 1500
+wait 3650
 expect sc_stage_walk 131
 expect approach 1014
 shot approach-far.png
@@ -43,7 +43,7 @@ expect approach 64
 expect sc_eq_lvl 1638416384
 # back in: cut again, held to the setup; PLAY GO: the whole mix back as the match starts
 tap SEQ
-wait 9000
+wait 11150
 expect setup 1
 expect approach 2014
 wait 1500
@@ -52,8 +52,8 @@ tap PLAY
 wait 30
 expect count 0
 expect approach 2014
-# (120 BPM: a beat 500 ms; round 1 3.5 s on) 3 ...
-wait 2170
+# (120 BPM: a beat 500 ms; round 1 3 s on, its bar line) 3 ...
+wait 1670
 expect count 33
 expect approach 2014
 # ... 2 ...
@@ -98,7 +98,7 @@ turn K2 -4
 wait 30
 expect sc_eq_lvl 508716384
 tap SEQ
-wait 5000
+wait 7200
 expect approach 2014
 expect sc_eq_lvl 42416384
 tap SEQ

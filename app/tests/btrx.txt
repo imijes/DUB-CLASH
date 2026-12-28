@@ -167,11 +167,11 @@ btrx 1 1
 wait 200
 expect bt_next_sent 1
 expect bt_ops 9
-# the clash page's ARP: the same re-pull, sent with the link up
+# the clash page between matches (its ARP now ARP mode's): CC 119, the same re-pull, sent with the link up
 tap SEQ
 wait 30
 expect sc_page 1
-tap ARP
+midi B9 77 7F
 wait 30
 expect sc_handoff_req 4
 expect bt_next_sent 2

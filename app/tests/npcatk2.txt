@@ -1,0 +1,20 @@
+# ARK-201's combo in ARP (npcatk.txt's): its ATTACK1 all the same (ARP: no ATTACK2), its speakers pumping
+wait 600
+pbank unlock 0
+pbank unlock 1
+pbank unlock 2
+tap ARP
+wait 400
+turn SELECT 1
+wait 500
+usb_play usbtone.wav
+tap PLAY
+wait 600
+expect sc_battler 1
+wait 4300
+expect sc_stage_shot 3
+expect npc_clip 1
+expect npc_combo 0
+wait 300
+expect sc_fx_on >0
+shot npcatk2-combo-tap.png

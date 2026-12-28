@@ -28,10 +28,10 @@
 #include "usbroute.h"
 #include "tubby.h"
 #define SC_DUB_RETURN_Q15 16384   // dub return at -6 dB on the bus: headroom for feedback build-up
-// Clash mode's tune (chain on, a clash running): NONE no Bluetooth stream seen (the round runs on the clock, the
-// player's own sound only); BT the Bluetooth stream is the volley's tune; DROP the stream paused, dropped or starved
-// past SC_TUNE_GRACE: held silent (the round runs on) until it has run SC_TUNE_RECOVER clean, then faded back in
-// on the next bar line
+// Clash mode's tune (chain on, a clash running), the source's stream's (USB's while it is live, else Bluetooth's: the
+// same rules for both): NONE no stream seen (the round runs on the clock, the player's own sound only); BT the stream
+// is the volley's tune; DROP the stream dropped or starved past SC_TUNE_GRACE: held silent (the round runs on) until
+// it has run SC_TUNE_RECOVER clean, then faded back in on the next bar line
 enum { SC_TUNE_NONE, SC_TUNE_BT, SC_TUNE_DROP };
 #define SC_TUNE_GRACE(rate)   ((rate) / 4u)   // 250 ms starved: dropped
 #define SC_TUNE_RECOVER(rate) ((rate) / 2u)   // 500 ms clean: hand back
@@ -65,6 +65,7 @@ typedef struct {
     uint8_t  call_vol;            // ...their volume, 0..SC_CALL_VOL_MAX (GLO GLOBAL CALLOUT VOLUME)
     sc_ramp  co_vol;              // ...as a gain, ramped (no click as it turns)
     uint8_t  smk_duck;            // the smoke-out (SC_CLASH_SMOKE): the dry music faded out
+    uint8_t  smk_say;             // ...its cough said (arg 2, the bong over): the next callout waits for its end
     sc_tubby tubby;               // TUBBY DROP (tubby.h): SC_CLASH_TUBBY's gate, its hold and the snapshot put back
     sc_phaser phaser;             // Stage C: the phaser insert after the sweep (phaser.h); off by default
     sc_siren dsiren;              // Stage C: the dub siren (CC 18 fire / release, 19 level) in the dry block, so the
@@ -102,7 +103,9 @@ typedef struct {
     uint8_t  tune;                // SC_TUNE_*
     uint32_t tune_at;             // tick a pending fade back in (a bar line) lands
     uint8_t  tune_pending;        // 2: a fade back in pending at tune_at; 0: none
-    uint32_t bt_dry, bt_live;     // samples the stream has been starved / clean in a row (saturating)
+    uint32_t bt_dry, bt_live;     // samples the Bluetooth stream has been starved / clean in a row (saturating)
+    uint32_t st_dry, st_live;     // ...the tune's stream (USB's while live, else Bluetooth's)
+    uint8_t  st_usb;              // the tune's stream is USB's
     uint32_t tune_falls, tune_backs;   // drops of the stream; fades back in
     sc_handoff handoff;           // v2 turn handoff (handoff.h): AVRCP NEXT requests at volley boundaries / re-pulls
     sc_scrub scrub;               // v2 slice 3: BACK / clock-gated REWIND requests (scrub.h), between volleys

@@ -86,7 +86,16 @@ void sc_sfx_fire(sc_sfx *s, uint8_t id)
 void sc_sfx_sample(sc_sfx *s, const int8_t *pcm, uint32_t len, uint32_t hz)
 {
     if (!pcm || len < 2u || !s->rate) return;
-    s->smp = pcm; s->slen = len; s->spos = 0; s->sstop = 0; s->shots++;
+    s->smp = pcm; s->sfmt = 0; s->slen = len; s->spos = 0; s->sstop = 0; s->shots++;
+    s->sinc = (uint32_t)(((uint64_t)hz << 16) / s->rate);
+    sc_ramp_set(&s->senv, 0); sc_ramp_to(&s->senv, SC_SFX_PEAK, SC_RAMP_LEN);   // (in: no click)
+}
+void sc_sfx_sample_adpcm(sc_sfx *s, const uint8_t *z, uint32_t len, uint32_t hz)
+{
+    if (!z || len < 2u || !s->rate) return;
+    s->smp = z; s->sfmt = 1; s->slen = len; s->spos = 0; s->sstop = 0; s->shots++;
+    s->sdec.pred = 0, s->sdec.idx = 0;
+    s->sa = sc_adpcm_step(&s->sdec, sc_adpcm_code(z, 0)), s->sb = sc_adpcm_step(&s->sdec, sc_adpcm_code(z, 1)), s->sdk = 1;
     s->sinc = (uint32_t)(((uint64_t)hz << 16) / s->rate);
     sc_ramp_set(&s->senv, 0); sc_ramp_to(&s->senv, SC_SFX_PEAK, SC_RAMP_LEN);   // (in: no click)
 }
@@ -112,8 +121,14 @@ SC_HOT static void sample_render(sc_sfx *s, int32_t *acc, uint32_t n)   // the o
     for (uint32_t i = 0; i < n; i++) {
         if (s->spos >= end) { s->smp = 0; return; }   // its last sample: out (the bake ends it quiet)
         const uint32_t k = s->spos >> 16, fr = s->spos & 0xFFFFu;
-        const int32_t a = s->smp[k], b = s->smp[k + 1u];
-        const int32_t w = (a << 8) + ((((b - a) << 8) * (int32_t)(fr >> 1)) >> 15);   // 8-bit to +-32767, interpolated
+        int32_t a, b;
+        if (s->sfmt) {                   // ADPCM: decoded on to the sample after the position (forward only)
+            while (s->sdk < k + 1u) s->sa = s->sb, s->sb = sc_adpcm_step(&s->sdec, sc_adpcm_code(s->smp, ++s->sdk));
+            a = s->sa, b = s->sb;
+        } else {
+            a = ((const int8_t *)s->smp)[k] << 8, b = ((const int8_t *)s->smp)[k + 1u] << 8;   // (8-bit to +-32767)
+        }
+        const int32_t w = a + (((b - a) * (int32_t)(fr >> 1)) >> 15);                 // interpolated
         const int32_t y = (w * sc_ramp_next(&s->senv)) >> 15;                         // |y| <= SC_SFX_PEAK
         acc[i] += (y * lv) >> 15;
         s->spos += s->sinc;

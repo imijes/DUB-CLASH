@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""DUB CLASH effect objects (fireballs, bursts, sparks: app/ui/fx_art.h), apart from the characters' clips: small
+"""DUB CLASH effect objects (records, blasts, sparks: app/ui/fx_art.h), apart from the characters' clips: small
 looping frames in the stage's 16-colour palette (app/ui/clash_art.h SC_ART_PAL), run-length coded as the stage's
 sprites (art.h sc_art_rle_vf: per row a 2-byte offset, then runs of (length - 1) << 4 | colour, colour 0 clear).
 The app moves, flips and times them (app.c fx_fire); the art is only the frames.
 
   tools/convert_fx.py [--ms 60] NAME=DIR_OR_GLOB [NAME=...]   each a kind: its PNGs in name order, alpha < 128 clear
-  tools/convert_fx.py --placeholder                           a coded FIREBALL stand-in (until PixelLab's arrives)
+  tools/convert_fx.py --coded                                 the NPCs' and Player1's attack effects, drawn in code (below)
+  tools/convert_fx.py --coded --procedural                    ...their boxes only: app/ui/fx_draw.h draws them (shipped)
 
 Writes app/ui/fx_art.h (--out to change). A kind's own ms: NAME=DIR@MS. Frames are cropped to their lit box and
 centred on the kind's first frame's centre (the anchor the app positions)."""
@@ -63,22 +64,120 @@ def rle(px, w, h):
     return bytes(out)
 
 
-def placeholder():
-    """FIREBALL: a white-hot core, yellow and orange round it, a red flickering tail to the left (4 frames)"""
-    frames = []
-    pal = palette()
-    want = [(255, 242, 238), (255, 238, 32), (255, 161, 0), (255, 0, 74)]   # SC_ART_PAL 14, 10, 9, 15
+def coded():
+    """the NPCs' attack effects, drawn here (no bitmap source), arcade style (a black outline round every effect, hot
+    colours, white cores), each 4 frames looped:
+    DUBPLATE  TUBBY-BOT's thrown record: a spinning dubplate, light rim, rasta label, a fire trail behind it
+    PULSE     the sound waves out of a speaker stack (ATTACK1): thick rings, white to gold to orange, moving out
+    BLAST     ARK-201's sound-wave blast: a hadouken-like ball of blue energy, white core, flame tail, rings round it
+    SHOCK     PROF-VOX's bass drop: a wall of fire rolling along the ground, a white crest, dust thrown up
+    HIT       the spark where an attack lands: a starburst, white then gold then orange, burning out"""
+    C = {k: v for k, v in zip("KNGgRYVWwBbLlOD", [(0, 0, 0), (24, 40, 82), (90, 85, 74), (131, 117, 156), (255, 0, 74),
+         (255, 238, 32), (0, 230, 49), (255, 242, 238), (197, 194, 197), (41, 174, 255), (24, 40, 82), (255, 206, 172),
+         (255, 161, 0), (255, 161, 0), (172, 80, 49)])}
+    def new(w, h): return Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    def put(im, x, y, c):
+        x, y = int(round(x)), int(round(y))
+        if 0 <= x < im.width and 0 <= y < im.height: im.putpixel((x, y), C[c] + (255,))
+    def outline(im):                         # the arcade outline: black round every lit pixel (8 neighbours)
+        o = im.copy(); w, h = im.size; px = im.load()
+        for y in range(h):
+            for x in range(w):
+                if px[x, y][3]: continue
+                if any(0 <= x + dx < w and 0 <= y + dy < h and px[x + dx, y + dy][3]
+                       for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+                    o.putpixel((x, y), C["K"] + (255,))
+        return o
+    def blob(im, cx, cy, rx, ry, bands, wob=0.0, ph=0.0):   # an ellipse in bands (core first), its edge wobbling
+        for y in range(im.height):
+            for x in range(im.width):
+                dx, dy = (x - cx) / rx, (y - cy) / ry
+                a = math.atan2(dy, dx)
+                d = math.hypot(dx, dy) / (1 + wob * math.sin(5 * a + ph) + wob * 0.6 * math.sin(9 * a - 2 * ph))
+                for r, c in bands:
+                    if d < r: put(im, x, y, c); break
+    out = []
+    fr = []                                  # DUBPLATE: 54 x 22, the record at the front (right), its trail behind
     for f in range(4):
-        im = Image.new("RGBA", (22, 14), (0, 0, 0, 0))
-        for y in range(14):
-            for x in range(22):
-                dx, dy = (x - 15) / 6.0, (y - 6.5) / 5.0
-                d = math.hypot(dx * (0.55 if x < 15 else 1.0), dy)
-                d += 0.18 * math.sin(f * 1.7 + y * 1.3 + x * 0.6) * (1.0 if x < 15 else 0.3)
-                if d < 1.0:
-                    im.putpixel((x, y), want[min(3, int(d * 4))] + (255,))
-        frames.append(im)
-    return [("FIREBALL", frames, 50)]
+        im = new(54, 22)
+        for y in range(22):                  # the fire trail: a tapering flame, hotter near the record, flickering
+            for x in range(4, 42):
+                t = (42 - x) / 38.0          # 0 at the record, 1 at the tail's end
+                half = 7.5 * (1 - t) ** 0.7 * (0.85 + 0.15 * math.sin(f * 1.9 + x * 0.7))
+                if abs(y - 11) <= half:
+                    u = abs(y - 11) / max(half, 0.5)
+                    put(im, x, y, "W" if t < 0.25 and u < 0.5 else "Y" if t < 0.5 and u < 0.8 else "O" if t < 0.8 else "R")
+        for y in range(22):
+            for x in range(54):
+                dx, dy = (x - 42) / 11.0, (y - 11) / 7.5
+                d = math.hypot(dx, dy)
+                if d >= 1.0: continue
+                a = (math.degrees(math.atan2(dy, dx)) - f * 90) % 360
+                c = ("K" if d < 0.1 else "RYV"[int(a // 120) % 3]) if d < 0.38 else \
+                    ("W" if (a < 60 or 180 <= a < 240) else "w") if d > 0.8 else "N" if int(d * 10) % 2 else "K"
+                put(im, x, y, c)
+        fr.append(outline(im))
+    out.append(("DUBPLATE", fr, 40))
+    fr = []                                  # PULSE: 54 x 100, two thick rings moving out 5 px a frame (a whole stack's)
+    for f in range(4):
+        im = new(54, 100)
+        for k in range(2):
+            r = 10 + 20 * k + 5 * f
+            cs = "WWYO" if r < 24 else "YYOR" if r < 40 else "OORR"
+            for t in range(-116, 117, 1):
+                for w, c in zip((0, 1, 2, 3), cs):
+                    rr = r + w
+                    put(im, 2 + rr * math.cos(math.radians(t / 2)), 50 + rr * math.sin(math.radians(t / 2)) * 1.2, c)
+        fr.append(outline(im))
+    out.append(("PULSE", fr, 60))
+    fr = []                                  # BLAST: 64 x 48, the ball at the front, its flame tail, a ring
+    for f in range(4):
+        im = new(64, 48)
+        for k in range(10):                  # the tail: tongues of blue flame behind
+            y0 = 24 + ((k * 7 + f * 5) % 21) - 10
+            L = 14 + (k * 11 + f * 7) % 16
+            for x in range(40 - L, 40):
+                t = (40 - x) / L
+                for dy in range(-3, 4):
+                    if abs(dy) <= 3.5 * (1 - t): put(im, x, y0 + dy, "W" if t < 0.25 and abs(dy) < 2 else "B" if t < 0.7 else "N")
+        blob(im, 44, 24, 15, 13, [(0.42, "W"), (0.72, "B"), (1.0, "N")], 0.08, f * 1.6)
+        r = 16 + 2 * f                       # the ring round it, rolling
+        for t in range(-70, 71, 1):
+            put(im, 44 + r * math.cos(math.radians(t)) * 0.9, 24 + r * math.sin(math.radians(t)) * 1.25, "W" if f % 2 else "B")
+        fr.append(outline(im))
+    out.append(("BLAST", fr, 50))
+    fr = []                                  # SHOCK: 70 x 40, a wall of fire on the ground, its base the bottom row
+    for f in range(4):
+        im = new(70, 40)
+        for x in range(70):
+            h = 30 * math.exp(-((x - 48) / 11.0) ** 2) + 9 * math.exp(-((x - 22) / 14.0) ** 2)
+            h *= 0.82 + 0.18 * math.sin(f * 1.7 + x * 0.55)
+            for y in range(int(h) + 1):
+                u = y / max(h, 1)
+                c = "W" if u > 0.86 and x > 34 else "Y" if u > 0.55 else "O" if u > 0.22 else "R"
+                put(im, x, 39 - y, c)
+        for k in range(9):                   # dust and embers off the crest
+            put(im, 30 + (k * 9 + f * 7) % 30, 39 - 30 - (k * 5 + f * 3) % 9, "Y" if k % 3 else "W")
+        fr.append(outline(im))
+    out.append(("SHOCK", fr, 50))
+    fr = []                                  # HIT: 48 x 48, a starburst growing then burning out
+    for f in range(4):
+        im = new(48, 48)
+        R = [12, 23, 23, 22][f]
+        inner = [0, 3, 8, 15][f]
+        cs = ["W", "W", "Y", "O"][f]
+        for k in range(10):                  # ten spikes, every other long
+            a = math.radians(k * 36 + 18 * (f % 2))
+            L = R if k % 2 == 0 else R * 0.62
+            for t in range(int(inner), int(L)):
+                w = max(0, int(4.5 * (1 - t / L)))
+                for q in range(-w, w + 1):
+                    put(im, 24 + t * math.cos(a) - q * math.sin(a), 24 + t * math.sin(a) + q * math.cos(a),
+                        cs if t < L * 0.6 else "Y" if cs == "W" else "R")
+        if f < 3: blob(im, 24, 24, [7, 9, 8][f], [7, 9, 8][f], [(0.6, "W"), (1.0, "Y" if f < 2 else "O")])
+        fr.append(outline(im))
+    out.append(("HIT", fr, 80))
+    return out
 
 
 def load(spec, ms):
@@ -96,19 +195,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("kinds", nargs="*")
     ap.add_argument("--ms", type=int, default=60)
-    ap.add_argument("--placeholder", action="store_true")
+    ap.add_argument("--coded", action="store_true")
+    ap.add_argument("--procedural", action="store_true", help="the boxes and canvases only: app/ui/fx_draw.h draws them")
     ap.add_argument("--out", default=str(ROOT / "app/ui/fx_art.h"))
     a = ap.parse_args()
-    kinds = (placeholder() if a.placeholder else []) + [load(k, a.ms) for k in a.kinds]
+    kinds = (coded() if a.coded else []) + [load(k, a.ms) for k in a.kinds]
     if not kinds:
-        sys.exit("convert_fx: no kinds (NAME=DIR, or --placeholder)")
+        sys.exit("convert_fx: no kinds (NAME=DIR, or --coded)")
     pal = palette()
-    blob, frames, ktab, names = bytearray(), [], [], []
+    blob, frames, ktab, names, canv = bytearray(), [], [], [], []
     for name, ims, ms in kinds:
         assert re.fullmatch(r"[A-Z0-9_]+", name), name
         boxes = [im.getbbox() or (0, 0, 1, 1) for im in ims]
         cx, cy = (boxes[0][0] + boxes[0][2]) // 2, (boxes[0][1] + boxes[0][3]) // 2
         ktab.append((len(frames), len(ims), max(1, min(255, ms))))
+        canv.append((cx, cy, ims[0].width, ims[0].height))
         names.append(name)
         for im, (x0, y0, x1, y1) in zip(ims, boxes):
             w, h = x1 - x0, y1 - y0
@@ -116,9 +217,9 @@ def main():
             px = [index_of(im.getpixel((x, y)), pal) for y in range(y0, y1) for x in range(x0, x1)]
             # x, y: the frame's top left from the anchor, + 128 (sc_art_frame's are unsigned)
             frames.append((x0 - cx + 128, y0 - cy + 128, w, h, len(blob)))
-            blob += rle(px, w, h)
+            if not a.procedural: blob += rle(px, w, h)
     out = ["// SPDX-License-Identifier: MPL-2.0",
-           "// Generated by tools/convert_fx.py: DUB CLASH's effect objects (fireballs, bursts, sparks), apart from the",
+           "// Generated by tools/convert_fx.py: DUB CLASH's effect objects (records, blasts, sparks), apart from the",
            "// characters' clips; in the stage's palette, run-length coded as its sprites. Do not edit: re-run it.",
            "#pragma once",
            f"#define SC_FX_KINDS {len(ktab)}u",
@@ -128,8 +229,15 @@ def main():
            "static const sc_fx_kind SC_FX_KIND[SC_FX_KINDS] = { " + ", ".join("{%d,%d,%d}" % k for k in ktab) + " };",
            "// each frame's box: x, y its top left from the kind's anchor + 128, its size, its first byte in SC_FX_SPR",
            "static const sc_art_frame SC_FX_FRAME[SC_FX_FRAMES] = { " + ", ".join("{%d,%d,%d,%d,%d}" % f for f in frames) + " };",
-           f"static const uint8_t SC_FX_SPR[{len(blob)}] = {{ " + ", ".join(str(b) for b in blob) + " };",
-           ""]
+           ]
+    if a.procedural:
+        out[2] = "// characters' clips; drawn in code at run time (app/ui/fx_draw.h, its shapes these): only their boxes here."
+        out += ["// each kind's canvas (as convert_fx.py draws it): its anchor in it, its size",
+                "typedef struct { uint8_t ax, ay, w, h; } sc_fx_canvas;",
+                "static const sc_fx_canvas SC_FX_CANVAS[SC_FX_KINDS] = { " + ", ".join("{%d,%d,%d,%d}" % c for c in canv) + " };",
+                "#define SC_FX_ROW %du   // the widest frame box (fx_draw's row buffer)" % max(f[2] for f in frames), ""]
+    else:
+        out += [f"static const uint8_t SC_FX_SPR[{len(blob)}] = {{ " + ", ".join(str(b) for b in blob) + " };", ""]
     Path(a.out).write_text("\n".join(out))
     print(f"convert_fx: {len(ktab)} kinds, {len(frames)} frames, {len(blob)} B -> {a.out}")
 

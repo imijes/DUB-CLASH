@@ -1,0 +1,20 @@
+# (the header once the page's message is gone: DUB CLASH, as ARP's DUB VERSION.) CLASH's VS bar: the side whose turn it is, its name in FONT_B (as VS), white; the other's dimmed (app.c vs_draw:
+# vs_turn 1 Player1's, 2 the NPC's). The NPC's trick's waves aimed at Player1 (pulse_dir 1: right; npchit.txt's match)
+wait 600
+approach off
+judge 1
+midi B9 76 00
+wait 30
+tap SEQ
+wait 630
+wait 1400
+expect hdr_dub_clash 1
+tap PLAY
+wait 500
+expect vs_turn 1
+shot vs-side-a.png
+wait 33500
+expect vs_turn 2
+shot vs-side-b.png
+wait 5500
+expect pulse_dir 1

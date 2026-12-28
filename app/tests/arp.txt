@@ -1,0 +1,86 @@
+# ARP (app.c arp_*): locked until an NPC is beaten in CLASH (a message, nothing else); then a player select over the
+# whole roster (SELECT / OCT turn it, a locked NPC refused), PLAY to that NPC alone on its venue: its focal point,
+# its stock preset on the knobs, its tricks dubbing freeform (no clash); the knobs and SAVE the player's. ARP back to
+# the select (the player's knobs back), ARP again HOME; SEQ from the dub to CLASH (its walk-in). Wide by default: each
+# trick's ATTACK1 zooms on the NPC's full body (shot 3: ARK-201), then wide again (art.h sc_art_cam_rule)
+wait 600
+listen
+tap ARP
+wait 300
+expect arp 0
+expect sc_page 0
+pbank unlock 1
+tap ARP
+wait 300
+expect arp 1
+expect sc_page 1
+expect sc_stage 0
+turn SELECT 1
+wait 400
+expect arp_cur 1
+turn SELECT 1
+wait 400
+expect arp_cur 2
+tap PLAY
+wait 300
+expect arp 1
+tap OCT-
+wait 400
+expect arp_cur 1
+# its header: DUB VERSION, its blinking line SELECT NPC (as CLASH's DUB CLASH / PRESS PLAY); said on arriving
+said SELECT NPC
+wait 1400
+expect hdr_dub_version 3
+tap PLAY
+wait 600
+expect arp 2
+expect npc_fx 2
+expect sc_battler 1
+expect sc_stage_shot 10
+expect sc_stage_walk 0
+# no music: the NPC stands still on its key frame, waiting (no tricks, no attack, wide); the music on: it dubs
+wait 6000
+expect music_on 0
+expect npc_tricks 0
+expect npc_clip 0
+expect sc_stage_shot 0
+usb_play usbtone.wav
+wait 2000
+expect sc_stage_shot 3
+expect hdr_left_dub_version 1
+wait 8000
+expect npc_tricks >0
+expect sc_clash 0
+expect sc_vs 0
+tap ARP
+wait 400
+expect arp 1
+expect npc_fx 0
+tap ARP
+wait 400
+expect arp 0
+expect sc_page 0
+# (the NPC's dub's own trick reading dropped, never popped on HOME as Player1's: once a METRIC FLIP banner)
+expect sc_pop 0
+expect sc_gest_score 0
+tap ARP
+wait 300
+tap PLAY
+wait 600
+expect arp 2
+tap SEQ
+wait 600
+expect arp 0
+expect sc_page 1
+expect npc_fx 0
+expect sc_stage_walk >0
+# the CLASH page out of a match: ARP opens ARP's select too (in a match it is NXT)
+wait 2000
+tap ARP
+wait 400
+expect arp 1
+expect sc_page 1
+tap ARP
+wait 400
+expect arp 0
+expect sc_page 0
