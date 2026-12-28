@@ -1,5 +1,6 @@
 # The NPCs' attacks in ARP (app.c npc_turn, npc_atk_fx; each NPC dubbing freeform, wide): a trick or a combo alike its
-# ATTACK1 (its FM-1 held edge-on at its waist, tapped: sound waves out of its speaker stack); no ATTACK2 (no Player1 to
+# ATTACK1 (its FM-1 held edge-on at its waist, its buttons pushed: electricity crackling round it, the venue's stack's
+# cones vibrating: app.c zap_fire, cone_turn); no ATTACK2 (no Player1 to
 # throw at: CLASH's combos, npchit.txt). ARK-201's: npcatk2.txt
 wait 600
 pbank unlock 0
@@ -11,7 +12,7 @@ usb_play usbtone.wav
 tap PLAY
 wait 600
 expect sc_battler 0
-# its venue's focal point, then wide: its first trick a combo, yet its ATTACK1 (clip 1), its speakers pumping; a trick's
+# its venue's focal point, then wide: its first trick a combo, yet its ATTACK1 (clip 1), sparks and the cones; a trick's
 # ATTACK1 zooms on its full body (shot 2: TUBBY-BOT; art.h sc_art_cam_rule), a combo in ARP too (no ATTACK2 there)
 wait 4300
 expect npc_clip 1
@@ -20,11 +21,16 @@ expect sc_stage_shot 2
 expect cam_zoom >145
 wait 500
 expect sc_fx_on >0
-expect pulse_dir 1
+expect npc_zaps >0
+expect cone_flips >0
+expect cone_on >0
 shot npcatk-combo-tap.png
-# then a single: its ATTACK1 (clip 1), its speakers pumping
+# then a single: its ATTACK1 (clip 1), sparks again
 wait 4800
 expect npc_clip 1
 wait 300
 expect sc_fx_on >0
 shot npcatk-tap.png
+# its taps over: the cones at rest (the backdrop as it is)
+wait 1500
+expect cone_on 0

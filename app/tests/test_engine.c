@@ -3733,6 +3733,44 @@ static void test_art_cam(void)
         ok &= lit0 > 0u && n1 > 0u && hot1 == n1;   // the flash frame: all white / yellow
         CHECK("art pulse: aimed (mirrored), inside its shot's rows (trimmed only past ~1.5x), every other frame white-hot", ok && trim > 0);
     }
+    {   // ZAP (an NPC's ATTACK1 sparks, fx_draw.h sc_fx_zap): convert_fx.py zap_px's pixels (its W / B counts a frame)
+        static const int W[4] = {108, 102, 121, 111}, B[4] = {127, 141, 139, 141};
+        int ok = 1;
+        for (uint32_t f = 0; f < 4u; f++) {
+            int w = 0, b = 0;
+            for (int32_t y = 0; y < 44; y++)
+                for (int32_t x = 0; x < 44; x++) { const uint32_t c = sc_fx_zap(f, x, y); w += c == FXC_W; b += c == FXC_B; }
+            ok &= w == W[f] && b == B[f];
+        }
+        CHECK("art zap: the C sparks convert_fx.py's, pixel for pixel (W / B counts)", ok);
+    }
+    {   // the cones' lens (art.h sc_art_cone_*): off, the backdrop as it is; on, a cone's middle changed, its rim and
+        // the world outside it not
+        static uint8_t img[SC_ART_W / 2u * 240u];
+        static const sc_art_cone cn[1] = {{60, 100, 10}};
+        const uint8_t *was = sc_art_bg_img;
+        uint32_t i, mid = 0, rim = 0, out = 0;
+        for (i = 0; i < sizeof img; i++) img[i] = (uint8_t)(i * 37u + (i >> 7) * 11u);   /* (a busy texture) */
+        sc_art_bg_img = img, sc_art_cones = cn, sc_art_ncones = 1;
+        sc_art_cone_a = 0;
+        int ok = sc_art_cone_row(100) == 0;
+        for (int32_t y = 85; y < 116; y++)
+            for (int32_t x = 45; x < 76; x++) {
+                const uint32_t p0 = sc_art_px(img + (uint32_t)y * (SC_ART_W / 2u), (uint32_t)x);
+                sc_art_cone_a = 56;
+                const uint32_t p1 = sc_art_cone_px(x, y);
+                sc_art_cone_a = 0;
+                const int32_t d2 = (x - 60) * (x - 60) + (y - 100) * (y - 100);
+                if (d2 >= 100) out += p1 != p0;
+                else if (d2 >= 81) rim += p1 != p0;
+                else if (d2 <= 36) mid += p1 != p0;
+            }
+        sc_art_cone_a = 56;
+        ok &= sc_art_cone_row(100) && !sc_art_cone_row(120);
+        sc_art_cone_a = 0, sc_art_bg_img = was, sc_art_ncones = 0;
+        printf("   art cones: lens on: %u middle px changed, %u at the rim, %u outside\n", (unsigned)mid, (unsigned)rim, (unsigned)out);
+        CHECK("art cones: the lens moves a cone's middle, never past its rim (off: the backdrop as it is)", ok && mid > 40u && out == 0u && rim < 20u);
+    }
     {   // a trick's zoom on the 2/3-scale stage (one NPC on it: Q8 171 about its feet): ~1.5x (the close-ups' cap)
         uint32_t i, ok = 1;
         for (i = 0; i < SC_ART_PLAYER1; i++) {

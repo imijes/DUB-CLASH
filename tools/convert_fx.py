@@ -71,7 +71,10 @@ def coded():
     PULSE     the sound waves out of a speaker stack (ATTACK1): thick rings, white to gold to orange, moving out
     BLAST     ARK-201's sound-wave blast: a hadouken-like ball of blue energy, white core, flame tail, rings round it
     SHOCK     PROF-SCI's bass drop: a wall of fire rolling along the ground, a white crest, dust thrown up
-    HIT       the spark where an attack lands: a starburst, white then gold then orange, burning out"""
+    HIT       the spark where an attack lands: a starburst, white then gold then orange, burning out
+    ZAP       an NPC's ATTACK1 (its FM-1 pushing the sound system): electricity crackling in the air round it, three
+              jagged bolts from a hot point (white cores, blue glow), sparks off them; each frame its own (ZAP_V, ZAP_D:
+              fixed vertices, fx_draw.h's the same)"""
     C = {k: v for k, v in zip("KNGgRYVWwBbLlOD", [(0, 0, 0), (24, 40, 82), (90, 85, 74), (131, 117, 156), (255, 0, 74),
          (255, 238, 32), (0, 230, 49), (255, 242, 238), (197, 194, 197), (41, 174, 255), (24, 40, 82), (255, 206, 172),
          (255, 161, 0), (255, 161, 0), (172, 80, 49)])}
@@ -177,7 +180,40 @@ def coded():
         if f < 3: blob(im, 24, 24, [7, 9, 8][f], [7, 9, 8][f], [(0.6, "W"), (1.0, "Y" if f < 2 else "O")])
         fr.append(outline(im))
     out.append(("HIT", fr, 80))
+    fr = []                                  # ZAP: 44 x 44, per pixel as fx_draw.h (sc_fx_zap): bolts, sparks, a core
+    for f in range(4):
+        im = new(44, 44)
+        for y in range(44):
+            for x in range(44):
+                c = zap_px(f, x, y)
+                if c: put(im, x, y, c)
+        fr.append(outline(im))
+    out.append(("ZAP", fr, 60))
     return out
+
+
+ZAP_V = [[[(22, 22), (20, 26), (23, 31), (18, 34), (21, 39)], [(22, 22), (22, 18), (17, 17), (18, 13), (13, 12)], [(22, 22), (25, 24), (29, 21), (31, 27), (36, 23)]], [[(22, 22), (19, 23), (18, 28), (13, 27), (14, 33)], [(22, 22), (22, 17), (17, 15), (19, 10), (13, 8)], [(22, 22), (26, 24), (30, 19), (34, 25), (38, 21)]], [[(22, 22), (23, 17), (17, 15), (22, 9), (16, 7)], [(22, 22), (24, 26), (29, 22), (30, 28), (36, 24)], [(22, 22), (18, 24), (19, 29), (14, 31), (16, 36)]], [[(22, 22), (26, 20), (23, 14), (31, 13), (28, 8)], [(22, 22), (23, 26), (28, 27), (26, 32), (32, 33)], [(22, 22), (18, 21), (15, 26), (10, 22), (8, 28)]]]
+ZAP_D = [[(7, 33), (39, 27), (20, 31), (30, 30), (26, 13), (9, 15)], [(31, 21), (8, 30), (30, 33), (37, 26), (23, 8), (30, 14)], [(28, 28), (23, 13), (22, 34), (28, 16), (9, 26), (35, 11)], [(7, 21), (18, 14), (35, 12), (34, 10), (12, 30), (34, 31)]]
+
+
+def zap_px(f, x, y):
+    """ZAP's pixel on frame f: a bolt's segment within 0.75 px white, 1.6 blue; a spark white, its cross blue; the hot
+    point white on even frames (the flicker)"""
+    best = 99.0
+    for b in ZAP_V[f]:
+        for (x0, y0), (x1, y1) in zip(b, b[1:]):
+            dx, dy = x1 - x0, y1 - y0
+            t = ((x - x0) * dx + (y - y0) * dy) / float(dx * dx + dy * dy)
+            t = 0.0 if t < 0.0 else 1.0 if t > 1.0 else t
+            ex, ey = x - (x0 + t * dx), y - (y0 + t * dy)
+            best = min(best, ex * ex + ey * ey)
+    if best < 0.5625: return "W"
+    for sx, sy in ZAP_D[f]:
+        if x == sx and y == sy: return "W"
+        if abs(x - sx) + abs(y - sy) == 1: return "B"
+    if f % 2 == 0 and (x - 22) ** 2 + (y - 22) ** 2 < 6.25: return "W"
+    if best < 2.56: return "B"
+    return None
 
 
 def load(spec, ms):

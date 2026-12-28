@@ -46,7 +46,7 @@ expect sc_stage_clip_p1 6
 wait 1500
 expect sc_stage_ko 1
 # side B's round (armed a bar after the verdict): its NPC (the MC: the crew standing in turn) attacks on each of its
-# tricks: a single its ATTACK1 (the FM-1 up to its waist, tapped; sound waves pumping out of its speaker stack, in its
+# tricks: a single its ATTACK1 (the FM-1 up to its waist, tapped; sparks round it, the venue's cones vibrating, in its
 # close-up), a combo its ATTACK2 (wide)
 expect sc_battler 2
 # its first trick (heard, scored for side B, a popup): the camera on it, its ATTACK1 (clip 5)

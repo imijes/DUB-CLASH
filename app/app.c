@@ -2788,16 +2788,16 @@ static int hit_step(sc_actor *a, uint32_t chr, int32_t sign, uint32_t now)
     return 1;
 }
 /* The NPCs' attacks' effects (fx_art.h, drawn in code: tools/convert_fx.py --coded), fired on their frames: ATTACK1
- * (a single: it taps its FM-1 at its waist) pumps sound waves out of its speaker stack; ATTACK2 (a combo, wide) throws
+ * (a single: its FM-1 at its waist, its buttons pushed) drives the venue's sound system (zap_fire, cone_turn: below);
+ * ATTACK2 (a combo, wide) throws
  * its own at Player1: TUBBY-BOT a dubplate, ARK-201 a sound-wave blast, PROF-SCI a bass drop's shockwave along the
  * ground. Points in the world from its idle's box (art.h sc_art_idle_box); ARP (no Player1): off the stage's right */
 static int efx_fire(uint32_t kind, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t ms, int flip, int screen);
-typedef struct { int8_t spk[2][2], hand[2]; uint8_t kind, at[2], ms, flip; } npc_fxp;
-static const npc_fxp NPC_FXP[SC_CLASH_CREW] = {    /* its speakers (two), its throwing hand; ATTACK2's kind, its frames */
-    {{{58, 14}, {58, 34}}, {95, 87}, SC_FX_DUBPLATE, {5, 6}, 80, 0},   /* TUBBY-BOT: a record (x10 ms); its horns (at
-                                                                         * the stage's edge: out to the right) */
-    {{{10, 48}, {12, 80}}, {110, 67}, SC_FX_BLAST, {3, 5}, 85, 1},     /* ARK-201: the blast; its stack's back */
-    {{{12, 50}, {14, 82}}, {112, 114}, SC_FX_SHOCK, {3, 255}, 90, 1},  /* PROF-SCI: the ground's shockwave */
+typedef struct { int8_t hand[2]; uint8_t kind, at[2], ms; } npc_fxp;
+static const npc_fxp NPC_FXP[SC_CLASH_CREW] = {    /* its throwing hand; ATTACK2's kind, its frames, its flight (x10 ms) */
+    {{95, 87}, SC_FX_DUBPLATE, {5, 6}, 80},        /* TUBBY-BOT: a record */
+    {{110, 67}, SC_FX_BLAST, {3, 5}, 85},          /* ARK-201: the blast */
+    {{112, 114}, SC_FX_SHOCK, {3, 255}, 90},       /* PROF-SCI: the ground's shockwave */
 };
 static uint32_t npc_fx_fired, npc_hits_fx;   /* attack effects fired, hit sparks (the host checks) */
 #define NPC_TAP0 4u                         /* ATTACK1's steps: 4 raising its FM-1 (edge-on), 8 tapping, 4 lowering */
@@ -2830,9 +2830,10 @@ static void npc_hit_turn(uint32_t now)    /* each pass: a throw landed on Player
             }
         }
 }
-/* a trick's sound waves (ATTACK1's taps), any actor's: aimed at its opponent (Player1 at the NPC dubbing, an NPC at
- * Player1; ARP, no Player1: out to the right, off the stage's edge, where it ends), from the side of it facing them (a
- * speaker on its far side: its near edge); kept inside the rows the shot shows (art.h sc_art_pulse_fit); 1 fired */
+/* a trick's sound waves (ATTACK1's taps: Player1's; the NPCs' drive the venue's sound system instead, zap_fire): aimed
+ * at its opponent (an NPC at Player1; ARP, no Player1: out to the right, off the stage's edge, where it ends), from the
+ * side of it facing them (a speaker on its far side: its near edge); kept inside the rows the shot shows (art.h
+ * sc_art_pulse_fit); 1 fired */
 static int32_t pulse_dir(uint32_t i)      /* +1 right, -1 left */
 {
     const uint32_t b = ui.battler % SC_CLASH_CREW, opp = i == SC_ART_PLAYER1 ? b : SC_ART_PLAYER1;
@@ -2853,14 +2854,66 @@ static int pulse_fire(uint32_t i, sc_art_rect o, int32_t x, int32_t y)
     pulse_dirs = (dir > 0 ? 1u : 0u) + (i == SC_ART_PLAYER1 ? 2u : 0u);
     return efx_fire(SC_FX_PULSE, x, y, x + dir * SC_ART_PULSE_DX, y - SC_ART_PULSE_DY, 560, dir < 0, 0) >= 0;
 }
+/* An NPC's ATTACK1 (a trick: its FM-1 at its waist, its buttons pushed): it drives the venue's own sound system, past
+ * its limits: electricity crackling in the air round it (SC_FX_ZAP, a spark a step at random about its body, now and
+ * then on its FM-1), and the backdrop stack's cones vibrating (art.h sc_art_cone_*, flipped every CONE_FLIP_MS while it
+ * taps, each cone's rect repainted). The cones per venue: world px, read off the backdrops (.staging/clash_bg) */
+static const sc_art_cone CONES_SEQUOIA[] = {{43, 139, 11}, {67, 139, 11}, {90, 139, 11}, {111, 139, 9}, {47, 81, 4}, {47, 89, 4}, {122, 141, 5}};
+static const sc_art_cone CONES_CANNABIS[] = {{25, 105, 11}, {25, 144, 11}, {55, 94, 12}, {85, 94, 12}, {107, 105, 7}, {107, 130, 7}, {131, 116, 5}, {32, 41, 9}};
+static const sc_art_cone CONES_MOUNTAIN[] = {{60, 112, 9}, {82, 112, 9}, {29, 49, 5}, {41, 50, 5}, {97, 65, 4}, {105, 66, 4}};
+static const struct { const sc_art_cone *c; uint8_t n; } VENUE_CONES[3] = {
+    {CONES_SEQUOIA, sizeof CONES_SEQUOIA / sizeof CONES_SEQUOIA[0]}, {CONES_CANNABIS, sizeof CONES_CANNABIS / sizeof CONES_CANNABIS[0]},
+    {CONES_MOUNTAIN, sizeof CONES_MOUNTAIN / sizeof CONES_MOUNTAIN[0]}};
+#define CONE_FLIP_MS 45u                   /* out, in: ~11 Hz */
+#define CONE_A 56                          /* the lens at the centre: x 1.28 / 0.78 */
+#define CONE_HOLD_MS 140u                  /* a tap's push: the cones go on this long after it */
+static uint32_t cone_until, cone_t, cone_flips, npc_zaps;   /* (cone_flips, npc_zaps: the host checks) */
+static uint32_t zap_rng = 0x2545F491u;
+static void cone_paint(void)              /* each cone's rect again, through the camera */
+{
+    for (uint32_t k = 0; k < sc_art_ncones; k++) {
+        const sc_art_cone *c = &sc_art_cones[k];
+        const sc_art_rect w = {c->x - c->r - 1, c->y - c->r - 1, c->x + c->r + 2, c->y + c->r + 2};
+        stage_pending(sc_art_on_screen(w, sc_art_cam_view(&ui.stage_cam)));
+    }
+}
+static void cone_turn(uint32_t now)       /* each pass on the stage: the cones on while an NPC taps, flipped; then at rest */
+{
+    const uint32_t v = NPC_BG[stage_bg_npc()] % 3u;
+    sc_art_cones = VENUE_CONES[v].c, sc_art_ncones = VENUE_CONES[v].n;
+    if (cone_until && (int32_t)(now - cone_until) < 0) {
+        if (!sc_art_cone_a || ms_since(now, cone_t) >= CONE_FLIP_MS) {
+            sc_art_cone_a = sc_art_cone_a > 0 ? -CONE_A : CONE_A, cone_t = now, cone_flips++;
+            cone_paint();
+        }
+    } else if (sc_art_cone_a || cone_until) {
+        cone_until = 0, sc_art_cone_a = 0;
+        cone_paint();                        /* (at rest: as the backdrop is) */
+    }
+}
+static void cone_off(void) { cone_until = 0, sc_art_cone_a = 0; }   /* (off the stage: nothing to repaint) */
+static void zap_fire(uint32_t i, sc_art_rect o, uint32_t now)   /* a spark in the air round NPC i (its idle box o) */
+{
+    const uint32_t a = sc_art_rand(&zap_rng), h = (uint32_t)(o.y1 - o.y0);
+    int32_t x, y;
+    if (a % 3u == 0u) x = (o.x0 + o.x1) / 2 + (int32_t)(a >> 4 & 15u) - 8, y = o.y0 + (int32_t)(h * 55u / 100u);   /* its FM-1 */
+    else {
+        x = a & 2u ? o.x0 - 6 + (int32_t)(a >> 8 & 15u) : o.x1 + 6 - (int32_t)(a >> 8 & 15u);   /* its sides */
+        y = o.y0 + 6 + (int32_t)((a >> 12) % (h * 2u / 3u + 1u));
+    }
+    npc_zaps += efx_fire(SC_FX_ZAP, x, y, x, y, 240, (int)(a >> 20 & 1u), 0) >= 0;
+    cone_until = now + CONE_HOLD_MS;
+    if (!cone_until) cone_until = 1u;
+    (void)i;
+}
 static void npc_atk_fx(uint32_t i, uint32_t now)   /* character i (an NPC) on its step: its attack's effects for this frame */
 {
     const uint32_t clip = ui.cast[i].clip, pos = ui.cast[i].pos, n = i % SC_CLASH_CREW;
     const npc_fxp *p = &NPC_FXP[n];
     const sc_art_rect o = sc_art_idle_box(i);
-    if (clip == SC_ART_IDLE[i] + 1u && pos >= NPC_TAP0 && pos < NPC_TAP1 && !(pos & 1u)) {   /* each tap: its speakers pump */
-        const int8_t *k = p->spk[pos >> 1 & 1u];
-        npc_fx_fired += pulse_fire(i, o, o.x0 + k[0], o.y0 + k[1]);
+    if (clip == SC_ART_IDLE[i] + 1u && pos >= NPC_TAP0 && pos < NPC_TAP1) {   /* its buttons pushed: the sound system driven */
+        zap_fire(i, o, now);
+        npc_fx_fired++;
     } else if (clip == SC_ART_IDLE[i] + 2u && (pos == p->at[0] || pos == p->at[1])) {   /* its combo's throw */
         const sc_art_rect t = ui.arp ? (sc_art_rect){SC_ART_W + 40, o.y0 + p->hand[1] - 12, SC_ART_W + 40, o.y1}
                                      : stage_box(SC_ART_PLAYER1, stage_frame(SC_ART_PLAYER1));
@@ -3108,8 +3161,10 @@ static void stage_turn(uint32_t now)
     const sc_art_clip *c;
     const sc_art_cam *m = &ui.stage_cam;
     const sc_clash *cl = &sc_eng.clash;
-    if (!ui.page || !ui.stage || !ui.stage_up)
+    if (!ui.page || !ui.stage || !ui.stage_up) {
+        cone_off();
         return;
+    }
     {
         static uint32_t pulls0;              /* the pull-ups (SEL's REWIND, taken) since the clash began */
         const uint32_t live = cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;
@@ -3122,6 +3177,7 @@ static void stage_turn(uint32_t now)
         stage_band();
         return;
     }
+    cone_turn(now);                          /* (after a pending band: its own repaints whole, at once) */
     if (stage_swap_turn(now))                /* the NPC swap's fade: its step */
         return;
     if (ui.cast[SC_ART_PLAYER1].hit_t && hit_step(&ui.cast[SC_ART_PLAYER1], SC_ART_PLAYER1, 1, now))
@@ -6914,6 +6970,12 @@ int app_expect(const char *what, int *got)
         *got = vs_turn_drawn;
     else if (!strcmp(what, "smk_bar_text"))  /* the header's lettering drawn while the smoke was up (0: hidden) */
         *got = (int)smk_bar_text;
+    else if (!strcmp(what, "npc_zaps"))      /* the NPCs' ATTACK1 sparks fired */
+        *got = (int)npc_zaps;
+    else if (!strcmp(what, "cone_flips"))    /* the backdrop's cones' flips (their vibration) */
+        *got = (int)cone_flips;
+    else if (!strcmp(what, "cone_on"))       /* the cones' lens now: 1 out, 2 in, 0 at rest */
+        *got = sc_art_cone_a > 0 ? 1 : sc_art_cone_a < 0 ? 2 : 0;
     else if (!strcmp(what, "pulse_dir"))     /* the last pulse: 1 aimed right (0 left), + 2 Player1's */
         *got = (int)pulse_dirs;
     else if (!strcmp(what, "cam_zoom"))      /* the camera's zoom now, x 100 (100 wide) */

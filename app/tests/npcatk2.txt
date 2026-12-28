@@ -1,4 +1,4 @@
-# ARK-201's combo in ARP (npcatk.txt's): its ATTACK1 all the same (ARP: no ATTACK2), its speakers pumping
+# ARK-201's combo in ARP (npcatk.txt's): its ATTACK1 all the same (ARP: no ATTACK2), sparks round it, the cones
 wait 600
 pbank unlock 0
 pbank unlock 1

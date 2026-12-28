@@ -78,6 +78,33 @@ static inline int32_t sc_art_mirror_x(int32_t x, int32_t w, int32_t axis2, int f
 // page needs it (app.c stage_bg_sync); 0: none (blank). clash_art.h's own SC_ART_BG is no longer drawn (its rows are
 // NPC3's venue, packed; sizeof only, so not linked)
 static const uint8_t *sc_art_bg_img;
+/* the venue's speaker cones (world px: their centres, radii), the backdrop's own: pushed by an NPC's ATTACK1 (app.c
+ * cone_turn), each read through a lens while sc_art_cone_a is not 0: its middle magnified (+: the cone out) or shrunk
+ * (-: in) by a / 256 at the centre, nothing at its rim; flipped each few ms, they vibrate. 0: the backdrop as it is */
+typedef struct { uint8_t x, y, r; } sc_art_cone;
+static const sc_art_cone *sc_art_cones;
+static uint32_t sc_art_ncones;
+static int32_t sc_art_cone_a;
+static inline uint32_t sc_art_cone_px(int32_t wx, int32_t wy)   // the backdrop's index at world (wx, wy), the cones' lens on
+{
+    for (uint32_t i = 0; i < sc_art_ncones; i++) {
+        const sc_art_cone *c = &sc_art_cones[i];
+        const int32_t dx = wx - c->x, dy = wy - c->y, r2 = (int32_t)c->r * c->r, d2 = dx * dx + dy * dy;
+        if (d2 < r2) {
+            const int32_t k = 256 - sc_art_cone_a * (r2 - d2) / r2;   /* (the source's scale: < 256 the middle bigger) */
+            wx = c->x + (dx * k + (dx < 0 ? -128 : 128)) / 256, wy = c->y + (dy * k + (dy < 0 ? -128 : 128)) / 256;
+            break;
+        }
+    }
+    return sc_art_px(sc_art_bg_img + (uint32_t)wy * (SC_ART_W / 2u), (uint32_t)wx);
+}
+static inline int sc_art_cone_row(int32_t wy)   // a cone over world row wy (the lens on)
+{
+    if (!sc_art_cone_a) return 0;
+    for (uint32_t i = 0; i < sc_art_ncones; i++)
+        if (wy > (int32_t)sc_art_cones[i].y - (int32_t)sc_art_cones[i].r && wy < (int32_t)sc_art_cones[i].y + (int32_t)sc_art_cones[i].r) return 1;
+    return 0;
+}
 // screen rect r of the background into dst (r's width a row), through view (ox, oy, s). The meter's rows are left
 static inline void sc_art_bg_v(uint16_t *dst, sc_art_rect r, const uint16_t *pal, int32_t ox, int32_t oy, uint32_t s)
 {
@@ -87,6 +114,10 @@ static inline void sc_art_bg_v(uint16_t *dst, sc_art_rect r, const uint16_t *pal
         if (wy >= SC_ART_MTR0 && wy < SC_ART_MTR1) continue;
         if (!sc_art_bg_img) { for (x = 0; x < w; x++) dst[x] = pal[0]; continue; }
         const uint8_t *row = sc_art_bg_img + (uint32_t)wy * (SC_ART_W / 2u);
+        if (sc_art_cone_row(wy)) {           /* (a cone's rows: each pixel through its lens) */
+            for (x = 0; x < w; x++) dst[x] = pal[sc_art_cone_px(ox + ((r.x0 + x) >> s), wy)];
+            continue;
+        }
         for (x = 0; x < w; x++) dst[x] = pal[sc_art_px(row, (uint32_t)(ox + ((r.x0 + x) >> s)))];
     }
 }

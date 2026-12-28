@@ -73,6 +73,36 @@ static inline int sc_fx_spike(uint32_t f, float dx, float dy, float *tt, float *
         return t >= (float)IN[f & 3u] - 0.5f && t < (float)(int32_t)L - 0.5f && fm_fabsf(q) <= (w > 0.0f ? w : 0.0f) + 0.5f;
     }
 }
+// ZAP's frames (convert_fx.py ZAP_V, ZAP_D: the same): three bolts of four segments from the hot point (22, 22), six sparks
+static const int8_t SC_FX_ZAP_V[4][3][5][2] = {{{{22,22}, {20,26}, {23,31}, {18,34}, {21,39}}, {{22,22}, {22,18}, {17,17}, {18,13}, {13,12}}, {{22,22}, {25,24}, {29,21}, {31,27}, {36,23}}}, {{{22,22}, {19,23}, {18,28}, {13,27}, {14,33}}, {{22,22}, {22,17}, {17,15}, {19,10}, {13,8}}, {{22,22}, {26,24}, {30,19}, {34,25}, {38,21}}}, {{{22,22}, {23,17}, {17,15}, {22,9}, {16,7}}, {{22,22}, {24,26}, {29,22}, {30,28}, {36,24}}, {{22,22}, {18,24}, {19,29}, {14,31}, {16,36}}}, {{{22,22}, {26,20}, {23,14}, {31,13}, {28,8}}, {{22,22}, {23,26}, {28,27}, {26,32}, {32,33}}, {{22,22}, {18,21}, {15,26}, {10,22}, {8,28}}}};
+static const int8_t SC_FX_ZAP_D[4][6][2] = {{{7,33}, {39,27}, {20,31}, {30,30}, {26,13}, {9,15}}, {{31,21}, {8,30}, {30,33}, {37,26}, {23,8}, {30,14}}, {{28,28}, {23,13}, {22,34}, {28,16}, {9,26}, {35,11}}, {{7,21}, {18,14}, {35,12}, {34,10}, {12,30}, {34,31}}};
+static inline uint32_t sc_fx_zap(uint32_t f, int32_t x, int32_t y)   // convert_fx.py zap_px, pixel for pixel
+{
+    float best = 99.0f;
+    uint32_t b, j;
+    f &= 3u;
+    for (b = 0; b < 3u; b++)
+        for (j = 0; j < 4u; j++) {
+            const float x0 = SC_FX_ZAP_V[f][b][j][0], y0 = SC_FX_ZAP_V[f][b][j][1];
+            const float dx = (float)SC_FX_ZAP_V[f][b][j + 1][0] - x0, dy = (float)SC_FX_ZAP_V[f][b][j + 1][1] - y0;
+            float t = (((float)x - x0) * dx + ((float)y - y0) * dy) / (dx * dx + dy * dy);
+            t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+            {
+                const float ex = (float)x - (x0 + t * dx), ey = (float)y - (y0 + t * dy), d = ex * ex + ey * ey;
+                if (d < best) best = d;
+            }
+        }
+    if (best < 0.5625f) return FXC_W;
+    for (j = 0; j < 6u; j++) {
+        const int32_t sx = SC_FX_ZAP_D[f][j][0], sy = SC_FX_ZAP_D[f][j][1];
+        const int32_t ax = x > sx ? x - sx : sx - x, ay = y > sy ? y - sy : sy - y;
+        if (!ax && !ay) return FXC_W;
+        if (ax + ay == 1) return FXC_B;
+    }
+    if (!(f & 1u) && (x - 22) * (x - 22) + (y - 22) * (y - 22) < 7) return FXC_W;   // (< 6.25 in integers)
+    if (best < 2.56f) return FXC_B;
+    return 0u;
+}
 // the pixel's colour (0: clear) on canvas (x, y)
 static inline uint32_t sc_fx_px(const sc_fx_ctx *c, int32_t x, int32_t y)
 {
@@ -152,6 +182,8 @@ static inline uint32_t sc_fx_px(const sc_fx_ctx *c, int32_t x, int32_t y)
         }
         return 0u;
     }
+    case SC_FX_ZAP:                                       // 44 x 44: electricity crackling round an NPC (its ATTACK1)
+        return sc_fx_zap(c->f, x, y);
     case SC_FX_HIT: {                                     // 48 x 48: a starburst growing, then burning out
         static const uint8_t RB[3] = {7, 9, 8}, CS[4] = {FXC_W, FXC_W, FXC_Y, FXC_O};
         const float dx = fx - 24.0f, dy = fy - 24.0f;
