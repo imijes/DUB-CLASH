@@ -1,0 +1,20 @@
+# The USB recording (app.c app_usb_capture) at unity: the render before MASTER, so a recording is at its levels
+# whatever MASTER is; MASTER turns the speaker / headphones alone. The signal: the computer's 1 kHz tone routed in
+# (usbroute.txt's, -12 dBFS, joining at -6 dB)
+wait 300
+usb_play usbtone.wav
+master 4096
+wait 900
+expect out_pk >0
+wait 300
+expect usb_cap_pk >400000
+expect out_pk >400000
+master 300
+wait 300
+expect out_pk >0
+wait 300
+# (MASTER near its bottom: the output far down, the recording as it was)
+expect usb_cap_pk >400000
+expect out_pk <100000
+master 4096
+usb_play off

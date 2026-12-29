@@ -1,7 +1,8 @@
 # ARP (app.c arp_*): locked until an NPC is beaten in CLASH (a message, nothing else); then a player select over the
 # whole roster (SELECT / OCT turn it, a locked NPC refused), PLAY to that NPC alone on its venue: its focal point,
-# its stock preset on the knobs, its tricks dubbing freeform (no clash); the knobs and SAVE the player's. ARP back to
-# the select (the player's knobs back), ARP again HOME; SEQ from the dub to CLASH (its walk-in). Wide by default: each
+# its stock preset on the knobs, its tricks dubbing freeform (no clash); the knobs and SAVE the player's. On the select
+# the NPC at the front auditioned on the knobs (a locked one: the player's). ARP back to the select, ARP again HOME
+# (the player's knobs back); SEQ from the dub to CLASH (its walk-in). Wide by default: each
 # trick's ATTACK1 zooms on the NPC's full body (shot 3: ARK-201), then wide again (art.h sc_art_cam_rule)
 wait 600
 listen
@@ -18,15 +19,22 @@ expect sc_stage 0
 turn SELECT 1
 wait 400
 expect arp_cur 1
+# the NPC at the front auditioned on the knobs (its preset); a locked one: the player's
+expect npc_fx 2
+# every NPC preset: EXT LEVEL 88 (of 127: the music in at 69 % of unity)
+wait 300
+expect sc_ext_level 69
 turn SELECT 1
 wait 400
 expect arp_cur 2
+expect npc_fx 0
 tap PLAY
 wait 300
 expect arp 1
 tap OCT-
 wait 400
 expect arp_cur 1
+expect npc_fx 2
 # its header: DUB VERSION, its blinking line SELECT NPC (as CLASH's DUB CLASH / PRESS PLAY); said on arriving
 said SELECT NPC
 wait 1400
@@ -55,7 +63,8 @@ expect sc_vs 0
 tap ARP
 wait 400
 expect arp 1
-expect npc_fx 0
+# (back on the select: the NPC at the front still auditioned; the player's knobs back on leaving it)
+expect npc_fx 2
 tap ARP
 wait 400
 expect arp 0

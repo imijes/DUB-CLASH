@@ -118,11 +118,26 @@ static const char *const ENC_NAME[NE] = {"SELECT", "ALGO", "PRESET", "K1", "K2",
 #include "engine/btin_feed.h"
 #include "engine/vcancel.h"
 #include "engine/gesture.h"
+#include "engine/smk_px.h"
+#include "engine/hot.h"
 #include "midi/midi_route.h"
 #include "midi/chord.h"
 #include "ui/status.h"
 #include "ui/meter.h"
 #define SC_HOME_FLIP 0           /* 1: Player1 mirrored on HOME (art.h sc_art_mirror_x) */
+#if defined(APP_MON) && !defined(PLAT_HOST)
+#include "fm1_time.h"
+static uint32_t art_prof[6], art_cnt[3];
+static struct { uint32_t ns[6]; uint8_t done, left; } fx_bench;
+static struct { uint32_t apply; } smk_prof;  /* (a smoke frame's overlay time, us: art slots 0-2 its frame's overlay, whole, header) */   /* (the boot bench: an effect kind's ns a px) */    /* (the load monitor: sc_art_draw's parts, the window's worst, us; counts) */
+#define SC_ART_COUNT(slot) (art_cnt[slot]++)
+
+#define SC_ART_PROF(slot, call) do { __asm__ volatile ("" ::: "memory"); const uint32_t ap0_ = fm1_ticks(); \
+    __asm__ volatile ("" ::: "memory"); call; __asm__ volatile ("" ::: "memory"); \
+    const uint32_t apd_ = (fm1_ticks() - ap0_) / 24u; if ((slot) >= 3u && apd_ > art_prof[slot]) art_prof[slot] = apd_; } while (0)   /* (the
+                                             * barriers: the inlined drawing kept inside its own window, not moved across the
+                                             * reads; without them slot 5 read past the whole band's time) */
+#endif
 #include "ui/art.h"
 static const char *const NPC_NAME[SC_ART_CHARS] = {"TUBBY-BOT", "ARK-201", "PROF-SCI", "DUB-1"};   /* the Speaker, Selector, MC; the player (DUB-1) */
 /* The HOME <-> CLASH smoke-out, drawn by code (no bitmap), a long bong hit: the music faded out and the bong played
@@ -167,95 +182,60 @@ static uint32_t smk_fog(uint32_t t)       /* the smoke's cover now, 0..256 */
     if (t < SMK_IN_MS + SMK_HOLD_MS) return 256u;
     return 256u - (uint32_t)smk_e(t, SMK_IN_MS + SMK_HOLD_MS, SMK_OUT_MS);
 }
-static uint32_t smk_h(int32_t x, int32_t y, uint32_t s)   /* a lattice point's value, 0..255 */
-{
-    uint32_t h = (uint32_t)x * 0x27D4EB2Du ^ (uint32_t)y * 0x165667B1u ^ s;
-    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12;
-    return h >> 24;
-}
-static int32_t smk_vn(int32_t X, int32_t Y, uint32_t cs, uint32_t s)   /* value noise at (X, Y) Q8 px, cells 1 << cs px */
-{
-    const int32_t ix = X >> (8 + cs), iy = Y >> (8 + cs);
-    const int32_t fx = sc_art_ease((X >> cs) & 255), fy = sc_art_ease((Y >> cs) & 255);
-    const int32_t a = (int32_t)smk_h(ix, iy, s), b = (int32_t)smk_h(ix + 1, iy, s);
-    const int32_t c = (int32_t)smk_h(ix, iy + 1, s), d = (int32_t)smk_h(ix + 1, iy + 1, s);
-    const int32_t top = a + ((b - a) * fx >> 8), bot = c + ((d - c) * fx >> 8);
-    return top + ((bot - top) * fy >> 8);
-}
-/* the octaves' drift, Q8 px a ms of churn (up: + y), and the warp; the sideways signs flipped by the seed */
-static const int16_t SMK_VX[3] = {3, -5, 8}, SMK_VY[3] = {6, 11, 18};
-static void smk_pt(int32_t ax, int32_t ay, uint32_t ms, uint32_t cov, int32_t tilt, uint8_t *d, uint8_t *sh)
-{
-    const uint32_t s = smk.seed;
-    const int32_t m = (int32_t)ms, sx = s & 1u ? -1 : 1;
-    const int32_t ox = (int32_t)(s >> 8 & 0xFFFu) << 8, oy = (int32_t)(s >> 20 & 0xFFFu) << 8;
-    const int32_t X = ax << 8, Y = ay << 8;
-    const int32_t n1 = smk_vn(X + ox + sx * SMK_VX[0] * m, Y + oy + SMK_VY[0] * m, 6, s);
-    const int32_t w = (n1 - 128) * 40;    /* (the warp: +-20 px) */
-    const int32_t n2 = smk_vn(X + oy + sx * SMK_VX[1] * m + w, Y + ox + SMK_VY[1] * m - w, 5, s ^ 0x9E3779B9u);
-    const int32_t n3 = smk_vn(X + ox + sx * SMK_VX[2] * m - w, Y + oy + SMK_VY[2] * m + w, 4, s ^ 0x7F4A7C15u);
-    const int32_t n = (n1 * 4 + n2 * 2 + n3) / 7;
-    const int32_t c = (int32_t)cov + ((ay - 160) * tilt >> 8);   /* (the bottom first in, the bottom first clear) */
-    int32_t v = (n + c * 3 / 2 - 205) * 2;
-    v = v < 0 ? 0 : v > 255 ? 255 : v;
-    *d = (uint8_t)v;
-    *sh = (uint8_t)((v + n2 + n3 * 2) >> 2);   /* 0..255: lighter where thicker, the fine billows lit */
-}
+/* the cover full (256): its tilt 0, every grid point's density 255 (n + 384 - 205 >= 179, x 2), alpha 256: each px the
+ * smoke's shade alone, whatever was under it (smk_px.c) */
+static int smk_solid(void) { return smk.on && smk_fog(smk.t) >= 256u; }
+static uint32_t smk_solid_frames;         /* (the host checks: smoke frames drawn or skipped as the smoke alone) */
 static uint16_t smk_mix(uint16_t c, uint16_t f, uint32_t a)   /* RGB565 c toward f by a / 256 */
 {
     const int32_t r = (int32_t)(c >> 11), g = (int32_t)(c >> 5 & 63u), b = (int32_t)(c & 31u);
     const int32_t R = (int32_t)(f >> 11), G = (int32_t)(f >> 5 & 63u), B = (int32_t)(f & 31u);
     return (uint16_t)((r + ((R - r) * (int32_t)a >> 8)) << 11 | (g + ((G - g) * (int32_t)a >> 8)) << 5 | (b + ((B - b) * (int32_t)a >> 8)));
 }
-#define SMK_RGB(r, g, b) (uint16_t)(((r) >> 3) << 11 | ((g) >> 2) << 5 | ((b) >> 3))
-static const uint16_t SMK_SH[16] = {      /* the smoke's shades: a warm dark grey to a pale one */
-    SMK_RGB(112, 108, 104), SMK_RGB(120, 116, 111), SMK_RGB(128, 124, 118), SMK_RGB(136, 132, 126),
-    SMK_RGB(144, 140, 133), SMK_RGB(152, 148, 141), SMK_RGB(160, 156, 148), SMK_RGB(168, 164, 156),
-    SMK_RGB(176, 172, 164), SMK_RGB(184, 180, 171), SMK_RGB(192, 188, 179), SMK_RGB(200, 196, 187),
-    SMK_RGB(208, 204, 195), SMK_RGB(216, 212, 203), SMK_RGB(224, 220, 211), SMK_RGB(232, 228, 219)};
-static const uint8_t SMK_DITH[4] = {0, 8, 12, 4};   /* (a 2x2 ordered dither between the shades: no bands) */
-#define SMK_GW 64u                        /* a strip's grid row: 240 px / 4 + 2 */
-static void smk_row(int32_t gx0, uint32_t gw, int32_t gy, uint32_t ms, uint32_t cov, int32_t tilt, uint8_t *d, uint8_t *sh)
-{
-    for (uint32_t i = 0; i < gw; i++) smk_pt((gx0 + (int32_t)i) * 4, gy * 4, ms, cov, tilt, &d[i], &sh[i]);
-}
 static void smk_apply(uint32_t x0, uint32_t y0)   /* the smoke over the canvas strip about to go out at (x0, y0) */
 {
-    const uint32_t t = smk.t, cov = smk_fog(t), ms = smk.fms;
+    const uint32_t t = smk.t, cov = smk_fog(t);
     if (!cov || !cv_w || !cv_h) return;
     const uint32_t amax = 140u + (cov * cov * 116u >> 16);   /* see-through but at its thickest (the swap's cover: solid) */
     const int32_t g = (int32_t)(cov * (256u - cov) >> 6);   /* the tilt: none at either end, most mid-way */
     const int32_t tilt = (t < SMK_IN_MS + SMK_HOLD_MS ? g : -g) * 2 / 5;
-    const int32_t gx0 = (int32_t)x0 >> 2;
-    const uint32_t gw = ((x0 + cv_w - 1u) >> 2) - (uint32_t)gx0 + 2u;
-    if (gw > SMK_GW) return;
-    uint8_t d0[SMK_GW], d1[SMK_GW], s0[SMK_GW], s1[SMK_GW];
-    int32_t gy = (int32_t)y0 >> 2;
-    smk_row(gx0, gw, gy, ms, cov, tilt, d0, s0);
-    smk_row(gx0, gw, gy + 1, ms, cov, tilt, d1, s1);
-    for (uint32_t y = 0; y < cv_h; y++) {
-        const int32_t ay = (int32_t)(y0 + y);
-        if (ay >> 2 != gy) {              /* the next grid row: the lower one up, a new one under it */
-            gy = ay >> 2;
-            for (uint32_t i = 0; i < gw; i++) { d0[i] = d1[i]; s0[i] = s1[i]; }
-            smk_row(gx0, gw, gy + 1, ms, cov, tilt, d1, s1);
-        }
-        const uint32_t fy = (uint32_t)ay & 3u;
-        uint16_t *row = cv_px + y * cv_w;
-        for (uint32_t x = 0; x < cv_w; x++) {
-            const uint32_t ax = x0 + x, i = (ax >> 2) - (uint32_t)gx0, fx = ax & 3u;
-            const uint32_t top = d0[i] * (4u - fx) + d0[i + 1] * fx, bot = d1[i] * (4u - fx) + d1[i + 1] * fx;
-            const uint32_t d = (top * (4u - fy) + bot * fy) >> 4;
-            if (!d) continue;
-            const uint32_t stp = s0[i] * (4u - fx) + s0[i + 1] * fx, sbt = s1[i] * (4u - fx) + s1[i + 1] * fx;
-            const uint32_t sh = ((stp * (4u - fy) + sbt * fy) >> 4) + SMK_DITH[(ax & 1u) | ((uint32_t)ay & 1u) << 1];
-            row[x] = swap16(smk_mix(swap16(row[x]), SMK_SH[sh > 255u ? 15u : sh >> 4], (d + (d >> 7)) * amax >> 8));
-        }
-    }
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    const uint32_t sa0 = fm1_ticks();
+#endif
+    PLAT_FAR(sc_smk_apply)(cv_px, cv_w, cv_h, x0, y0, smk.seed, smk.fms, cov, tilt, amax);   /* (RAM code: engine/smk_px.c) */
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    smk_prof.apply += (fm1_ticks() - sa0) / 24u;
+#endif
 }
+#if defined(APP_MON) && !defined(PLAT_HOST)
+/* the load monitor (dev images: tools/rx_build.sh RX_MON=1): each 500 ms, MON_N values as 14-bit CC pairs (CC 16 + i MSB,
+ * CC 48 + i LSB) on channel 16 to USB, a few a pass (room kept): CPU0/CPU1 %, dropouts, the BT ring's under/overruns,
+ * the clip counters, the worst gap between BT-ring feeds (0.1 ms), the YIN step's and draw's worst (us), the freeze bits
+ * seen, the readout's header redraws, pitches */
+#include "fm1_time.h"
+#define MON_N 32u
+static struct { uint32_t gap, sat, drw, hdr, t_feed, at, hold, redraws, worst, worst_id, fill_min, ld, art, blit, pass_max, out_max, v[MON_N]; uint8_t i, busy; } mon;
+#ifdef APP_BT_RECEIVER
+void plat_bt_receiver_lost_parts(uint32_t v[3]);   /* platform/receiver/bt_receiver_device.c (dev) */
+#endif
+static void mon_sec(uint32_t id, uint32_t t0) { const uint32_t d = (fm1_ticks() - t0) / 24u; if (d > mon.worst) mon.worst = d, mon.worst_id = id; }
+#define MON_SEC(id, call) do { const uint32_t mon_s0 = fm1_ticks(); call; mon_sec(id, mon_s0); } while (0)
+static void mon_max(uint32_t *m, uint32_t t0) { const uint32_t d = (fm1_ticks() - t0) / 24u; if (d > *m) *m = d; }
+static void mon_feed(void) { const uint32_t t = fm1_ticks(); if (mon.t_feed) { const uint32_t d = (t - mon.t_feed) / 2400u; if (d > mon.gap) mon.gap = d; } mon.t_feed = t; }
+#define MON_T0() const uint32_t mon_t0 = fm1_ticks()
+#define MON_MAX(m) mon_max(&mon.m, mon_t0)
+#define MON_FEED() mon_feed()
+#else
+#define MON_T0() do {} while (0)
+#define MON_MAX(m) do {} while (0)
+#define MON_FEED() do {} while (0)
+#define MON_SEC(id, call) do { call; } while (0)
+#endif
 static void smk_blit(uint32_t x, uint32_t y)
 {
-    if (smk.on) { smk_apply(x, y); sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0); }   /* (the BT ring kept fed mid-frame) */
+    if (smk.on) smk_apply(x, y);
+    sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);   /* (the BT ring kept fed mid-frame: every strip, a long repaint never starves it) */
+    MON_FEED();
     cv_blit(x, y);
 }
 #define cv_blit smk_blit                  /* (every view's strips: the smoke over them while it runs) */
@@ -291,6 +271,7 @@ static int16_t sc_rv_pre[SC_RV_PRE_N] PLAT_POOL;         /* the reverb's pre-del
  * polled in app_frame on CPU0 after sc_cpu2_poll, or by CPU2 when it runs. No source is bound on the device yet
  * (the SBC lift: docs/BT_SBC_LIFT.md); the host simulator binds a paced tone (app_host_cmd "btin"). */
 static sc_btin sc_bt;
+static sc_satta sat;   /* DUB SATTA's ear (satta.h): .bss; fed only in ARP's dub (DUB VERSION / DUB SATTA) on BT / USB */
 static sc_bpm sc_bpm_st;   /* the audio BPM detector (bpm.h): .bss, SC_BPM_RAM_BYTES */
 static sc_btin_feed sc_bt_feed;
 #ifdef APP_BT_RECEIVER
@@ -356,6 +337,8 @@ static void engine_init(void)
                       sc_engine_attach_reverb(&sc_eng, sc_fx_buf, sc_rv_pre));
     sc_eng.swap_hold = 1;                    /* the stage's NPC swap: side B's round-end NEXT held for it (2 V 1, 3 V 1) */
     sc_eng.usbr.mute = 1;                    /* the computer's audio never dry after the render: routed in, or not heard */
+    sc_satta_init(&sat);
+    sc_eng.satta = &sat;                     /* (the render feeds it only while sat.on: satta_turn) */
     sc_engine_attach_bpm(&sc_eng, &sc_bpm_st);   /* DISPLAY: detects, never moves the clock until ARM / FOLLOW / tap */
     { sc_clip_counts cc = mtr_counts(); sc_clipmon_init(&sc_mon, &cc, sc_eng.bus.soft); }
     if (sc_btin_init(&sc_bt, sc_btin_buf, SC_BTIN_FRAMES))   /* before the audio starts: the render may read it */
@@ -476,7 +459,11 @@ static uint32_t spk_k(uint32_t i)        /* a knob's value (settings_t.bassp[i] 
     const uint32_t v = (uint32_t)(set.bassp[i] ^ SPK_K_DEF[i]);
     return v >= SPK_K_LO[i] && v <= SPK_K_HI[i] ? v : SPK_K_DEF[i];
 }
-static int32_t spk_dry[2u * APP_BLOCK] PLAT_POOL;   /* the last render before SPEAKER EQ (the USB recording's) */
+static int32_t spk_dry[2u * APP_BLOCK] PLAT_POOL;   /* the last render before MASTER and SPEAKER EQ (the USB recording's:
+                                                     * at unity, MASTER the speaker's / headphones' alone) */
+#ifdef PLAT_HOST
+static int32_t cap_pk, out_pk;           /* (the host checks: the USB recording's and the output's peaks) */
+#endif
 static uint32_t spk_n;                   /* ...its frames */
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
@@ -513,6 +500,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     sc_eng.bass_tap = spk_src;               /* BASS+ follows the dry bass (no echo or reverb in it), MASTER on it too */
     sc_engine_render(&sc_eng, sc_out, n);    /* (every job is back: sc_c2_ticks is still) */
     sc_c2_q12 = (sc_c2_q12 * 15u + (sc_c2_ticks - c2_t0) * 4096u / (n * 544u) + 8u) / 16u;   /* 24 MHz / 44.1 kHz: 544 ticks a frame */
+    for (i = 0; i < n; i++)                  /* the USB recording: the render at unity, before MASTER (set to record) */
+        spk_dry[2 * i] = spk_dry[2 * i + 1] = (int32_t)sc_out[i] * 256;
+    spk_n = n;
     sc_ramp_master(&sc_master, sc_out, n, master_q12);
     sc_ramp_master(&sc_master_b, spk_src, n, master_q12);
     for (i = 0; i < n; i++)                  /* int16 -> the platform's 24 bits */
@@ -520,8 +510,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     {                                        /* GLO SPEAKER EQ: the speaker alone (headphones as they are; the USB
                                               * recording takes the render before it: app_usb_capture) */
         static spk_t spk PLAT_POOL;
-        memcpy(spk_dry, lr, 2u * n * sizeof lr[0]);
-        spk_n = n;
+#ifdef PLAT_HOST
+        for (i = 0; i < n; i++) {
+            const int32_t a = spk_dry[2 * i] < 0 ? -spk_dry[2 * i] : spk_dry[2 * i], b = lr[2 * i] < 0 ? -lr[2 * i] : lr[2 * i];
+            if (a > cap_pk) cap_pk = a;
+            if (b > out_pk) out_pk = b;
+        }
+#endif
         spk.lvl = (float)spk_k(0) * 0.1f;
         spk.drive = (float)spk_k(1) * 0.1f;
         spk.tune = spk_k(2);
@@ -547,7 +542,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
     }
 }
-const int32_t *app_usb_capture(const int32_t *lr, uint32_t n)   /* the USB recording: the render as SPEAKER EQ found it */
+const int32_t *app_usb_capture(const int32_t *lr, uint32_t n)   /* the USB recording: the render at unity (before MASTER and SPEAKER EQ) */
 {
     return n == spk_n ? spk_dry : lr;    /* (another block's size: the output as it is) */
 }
@@ -653,6 +648,7 @@ static void settings_load(void)          /* the saved settings, or the defaults 
 void app_init(void)
 {
     engine_init();
+    sc_fx_zap_warm();                        /* (ZAP's frames worked out now, ~40 ms off the audio: never on the stage) */
     settings_load();
     pb_load();                               /* the preset bank (the one saved preset its slot 0, the first time) */
     route_post();
@@ -737,6 +733,7 @@ static struct {
     sc_gest_hit pop;                     /* HOME's action popup: the hit shown, its parts up (POP_*), shown at pop_t */
     uint8_t pop_up;
     uint8_t bg_rand;                     /* CLASH's venue between clashes: picked at random each time the page loads */
+    uint8_t satta;                       /* DUB SATTA (SEL on ARP's select): ARP's dub with the melodica call-and-response */
     uint8_t arp, arp_cur, arp_npc;       /* ARP (arp_*): 0 off, ARP_PICK the player select, ARP_DUB an NPC dubbing; the
                                             carousel's NPC; the one picked */
     int16_t arp_pos;                     /* ...the carousel's turn (Q8 NPCs), eased toward arp_cur * 256 */
@@ -830,6 +827,10 @@ static int arp_any(void);
 static void arp_said(void);
 static void arp_step(int32_t d);
 static void arp_choose(void);
+static void satta_choose(void);
+static int arp_open(uint32_t n);
+static void satta_key(int32_t note, int on);
+static uint8_t satta_want;                /* SEL picked on ARP's select: its dub is DUB SATTA's */
 static void arp_draw(uint32_t now);
 static void arp_turn(uint32_t now);
 static void approach_end(void);
@@ -1817,6 +1818,9 @@ static void page_apply(uint8_t to, uint8_t kind)
         ui.npc_ko = 0;
         ui.stage_cam.ko = ui.stage_cam.want_ko = ui.stage_cam.fade = 0;
         ui.arp = to == PAGE_DUB ? ARP_DUB : ARP_PICK;
+        ui.satta = (uint8_t)(ui.arp == ARP_DUB && satta_want);
+        satta_want = 0;
+        if (ui.arp == ARP_DUB) sc_satta_init(&sat);   /* (a dub's ear from nothing: its key from its own music; off till then) */
         ui.page = 1, ui.stage = ui.arp == ARP_DUB, ui.stage_up = 0;
         if (ui.arp == ARP_DUB)               /* the NPC alone on its venue: its focal point first, as CLASH's opening */
             ui.stage_npc = ui.battler = ui.arp_npc, ui.walk_delay = 1;
@@ -1828,6 +1832,7 @@ static void page_apply(uint8_t to, uint8_t kind)
     }
     if (ui.arp) ui.stage_up = 0;             /* (ARP left: the stage from its start, CLASH's or none) */
     ui.arp = ARP_OFF;
+    ui.satta = satta_want = 0;
     if (to && idle && bg_host) {             /* CLASH's venue between clashes: another one, at random */
         bg_lfsr ^= plat_ms(); bg_lfsr ^= bg_lfsr << 13; bg_lfsr ^= bg_lfsr >> 17; bg_lfsr ^= bg_lfsr << 5;
         ui.bg_rand = (uint8_t)((ui.bg_rand + 1u + (bg_lfsr >> 7) % (SC_CLASH_CREW - 1u)) % SC_CLASH_CREW);
@@ -1909,10 +1914,12 @@ static void input(void)
             ui.prs[k] = 0;
             ui.last_key = (int32_t)k;
             note_on(note, v);
+            satta_key(note, 1);
             plat_midi_send(0x09u | 0x90u << 8 | (uint32_t)note << 16 | v << 24, TO_USB | TO_BLE);   /* BLE: if built with it */
         } else if (!(keys & bit) && (ui.keys & bit)) {
             ui.prs[k] = 0;
             note_off(note);
+            satta_key(note, 0);
             plat_midi_send(0x08u | 0x80u << 8 | (uint32_t)note << 16, TO_USB | TO_BLE);
         } else if ((keys & bit) && touch_pressure(k) != ui.prs[k]) {   /* pressure: poly aftertouch, the melodica's breath */
             ui.prs[k] = touch_pressure(k);
@@ -1942,9 +1949,10 @@ static void input(void)
             continue;
         if (ui.pb && pb_button(k))           /* the bank up: its own buttons; another closes it, then does its own */
             continue;
-        if (ui.arp == ARP_PICK && (k == B_PLAY || k == B_OCTDN || k == B_OCTUP)) {   /* ARP's select: OCT- / OCT+ turn, PLAY picks */
+        if (ui.arp == ARP_PICK && (k == B_PLAY || k == B_OCTDN || k == B_OCTUP || k == B_SEL)) {   /* ARP's select: OCT- / OCT+
+                                              * turn, PLAY picks (DUB VERSION), SEL picks for DUB SATTA */
             if (smk.on) continue;
-            if (k == B_PLAY) arp_choose(); else arp_step(k == B_OCTUP ? 1 : -1);
+            if (k == B_PLAY) arp_choose(); else if (k == B_SEL) satta_choose(); else arp_step(k == B_OCTUP ? 1 : -1);
             continue;
         }
         if (k == B_ARP && (sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE)) {
@@ -2349,6 +2357,8 @@ static const uint16_t *scene_dim_pal(void)
 static int bars_hidden(void) { return smk.on; }
 static uint8_t smk_painting;             /* (smk_paint drawing its frame: the bars' rows owed it) */
 static uint32_t smk_bar_text;            /* (the host checks: a bar's lettering drawn while the smoke is up) */
+static uint8_t draw_in;                  /* (draw() or header() drawing: their strip with them, not alone) */
+static uint32_t smk_lone_mtr;            /* (...the VU strip drawn alone, between its frames, while it is up) */
 static const uint16_t *bar_pal(void) { return bars_hidden() ? SC_ART_PAL : scene_dim_pal(); }
 #define HDR_STAGE_OY (SC_ART_TOP + SC_ART_MTR1 - SC_ART_MTR0)
 static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)
@@ -2373,6 +2383,7 @@ static int scene_clip(sc_art_rect *r)    /* r to the scene's own rows; 0: none l
 }
 static void meter_strip(uint32_t now)
 {
+    smk_lone_mtr += smk.on && !smk_painting && !draw_in;
     const uint32_t hh = hdr_h();
     cv_begin(240, 6, C_BLACK);
     if (hh > SC_ART_TOP)                 /* over a scene: its rows, dimmed under the meter as under the header */
@@ -2444,6 +2455,31 @@ static int32_t pop_text_at(int align, int32_t x, int32_t y, const felucca_font_t
 {
     return text_fx_at(align, x + pox, y + poy, f, s, c, C_BLACK, shadow, POP_TX) - pox;
 }
+static void satta_frz(char *v)            /* FROZEN and why: S scrub / REWIND, B backspin, D drop (BT starved), M smoke, P paused, U pull-up */
+{
+    static const char L[7] = "SBDMPU";
+    const uint8_t h = (uint8_t)(sat.hold_eng | sat.hold_app);
+    uint32_t n = 0;
+    char w[8];
+    for (uint32_t k = 0; k < 6u; k++) if (h >> k & 1u) w[n++] = L[k];
+    w[n] = 0;
+    text_cat(v, "FROZEN ");
+    text_cat(v, w);
+}
+static void satta_text(char *t, char *v)   /* DUB SATTA's readout: "G+D  KEY A" over "DORIAN 82%" (frozen: FROZEN) */
+{
+    char n[8];
+    t[0] = v[0] = 0;
+    if (!sat.locked) { text_cat(t, "DUB SATTA"); if (sat.frozen) satta_frz(v); else text_cat(v, "LISTENING"); return; }
+    {
+        const uint8_t b = sat.bass >= 0 ? (uint8_t)(sat.bass % 12) : sat.root;
+        text_cat(t, sc_satta_pc_name(b)); text_cat(t, "+"); text_cat(t, sc_satta_pc_name((uint8_t)(b + 7u)));
+        text_cat(t, "  KEY "); text_cat(t, sc_satta_pc_name(sat.root));
+    }
+    if (sat.frozen) { satta_frz(v); return; }
+    text_cat(v, sc_satta_fam_name(sat.fam)); text_cat(v, " ");
+    int_text(sat.conf, n); text_cat(v, n); text_cat(v, "%");
+}
 #ifdef PLAT_HOST
 static char hdr_seen_lab[24], hdr_seen_val[24], hdr_seen_left[40];   /* (the host checks: the centre's label, its last line shown) */
 #endif
@@ -2498,8 +2534,13 @@ static void header(uint32_t now)
             if (ui.arp == ARP_PICK)
                 arc_col(TX_CENTRE, "DUB VERSION", RASTA_GOLD, ph == 33u ? "" : "SELECT NPC", C_WHITE);
             else {
-                arc_col(TX_LEFT, "DUB", RASTA_RED, "VERSION", C_WHITE);   /* (the mode's name, as the select's DUB VERSION) */
-                arc_col(TX_CENTRE, "NOW DUBBING", RASTA_GOLD, NPC_NAME[ui.arp_npc % SC_ART_CHARS], C_WHITE);
+                arc_col(TX_LEFT, "DUB", RASTA_RED, ui.satta ? "SATTA" : "VERSION", C_WHITE);   /* (the mode's name, as the select's DUB VERSION) */
+                if (sat.locked || ui.satta) {    /* the ear's lock: the bass now's R+5th, the key, its scale, how sure; frozen */
+                    satta_text(t, v);
+                    arc_col(TX_CENTRE, t, RASTA_GOLD, v, sat.frozen ? RASTA_GOLD : C_WHITE);
+                } else
+                    arc_col(TX_CENTRE, "NOW DUBBING", RASTA_GOLD, NPC_NAME[ui.arp_npc % SC_ART_CHARS], C_WHITE);
+                if (ui.satta) right = 3;         /* (the player's SATTA points on the right) */
             }
         } else if (ui.page) {                /* the clash page: 1UP | ROUND | HI */
             num_text(ui.match_score[0], v);
@@ -2546,6 +2587,9 @@ static void header(uint32_t now)
         } else if (!right) {
             pb_num(pb_active_slot(), v);
             arc_col(TX_RIGHT, "ACTIVE", RASTA_GREEN, v, C_WHITE);
+        } else if (right == 3) {
+            num_text(sat.pts, v);
+            arc_col(TX_RIGHT, "SATTA", RASTA_GREEN, v, C_WHITE);
         } else if (right == 1) {
             num_text(hi_score > ui.match_score[0] ? hi_score : ui.match_score[0], v);   /* (beaten: the new one) */
             arc_col(TX_RIGHT, "HIGH", RASTA_GREEN, v, fl);
@@ -2562,7 +2606,9 @@ static void header(uint32_t now)
     hdr_seen = hdr_right_key();
     hdr_owed = 0;
     cv_blit(0, 0);
+    draw_in++;                               /* (the header's own strip: not alone) */
     meter_strip(now);
+    draw_in--;
 }
 
 /* The clash page's stage view (ui/art.h): the art from flash, unpacked into the canvas, never the whole screen at
@@ -2705,7 +2751,11 @@ static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the ca
     sc_art_scene sc;
     uint32_t i;
     for (i = 0; i < SC_ART_CHARS; i++) sc.frame[i] = (uint8_t)stage_frame(i);
-    stage_load(sc.frame);                    /* (each one's frame unpacked into its slot, as HOME's clip) */
+    {
+        MON_T0();
+        stage_load(sc.frame);                /* (each one's frame unpacked into its slot, as HOME's clip) */
+        MON_MAX(ld);
+    }
     sc_art_cam_scene(&ui.stage_cam, &sc);
     for (i = 0; i < SC_ART_PLAYER1; i++) if (stage_out() >> i & 1u) sc.keep[i] = 0;   /* (not on the stage) */
     if (ui.arp) sc.keep[SC_ART_PLAYER1] = 0;  /* (ARP: the NPC alone) */
@@ -2718,7 +2768,11 @@ static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the ca
     }
     efx_scene(&sc);                          /* the world effects over the cast */
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
-    sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
+    {
+        MON_T0();
+        sc_art_draw(cv_px, r, &sc, sc_art_cam_view(&ui.stage_cam), cv_px + STAGE_CV_PX - STAGE_TMP_PX, STAGE_TMP_PX);
+        MON_MAX(art);
+    }
 }
 static void stage_part(sc_art_rect r)    /* ...and on the screen (the strips' rows left to them) */
 {
@@ -2739,7 +2793,11 @@ static void stage_band(void)             /* the next band of what is pending */
     if (!scene_clip(&r)) return;
     stage_paint(r);
     overlays_into(r);
-    cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+    {
+        MON_T0();
+        cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+        MON_MAX(blit);
+    }
 }
 /* r to be drawn: whole, now, in canvas-sized bands (as BOOT's and HOME's: one pass, no half-drawn figure, the top of
  * it the new frame and the rest the old: a jitter); nothing, if it is off the stage */
@@ -4125,6 +4183,93 @@ static int npc_dub(void)                 /* an NPC's tricks played: side B's rou
 {
     return npc_on() || (sc_ok && ui.arp == ARP_DUB && ui.stage_up && !smk.on && !ui.spot_t && music_on());
 }
+/* DUB SATTA (satta.h), main loop: the ear on in ARP's dub (DUB VERSION or DUB SATTA) with BT / USB the source, else no
+ * work at all (nor in the render); frozen by the BT pause (music_on: at once, as ARP's NPC) and SEL's pull-up (the
+ * render adds the scrub / REWIND duck, the backspin, a drop, the smoke). The NPC's melodica: a phrase (a skank groove
+ * or a solo, 1-2 bars) composed at its call's start, played on the 16th grid: DUB SATTA's call-and-response (its call
+ * bars; the player answers, judged), DUB VERSION's now and then (about one bar start in six). Paused or frozen: its
+ * notes let go at once and the phrase dropped (none resumed or fired across the freeze) */
+#define SAT_NOTES 6u
+static struct { uint32_t step, rng, ph_at, next; uint8_t ph_on; sc_satta_phrase ph; uint8_t note[SAT_NOTES]; uint32_t off[SAT_NOTES]; uint32_t sig, hdr_at; } satn;
+static uint32_t satta_npc_notes;             /* the NPC's melodica notes played (the host checks) */
+static void satta_offs(uint32_t tick, int all)
+{
+    for (uint32_t k = 0; k < SAT_NOTES; k++)
+        if (satn.note[k] && (all || (int32_t)(tick - satn.off[k]) >= 0)) { key_post(SC_EV_NOTE_OFF, satn.note[k], 0); satn.note[k] = 0; }
+}
+static void satta_turn(void)
+{
+    const int dub = sc_ok && ui.arp == ARP_DUB;
+    const uint32_t tick = sc_eng.clock.tick, st = tick / (SC_PPQN / 4u);
+    sc_satta_hit h;
+    sat.on = (uint8_t)(dub && sc_engine_source(&sc_eng) != SC_SRC_SYNTH);
+    sat.hold_app = (uint8_t)((dub && !music_on() ? SC_SATTA_H_PAUSE : 0u) | (ui.sel_pull ? SC_SATTA_H_PULL : 0u));
+    {
+        MON_T0();
+        sc_satta_step(&sat);
+        MON_MAX(sat);
+        sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);   /* (the BT ring fed after the YIN) */
+        MON_FEED();
+    }
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    mon.hold |= sat.hold_eng | sat.hold_app;
+#endif
+    {   /* the header's readout moved: the header again */
+        const uint32_t sig = sat.locked | (uint32_t)sat.root << 1 | (uint32_t)sat.fam << 5 | (uint32_t)(sat.conf / 10u) << 8
+                             | (uint32_t)sat.frozen << 16 | (uint32_t)(sat.bass & 0x7F) << 17 | (sat.pts & 0xFFu) << 24;
+        if (dub && sig != satn.sig && plat_ms() - satn.hdr_at >= 500u) {   /* (at most twice a second: a header is ~13 ms) */
+            satn.sig = sig; hdr_owed = 1; satn.hdr_at = plat_ms();
+#if defined(APP_MON) && !defined(PLAT_HOST)
+            mon.redraws++;
+#endif
+        }
+    }
+    if (!dub || !npc_dub() || sat.frozen || !sat.locked) { satta_offs(tick, 1); satn.ph_on = 0; return; }   /* (the phrase dropped) */
+    satta_offs(tick, 0);
+    if (st == satn.step) return;
+    satn.step = st;
+    if (!satn.rng) satn.rng = plat_ms() | 1u;
+    {
+        const uint8_t style = (uint8_t)(ui.arp_npc % SC_SATTA_NSTYLE);
+        if (satn.ph_on && st - satn.ph_at >= satn.ph.bars * 16u) satn.ph_on = 0;   /* (played out: a breath till the next) */
+        if (!satn.ph_on && st % 16u == 0u) {     /* a bar line: DUB SATTA's call starts; DUB VERSION's spot now and then */
+            const uint32_t r = (satn.rng = satn.rng * 1664525u + 1013904223u) >> 24;
+            static const uint8_t SKANK_PCT[SC_SATTA_NSTYLE] = {70, 50, 40};   /* (a skank's share: TUBBY-BOT's most) */
+            if (ui.satta ? (int32_t)(st - satn.next) >= 0 : r < 43u) {   /* (DUB SATTA: a call, then the player's answer as long) */
+                const uint8_t kind = (r * 100u >> 8) % 100u < SKANK_PCT[style] ? SC_SATTA_PH_SKANK : SC_SATTA_PH_SOLO;
+                satn.ph_on = (uint8_t)sc_satta_compose(&sat, style, kind, &satn.rng, &satn.ph);
+                satn.ph_at = st;
+                satn.next = st + 32u * satn.ph.bars;
+            }
+        }
+        if (!satn.ph_on) return;
+        while (sc_evq_room(&sc_keys_q) >= 8u && sc_satta_play(&sat, &satn.ph, st - satn.ph_at, &h))
+            for (uint32_t i = 0; i < h.n; i++) {
+                uint32_t k;
+                for (k = 0; k < SAT_NOTES; k++)   /* (the same note sounding: let go first, so its off never cuts the new one) */
+                    if (satn.note[k] == h.note[i]) { key_post(SC_EV_NOTE_OFF, satn.note[k], 0); satn.note[k] = 0; }
+                for (k = 0; k < SAT_NOTES && satn.note[k]; k++) {}
+                if (k == SAT_NOTES) break;
+                key_post(SC_EV_NOTE_ON, h.note[i], h.vel);
+                satn.note[k] = h.note[i];
+                satn.off[k] = tick + (h.flags & SC_SATTA_F_STACC ? SC_PPQN / 8u                     /* crisp: half a 16th */
+                                      : h.flags & SC_SATTA_F_LEGATO ? h.len16 * (SC_PPQN / 4u) + 1u  /* slurred: into the next */
+                                      : h.len16 * (SC_PPQN / 4u) - 1u);
+                satta_npc_notes++;
+            }
+    }
+}
+static void satta_key(int32_t note, int on)   /* the player's key in DUB SATTA: judged against the held key */
+{
+    if (!ui.satta || ui.arp != ARP_DUB || note < 0 || note > 127) return;
+    if (on) (void)sc_satta_note_on(&sat, (uint8_t)note, plat_ms());
+    else (void)sc_satta_note_off(&sat, (uint8_t)note, plat_ms());
+}
+static void satta_choose(void)           /* SEL on ARP's select: the NPC at the front, DUB SATTA (locked: said) */
+{
+    satta_want = (uint8_t)arp_open(ui.arp_cur);
+    arp_choose();
+}
 static int gest_on(void)                 /* the player's tricks read: HOME (practice), or side A's round in CLASH */
 {
     return sc_ok && (home_on() || (clash_live() && !sc_eng.clash.side));
@@ -4239,6 +4384,7 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
     }
     if (sc_ok) {
         npc_turn(now);                       /* (before the judge: a trick cut short gives its knobs back first) */
+        satta_turn();
         clash_judge(now);
     }
     stage_bg_sync();
@@ -4970,7 +5116,7 @@ static uint16_t arp_dim(uint16_t c, uint32_t lvl)   /* a UI colour (RGB) dimmed:
 }
 static int arp_open(uint32_t n) { return pb_unlock >> (n % ARP_ROSTER) & 1u; }
 static int arp_any(void) { return (pb_unlock & ((1u << ARP_ROSTER) - 1u)) != 0; }
-static void arp_said(void) { app_say("ARP", ui.arp == ARP_DUB ? NPC_NAME[ui.arp_npc % SC_ART_CHARS] : "SELECT NPC"); }
+static void arp_said(void) { app_say(ui.satta ? "DUB SATTA" : "ARP", ui.arp == ARP_DUB ? NPC_NAME[ui.arp_npc % SC_ART_CHARS] : "SELECT NPC"); }
 static int32_t arp_sin(int32_t a)            /* a: 1024 a turn; Q14 (Bhaskara's) */
 {
     int32_t sg = 1, x;
@@ -5332,7 +5478,8 @@ enum { NPC_SPEAKER, NPC_SELECTOR, NPC_MC, NPC_PRESETS };
  * fxv: ECHO RATE, INTENS, FEEDBACK, (VOLUME: mx_echo), MULTI-HEAD, SATURATION, SPRING DRIP, SPRING DECAY; REVERB DECAY,
  * TONE, INPUT TONE, K4; PHASER STAGES, RATE, DEPTH, FEEDBACK. eq: sub, bass, mids, tops (64 unity). The echo's loop
  * (INTENS x FEEDBACK) stays under unity; the levels trimmed where the EQ lifts the low end (headroom). Each resting
- * value leaves its NPC's tricks their throw (gesture.c's thresholds over it). */
+ * value leaves its NPC's tricks their throw (gesture.c's thresholds over it). EXT LEVEL (the music in) 88 for all three
+ * (2026-12-28: the player's ear, the music under the dub). */
 typedef struct { uint8_t fxv[FX_CTLS], se_mode, rv_type, se_send, rv_send, mx_ext, mx_int, mx_echo, rv_lvl, siren_lvl,
                  hpf[2], eq[4], sw_q, se_in, se_sp, se_wow, se_sync, space, tilt, wowa, flut; } npc_rec;
 static const npc_rec NPC_REC[NPC_PRESETS] = {
@@ -5341,20 +5488,20 @@ static const npc_rec NPC_REC[NPC_PRESETS] = {
      * one head); the spring short but heard, its send high-passed out of the bass; no phaser. The EQ leans the mix on
      * the low end (SUB / BASS +3.4 dB, MIDS -5.1, TOPS 0) so its drop-outs and slams take a big share away (and the
      * mids' cut keeps the level, the meter, where it was) */
-    {{60, 74, 60, 0, 56, 60, 72, 52, 50, 56, 60, 0, 0, 64, 0, 0}, 1, SC_RV_SPRING, 54, 52, 116, 116, 92, 76, 96,
+    {{60, 74, 60, 0, 56, 60, 72, 52, 50, 56, 60, 0, 0, 64, 0, 0}, 1, SC_RV_SPRING, 54, 52, 88, 116, 92, 76, 96,
      {12, 36}, {100, 100, 56, 64}, 64, 58, 56, 8, SC_ECHO_D4, 24, 56, 56, 52},
     /* NPC_PRESET_ARK_201: Lee Perry's Black Ark: the Space Echo on every head with its spring, driven and saturated,
      * dark and murky, wobbling on the dotted eighth; the long spring wash; the Bi-Phase always turning, slow. All three
      * heads sum in phase at the loop's comb peaks (x 3): INTENS 40, FEEDBACK 48, MULTI-HEAD 24, SPACE 8 rest it at ~86 %
      * of unity (sc_echo_loop_pct; 58 / 56 / 72 was ~180 %: it swelled at once). Its RUNAWAY trick lifts it past, briefly */
-    {{52, 40, 48, 0, 24, 72, 84, 84, 72, 48, 52, 0, 64, 36, 60, 28}, 10, SC_RV_SPRING, 86, 78, 116, 116, 84, 80, 90,
+    {{52, 40, 48, 0, 24, 72, 84, 84, 72, 48, 52, 0, 64, 36, 60, 28}, 10, SC_RV_SPRING, 86, 78, 88, 116, 84, 80, 90,
      {20, 24}, {70, 92, 84, 78}, 64, 82, 80, 46, SC_ECHO_D8D, 8, 46, 84, 76},
     /* NPC_PRESET_PROF_SCI: Mad Professor's Ariwa / U-Sound: clean and hi-fi, bright mids and tops; the digital-era
      * multi-tap (heads 2 + 3, no spring) on the eighth, little tape; a bright plate; the flanger set deep and quick; the
      * siren up front; the filter bank's Q set for its sweeps. Its two heads sum at the comb peaks (x 2): INTENS 40,
      * FEEDBACK 48, MULTI-HEAD 40 with SPACE 32's lift rest it at ~82 % of unity (48 / 52 / 64 was ~116 %); the
      * flanger's feedback low (clean, no ringing) */
-    {{70, 40, 48, 0, 40, 40, 48, 60, 70, 80, 76, 0, 96, 80, 68, 20}, 3, SC_RV_PLATE, 64, 44, 124, 124, 76, 70, 112,
+    {{70, 40, 48, 0, 40, 40, 48, 60, 70, 80, 76, 0, 96, 80, 68, 20}, 3, SC_RV_PLATE, 64, 44, 88, 124, 76, 70, 112,
      {26, 40}, {64, 84, 96, 92}, 80, 66, 40, 14, SC_ECHO_D8, 32, 78, 40, 40},
 };
 static void npc_preset(uint32_t n, fx_rec_t *f)
@@ -6022,6 +6169,10 @@ _Static_assert(SC_ART_SPEAKER == NPC_SPEAKER && SC_ART_SELECTOR == NPC_SELECTOR 
 static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset from its turn on; side A's, the clash over: the player's saved */
 {
     const uint8_t want = ui.arp == ARP_DUB ? (uint8_t)(1u + ui.arp_npc % SC_CLASH_CREW)   /* ARP: its NPC's, stock */
+                       : ui.arp == ARP_PICK ? (smk.on ? ui.npc_fx   /* its select: the NPC at the front auditioned (locked: the
+                                             * player's), once the smoke has cleared (a switch under it redrew the
+                                             * header and footer between its frames: a flicker) */
+                                              : arp_open(ui.arp_cur) ? (uint8_t)(1u + ui.arp_cur % SC_CLASH_CREW) : 0u)
                        : cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && cl->side
                        ? (uint8_t)(1u + npc_battler(cl)) : 0u;
     static fx_rec_t p1;                  /* the player's knobs as side B found them (RAM; SAVE's record untouched) */
@@ -6283,7 +6434,54 @@ static void btin_poll(void)              /* main loop (CPU0): the CPU2 state fir
     }
 #endif
     sc_cpu2_poll(&sc_cpu2_st);           /* the same thread as the CPU0 feed: no handoff inside a write */
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    { const uint32_t f = sc_bt.wr - sc_bt.rd; if (!mon.fill_min || f + 1u < mon.fill_min) mon.fill_min = f + 1u; }   /* (+1: 0 none yet) */
+#endif
     sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);
+    MON_FEED();
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    if (!mon.busy && plat_ms() - mon.at >= 500u) {   /* a report: the window's values taken, its maxima reset */
+        uint32_t lp[3] = {0, 0, 0};
+#ifdef APP_BT_RECEIVER
+        plat_bt_receiver_lost_parts(lp);
+#endif
+        uint32_t v[MON_N] = {sc_cpu.now[0], sc_cpu.now[1], sc_cpu.x, sc_bt.underruns, sc_bt.overruns, sc_eng.dry_clips,
+            sc_eng.bus.clips, sc_eng.bus.post_clips, sc_eng.pre.clamps, mon.gap, mon.sat, mon.drw, mon.hdr,
+            mon.hold | (uint32_t)sat.on << 6 | (uint32_t)sat.locked << 7 | (uint32_t)ui.arp << 8 | (uint32_t)ui.satta << 10,
+            mon.worst_id | mon.redraws << 4, mon.worst, lp[0], lp[1], lp[2], mon.fill_min ? (mon.fill_min - 1u) * 10u / 441u : 0u,
+            mon.ld, mon.art, mon.blit, art_prof[0] / 100u, art_prof[1] / 100u, art_prof[2] / 100u, art_prof[3], art_prof[4], art_prof[5], art_cnt[0], mon.pass_max, mon.out_max};   /* (23-25 the smoke frame's overlay, whole, header: 0.1 ms; 30-31 the longest pass, the longest out of it: 0.1 ms) */
+
+        if (fx_bench.left) { fx_bench.left--; for (uint32_t q = 0; q < 6u; q++) v[23u + q] = fx_bench.ns[q]; }   /* (16-18 counters; 19 the ring's lowest, 0.1 ms; 20-22 the stage band's parts, us) */
+        for (uint32_t k = 0; k < MON_N; k++) mon.v[k] = v[k] > 16383u ? (k <= 8u || (k >= 16u && k <= 18u) ? v[k] & 16383u : 16383u) : v[k];
+        mon.gap = mon.sat = mon.drw = mon.hdr = mon.hold = mon.redraws = mon.worst = mon.worst_id = 0;
+        mon.fill_min = mon.ld = mon.art = mon.blit = mon.pass_max = mon.out_max = 0;
+        for (uint32_t k = 0; k < 6u; k++) art_prof[k] = 0;
+        art_cnt[0] = art_cnt[1] = art_cnt[2] = 0;
+        if (!fx_bench.done && plat_ms() > 4000u) {   /* (once, at boot: each effect kind's 4 frames whole into the canvas,
+                                                      * ns a px; its next 20 reports carry them in the art slots 0-5) */
+            for (uint32_t q = 0; q < SC_FX_KINDS; q++) {
+                uint32_t px = 0, t = 0;
+                for (uint32_t f = SC_FX_KIND[q].first; f < SC_FX_KIND[q].first + 4u && f < SC_FX_FRAMES; f++) {
+                    const sc_art_fx_at e = {(uint8_t)f, 0, 120, 120};
+                    const sc_art_rect b = sc_art_fx_box(&e), r = {b.x0, SC_ART_TOP + b.y0, b.x1, SC_ART_TOP + b.y1};
+                    const uint32_t t0 = fm1_ticks();
+                    sc_art_fx_v(cv_px, r, &e, 0, 0, 0);
+                    t += fm1_ticks() - t0; px += (uint32_t)((b.x1 - b.x0) * (b.y1 - b.y0));
+                }
+                fx_bench.ns[q] = px ? (uint32_t)((uint64_t)t * 1000u / 24u / px) : 0u;
+            }
+            fx_bench.done = 1; fx_bench.left = 20;
+        }
+        mon.at = plat_ms(); mon.i = 0; mon.busy = 1;
+    }
+    while (mon.busy && plat_midi_out_room(TO_USB) >= 8u) {   /* 2 messages a value, 4 values a pass at most */
+        const uint32_t k = mon.i;
+        plat_midi_send(0x0Bu | 0xBFu << 8 | (16u + k) << 16 | (mon.v[k] >> 7 & 127u) << 24, TO_USB);
+        plat_midi_send(0x0Bu | 0xBFu << 8 | (48u + k) << 16 | (mon.v[k] & 127u) << 24, TO_USB);
+        if (++mon.i >= MON_N) { mon.busy = 0; break; }
+        if ((mon.i & 3u) == 0u) break;
+    }
+#endif
     {   /* v2 source state: the computer's USB audio (usb_audio_out) is live while GLO GLOBAL's USB AUDIO IN is on, the
          * computer has a stream open and its frames still arrive (checked each 250 ms). Live, it is routed in through the
          * preamp + FX (usbroute.h; CC 3 posted each check, so a panic reopens it) and outranks the Bluetooth stream
@@ -6385,7 +6583,19 @@ static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen agai
     }
     smk.fms = ms_since(plat_ms(), smk.t0) * SMK_SPEED;   /* (the frame's: its header, its scene, its HUD alike) */
     smk_painting = 1;
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    const uint32_t sp0 = fm1_ticks();
+    smk_prof.apply = 0;
+#endif
+    if (smk_solid()) {                       /* the smoke solid (the swap, the hold): nothing under it shows, so
+                                              * none of it drawn; the screen the smoke alone, strip by strip */
+        for (int32_t y = 0; y < 240; y += 48) { cv_begin(240, 48, C_BLACK); cv_blit(0, (uint32_t)y); }
+        smk_solid_frames++;
+    } else {
     header(now);
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    { const uint32_t d = (fm1_ticks() - sp0) / 24u; if (d > art_prof[2]) art_prof[2] = d; }
+#endif
     if (ui.page && ui.stage && ui.stage_up) {
         stage_pending((sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y});
         stage_hud();
@@ -6394,16 +6604,21 @@ static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen agai
         home_whole();
     } else if (ui.arp == ARP_PICK)
         arp_draw(now);
+    }
     smk_painting = 0;
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    { const uint32_t d = (fm1_ticks() - sp0) / 24u; if (d > art_prof[1]) art_prof[1] = d; }
+    if (smk_prof.apply > art_prof[0]) art_prof[0] = smk_prof.apply;
+#endif
     smk.last = plat_ms();                    /* (the next frame SMK_FRAME_MS after this one ended: the main loop's own time) */
 }
-void app_frame(void)
+static void app_frame_body(void)
 {
     static uint32_t last_pct, lit_until, last_ble, last_midi;
     uint32_t i, now = plat_ms(), pct = plat_master() * 100u / 4096u;
     btin_poll();
-    input();
-    speak();
+    MON_SEC(1, input());
+    MON_SEC(2, speak());
     {   /* the BPM sync's mode (CC 40 / REC), a tap tempo found, a TAP / ARM landing on its bar line: said */
         static uint8_t mode_seen = 0xFFu, settle; static uint32_t tap_seen, nudge_seen;
         static const char *const MODE[4] = {"OFF", "ARM", "FOLLOW", "AUTO"};
@@ -6510,21 +6725,46 @@ void app_frame(void)
         intro_frame(now);
         return;
     }
-    smk_turn(now);                           /* the smoke-out: a frame due (the whole screen again, under it) */
-    if (smk.paint && !ui.redraw) smk_paint(now);
+    MON_SEC(3, smk_turn(now));               /* the smoke-out: a frame due (the whole screen again, under it) */
+    if (smk.paint && !ui.redraw) MON_SEC(4, smk_paint(now));
     if (ui.redraw) {
+        MON_T0();
         ui.redraw = 0;
-        draw();
-        if (smk.paint) smk_paint(now);       /* (a page just swapped in: whole under the smoke too) */
-    } else if (hdr_right_key() != hdr_seen || hdr_owed)
-        header(now);                         /* its right side alone: the load past CPU_SHOW_PCT (4 times a second), the BPM */
+        draw_in++;
+        MON_SEC(11, draw());
+        draw_in--;
+        MON_MAX(drw);
+        if (smk.paint && smk_solid()) smk_solid_frames++;   /* (the swap's pass: the smoke solid, the page's own strips
+                                              * were the smoke whole: no second whole screen in the pass, the frame next pass) */
+        else if (smk.paint) smk_paint(now);  /* (a page just swapped in: whole under the smoke too) */
+    } else if (smk.on) {
+        /* (the smoke up: its frames alone draw the header and the VU strip, a frame each; drawn between them the strip
+         * flickered, 2026-12-28) */
+    } else if (hdr_right_key() != hdr_seen || hdr_owed) {
+        MON_T0();
+        MON_SEC(12, header(now));            /* its right side alone, or owed */
+        MON_MAX(hdr);
+    }                         /* its right side alone: the load past CPU_SHOW_PCT (4 times a second), the BPM */
     else if (sc_ok && sc_clipmon_due(&sc_mon, sc_mon_sig, now))
-        meter_strip(now);                    /* the strip alone, at most 20 times a second */
-    stage_turn(now);
-    arp_turn(now);
-    efx_turn(now);
-    gest_turn(now);
-    home_turn(now);
+        MON_SEC(5, meter_strip(now));        /* the strip alone, at most 20 times a second */
+    MON_SEC(6, stage_turn(now));
+    MON_SEC(7, arp_turn(now));
+    MON_SEC(8, efx_turn(now));
+    MON_SEC(9, gest_turn(now));
+    MON_SEC(10, home_turn(now));
+}
+void app_frame(void)
+{
+#if defined(APP_MON) && !defined(PLAT_HOST)
+    static uint32_t pass_end;                /* (the load monitor: the longest pass, and the longest time out of it in */
+    const uint32_t t0 = fm1_ticks();         /*  base's loop, its BT decode included; 0.1 ms) */
+    if (pass_end) { const uint32_t d = (t0 - pass_end) / 2400u; if (d > mon.out_max) mon.out_max = d; }
+    app_frame_body();
+    pass_end = fm1_ticks();
+    { const uint32_t d = (pass_end - t0) / 2400u; if (d > mon.pass_max) mon.pass_max = d; }
+#else
+    app_frame_body();
+#endif
 }
 
 /* ------------------------------------------------------------ companion --- */
@@ -6968,6 +7208,10 @@ int app_expect(const char *what, int *got)
         *got = ui.bars_dark;
     else if (!strcmp(what, "vs_turn"))       /* the VS bar's big name: 1 Player1's (side A's turn), 2 the NPC's, 0 none */
         *got = vs_turn_drawn;
+    else if (!strcmp(what, "smk_solid"))     /* the smoke's frames drawn solid (nothing under them drawn) */
+        *got = (int)smk_solid_frames;
+    else if (!strcmp(what, "smk_lone_mtr"))  /* the VU strip drawn alone between the smoke's frames (0: only in them) */
+        *got = (int)smk_lone_mtr;
     else if (!strcmp(what, "smk_bar_text"))  /* the header's lettering drawn while the smoke was up (0: hidden) */
         *got = (int)smk_bar_text;
     else if (!strcmp(what, "npc_zaps"))      /* the NPCs' ATTACK1 sparks fired */
@@ -7034,7 +7278,32 @@ int app_expect(const char *what, int *got)
         *got = ui.stage_p1;
     else if (!strcmp(what, "arp"))           /* ARP: 0 off, 1 the player select, 2 an NPC dubbing */
         *got = ui.arp;
-    else if (!strcmp(what, "arp_cur"))       /* ...the carousel's NPC */
+    else if (!strcmp(what, "satta"))         /* DUB SATTA: 1 on (ARP's dub with SEL) */
+        *got = ui.satta;
+    else if (!strcmp(what, "satta_on"))      /* its ear fed (ARP's dub, BT / USB the source) */
+        *got = sat.on;
+    else if (!strcmp(what, "satta_lock"))    /* a key held */
+        *got = sat.locked;
+    else if (!strcmp(what, "satta_root"))    /* ...its root (pitch class) */
+        *got = sat.root;
+    else if (!strcmp(what, "satta_frz"))     /* frozen: the hold bits (satta.h SC_SATTA_H_*) */
+        *got = sat.hold_eng | sat.hold_app;
+    else if (!strcmp(what, "satta_fed"))     /* render blocks fed */
+        *got = (int)sat.fed;
+    else if (!strcmp(what, "satta_npc"))     /* the NPC's melodica notes played */
+        *got = (int)satta_npc_notes;
+    else if (!strcmp(what, "satta_phrase"))  /* the NPC's phrase under way: 0 none, 1 a skank, 2 a solo */
+        *got = satn.ph_on ? 1 + satn.ph.kind : 0;
+    else if (!strcmp(what, "satta_npc_live"))   /* ...of them sounding now */
+        { int c = 0; for (uint32_t k = 0; k < SAT_NOTES; k++) c += satn.note[k] != 0; *got = c; }
+    else if (!strcmp(what, "hdr_satta_key_a"))  /* the header's centre: the key A shown ("..KEY A") */
+        *got = strstr(hdr_seen_lab, "KEY A") != 0;
+    else if (!strcmp(what, "hdr_left_dub_satta"))   /* the header's left: 1 "DUB" over "SATTA" */
+        *got = !strcmp(hdr_seen_left, "DUB SATTA");
+    else if (!strcmp(what, "usb_cap_pk") || !strcmp(what, "out_pk")) {   /* the peaks since the last of these read (24-bit) */
+        *got = (uint32_t)(what[0] == 'u' ? cap_pk : out_pk);
+        if (what[0] == 'o') cap_pk = out_pk = 0;
+    } else if (!strcmp(what, "arp_cur"))       /* ...the carousel's NPC */
         *got = ui.arp_cur;
     else if (!strcmp(what, "npc_fx"))        /* the NPC preset on the knobs (1 + its NPC), 0 the player's */
         *got = ui.npc_fx;

@@ -55,3 +55,27 @@ smkskew 0
 expect smk_bar_text 0
 wait 1500
 expect hdr_dub_clash 1
+# HOME to DUB VERSION's select under the smoke: the front NPC's preset auditioned on the knobs only once the smoke has
+# cleared (switched under it, the header and footer were redrawn between its frames: a flicker)
+tap SEQ
+wait 6000
+expect sc_page 0
+expect smoke 0
+pbank unlock 0
+pbank unlock 1
+pbank unlock 2
+tap ARP
+wait 2500
+expect smoke 1
+expect npc_fx 0
+wait 2200
+expect smoke 2
+expect npc_fx 0
+wait 1500
+expect smoke 0
+expect arp 1
+expect npc_fx >0
+# ...and the VU strip never drawn alone while the smoke was up (only in its frames: drawn between them it flickered)
+expect smk_lone_mtr 0
+# the smoke solid (the swap, the hold): its frames the smoke alone, nothing under it drawn
+expect smk_solid >0

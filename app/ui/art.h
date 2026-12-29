@@ -678,7 +678,12 @@ static inline void sc_art_fx_v(uint16_t *dst, sc_art_rect r, const sc_art_fx_at 
     if (j0 < 0) j0 = 0;
     if (j1 > h) j1 = h;
     if (j0 >= j1 || w > (int32_t)SC_FX_ROW) return;
-    sc_fx_prep(&c, cw);
+    {   /* (the frame's values once, not a band: kept till the next frame or kind) */
+        static sc_fx_ctx last;
+        static uint8_t have_last;
+        if (!have_last || last.kind != c.kind || last.f != c.f) { last.kind = c.kind, last.f = c.f; sc_fx_prep(&last, cw); have_last = 1; }
+        c = last;
+    }
     for (j = j0; j < j1; j++) {
         const int32_t sy = SC_ART_TOP + (b.y0 + j - oy) * k;
         int32_t n;
@@ -714,18 +719,27 @@ static inline sc_art_rect sc_art_on_screen(sc_art_rect b, sc_art_view v)
     if (r.y0 >= r.y1) r.x1 = r.x0;
     return r;
 }
+#ifndef SC_ART_PROF
+#define SC_ART_PROF(slot, call) call     // (a dev image's timing probe: app.c APP_MON; slot 0-2 at 1x, 3-5 zoomed)
+#endif
+#ifndef SC_ART_PROF_FX
+#define SC_ART_PROF_FX(f, n, call) call  // (...each zoomed effect's draw: its frame, the effects up)
+#endif
+#ifndef SC_ART_COUNT
+#define SC_ART_COUNT(slot) ((void)0)     // (...its call counts: 0 zoomed bands, 1 their effects passes run, 2 skipped)
+#endif
 static inline void sc_art_scene_v(uint16_t *dst, sc_art_rect r, const sc_art_scene *sc, int32_t ox, int32_t oy, uint32_t s)
 {
     uint32_t i, k;
     uint8_t o[SC_ART_CHARS];
-    sc_art_bg_v(dst, r, SC_ART_PAL, ox, oy, s);
+    SC_ART_PROF(0, sc_art_bg_v(dst, r, SC_ART_PAL, ox, oy, s));
     sc_art_order(sc->frame, o);
-    for (k = 0; k < SC_ART_CHARS; k++) {
+    SC_ART_PROF(1, for (k = 0; k < SC_ART_CHARS; k++) {
         i = o[k];
         sc_art_sprite_v(dst, r, sc->frame[i], ox - sc_art_dx_of(sc, i), oy, s,
                         sc_art_pal_of(sc, i), sc->keep[i]);
-    }
-    for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) sc_art_fx_v(dst, r, &sc->fx[i], ox, oy, s);   /* the effects over the cast */
+    });
+    SC_ART_PROF(2, for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) sc_art_fx_v(dst, r, &sc->fx[i], ox, oy, s));   /* the effects over the cast */
 }
 // a cast frame straight onto the screen through any view (v), at its own size and the view's together: each screen
 // px of its box read from the frame's own pixels (16.16), so a close-up shows the art's pixels, not the world's
@@ -784,6 +798,8 @@ static inline void sc_art_scene_sampled(uint16_t *dst, sc_art_rect r, const sc_a
     sw = w.x1 - w.x0;
     if ((uint32_t)(sw * (w.y1 - w.y0)) > tmp_px)
         return;                                  /* (cannot happen with step <= 1x: tmp holds a band's rect and more) */
+    SC_ART_PROF(3, {
+    SC_ART_COUNT(0);
     sc_art_bg_v(tmp, w, SC_ART_PAL, 0, SC_ART_TOP, 0);
     for (y = r.y0; y < r.y1; y++) {
         const uint16_t *row = tmp + (((v.y16 + (y - SC_ART_TOP) * v.step) >> 16) - w.y0) * sw;
@@ -791,20 +807,51 @@ static inline void sc_art_scene_sampled(uint16_t *dst, sc_art_rect r, const sc_a
         int32_t xs = v.x16 + r.x0 * v.step - (w.x0 << 16);
         for (x = 0; x < r.x1 - r.x0; x++, xs += v.step) d[x] = row[xs >> 16];
     }
+    });
     sc_art_order(sc->frame, o);
-    for (k = 0; k < SC_ART_CHARS; k++) {
+    SC_ART_PROF(4, for (k = 0; k < SC_ART_CHARS; k++) {
         i = o[k];
         sc_art_sprite_view(dst, r, sc->frame[i], sc_art_dx_of(sc, i), v,
                            sc_art_pal_of(sc, i), sc->keep[i]);
-    }
+    });
     if (!sc->nfx) return;
-    for (i = 0; i < (uint32_t)(sw * (w.y1 - w.y0)); i++) tmp[i] = SC_ART_KEY;
-    for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) sc_art_fx_v(tmp, w, &sc->fx[i], 0, SC_ART_TOP, 0);
-    for (y = r.y0; y < r.y1; y++) {
-        const uint16_t *row = tmp + (((v.y16 + (y - SC_ART_TOP) * v.step) >> 16) - w.y0) * sw;
-        uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0);
-        int32_t xs = v.x16 + r.x0 * v.step - (w.x0 << 16);
-        for (x = 0; x < r.x1 - r.x0; x++, xs += v.step) { const uint16_t c = row[xs >> 16]; if (c != SC_ART_KEY) d[x] = c; }
+    {   /* the effects' world boxes met by this band's world rect (an effect draws only inside its box): only those
+         * cleared, drawn and sampled; none: no pass (the whole band's clear and second sampling were most of a zoomed
+         * band's time, 2026-12-28) */
+        sc_art_rect u = {0, 0, 0, 0};
+        for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) {
+            sc_art_rect b = sc_art_fx_box(&sc->fx[i]);
+            if (b.y0 < 0 || b.y1 > 240) continue;   /* (as sc_art_fx_v: not drawn) */
+            if (b.x0 < w.x0) b.x0 = w.x0;
+            if (b.y0 < w.y0) b.y0 = w.y0;
+            if (b.x1 > w.x1) b.x1 = w.x1;
+            if (b.y1 > w.y1) b.y1 = w.y1;
+            if (b.x0 >= b.x1 || b.y0 >= b.y1) continue;
+            u = u.x0 < u.x1 ? sc_art_join(u, b) : b;
+        }
+        if (u.x0 >= u.x1) { SC_ART_COUNT(2); return; }
+        SC_ART_COUNT(1);
+        SC_ART_PROF(5, {
+        for (y = u.y0; y < u.y1; y++)
+            for (x = u.x0; x < u.x1; x++) tmp[(y - w.y0) * sw + (x - w.x0)] = SC_ART_KEY;
+        for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) SC_ART_PROF_FX(sc->fx[i].f, sc->nfx, sc_art_fx_v(tmp, w, &sc->fx[i], 0, SC_ART_TOP, 0));
+        for (y = r.y0; y < r.y1; y++) {
+            const int32_t wy = (v.y16 + (y - SC_ART_TOP) * v.step) >> 16;
+            if (wy < u.y0 || wy >= u.y1) continue;
+            const uint16_t *row = tmp + (wy - w.y0) * sw;
+            uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0);
+            int32_t xa = (((u.x0 << 16) - v.x16) / v.step) - 1;   /* (the screen columns over u, a column spare) */
+            int32_t xb = (((u.x1 << 16) - v.x16) / v.step) + 2;
+            if (xa < r.x0) xa = r.x0;
+            if (xb > r.x1) xb = r.x1;
+            for (x = xa; x < xb; x++) {
+                const int32_t wx = (v.x16 + x * v.step) >> 16;
+                if (wx < u.x0 || wx >= u.x1) continue;
+                const uint16_t c = row[wx - w.x0];
+                if (c != SC_ART_KEY) d[x - r.x0] = c;
+            }
+        }
+        });
     }
 }
 static inline void sc_art_draw(uint16_t *dst, sc_art_rect r, const sc_art_scene *sc, sc_art_view v, uint16_t *tmp, uint32_t tmp_px)

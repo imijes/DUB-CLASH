@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #include "../engine/clock.h"
 #include "../engine/evq.h"
 #include "../engine/voice_bus.h"
@@ -3704,7 +3705,8 @@ static void test_art_cam(void)
         sc_art_view v17 = vp;
         int32_t x, y, y0, trim = 0, ok = 1;
         uint32_t k, lit0 = 0, hot1 = 0, n1 = 0;
-        sc_fx_ctx c0 = {SC_FX_PULSE, 0, {0}}, c1 = {SC_FX_PULSE, 1, {0}};
+        sc_fx_ctx c0 = {0}, c1 = {0};
+        c0.kind = c1.kind = SC_FX_PULSE, c1.f = 1;
         const sc_art_rect r = sc_art_pulse_box_d(100, 100, 1, 256u), l = sc_art_pulse_box_d(100, 100, -1, 256u);
         ok &= r.x0 + l.x1 == 200 && r.x1 + l.x0 == 200 && r.y0 == l.y0 && r.y1 == l.y1;   // left: the right one mirrored
         for (k = 0; k < 2u; k++) {
@@ -4441,6 +4443,150 @@ static void test_callouts(void)
 #undef UNTIL
 }
 
+// DUB SATTA (satta.h): the pre-kill tap, the bass follower (YIN + parabolic fit + the tuning offset), the freezes
+// (scrub / REWIND, the BT pause), the R+5th skank, the key's hysteresis
+static void sat_run(sc_engine *e, sc_satta *s, int16_t *src, int16_t *out, double hz, uint32_t blocks, uint32_t *n)
+{
+    for (uint32_t b = 0; b < blocks; b++) {
+        for (uint32_t i = 0; i < SC_BLOCK; i++, (*n)++) src[i] = (int16_t)(8000.0 * sin(6.283185307179586 * hz * (double)*n / 44100.0));
+        sc_usbroute_block(&e->usbr, SC_BLOCK); sc_engine_usb_block(e, src); sc_engine_render(e, out, SC_BLOCK);
+        sc_satta_step(s);
+    }
+}
+static void sat_hops(sc_satta *s, const int *seq, uint32_t nseq, uint32_t hops_each, uint32_t cycles)
+{
+    for (uint32_t c = 0; c < cycles; c++) for (uint32_t k = 0; k < nseq; k++) for (uint32_t h = 0; h < hops_each; h++) sc_satta_hop(s, seq[k]);
+}
+static void test_satta(void)
+{
+    static sc_midi_router r; static sc_engine e; static sc_satta s; static int16_t src[SC_BLOCK]; int16_t out[SC_BLOCK];
+    uint32_t n = 0;
+    const uint32_t sec = 44100u / SC_BLOCK;
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024);
+    sc_engine_usb_in(&e, 1); sc_usbroute_want(&e.usbr, 1);
+    sc_satta_init(&s); e.satta = &s;
+    sat_run(&e, &s, src, out, 110.0, sec, &n);
+    CHECK("satta: off: never fed, no work", s.fed == 0u && s.wr == 0u && s.pitches == 0u);
+    s.on = 1;
+    for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 127);   // every band killed: the tap is before them
+    sat_run(&e, &s, src, out, 110.0 * pow(2.0, 0.2 / 12.0), 4u * sec, &n);   // A2, 20 cents sharp
+    int32_t big = 0; for (uint32_t i = 0; i < SC_BLOCK; i++) { const int32_t a = e.dry[i] < 0 ? -e.dry[i] : e.dry[i]; if (a > big) big = a; }
+    CHECK("satta: pre-kill tap: every band killed (the dry block silent), the follower still hears A2", e.pre.kill == 15u && big <= 2 && s.bass == 45);
+    CHECK("satta: the tuning offset learnt (+20 cents), the note snapped to A2", s.tune > 0.15f && s.tune < 0.25f && s.pitches > 100u);
+    {   // the parabolic fit: a pitch between lags, to a few cents
+        float x[SC_SATTA_SPAN], ap; const double f = 98.0;   // G2 (lag 14.06)
+        for (uint32_t j = 0; j < SC_SATTA_SPAN; j++) x[j] = (float)(0.3 * sin(6.283185307179586 * f * j / 1378.125) + 0.1 * sin(2 * 6.283185307179586 * f * j / 1378.125));
+        const float m = sc_satta_pitch(&s, x, &ap);
+        CHECK("satta: YIN + parabolic fit: G2 within 5 cents", m > 42.95f && m < 43.05f && ap < 0.1f);
+    }
+    for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 0);
+    {   // REWIND / scrub: the render's duck window freezes it; a new note under it unheard; fresh again after
+        const uint32_t p0 = s.pitches;
+        e.scrub.duck = 1;
+        sat_run(&e, &s, src, out, 82.41, sec, &n);       // E2 under the scrub
+        CHECK("satta: scrub / REWIND duck: frozen (no pitch, the bass and key held, the ring fresh again)",
+              (s.hold_eng & SC_SATTA_H_SCRUB) && s.frozen && s.pitches == p0 && s.bass == 45 && s.fresh == 0u);
+        e.scrub.duck = 0;
+        sat_run(&e, &s, src, out, 82.41, 2u * sec, &n);
+        CHECK("satta: scrub over: thawed, the new note heard", !s.frozen && s.bass == 40 && s.pitches > p0);
+        s.hold_app = SC_SATTA_H_PULL;                    // SEL's pull-up (the app's): frozen alike
+        const uint32_t p1 = s.pitches;
+        sat_run(&e, &s, src, out, 110.0, sec / 2u, &n);
+        CHECK("satta: SEL's pull-up: frozen", s.frozen && s.pitches == p1 && s.bass == 40);
+        s.hold_app = 0;
+    }
+    // the key: an A-minor two-chord vamp in R+5ths (Am, G: A E G D), no third ever: locked on A, R+5
+    sc_satta_init(&s);
+    static const int VAMP[] = {45, 45, 52, 52, 43, 43, 50, 50}, CMAJ[] = {48, 48, 55, 55, 52, 48, 53, 55}, GONLY[] = {43};
+    sat_hops(&s, VAMP, 8, 20, 1);
+    CHECK("satta: vamp: locked on A, no third heard: R+5", s.locked && s.root == 9u && s.fam == SC_SATTA_R5);
+    sat_hops(&s, VAMP, 8, 20, 40);
+    CHECK("satta: hysteresis: 40 bars of the two-chord vamp, A held (never flipped)", s.root == 9u && s.switches == 0u && s.conf > 0u);
+    sat_hops(&s, GONLY, 1, 43, 1);                       // a second of G alone (a fill)
+    CHECK("satta: hysteresis: a second on the other chord, still A", s.root == 9u && s.switches == 0u);
+    {   // the judge on the held key
+        uint32_t t = 1000;
+        const uint32_t m0 = s.misses;
+        CHECK("satta: R+5th skank (A3+E4) accepted", sc_satta_note_on(&s, 57, t) == SC_SATTA_STRONG && sc_satta_note_on(&s, 64, t + 10) == SC_SATTA_SKANK);
+        sc_satta_note_off(&s, 57, t + 100); sc_satta_note_off(&s, 64, t + 100); t += 500;
+        CHECK("satta: R+8ve skank (A3+A4) accepted", sc_satta_note_on(&s, 57, t) == SC_SATTA_STRONG && sc_satta_note_on(&s, 69, t + 5) == SC_SATTA_SKANK);
+        sc_satta_note_off(&s, 57, t + 100); sc_satta_note_off(&s, 69, t + 100); t += 500;
+        const uint8_t g3 = sc_satta_note_on(&s, 60, t); sc_satta_note_off(&s, 60, t + 300); t += 500;
+        const uint8_t g4 = sc_satta_note_on(&s, 61, t); sc_satta_note_off(&s, 61, t + 300); t += 500;
+        CHECK("satta: R+5: either third a scale tone (a missing third never a miss)", g3 == SC_SATTA_SCALE && g4 == SC_SATTA_SCALE && s.misses == m0);
+        const uint8_t pp = sc_satta_note_on(&s, 58, t), pg = sc_satta_note_off(&s, 58, t + 120); t += 500;   // Bb: passing
+        sc_satta_note_on(&s, 58, t); const uint8_t pm = sc_satta_note_off(&s, 58, t + 600); t += 1000;
+        CHECK("satta: a passing tone: grace if let go quickly, a miss if held", pp == SC_SATTA_PEND && pg == SC_SATTA_GRACE && pm == SC_SATTA_MISS && s.misses == m0 + 1u);
+    }
+    {   // the BT pause: frozen; no phrase composed or played, the judge never misses; back: they play
+        static sc_satta_phrase ph; sc_satta_hit h; uint32_t rng = 1;
+        s.conf = 100u;                       // (a sure key for the crew's phrases from here: the 60 % rule checked below)
+        const int ok0 = sc_satta_compose(&s, SC_SATTA_TUBBY, SC_SATTA_PH_SKANK, &rng, &ph);
+        s.hold_app = SC_SATTA_H_PAUSE; s.on = 1; sc_satta_step(&s);
+        const int fc = sc_satta_compose(&s, SC_SATTA_ARK, SC_SATTA_PH_SOLO, &rng, &ph);
+        int fp = 0; for (uint32_t st = 0; st < 32u; st++) fp += sc_satta_play(&s, &ph, st, &h);
+        const uint32_t m0 = s.misses; sc_satta_note_on(&s, 58, 9000); sc_satta_note_off(&s, 58, 9900);
+        CHECK("satta: BT pause: frozen, no phrase composed or played, no miss", ok0 && s.frozen && !fc && fp == 0 && s.misses == m0);
+        s.hold_app = 0; s.on = 0; sc_satta_step(&s);
+        s.conf = SC_SATTA_CONF_MIN; const int lo1 = sc_satta_compose(&s, SC_SATTA_TUBBY, SC_SATTA_PH_SKANK, &rng, &ph);
+        const int lo2 = sc_satta_compose(&s, SC_SATTA_PROF, SC_SATTA_PH_SOLO, &rng, &ph);
+        s.conf = SC_SATTA_CONF_MIN + 1u; const int hi = sc_satta_compose(&s, SC_SATTA_TUBBY, SC_SATTA_PH_SKANK, &rng, &ph);
+        s.conf = 100u;
+        CHECK("satta: the crew plays only over a key above 60% (no skank or solo at 60%, a skank at 61%)", !lo1 && !lo2 && hi);
+    }
+    {   // the crew's phrases, 200 of each kind and style
+        static sc_satta_phrase ph; sc_satta_hit h; uint32_t rng = 7;
+        uint32_t sk_bad = 0, sk_ev = 0, sk_few = 0, out = 0, steps = 0, ints = 0, big = 0, leg = 0, stc = 0, home = 0, start = 0, breath = 0, nph = 0, lo = 0, hi = 0;
+        const uint32_t r = s.root % 12u;
+        uint32_t blen[SC_SATTA_BARS_MAX + 1u] = {0}, bout = 0, nmax = 0;
+        for (uint32_t it = 0; it < 200u; it++) for (uint8_t y = 0; y < SC_SATTA_NSTYLE; y++) {
+            sc_satta_compose(&s, y, SC_SATTA_PH_SKANK, &rng, &ph);
+            if (ph.n > nmax) nmax = ph.n;
+            uint32_t bars = ph.bars;
+            if (bars >= SC_SATTA_BARS_MIN && bars <= SC_SATTA_BARS_MAX) blen[bars]++; else bout++;
+            if (ph.n < bars * 2u - 1u) sk_few++;
+            for (uint32_t k = 0; k < ph.n; k++) {
+                const sc_satta_ev *e = &ph.ev[k];
+                sk_ev++;
+                if (e->at % 4u == 0u || e->at >= bars * 16u || !(e->flags & SC_SATTA_F_REL)) sk_bad++;   // never on the beat
+            }
+            for (uint32_t st = 0; st < bars * 16u; st++)
+                while (sc_satta_play(&s, &ph, st, &h)) for (uint32_t i = 0; i < h.n; i++) {
+                    out += h.note[i] < SC_SATTA_LO || h.note[i] > SC_SATTA_HI;
+                    if (i && h.note[i] != h.note[0] + 7u && h.note[i] != h.note[0] + 12u) sk_bad++;   // R+5th / 8ve
+                }
+            sc_satta_compose(&s, y, SC_SATTA_PH_SOLO, &rng, &ph); nph++;
+            if (ph.n > nmax) nmax = ph.n;
+            bars = ph.bars;
+            if (bars >= SC_SATTA_BARS_MIN && bars <= SC_SATTA_BARS_MAX) blen[bars]++; else bout++;
+            int prev = -1, has_l = 0, has_s = 0; uint32_t end = 0;
+            for (uint32_t st = 0; st < bars * 16u; st++)
+                while (sc_satta_play(&s, &ph, st, &h)) {
+                    const int n = h.note[0];
+                    out += n < (int)SC_SATTA_LO || n > (int)SC_SATTA_HI; lo += n < 77; hi += n >= 77;
+                    if (prev < 0) { const uint32_t pc = ((uint32_t)n + 12u - r) % 12u; start += pc == 0u || pc == 7u || pc == 10u || pc == 2u; }
+                    else { const int d = n > prev ? n - prev : prev - n; ints++; steps += d <= 3; big += d > 12; }
+                    has_l |= (h.flags & SC_SATTA_F_LEGATO) != 0; has_s |= (h.flags & SC_SATTA_F_STACC) != 0;
+                    prev = n; end = st + h.len16;
+                }
+            { const uint32_t pc = ((uint32_t)prev + 12u - r) % 12u; home += pc == 0u || pc == 7u; }
+            leg += (uint32_t)has_l; stc += (uint32_t)has_s; breath += end < bars * 16u;
+        }
+        {   uint32_t every = 1; for (uint32_t b = SC_SATTA_BARS_MIN; b <= SC_SATTA_BARS_MAX; b++) every &= blen[b] > 100u;
+            CHECK("satta: phrases 1 to 4 bars, each length played", bout == 0u && every);
+            CHECK("satta: the densest phrase (PROF-SCI's 16ths over 4 bars) under the buffer's 36 events, never clipped", nmax < SC_SATTA_PH_MAX); }
+        CHECK("satta: skank: 1-4 bar grooves on the off-beats (R+5th / 8ve, on the chord), never one-off stabs", sk_bad == 0u && sk_few == 0u && sk_ev > 600u * 2u);
+        CHECK("satta: solo: mostly stepwise (>= 60 %), no leap past an octave", ints && steps * 100u >= ints * 60u && big == 0u);
+        CHECK("satta: solo: legato slurs and staccato pickups in every phrase, a breath after", leg == nph && stc == nph && breath == nph);
+        CHECK("satta: solo: starts on 1 / 5 / b7 / 2, ends home on the root or the 5th", start == nph && home == nph);
+        CHECK("satta: crew: every note in the keys' octave 1 (F4..G6), low and high halves both played", out == 0u && lo > 0u && hi > 0u);
+    }
+    sat_hops(&s, CMAJ, 8, 20, 30);                       // a new tune: C major, clearly, for half a minute
+    CHECK("satta: hysteresis: a clear, held change moves the key to C (by way of G, its 5th, at most)",
+          s.root == 0u && (s.fam3 == SC_SATTA_MIXO || s.fam3 == SC_SATTA_MAJOR) && s.switches >= 1u && s.switches <= 2u);
+}
+
 int main(void)
 {
     test_clock(); test_evq_midi(); test_cpu2(); test_bus();
@@ -4455,7 +4601,7 @@ int main(void)
     test_guard(); test_siren(); test_siren_shots(); test_siren_sync(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_tune_usb(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_tune_usb(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck(); test_satta();
     test_preamp();
     test_echo();
     test_reverb();

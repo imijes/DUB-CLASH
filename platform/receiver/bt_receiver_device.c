@@ -65,6 +65,11 @@ uint32_t plat_bt_receiver_lost(void)              /* DUB CLASH: the app's debug 
 {
     return btr_stats.gaps+btr_stats.malformed+btr_stats.decoder_errors+BTR_RX_DROPPED();
 }
+void plat_bt_receiver_lost_parts(uint32_t v[3])  /* DUB CLASH dev (app.c APP_MON): the stream's sequence gaps, the
+                                                   * ingress ring's drops, malformed + decoder errors */
+{
+    v[0]=btr_stats.gaps; v[1]=BTR_RX_DROPPED(); v[2]=btr_stats.malformed+btr_stats.decoder_errors;
+}
 static int own_bta_feed(const int32_t *o,uint32_t n) {(void)o;(void)n;return 0;}
 static int bta_frame(const uint8_t *p,uint32_t n) {(void)p;(void)n;return 0;}
 int plat_bta_job_pending(void) {return 0;}

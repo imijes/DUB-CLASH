@@ -13,7 +13,11 @@ typedef struct {
     int err;
 } st;
 
-typedef struct { uint16_t count[MAXBITS + 1u]; uint16_t sym[NLIT]; } huff;   // canonical: codes per length, symbols in code order
+#define FASTBITS 9u   // codes up to this long decoded by one table look-up (most of the art's); longer ones bit by bit
+typedef struct {
+    uint16_t count[MAXBITS + 1u]; uint16_t sym[NLIT];   // canonical: codes per length, symbols in code order
+    uint16_t fast[1u << FASTBITS];   // the next FASTBITS input bits (first bit lowest) -> sym | len << 9; 0: longer
+} huff;   // (on the caller's stack, 1.6 KB: two a block)
 
 static uint32_t bits(st *s, uint32_t n)   // n bits (0..16), first bit lowest (RFC 1951 3.1.1)
 {
@@ -39,10 +43,23 @@ static int build(huff *h, const uint8_t *len, uint32_t n)
     offs[1] = 0;
     for (i = 1; i < MAXBITS; i++) offs[i + 1u] = (uint16_t)(offs[i] + h->count[i]);
     for (i = 0; i < n; i++) if (len[i]) h->sym[offs[len[i]]++] = (uint16_t)i;
+    for (i = 0; i < (1u << FASTBITS); i++) h->fast[i] = 0;
+    {   // each code up to FASTBITS long: its bit-reversed value (the stream's order), every entry it is the start of
+        uint32_t code = 0, idx = 0, l;
+        for (l = 1; l <= MAXBITS; l++) {
+            for (uint32_t k = 0; k < h->count[l]; k++, idx++, code++) {
+                if (l > FASTBITS) continue;
+                uint32_t rev = 0;
+                for (uint32_t b = 0; b < l; b++) rev |= (code >> b & 1u) << (l - 1u - b);
+                for (uint32_t j = rev; j < (1u << FASTBITS); j += 1u << l) h->fast[j] = (uint16_t)(h->sym[idx] | l << 9);
+            }
+            code <<= 1;
+        }
+    }
     return 0;
 }
 
-static int32_t decode(st *s, const huff *h)   // one symbol, a bit at a time down the canonical code
+static int32_t decode_slow(st *s, const huff *h)   // one symbol, a bit at a time down the canonical code
 {
     int32_t code = 0, first = 0, index = 0;
     for (uint32_t l = 1; l <= MAXBITS; l++) {
@@ -55,6 +72,23 @@ static int32_t decode(st *s, const huff *h)   // one symbol, a bit at a time dow
     }
     s->err = SC_INFLATE_ERR_DATA;   // no code this long: an incomplete code's unused space
     return -1;
+}
+
+static int32_t decode(st *s, const huff *h)   // one symbol: a look-up when FASTBITS of input are there, else bit by bit
+{
+    while (s->bitcnt < FASTBITS && s->in_pos < s->in_len) {
+        s->bitbuf |= (uint32_t)s->in[s->in_pos++] << s->bitcnt;
+        s->bitcnt += 8u;
+    }
+    if (s->bitcnt >= FASTBITS) {
+        const uint32_t e = h->fast[s->bitbuf & ((1u << FASTBITS) - 1u)];
+        if (e) {
+            const uint32_t l = e >> 9;
+            s->bitbuf >>= l; s->bitcnt -= l;
+            return (int32_t)(e & 511u);
+        }
+    }
+    return decode_slow(s, h);   // (a longer code, or the stream's last bits)
 }
 
 static const uint16_t LBASE[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,

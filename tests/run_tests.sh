@@ -12,8 +12,14 @@ import math, struct, wave
 w = wave.open("app/build/host/usbtone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
 w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (round(8231 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(705600))))
 w.close()
+w = wave.open("app/build/host/usbbass.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)   # satta.txt's bass: A2 / E2 a second each (R+5ths), 24 s
+fr = []; ph = 0.0
+for i in range(1058400):
+    f = 110.0 if (i // 44100) % 2 == 0 else 82.407; ph += 2 * math.pi * f / 44100; v = round(8231 * (math.sin(ph) + 0.3 * math.sin(2 * ph)))
+    fr.append(struct.pack("<hh", v, v))
+w.writeframes(b"".join(fr)); w.close()
 PY
-for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt app/tests/gestcool.txt app/tests/clashgest.txt app/tests/presets.txt app/tests/backup.txt app/tests/bootgest.txt app/tests/tips.txt app/tests/intro.txt app/tests/clashcap.txt app/tests/effects.txt app/tests/siren.txt app/tests/melodica.txt app/tests/clashbg.txt app/tests/approach.txt app/tests/lineup.txt app/tests/slide.txt app/tests/slam.txt app/tests/tubby.txt app/tests/smoke.txt app/tests/final1.txt app/tests/final2.txt app/tests/final3.txt app/tests/venuespot.txt app/tests/arp.txt app/tests/npcatk.txt app/tests/npcatk2.txt app/tests/npchit.txt app/tests/npcfreeze.txt app/tests/camrule.txt app/tests/camcool.txt app/tests/vsturn.txt app/tests/callmute.txt; do
+for t in app/tests/basic.txt app/tests/companion.txt app/tests/clash.txt app/tests/clashmode.txt app/tests/btin.txt app/tests/preamp.txt app/tests/usbroute.txt app/tests/usbrec.txt app/tests/stage.txt app/tests/attack.txt app/tests/combo.txt app/tests/home.txt app/tests/bpmui.txt app/tests/gesture.txt app/tests/gestcool.txt app/tests/clashgest.txt app/tests/presets.txt app/tests/backup.txt app/tests/bootgest.txt app/tests/tips.txt app/tests/intro.txt app/tests/clashcap.txt app/tests/effects.txt app/tests/siren.txt app/tests/melodica.txt app/tests/clashbg.txt app/tests/approach.txt app/tests/lineup.txt app/tests/slide.txt app/tests/slam.txt app/tests/tubby.txt app/tests/smoke.txt app/tests/final1.txt app/tests/final2.txt app/tests/final3.txt app/tests/venuespot.txt app/tests/arp.txt app/tests/npcatk.txt app/tests/npcatk2.txt app/tests/npchit.txt app/tests/npcfreeze.txt app/tests/camrule.txt app/tests/camcool.txt app/tests/vsturn.txt app/tests/callmute.txt app/tests/satta.txt; do
     echo "== $t"
     "$host" "$t" app/build/host
 done
@@ -86,6 +92,22 @@ echo "== app/tests/test_engine.c"
     -DSC_SPEECH_TEST -DSC_SPEECH_AUDITION=1 \
     app/tests/test_engine.c app/engine/*.c app/midi/*.c -lm
 app/build/host/test_engine
+echo "== app/tests/test_art_fx.c (the zoomed stage's effects pass, pixel for pixel)"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Iapp/ui -Iapp -Ibase/include \
+    -o app/build/host/test_art_fx app/tests/test_art_fx.c
+app/build/host/test_art_fx
+echo "== app/tests/test_inflate.c (every art stream, byte for byte as the bit-at-a-time decoder, CRCs)"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Iapp/ui -Iapp -Ibase/include \
+    -o app/build/host/test_inflate app/tests/test_inflate.c app/tests/inflate_ref.c app/engine/inflate.c
+app/build/host/test_inflate
+echo "== app/tests/test_fx.c (the coded effects' fast paths: every pixel as before)"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Iapp/ui -Iapp -Ibase/include -Iapp/tests \
+    -o app/build/host/test_fx app/tests/test_fx.c
+app/build/host/test_fx
+echo "== app/tests/test_smk.c (the smoke-out's overlay in RAM code: every strip as before)"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Iapp/engine \
+    -o app/build/host/test_smk app/tests/test_smk.c app/engine/smk_px.c
+app/build/host/test_smk
 echo "== the A2DP sink build (tools/rx_build.sh: base export + platform/*.patch + platform/receiver, receiver host sim)"
 tools/rx_build.sh --host >/dev/null
 for t in app/tests/basic.txt app/tests/btin.txt app/tests/btrx.txt app/tests/btpause.txt; do

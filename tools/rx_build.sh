@@ -44,6 +44,15 @@ p.write_text(s)
 EOF
     echo "rx: callouts from $RX_SPEECH_HDR (audition CC 43: ${a})"
 fi
+if [ "${RX_MON:-0}" = "1" ]; then               # dev: the load monitor (app.h's switch line, this copy only; app.c APP_MON)
+    "${PYTHON:-python3}" - "$rx/app/app.h" <<'EOF'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text(); on = "#define APP_MON"
+assert s.count("/* " + on + " */") == 1, "app.h: the APP_MON switch line is missing"
+p.write_text(s.replace("/* " + on + " */", on))
+EOF
+    echo "rx: DEV IMAGE: load monitor on USB MIDI ch 16 (RX_MON=1)"
+fi
 if [ "${RX_SPK_USB:-0}" = "1" ]; then           # dev: SPEAKER EQ on the USB recording (app.h's switch line, this copy only)
     "${PYTHON:-python3}" - "$rx/app/app.h" <<'EOF'
 import pathlib, sys

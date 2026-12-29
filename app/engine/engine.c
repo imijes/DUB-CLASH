@@ -65,6 +65,7 @@ int sc_engine_init(sc_engine *e, uint32_t rate, uint32_t bpm_x100, sc_evq *in, c
     sc_ramp_set(&e->ext, SC_Q15_ONE); sc_ramp_set(&e->intl, SC_Q15_ONE);
     sc_ramp_set(&e->tail, 0); e->last = 0;
     e->bass_tap = 0;   // (BASS+: none until the app lends one)
+    e->satta = 0;      // (DUB SATTA: none until the app lends one)
     e->in = in; e->cpu2 = cpu2; e->bt = 0; e->bpm = 0; e->bpm_hp[0] = e->bpm_hp[1] = 0; e->bpm_say = 0; sc_clkauto_init(&e->cauto); e->hold = e->fallback_blocks = e->dry_clips = 0;
     fx_clear(e); e->fx_n = 0; e->fx_jobs = e->fx_drops = 0;
     e->starts = 0;
@@ -713,6 +714,12 @@ void sc_engine_render(sc_engine *e, int16_t *out, uint32_t n)
             SC_FAR(sc_usbroute_mix)(&e->usbr, e->usb_src && !(e->st_usb && e->tune == SC_TUNE_DROP) ? e->usb_src + e->usb_off : 0,
                                     xb, k, &e->dry_clips);   // B5: -6 dB (dropped: held silent, as BT's)
             tune_block(e, k);
+            if (e->satta && e->satta->on) {   // DUB SATTA's pre-kill tap: frozen through a scrub / REWIND, the backspin, a drop
+                e->satta->hold_eng = (uint8_t)((e->scrub.duck ? SC_SATTA_H_SCRUB : 0u) | (e->sfx.smp ? SC_SATTA_H_SPIN : 0u)
+                                     | (e->tune == SC_TUNE_DROP || (e->bt && !e->usb_live && e->bt->starved) ? SC_SATTA_H_DROP : 0u)
+                                     | (e->smk_duck ? SC_SATTA_H_SMOKE : 0u));
+                sc_satta_feed(e->satta, xb, k);
+            }
             if (e->bpm && !bpm_hold) bpm_e = sc_bpm_energy(e->bpm_hp, xb, k);
             if (sc_ramp_done(&e->ext) && e->ext.target == SC_Q15_ONE)   // at unity: as it was, bit for bit
                 for (uint32_t i = 0; i < k; i++) sc_add_sat(&e->dry[i], xb[i], &e->dry_clips);
