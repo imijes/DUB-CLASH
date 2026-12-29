@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 1C85263B, app_end 0xDA000, boot_pack upkr, m-card on, no overdub ring, HOME V4 art + opening scene, DUB SATTA; 2026-12-28)
+## Running tally: where every byte is (receiver + speech 00377E27, app_end 0xDA000, boot_pack upkr, m-card on, no overdub ring, HOME V4 art + opening scene, DUB SATTA; 2026-12-28)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,16 +16,16 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 748,984 B | 872,380 B | 123,396 B | 85.9 % | 14.1 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 794,132 B | 872,380 B | 78,248 B | 91.0 % | 9.0 % |
 | Fast-RAM code (`.ram_text`) | 29,340 B | 32,768 B | 3,428 B | 89.5 % | 10.5 % |
-| RAM variables (`.data` + `.bss`) | 72,540 B | 98,304 B | 25,764 B | 73.8 % | 26.2 % |
+| RAM variables (`.data` + `.bss`) | 72,556 B | 98,304 B | 25,748 B | 73.8 % | 26.2 % |
 | Pool (big buffers) | 307,752 B | 344,064 B | 36,312 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
 | Cache as RAM (`cache_ram_ways`, off: the data cache keeps it) | 0 B | 28,672 B | (off) | 0 % | |
 
 Hidden RAM slack: `ram_layout = "packed"` (base/tools/build.py) merges fast-RAM code, RAM variables and the pool into
-one 475,136 B budget. Today's use, 409,632 B, would leave 65,504 B (13.8 %) in one place, instead of three separate
+one 475,136 B budget. Today's use, 409,648 B, would leave 65,488 B (13.8 %) in one place, instead of three separate
 leftovers. Not enabled.
 
 ### By feature
@@ -221,6 +221,9 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-28 | 9558ACD6 | DUB SATTA's crew phrased (uncommitted): satta.c sc_satta_compose / _play replace the per-step notes: skanks as 1-2 bar off-beat grooves (R+5th, R+5th+8ve, R+8ve, short gates, voiced on the chord at play time; bar 2's last pushed or dropped now and then), solos from rhythm templates (legato slurs, staccato pickups, a held tapered end, a breath) over a stepwise arc from 1 / 5 / b7 / 2 with rare true 5th / octave leaps, home on the root or 5th; app.c satta_turn plays a phrase from its call's bar line (DUB VERSION: a spot about one bar in six), drops it on any freeze, re-tongues a repeated note. Receiver + speech vs 395DE869: flash +1,932 (747,016 B; 125,364 B of the slot free), `.ram_text` ±0, `.data`+`.bss` +160 (the phrase buffer), pool ±0. Plain +2,752 (699,820 B), +160; receiver +1,956 (740,336 B), +160 | +1,932 | ±0 | +160 | ±0 |
 | 2026-12-28 | 10985AA4 | DUB SATTA wrap-up and the stage's draw time (uncommitted; hardware runs 15-20 on RX_MON=1 monitor images AB765BDD..590C1B49): the crew plays only over a key above 60 % (SC_SATTA_CONF_MIN); its phrases 2-6 bars each (SC_SATTA_PH_MAX 20 -> 48 events; DUB SATTA's next call after the player's answer as long); DUB VERSION's select auditions the front NPC's preset, once a smoke-out has cleared; USB audio out at unity (MASTER only on the speaker / headphones); the zoomed effects pass clipped to the effects' boxes; inflate.c's 9-bit table decode (byte for byte as before, test_inflate.c: unpack 8.9 -> 3.3 ms avg); fx_draw.h's integer bounds and once-a-frame values (every pixel as before, test_fx.c) and ZAP's 4 frames worked out at boot into a 4-bit table (its slowest band draw 8.9 -> 4.0 ms); no lone header / VU redraws while the smoke is up (the flicker). DUB SATTA on hardware: underruns 9 in 128 s (run 15) -> 1 in 132 s (run 20, in its smoke-out), no FROZEN seen; CPU0 <= 51 %, CPU1 <= 27 %. Flash +1,648 vs 9558ACD6 (748,664 B; 123,716 B of the slot free); `.ram_text` 27,892 B (+280 vs the tally's 27,612, not split apart); `.data`+`.bss` 72,604 B (+5,304 vs the tally's 67,300 at 9558ACD6: ZAP's table 3,872, the effects' kept frame values 412, the phrase buffer +224, the rest not split apart); pool ±0. inflate's table +~2 KB of the main loop's stack while unpacking (24 KB) | +1,648 | +280 | +5,304 | ±0 |
 | 2026-12-28 | 1C85263B | NPC phrases 1-4 bars (SC_SATTA_BARS_MIN / _MAX; 6 was too long), a 1-bar skank keeps both hits, SC_SATTA_PH_MAX 48 -> 36; the NPC presets' EXT LEVEL 88 (was 116 / 116 / 124); the smoke-out's overlay in RAM code (engine/smk_px.c, reached through PLAT_FAR), each row blended from its grid rows once and stepped across its cells (pixels as before: test_smk.c); the swap's pass no longer a second whole screen under solid smoke (smk_solid). Hardware run 23 (FED028E2 monitor): a smoke frame 76 -> 62 ms avg, its longest pass 196 -> 152 ms; 5 BT underruns, all in smoke-outs, none heard (the music ducked): the frame's split over two passes held back. DUB SATTA 0 underruns. Flash +320 vs 10985AA4 (748,984 B; 123,396 B free), `.ram_text` +1,448 (29,340 B: the overlay), `.data`+`.bss` -64 (72,540 B: the phrase buffer -96, the rest not split apart), pool ±0 | +320 | +1,448 | -64 | ±0 |
+| 2026-12-28 | E57F9BB7 | NPC melodica clips for DUB VERSION / DUB SATTA (clash_art.h MELUP / MELPLAY / MELDOWN per NPC, 3 frames each, MELDOWN the raise backwards: seq only): raised for its phrase, a frame a step while a note sounds (a SKANK in bursts, a SOLO held), lowered after; no ATTACK1 while it is up. Each NPC's FM-1 and melodica in a colour on the stage palette (convert_clash_v2.py + .staging/tint/tint.py): TUBBY-BOT lime (its ATTACK1 regenerated), ARK-201 cyan (its pink indexed to grey before). The art 333,659 -> 378,791 B of SC_ART_BYTES 378,880 (89 B spare: the next art needs a cap decision). Flash +45,056 vs 1C85263B (794,040 B; 78,340 B free), `.ram_text` ±0, `.data`+`.bss` +16, pool ±0 | +45,056 | ±0 | +16 | ±0 |
+| 2026-12-28 | 934F8430 | The melodica first: a trick or a combo triggered while the NPC's melodica plays (or its phrase is due) dropped, the melodica kept (npc_mel_wins, satta.txt). Flash +48 vs E57F9BB7 (794,088 B; 78,292 B free), the rest ±0 | +48 | ±0 | ±0 | ±0 |
+| 2026-12-28 | 00377E27 | The NPC's melodica zoomed on as a trick (its body shot, from its phrase due to lowered; wide again after the cooldown: satta.txt sc_stage_shot). Flash +44 vs 934F8430 (794,132 B; 78,248 B free), the rest ±0 | +44 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

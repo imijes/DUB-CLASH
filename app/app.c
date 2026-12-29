@@ -2664,6 +2664,14 @@ static void efx_scene(sc_art_scene *sc);
  * home_mem's backdrop buffer (img_ok 3 + its stream: HOME's unpacks over it when HOME next draws) */
 static uint32_t npc_battler(const sc_clash *cl);
 static int npc_dub(void);
+/* the NPC's melodica (DUB VERSION / DUB SATTA, clash_art.h): raised for its phrase, played (a frame a step while a note
+ * sounds: a SKANK in bursts, a SOLO held), lowered after; its clips from its idle */
+enum { NPC_MEL_UP = 3, NPC_MEL_PLAY = 4, NPC_MEL_DOWN = 5 };
+_Static_assert(SC_ART_SPEAKER_MELUP == SC_ART_SPEAKER_IDLE + NPC_MEL_UP && SC_ART_SELECTOR_MELPLAY == SC_ART_SELECTOR_IDLE + NPC_MEL_PLAY
+               && SC_ART_MC_MELDOWN == SC_ART_MC_IDLE + NPC_MEL_DOWN, "the NPC's melodica clips");
+static int npc_mel_due(void);            /* its phrase on (the melodica wanted up) */
+static int npc_mel_sounding(void);       /* a note of it sounding */
+static uint32_t npc_mel_ups, npc_mel_wins;   /* (tests: the melodica raised; tricks / combos dropped for it) */
 static void stage_pending(sc_art_rect r);
 static uint16_t stage_key[SC_ART_CHARS];  /* the frame each cast slot of home_mem.clip holds (art.h sc_art_stage_load) */
 #define STAGE_CLIP_AT 0xFFu                /* home_mem.clip_at: the clip buffer is the stage cast's (HOME's draw reloads its own) */
@@ -3288,7 +3296,10 @@ static void stage_turn(uint32_t now)
     {
         const uint32_t b = ui.battler % SC_CLASH_CREW;
         const int npc_live = ui.arp == ARP_DUB ? npc_dub() : cl->side && (cl->state == SC_CLASH_PLAYING || cl->state == SC_CLASH_RELOAD);
-        if (!npc_live)                       /* outside the NPC's dub (side B's round, ARP's): no attack owed */
+        const int mel = ui.arp && (npc_mel_due() || ui.cast[b].clip >= SC_ART_IDLE[b] + NPC_MEL_UP);
+        if (mel && (ui.npc_atk || ui.npc_combo == 1u))
+            npc_mel_wins++;                  /* the melodica first: a trick or a combo triggered while it plays, dropped */
+        if (!npc_live || mel)                /* outside the NPC's dub (side B's round, ARP's), or its melodica up: no attack owed */
             ui.npc_atk = 0, ui.npc_combo = ui.npc_combo == 2u ? 2u : 0u;   /* (one playing: played out) */
         else if (ui.npc_atk == 2u && !ui.npc_combo && ui.cast[b].clip == SC_ART_IDLE[b])
             ui.npc_atk = 0, ui.npc_combo = 1;   /* a combo: its ATTACK2, wide (Player1 in the shot) */
@@ -3304,7 +3315,8 @@ static void stage_turn(uint32_t now)
         const int npc_combo = ui.npc_combo || ui.npc_atk == 2u || (!ui.arp && npc_hit_live());
         const int npc_single = ui.cast[b].clip == SC_ART_IDLE[b] + 1u;   /* (its ATTACK1 playing) */
         const int32_t who = ui.stage_combo && ui.stage_tier == 1u && (ui.stage_combo == 1u || ui.cam_trick.on) ? (int32_t)SC_ART_PLAYER1
-                          : (ui.npc_atk == 1u && !ui.npc_combo) || (npc_single && ui.cam_trick.on) ? (int32_t)b : -1;
+                          : (ui.npc_atk == 1u && !ui.npc_combo) || (npc_single && ui.cam_trick.on) || mel ? (int32_t)b : -1;   /* (its
+                                              melodica: zoomed on as a trick, up to lowered) */
         const uint32_t rule = sc_art_cam_rule(&ui.cam_trick, who, p1_combo || npc_combo, now);
         const uint32_t hold = ui.final_turn ? (ui.final_turn != 2u || ui.stage_p1 ? SC_ART_HOLD_WIDE : SC_ART_HOLD_NONE)   /* Player1's
                                                  walk to centre stage and its turnaround first, wide */
@@ -3348,6 +3360,11 @@ static void stage_turn(uint32_t now)
         const uint32_t b = ui.battler % SC_CLASH_CREW;
         const int ready = !(m->ko >> b & 1u) && m->fade != b + 1u && !m->fade && ui.cast[b].clip == SC_ART_IDLE[b]
                           && !(stage_out() >> b & 1u);
+        if (ui.arp && npc_mel_due() && ready && m->to == want) {   /* its phrase: the melodica up */
+            npc_mel_ups++;
+            stage_attack(b, SC_ART_IDLE[b] + NPC_MEL_UP, now);
+            return;
+        }
         if (ui.npc_combo == 1u && ready && m->to == SC_ART_SHOT_WIDE) {   /* wide, at rest: its ATTACK2 (its combo) */
             ui.npc_combo = 2;
             stage_attack(b, SC_ART_IDLE[b] + 2u, now);
@@ -3390,6 +3407,16 @@ static void stage_turn(uint32_t now)
     if (i < SC_ART_PLAYER1 && ui.cast[i].clip == SC_ART_IDLE[i] && (!groove || !music_on() || (side_b && i != ui.battler))) {   /* held:
                                                                                   * back on its idle's frame 0 */
         ui.cast[i].clip = SC_ART_IDLE[i], ui.cast[i].pos = 0;
+    } else if (i < SC_ART_PLAYER1 && (ui.cast[i].clip == SC_ART_IDLE[i] + NPC_MEL_UP || ui.cast[i].clip == SC_ART_IDLE[i] + NPC_MEL_PLAY)) {
+        const int up = ui.cast[i].clip == SC_ART_IDLE[i] + NPC_MEL_UP, on = npc_mel_due() && i == ui.battler % SC_CLASH_CREW;
+        if (up && ui.cast[i].pos + 1u < c->frame_count)
+            ui.cast[i].pos++;                /* (raising it) */
+        else if (!on)                        /* its phrase over (or dropped): lowered */
+            ui.cast[i].clip = (uint8_t)(SC_ART_IDLE[i] + NPC_MEL_DOWN), ui.cast[i].pos = 0;
+        else if (up)                         /* at its mouth: playing */
+            ui.cast[i].clip = (uint8_t)(SC_ART_IDLE[i] + NPC_MEL_PLAY), ui.cast[i].pos = 0;
+        else if (npc_mel_sounding())         /* a note: its fingers (a frame a step) */
+            ui.cast[i].pos = (uint8_t)((ui.cast[i].pos + 1u) % c->frame_count);
     } else if (ui.cast[i].clip != SC_ART_IDLE[i] && ui.cast[i].clip != SC_ART_PLAYER1_STAND
                && ui.cast[i].pos + 1u >= c->frame_count) {   /* an attack played (Player1's winning turnaround: standing
                                                                 * after it, facing out, as HOME's) */
@@ -4196,6 +4223,13 @@ static void satta_offs(uint32_t tick, int all)
 {
     for (uint32_t k = 0; k < SAT_NOTES; k++)
         if (satn.note[k] && (all || (int32_t)(tick - satn.off[k]) >= 0)) { key_post(SC_EV_NOTE_OFF, satn.note[k], 0); satn.note[k] = 0; }
+}
+static int npc_mel_due(void) { return ui.arp == ARP_DUB && satn.ph_on; }
+static int npc_mel_sounding(void)
+{
+    for (uint32_t k = 0; k < SAT_NOTES; k++)
+        if (satn.note[k]) return 1;
+    return 0;
 }
 static void satta_turn(void)
 {
@@ -7232,6 +7266,10 @@ int app_expect(const char *what, int *got)
         *got = ui.cast[SC_ART_MC].clip - SC_ART_MC_IDLE + 4;
     else if (!strcmp(what, "npc_clip"))      /* the NPC dubbing's clip: 0 its idle, 1 ATTACK1, 2 ATTACK2 */
         *got = ui.cast[ui.battler % SC_CLASH_CREW].clip - SC_ART_IDLE[ui.battler % SC_CLASH_CREW];
+    else if (!strcmp(what, "npc_mel_ups"))   /* the NPC's melodica raised (its phrases) */
+        *got = (int)npc_mel_ups;
+    else if (!strcmp(what, "npc_mel_wins"))  /* tricks / combos triggered while the melodica played: dropped for it */
+        *got = (int)npc_mel_wins;
     else if (!strcmp(what, "npc_combo"))     /* its ATTACK2: 0 none, 1 due (going wide), 2 playing */
         *got = ui.npc_combo;
     else if (!strcmp(what, "npc_atk_fx"))    /* attack effects fired */

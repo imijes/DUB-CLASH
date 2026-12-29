@@ -61,6 +61,12 @@ expect satta_root 9
 expect hdr_satta_key_a 1
 wait 6000
 expect satta_npc >0
+expect npc_mel_ups >0
+# a trick triggered while it plays: dropped, the melodica kept (MELPLAY, its clip 4 from its idle)
+expect npc_mel_wins >0
+expect npc_clip 4
+# zoomed on it as on a trick (its body shot: 2 + the NPC)
+expect sc_stage_shot 3
 # SEL's pull-up (held past 0.5 s): frozen, the NPC's notes let go and its phrase dropped (none fired across it)
 press SEL
 wait 900
@@ -74,3 +80,6 @@ usb_play off
 wait 3000
 expect satta_frz >0
 expect satta_npc_live 0
+# its melodica lowered (the phrase dropped): back on its idle
+expect npc_clip 0
+expect sc_stage_shot 0
