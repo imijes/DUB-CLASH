@@ -5,7 +5,7 @@ its ceiling. Ceilings come from base/README.md's measurements. DUB CLASH's caps 
 device build after f669f12 (below): each cap's status gives the use found there. Change the header and this page
 together, and measure again after a change that moves them.
 
-## Running tally: where every byte is (receiver + speech 00377E27, app_end 0xDA000, boot_pack upkr, m-card on, no overdub ring, HOME V4 art + opening scene, DUB SATTA; 2026-12-28)
+## Running tally: where every byte is (receiver + speech D8F4D629, Redwoods map + smoke tips + siren JUMP; app_end 0xDA000, boot_pack upkr, m-card on, no overdub ring, HOME V4 art + opening scene, DUB SATTA; 2026-12-28)
 
 **Keep this section current.** After each feature, rebuild (`RX_SPEECH_HDR=.staging/speech/out/callouts.h
 tools/rx_build.sh`), read `build/rx/app/build/sizes.json`, and add a row to the feature log at the end of this
@@ -16,9 +16,9 @@ section. The per-feature split comes from the linked image's symbols (each symbo
 
 | Area | Used | Cap | Free | Used % | Free % |
 |---|---|---|---|---|---|
-| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 794,132 B | 872,380 B | 78,248 B | 91.0 % | 9.0 % |
+| Flash: app image (code and data, fast-RAM code and `.data` included: all stored in flash) | 801,324 B | 872,380 B | 71,056 B | 91.9 % | 8.1 % |
 | Fast-RAM code (`.ram_text`) | 29,340 B | 32,768 B | 3,428 B | 89.5 % | 10.5 % |
-| RAM variables (`.data` + `.bss`) | 72,556 B | 98,304 B | 25,748 B | 73.8 % | 26.2 % |
+| RAM variables (`.data` + `.bss`) | 72,812 B | 98,304 B | 25,492 B | 74.1 % | 25.9 % |
 | Pool (big buffers) | 307,752 B | 344,064 B | 36,312 B | 89.4 % | 10.6 % |
 | No-init RAM (crash record, survives a restart) | 2,236 B | 15,696 B | 13,460 B | 14.2 % | 85.8 % |
 | Stacks: user 24,320 + system 7,936 + 2 guard bands 512 | not measured | 32,768 B | not measured | | |
@@ -224,6 +224,9 @@ loop (host 0.15-0.33 ms a stream; device time to measure).
 | 2026-12-28 | E57F9BB7 | NPC melodica clips for DUB VERSION / DUB SATTA (clash_art.h MELUP / MELPLAY / MELDOWN per NPC, 3 frames each, MELDOWN the raise backwards: seq only): raised for its phrase, a frame a step while a note sounds (a SKANK in bursts, a SOLO held), lowered after; no ATTACK1 while it is up. Each NPC's FM-1 and melodica in a colour on the stage palette (convert_clash_v2.py + .staging/tint/tint.py): TUBBY-BOT lime (its ATTACK1 regenerated), ARK-201 cyan (its pink indexed to grey before). The art 333,659 -> 378,791 B of SC_ART_BYTES 378,880 (89 B spare: the next art needs a cap decision). Flash +45,056 vs 1C85263B (794,040 B; 78,340 B free), `.ram_text` ±0, `.data`+`.bss` +16, pool ±0 | +45,056 | ±0 | +16 | ±0 |
 | 2026-12-28 | 934F8430 | The melodica first: a trick or a combo triggered while the NPC's melodica plays (or its phrase is due) dropped, the melodica kept (npc_mel_wins, satta.txt). Flash +48 vs E57F9BB7 (794,088 B; 78,292 B free), the rest ±0 | +48 | ±0 | ±0 | ±0 |
 | 2026-12-28 | 00377E27 | The NPC's melodica zoomed on as a trick (its body shot, from its phrase due to lowered; wide again after the cooldown: satta.txt sc_stage_shot). Flash +44 vs 934F8430 (794,132 B; 78,248 B free), the rest ±0 | +44 | ±0 | ±0 | ±0 |
+| 2026-12-28 | E55861E2 | The Redwoods map (uncommitted): HOME's SEQ to an overworld drawn in code (app.c map_*: redwoods, the trail, HOME's clearing, a camp a NPC with a mini sound system pumping on the beat while the music plays, a beaten NPC's flag gold), Player1 the stage's WALK clip shrunk at a sprint (no new art: SC_ART_BYTES unchanged, 89 B spare); PLAY at a camp: CLASH on that NPC's venue, the NPC always in the draw; the setup's FORMAT locked (1 V 1; 2 V 1 at 2 NPCs beaten, 3 V 1 at 3: pb_unlock); `pbank relock` / RX_RELOCK=1 (test image F7C1B5C2) forget the NPCs beaten. Map draw XIP (no RAM code), no pool (bands in the canvas). Receiver + speech vs 00377E27: flash +6,136 (800,268 B; 72,112 B of the slot free), `.ram_text` ±0, `.data`+`.bss` +256 (the tree table 192, the map's state), pool ±0. Hardware: not run | +6,136 | ±0 | +256 | ±0 |
+| 2026-12-28 | 8862A835 | The smoke-out's tips (uncommitted): its header and footer bands (rows 0..40, 200..240) kept out of the smoke, faded to black in its first ~1.3 s and held black till it clears, then a trick or a combo at random from the tutorial's TIPS_P2 (no new table): the header its name in FONT_B (the trick name's, as PULL-UP's), the footer "PRESS BANK:" (the button yellow) over its recipe (white). Receiver + speech vs E55861E2: flash +824 (801,092 B; 71,288 B of the slot free), `.ram_text` ±0, `.data`+`.bss` ±0, pool ±0. Hardware: not run | +824 | ±0 | ±0 | ±0 |
+| 2026-12-28 | D8F4D629 | The siren's JUMP (uncommitted): sfx.c SC_SFX_JUMP (CC 42 = 8), a boingy square jump: 9 steps springing up in shrinking bounces, 300 Hz to ~1.2 kHz, through a resonant low-pass (0.28 s), my own; siren MODE J JUMP (CC 109 126-127; the record's 4-bit mode), its trigger the sfx (a shot a tap, no siren tone, engine.c); PRESET's 11th, after RICOCHET. Receiver + speech vs 8862A835: flash +232 (801,324 B; 71,056 B of the slot free), the rest ±0. Hardware: not run | +232 | ±0 | ±0 | ±0 |
 
 ## Measured: v2-slim, the pre-BT test features removed (receiver + speech 92171596, plain 9EEF813A; host 2026-12-24)
 

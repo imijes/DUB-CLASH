@@ -165,8 +165,10 @@ enum { SMK_PH_IN, SMK_PH_OUT };
 static uint8_t smk_host;                  /* the host's scripts: off (a page at once), on by "smoke 1" (smoke.txt) */
 static uint8_t judge_host;                /* ...the judge's verdict set (0: by the scores, 1 Player1's, 2 the NPC's, 3 a draw) */
 static uint8_t bg_host;                   /* ...and the venue picked at random: off (NPC1's), on by "bgrand 1" (clashbg.txt) */
+static uint8_t map_host;                  /* ...and HOME's SEQ to the Redwoods map (its camps, the setup's locks): off (SEQ
+                                           * straight to CLASH, as before it), on by "map 1" (map.txt) */
 #else
-static const uint8_t smk_host = 1, bg_host = 1;
+static const uint8_t smk_host = 1, bg_host = 1, map_host = 1;
 #endif
 static sc_btin_feed sc_bt_feed;           /* (defined below: the BT feed, polled between the smoke's strips) */
 /* ms from t0 to now, 0 while t0 is ahead of it: a stamp taken later in the pass than the caller's now (plat_ms() in
@@ -192,17 +194,29 @@ static uint16_t smk_mix(uint16_t c, uint16_t f, uint32_t a)   /* RGB565 c toward
     const int32_t R = (int32_t)(f >> 11), G = (int32_t)(f >> 5 & 63u), B = (int32_t)(f & 31u);
     return (uint16_t)((r + ((R - r) * (int32_t)a >> 8)) << 11 | (g + ((G - g) * (int32_t)a >> 8)) << 5 | (b + ((B - b) * (int32_t)a >> 8)));
 }
-static void smk_apply(uint32_t x0, uint32_t y0)   /* the smoke over the canvas strip about to go out at (x0, y0) */
+/* The smoke's header and footer bands (rows 0..SMK_HDR_Y1, SMK_FOOT_Y..240): kept out of the smoke, faded to black as
+ * it rises and held black till it clears; once black, a trick or a combo to learn on them (smk_tip_paint), never
+ * blitted over by a view's strip till the smoke is gone */
+#define SMK_HDR_Y1 40
+#define SMK_FOOT_Y 200
+static uint8_t smk_tip, smk_tip_up;       /* the tip shown (TIPS_P2's), drawn this smoke */
+#define SMK_BAND_T (SMK_IN_MS * 3u / 10u)   /* the bands black this far into the smoke-in's timeline (~1.3 s of the bong):
+                                              * the tip up ~4 s, till the smoke clears */
+static uint32_t smk_band_fade(void)       /* the bands' fade to black now, 0..256 (out: held black) */
+{
+    return !smk.on ? 0u : smk.ph == SMK_PH_OUT || smk.t >= SMK_BAND_T ? 256u : smk.t * 256u / SMK_BAND_T;
+}
+static void smk_apply(uint16_t *px, uint32_t h, uint32_t x0, uint32_t y0)   /* the smoke over canvas rows about to go out at (x0, y0) */
 {
     const uint32_t t = smk.t, cov = smk_fog(t);
-    if (!cov || !cv_w || !cv_h) return;
+    if (!cov || !cv_w || !h) return;
     const uint32_t amax = 140u + (cov * cov * 116u >> 16);   /* see-through but at its thickest (the swap's cover: solid) */
     const int32_t g = (int32_t)(cov * (256u - cov) >> 6);   /* the tilt: none at either end, most mid-way */
     const int32_t tilt = (t < SMK_IN_MS + SMK_HOLD_MS ? g : -g) * 2 / 5;
 #if defined(APP_MON) && !defined(PLAT_HOST)
     const uint32_t sa0 = fm1_ticks();
 #endif
-    PLAT_FAR(sc_smk_apply)(cv_px, cv_w, cv_h, x0, y0, smk.seed, smk.fms, cov, tilt, amax);   /* (RAM code: engine/smk_px.c) */
+    PLAT_FAR(sc_smk_apply)(px, cv_w, h, x0, y0, smk.seed, smk.fms, cov, tilt, amax);   /* (RAM code: engine/smk_px.c) */
 #if defined(APP_MON) && !defined(PLAT_HOST)
     smk_prof.apply += (fm1_ticks() - sa0) / 24u;
 #endif
@@ -233,10 +247,28 @@ static void mon_feed(void) { const uint32_t t = fm1_ticks(); if (mon.t_feed) { c
 #endif
 static void smk_blit(uint32_t x, uint32_t y)
 {
-    if (smk.on) smk_apply(x, y);
     sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);   /* (the BT ring kept fed mid-frame: every strip, a long repaint never starves it) */
     MON_FEED();
-    cv_blit(x, y);
+    if (!smk.on) { cv_blit(x, y); return; }
+    {                                        /* the strip in up to three parts: header band, the smoke's, footer band */
+        const int32_t y0 = (int32_t)y, y1 = y0 + (int32_t)cv_h;
+        const int32_t lo[3] = {y0, y0 > SMK_HDR_Y1 ? y0 : SMK_HDR_Y1, y0 > SMK_FOOT_Y ? y0 : SMK_FOOT_Y};
+        const int32_t hi[3] = {y1 < SMK_HDR_Y1 ? y1 : SMK_HDR_Y1, y1 < SMK_FOOT_Y ? y1 : SMK_FOOT_Y, y1};
+        const uint32_t f = smk_band_fade();
+        for (uint32_t k = 0; k < 3u; k++) {
+            const int32_t s0 = lo[k], s1 = hi[k];
+            uint16_t *px = cv_px + (uint32_t)(s0 - y0) * cv_w;
+            const uint32_t h = s1 > s0 ? (uint32_t)(s1 - s0) : 0u, n = h * cv_w;
+            if (!h) continue;
+            if (k == 1u) smk_apply(px, h, x, (uint32_t)s0);   /* (the middle: the smoke) */
+            else {                           /* a band: toward black; black: left as the tip has it */
+                if (f >= 256u) continue;
+                for (uint32_t i = 0; i < n; i++) px[i] = swap16(smk_mix(swap16(px[i]), 0, f));
+            }
+            lcd_blit(x, (uint32_t)s0, cv_w, h, px);
+        }
+    }
+    CV_GAP();
 }
 #define cv_blit smk_blit                  /* (every view's strips: the smoke over them while it runs) */
 _Static_assert(sizeof(settings_t) == SET_SCS7_BYTES + 4 && SET_SCS7_BYTES == SET_SCS6_BYTES && SET_SCS6_BYTES == SET_SCS5_BYTES + 4 && SET_SCS5_BYTES == SET_SCS4_BYTES + 4
@@ -570,6 +602,7 @@ static void tips_frame(uint32_t now);
 static void save_hold(int locked);
 static void save_tap(int locked);
 static void pb_npc_beaten(uint32_t n);
+static int pb_relock(void);
 static void glob_snap_to(__typeof__(set.fx) *f);
 static void fx_snap(void);
 static int fx_unsaved(void);
@@ -651,6 +684,9 @@ void app_init(void)
     sc_fx_zap_warm();                        /* (ZAP's frames worked out now, ~40 ms off the audio: never on the stage) */
     settings_load();
     pb_load();                               /* the preset bank (the one saved preset its slot 0, the first time) */
+#ifdef APP_RELOCK
+    (void)pb_relock();                       /* (the test image: every boot from no NPC beaten) */
+#endif
     route_post();
     plat_stats_enable(1);    /* debug stats: a flash snapshot every 5 min (fm1.toml debug_stats; a no-op without it) */
 }
@@ -738,6 +774,10 @@ static struct {
                                             carousel's NPC; the one picked */
     int16_t arp_pos;                     /* ...the carousel's turn (Q8 NPCs), eased toward arp_cur * 256 */
     uint32_t arp_t;                      /* ...its last step */
+    uint8_t map, map_at, map_from;       /* the Redwoods map (HOME's SEQ): up; Player1's node (MAP_HOME, a camp); the one left */
+    uint8_t map_step, camp;              /* ...its sprint's step (0: still); the camp CLASH was entered from (its NPC + 1; 0: none) */
+    uint16_t map_q;                      /* ...how far along the trail (Q8: 256 there) */
+    uint32_t map_t;                      /* ...its last sprint step */
     uint8_t sel_pull;                    /* SEL held on from a PULL-UP: the rewind held (SC_SCRUB_OPEN); 2 once SATAN'S SCRUB */
     uint32_t sel_pull_t;                 /* ...since (plat_ms) */
     uint8_t count_up;                    /* the match's countdown on the stage: 3, 2, 1, 4 GO! (0: none) */
@@ -822,7 +862,7 @@ static void setup_open(uint32_t now);
 static int setup_slide_step(uint32_t now);
 static void approach_begin(uint32_t now);
 enum { ARP_OFF, ARP_PICK, ARP_DUB };
-enum { PAGE_HOME, PAGE_CLASH, PAGE_PICK, PAGE_DUB };   /* page_go's targets (ARP's: PG_ARP) */
+enum { PAGE_HOME, PAGE_CLASH, PAGE_PICK, PAGE_DUB, PAGE_MAP };   /* page_go's targets (ARP's: PG_ARP; the map's: PG_MAP) */
 static int arp_any(void);
 static void arp_said(void);
 static void arp_step(int32_t d);
@@ -833,6 +873,11 @@ static void satta_key(int32_t note, int on);
 static uint8_t satta_want;                /* SEL picked on ARP's select: its dub is DUB SATTA's */
 static void arp_draw(uint32_t now);
 static void arp_turn(uint32_t now);
+static void map_choose(void);
+static void map_move(int32_t d);
+static void map_draw(void);
+static void map_turn(uint32_t now);
+static const char *map_name(uint32_t n);
 static void approach_end(void);
 #define SPOT_MS 3000u /* CLASH entered: the camera on the venue's focal point this long, then wide */
 #define FINAL_TURN_MS 4000u                  /* Player1's winning turnaround: its close-up after it, or after this at most */
@@ -1570,7 +1615,7 @@ static void hpf_turn(uint32_t i, int32_t d)   /* said as its corner (preamp.h's 
 #define SIREN_LATCH_MS 500u               /* LFO held this long: the siren latched on at its release */
 static const char *const SR_TUNE[SC_SIREN_TUNES] = {"LOW", "MID", "HIGH"};
 static const char *const SR_MODE[SC_SIREN_MODES] = {"SINE 1", "SINE 2", "TEST TONE", "SQUARE", "LASER",
-                                                     "MACHINE GUN", "AIR HORN", "RICOCHET", "CLASSIC"};
+                                                     "MACHINE GUN", "AIR HORN", "RICOCHET", "CLASSIC", "JUMP"};
 static const char *const SR_RATE[SC_SIREN_RATES] = {"SLOW", "MEDIUM", "FAST", "MANUAL"};
 static const char *const SR_SYNCED[SC_SIREN_RATES] = {"1/4", "1/8", "1/16", "MANUAL"};   /* ...TEMPO SYNC on */
 static uint8_t sir_rate_cc(uint32_t r, uint32_t sync) { return (uint8_t)(r * 32u + (sync ? 24u : 8u)); }   /* RATE (v >> 5), SYNC (v >> 4 & 1) */
@@ -1591,6 +1636,7 @@ static const sir_pre_t SIR_PRE[] = {
     {"MACHINE GUN", SC_SIREN_LOW, SC_SIREN_GUN, SC_SIREN_MEDIUM, 0, 0},
     {"AIR HORN", SC_SIREN_LOW, SC_SIREN_HORN, SC_SIREN_MANUAL, 0, -18},    /* ~302 Hz (sfx.c's 304): held, OCT+ re-blasts */
     {"RICOCHET", SC_SIREN_LOW, SC_SIREN_RICO, SC_SIREN_SLOW, 0, 17},       /* the whistle from ~2 kHz (sfx.c's) */
+    {"JUMP", SC_SIREN_MID, SC_SIREN_JUMP, SC_SIREN_MANUAL, 0, 0},         /* a boingy jump (sfx.c's JUMP): a shot a tap */
 };
 #define SIR_PRES (sizeof SIR_PRE / sizeof SIR_PRE[0])
 static void fine_text(int32_t f, char *t)   /* quarter semitones as semitones: "+1.25", "0", "-4.5" */
@@ -1805,12 +1851,29 @@ static int intro_button(void);
 /* The page switch (SEQ, HOME): PG_TOGGLE the SEQ key's (into the clash page: its venue picked, READY, the walk-up;
  * out: the mix back), PG_OPEN a page alone (in a round), PG_HOME HOME's tap. Through the smoke-out: done under its
  * cover (smk_turn), the venue picked unseen */
-enum { PG_TOGGLE, PG_OPEN, PG_HOME, PG_ARP };   /* PG_ARP: ARP's player select or its dub (PAGE_PICK, PAGE_DUB) */
+enum { PG_TOGGLE, PG_OPEN, PG_HOME, PG_ARP, PG_MAP };   /* PG_ARP: ARP's player select or its dub (PAGE_PICK, PAGE_DUB);
+                                              * PG_MAP: the Redwoods map (PAGE_MAP) */
 static uint32_t bg_lfsr = 0x2545F491u;
+static void map_said(void);
 static void final_off(void);
 static void page_apply(uint8_t to, uint8_t kind)
 {
     const int idle = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE;
+    if (kind == PG_MAP) {                    /* the Redwoods map (HOME's SEQ, between clashes): the whole screen its own */
+        final_off();
+        approach_end();
+        ui.setup_due = 0, ui.lineup = 0;
+        ui.npc_ko = 0;
+        ui.stage_cam.ko = ui.stage_cam.want_ko = ui.stage_cam.fade = 0;
+        ui.arp = ARP_OFF, ui.satta = satta_want = 0;
+        ui.map = 1, ui.camp = 0, ui.map_step = 0, ui.map_q = 256u, ui.map_from = ui.map_at;
+        ui.page = 1, ui.stage = 0, ui.stage_up = 0;
+        ui.redraw = 1;
+        map_said();
+        return;
+    }
+    ui.map = 0;
+    if (kind == PG_ARP) ui.camp = 0;         /* (a camp's CLASH: only till the page is left) */
     if (kind == PG_ARP) {                    /* ARP (between clashes): on the clash page, its stage ARP's own */
         final_off();
         approach_end();
@@ -1833,7 +1896,9 @@ static void page_apply(uint8_t to, uint8_t kind)
     if (ui.arp) ui.stage_up = 0;             /* (ARP left: the stage from its start, CLASH's or none) */
     ui.arp = ARP_OFF;
     ui.satta = satta_want = 0;
-    if (to && idle && bg_host) {             /* CLASH's venue between clashes: another one, at random */
+    if (!to) ui.camp = 0;
+    if (to && ui.camp) ui.bg_rand = (uint8_t)((ui.camp - 1u) % SC_CLASH_CREW);   /* (a camp's: its NPC's own venue) */
+    else if (to && idle && bg_host) {        /* CLASH's venue between clashes: another one, at random */
         bg_lfsr ^= plat_ms(); bg_lfsr ^= bg_lfsr << 13; bg_lfsr ^= bg_lfsr >> 17; bg_lfsr ^= bg_lfsr << 5;
         ui.bg_rand = (uint8_t)((ui.bg_rand + 1u + (bg_lfsr >> 7) % (SC_CLASH_CREW - 1u)) % SC_CLASH_CREW);
     }
@@ -1872,6 +1937,7 @@ static void page_go(uint8_t to, uint8_t kind)   /* to the page, through the smok
 #endif
     bg_lfsr ^= smk.t0 * 0x9E3779B9u; bg_lfsr ^= bg_lfsr << 13; bg_lfsr ^= bg_lfsr >> 17; bg_lfsr ^= bg_lfsr << 5;
     smk.seed = bg_lfsr;                      /* (a new smoke each time) */
+    smk_tip_up = 0, smk_tip = (uint8_t)(bg_lfsr >> 9);   /* (a trick or a combo at random: smk_tip_paint) */
     smk_cmd(1);                              /* the music faded out, the bong hit */
     ui.redraw = 1;
 }
@@ -1955,6 +2021,12 @@ static void input(void)
             if (k == B_PLAY) arp_choose(); else if (k == B_SEL) satta_choose(); else arp_step(k == B_OCTUP ? 1 : -1);
             continue;
         }
+        if (ui.map && (k == B_PLAY || k == B_OCTDN || k == B_OCTUP || k == B_SEL)) {   /* the map: OCT- / OCT+ (SEL: on)
+                                              * along the trail, PLAY the node's (a camp: its CLASH; HOME: HOME) */
+            if (smk.on) continue;
+            if (k == B_PLAY) map_choose(); else map_move(k == B_OCTDN ? -1 : 1);
+            continue;
+        }
         if (k == B_ARP && (sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE)) {
             if (smk.on) continue;            /* ARP out of a match (HOME or CLASH): its select (an NPC beaten first); there,
                                               * back HOME (in a match, the clash page's ARP: NXT) */
@@ -1975,6 +2047,8 @@ static void input(void)
                 continue;
             }
             ui.home_t = 0;                   /* (the knobs keep their bank) */
+            if (ui.map) { page_go(PAGE_HOME, PG_HOME); continue; }   /* (the map: back HOME) */
+            if (map_host && !ui.page && !ui.arp) { page_go(PAGE_MAP, PG_MAP); continue; }   /* HOME: the Redwoods map */
             page_go(ui.arp ? (uint8_t)PAGE_CLASH : (uint8_t)!ui.page, PG_TOGGLE);   /* (ARP: to CLASH) */
             continue;
         }
@@ -2066,7 +2140,7 @@ static void input(void)
             ui.redraw = 1;
             continue;
         }
-        if (ui.page && !ui.arp) {
+        if (ui.page && !ui.arp && !ui.map) {
             uint8_t a;
             for (a = 0; a < SC_HUD_ACTIONS && HUD_BTN[a] != k; a++)
                 ;
@@ -2298,7 +2372,7 @@ static void input(void)
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);                            /* the unlit buttons glow, readable in the dark */
-    plat_leds(btn | rec_led() | ((!ui.npc_fx || ui.arp) && (set_dirty || fx_unsaved()) ? 1u << B_SAVE : 0u) | (ui.page ? hud_leds() : 0u), keys);
+    plat_leds(btn | rec_led() | ((!ui.npc_fx || ui.arp) && (set_dirty || fx_unsaved()) ? 1u << B_SAVE : 0u) | (ui.page && !ui.map ? hud_leds() : 0u), keys);
 }
 
 void app_input_only(void) { input(); }
@@ -2334,7 +2408,7 @@ static uint32_t pb_active_slot(void);
 static const char *const PB_MODE[5] = {"", "PRESETS", "NAME", "COPY TO", "SURE?"};   /* the bank's modes (ui.pb) */
 #define HDR_SCENE_H 40u                  /* the header over a scene (its meter the last 6 rows) */
 static uint8_t hdr_owed;                 /* the scene's rows under the header drawn anew: the header owed */
-static int hdr_scene(void) { return ui.pb || (ui.page && ui.stage) || (!ui.page && ui.home_up) || ui.arp == ARP_PICK; }   /* (SAVE: over the stage's backdrop) */
+static int hdr_scene(void) { return ui.pb || (ui.page && ui.stage) || (!ui.page && ui.home_up) || ui.arp == ARP_PICK || ui.map; }   /* (SAVE: over the stage's backdrop) */
 static uint32_t hdr_h(void) { return hdr_scene() ? HDR_SCENE_H : (uint32_t)SC_ART_MTR1; }
 /* the scene's rows y0..y1 under the header, dimmed. HOME: its scene's (SC_ART_TOP..). The stage: its backdrop still
  * (the camera's moves not under it), the art's meter rows skipped: screen rows SC_ART_MTR0.. the world's SC_ART_MTR1.. */
@@ -2530,6 +2604,8 @@ static void header(uint32_t now)
             arc_col(TX_LEFT, "SAVE", RASTA_RED, PB_MODE[ui.pb < 5u ? ui.pb : 0u], C_WHITE);
             arc_col(TX_CENTRE, "SLOT", RASTA_GOLD, v, C_WHITE);
             right = 0;
+        } else if (ui.map) {                 /* the map: its name | the node Player1 is on */
+            arc_col(TX_CENTRE, "REDWOODS", RASTA_GOLD, map_name(ui.map_step ? 0xFFu : ui.map_at), C_WHITE);
         } else if (ui.arp) {                 /* ARP: the select | the NPC dubbing */
             if (ui.arp == ARP_PICK)
                 arc_col(TX_CENTRE, "DUB VERSION", RASTA_GOLD, ph == 33u ? "" : "SELECT NPC", C_WHITE);
@@ -3753,6 +3829,15 @@ static void pop_dim(sc_art_rect r, const sc_art_rect *band)   /* the canvas unde
             *p = sc_art_dim1(*p, DIM_CLASH);
         }
 }
+/* the FORMAT's locks (the map's: map_host): 1 V 1 always, 2 V 1 once 2 NPCs are beaten (a round's KO each: pb_unlock,
+ * kept over a restart), 3 V 1 once all 3 are */
+static uint32_t npc_beaten_n(void) { return (pb_unlock & 1u) + (pb_unlock >> 1 & 1u) + (pb_unlock >> 2 & 1u); }
+static uint32_t setup_crew_max(void)
+{
+    const uint32_t n = npc_beaten_n();
+    if (!map_host) return SC_CLASH_CREW;
+    return n >= SC_CLASH_CREW ? SC_CLASH_CREW : n >= 2u ? 2u : 1u;
+}
 static void setup_val(uint32_t row, char *v)   /* a row's value as shown */
 {
     v[0] = 0;
@@ -3784,7 +3869,12 @@ static void setup_draw(const sc_art_rect *band)
         if (on) pop_text_at(TX_RIGHT, w - 8, y, &FONT_B, ">", RASTA_GOLD, C_BLACK);
         pop_text_at(TX_RIGHT, w - 22, y, &FONT_B, v, on ? C_WHITE : C_GRAY, on ? RASTA_GREEN : C_BLACK);
     }
-    pop_text_at(TX_CENTRE, w / 2, h - 15, &FONT_XS, "SEL ROW  OCT -/+  PLAY GO", C_WHITE, C_BLACK);
+    {                                        /* the keys; on FORMAT at its lock, what opens the next */
+        const uint32_t hi = setup_crew_max();
+        const int lk = ui.setup_row == SETUP_FORMAT && ui.setup_crew >= hi && hi < SC_CLASH_CREW;
+        pop_text_at(TX_CENTRE, w / 2, h - 15, &FONT_XS, !lk ? "SEL ROW  OCT -/+  PLAY GO"
+                    : hi < 2u ? "2 V 1 LOCKED: KO 2 NPCS" : "3 V 1 LOCKED: KO ALL 3", lk ? RASTA_GOLD : C_WHITE, C_BLACK);
+    }
     if (!band) cv_blit((uint32_t)R.x0, (uint32_t)R.y0);
 }
 /* the card slides: in from above the stage's top (it comes up), out off the stage's foot (PLAY GO: the clash starts),
@@ -3851,6 +3941,7 @@ static void setup_open(uint32_t now)
     final_off();                             /* (the last clash's card off: this one in its place, the camera wide) */
     ui.lineup = 0;                           /* (the whole crew back on the stage) */
     ui.setup_up = 1, ui.setup_t = now, ui.setup_row = SETUP_FORMAT;
+    if (ui.setup_crew > setup_crew_max()) ui.setup_crew = (uint8_t)setup_crew_max();   /* (a lock: within it) */
     ui.setup_slide = 0;
     if (ui.page && ui.stage_up) { pop_clear(POP_BAN | POP_HITS | POP_SCORE); setup_slide_start(1u, now); }   /* (down from
                                               * the top; the stage not yet drawn: there at once, in its paint) */
@@ -3911,7 +4002,13 @@ static void setup_go(void)               /* PLAY: the NPCs drawn, the setup to t
     if (sc_evq_room(&sc_keys_q) < 2u) { app_say("CLASH", "BUSY"); return; }   /* both or neither */
     rng ^= plat_ms() * 2654435761u | 1u;
     for (i = 0; i < SC_CLASH_CREW; i++) pick[i] = (uint8_t)i;
-    for (i = 0; i < ui.setup_crew; i++) {    /* a partial shuffle: setup_crew of them, none twice */
+    i = 0;
+    if (ui.camp) {                           /* a camp's: its own NPC always in, the rest drawn */
+        const uint32_t c = (ui.camp - 1u) % SC_CLASH_CREW;
+        pick[c] = 0, pick[0] = (uint8_t)c;
+        mask = (uint8_t)(1u << c), i = 1;
+    }
+    for (; i < ui.setup_crew; i++) {         /* a partial shuffle: setup_crew of them, none twice */
         const uint32_t j = i + sc_art_rand(&rng) % (SC_CLASH_CREW - i);
         const uint8_t t = pick[i];
         pick[i] = pick[j], pick[j] = t;
@@ -3938,7 +4035,12 @@ static int setup_button(uint32_t k, uint32_t now)   /* 1: the card's key (taken,
     else {
         uint8_t *p = ui.setup_row == SETUP_FORMAT ? &ui.setup_crew : &ui.setup_songs;
         const int n = (int)*p + (k == B_OCTUP ? 1 : -1);
-        const int hi = ui.setup_row == SETUP_FORMAT ? (int)SC_CLASH_CREW : (int)SC_CLASH_SONGS_MAX;
+        const int hi = ui.setup_row == SETUP_FORMAT ? (int)setup_crew_max() : (int)SC_CLASH_SONGS_MAX;
+        if (ui.setup_row == SETUP_FORMAT && n > hi && n <= (int)SC_CLASH_CREW) {   /* past the locks: said, kept */
+            app_say(n == 2 ? "2 V 1 LOCKED" : "3 V 1 LOCKED", n == 2 ? "KO 2 NPCS FIRST" : "KO ALL 3 NPCS");
+            setup_show();
+            return 1;
+        }
         *p = (uint8_t)(n < 1 ? 1 : n > hi ? hi : n);
     }
     setup_val(ui.setup_row, v);
@@ -5272,6 +5374,298 @@ static void arp_choose(void)             /* PLAY: the NPC at the front, to its v
     page_go(PAGE_DUB, PG_ARP);
 }
 
+/* The Redwoods map (HOME's SEQ; map_host): an overworld in the sequoias, drawn in code (no art: SC_ART_BYTES full).
+ * HOME's clearing and the crew's camps on one trail; Player1 (the stage's WALK clip, shrunk, stepped at a sprint) runs
+ * between them: OCT- / OCT+ (SEL: on) a node along, PLAY its CLASH (through the smoke-out, on that NPC's own venue,
+ * its match setup: the camp's NPC always in, 2 V 1 / 3 V 1 by setup_crew_max), or HOME at HOME. Each camp a mini
+ * sound system, its cones pumping on the beat while the music plays (music_on); a beaten NPC's camp flies gold.
+ * Painted whole once (under the smoke), then only the rows that change: Player1's, a cone's. No pool, no RAM code */
+#define MAP_Y 40                             /* the map's rows: under the header, over the keys' line */
+#define MAP_Y1 226
+#define MAP_BAND 48                          /* rows a canvas at most */
+#define MAP_NODES (1u + SC_CLASH_CREW)       /* HOME, then each NPC's camp (node n: NPC n - 1) */
+#define MAP_TREES 64u
+#define MAP_STEP_MS 33u                      /* the sprint: a frame and MAP_RUN_PX a step (~150 px a second) */
+#define MAP_RUN_PX 5
+#define MAP_P1_H 34                          /* Player1's height on the map (px) */
+#define MAP_FLOOR RGB(20, 52, 26)
+#define MAP_DIRT RGB(124, 92, 52)
+#define MAP_DOT RGB(214, 178, 104)
+enum { MAP_HOME };
+static const int16_t MAP_XY[MAP_NODES][2] = {{38, 206}, {104, 156}, {196, 192}, {176, 88}};   /* each node's centre */
+static const int16_t MAP_BEND[MAP_NODES - 1u][2] = {{56, 164}, {150, 196}, {214, 132}};   /* each leg's bend (n to n + 1) */
+static struct { uint8_t x, y, h; } map_tree[MAP_TREES];
+static uint8_t map_ntree, map_pulse;
+static uint32_t map_pumps;                /* (the host checks: the rigs' cone changes) */
+static const char *map_name(uint32_t n)
+{
+    if (n >= MAP_NODES) return "ON THE TRAIL";
+    return n == MAP_HOME ? "HOME" : NPC_NAME[(n - 1u) % SC_ART_CHARS];
+}
+static int map_ko(uint32_t n) { return n != MAP_HOME && (pb_unlock >> ((n - 1u) % SC_CLASH_CREW) & 1u); }
+static void map_said(void)
+{
+    if (ui.map_at == MAP_HOME) app_say("REDWOODS", "OCT+: TO THE CAMPS");
+    else app_say(map_name(ui.map_at), map_ko(ui.map_at) ? "KO'D  PLAY: CLASH" : "PLAY: CLASH");
+}
+static int32_t map_len(int32_t dx, int32_t dy)   /* about the distance (max + min / 2, within ~12 %) */
+{
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    return dx > dy ? dx + dy / 2 : dy + dx / 2;
+}
+static int32_t map_seg_d(int32_t px, int32_t py, int32_t ax, int32_t ay, int32_t bx, int32_t by)   /* to segment ab */
+{
+    const int32_t vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+    int32_t t = l2 ? ((px - ax) * vx + (py - ay) * vy) * 256 / l2 : 0;
+    t = t < 0 ? 0 : t > 256 ? 256 : t;
+    return map_len(px - (ax + vx * t / 256), py - (ay + vy * t / 256));
+}
+static int32_t map_trail_d(int32_t x, int32_t y)   /* to the trail (every leg, both halves) */
+{
+    int32_t d = 999, e;
+    for (uint32_t s = 0; s + 1u < MAP_NODES; s++) {
+        e = map_seg_d(x, y, MAP_XY[s][0], MAP_XY[s][1], MAP_BEND[s][0], MAP_BEND[s][1]); if (e < d) d = e;
+        e = map_seg_d(x, y, MAP_BEND[s][0], MAP_BEND[s][1], MAP_XY[s + 1u][0], MAP_XY[s + 1u][1]); if (e < d) d = e;
+    }
+    return d;
+}
+static void map_trees(void)              /* (once) the redwoods: a jittered grid, off the trail and the camps, back first */
+{
+    uint32_t rng = 0x5EC0A1Au, gx, gy, n;
+    if (map_ntree) return;
+    for (gy = 0; gy < 9u; gy++)
+        for (gx = 0; gx < 10u && map_ntree < MAP_TREES; gx++) {
+            const int32_t x = 6 + (int32_t)gx * 24 + (int32_t)(sc_art_rand(&rng) % 16u);
+            const int32_t y = MAP_Y + 18 + (int32_t)gy * 21 + (int32_t)(sc_art_rand(&rng) % 12u);
+            const uint32_t h = 26u + sc_art_rand(&rng) % 22u;
+            int ok = y < MAP_Y1 && map_trail_d(x, y) > 11;
+            for (n = 0; ok && n < MAP_NODES; n++) ok = map_len(x - MAP_XY[n][0], y - MAP_XY[n][1]) > 30;
+            if (!ok) continue;
+            for (n = map_ntree; n && map_tree[n - 1u].y > y; n--) map_tree[n] = map_tree[n - 1u];   /* (by y: back first) */
+            map_tree[n].x = (uint8_t)x, map_tree[n].y = (uint8_t)y, map_tree[n].h = (uint8_t)h;
+            map_ntree++;
+        }
+}
+static void map_oval(int32_t cx, int32_t cy, int32_t rx, int32_t ry, int32_t by0, uint16_t c)   /* filled, screen px */
+{
+    for (int32_t r = -ry; r <= ry; r++) {
+        int32_t w = 0, q = (ry * ry - r * r) * rx * rx / (ry * ry);
+        while ((w + 1) * (w + 1) <= q) w++;
+        cv_rect(cx - w, cy + r - by0, 2 * w + 1, 1, c);
+    }
+}
+static void map_tree_px(uint32_t i, int32_t by0)   /* a redwood: its trunk, a crown of stacked tiers */
+{
+    const int32_t x = map_tree[i].x, y = map_tree[i].y, h = map_tree[i].h, top = y - h;
+    cv_rect(x - 4, y - 1 - by0, 9, 2, RGB(10, 30, 14));   /* (its shadow) */
+    cv_rect(x - 1, y - h / 2 - by0, 3, h / 2, RGB(132, 52, 30));
+    cv_rect(x - 1, y - h / 2 - by0, 1, h / 2, RGB(170, 78, 44));
+    for (int32_t t = 0; t < 3; t++) {        /* three tiers, each wider */
+        const int32_t t0 = top + t * h / 6, th = h / 4 + 2;
+        for (int32_t r = 0; r < th; r++) {
+            const int32_t hw = 1 + r * (3 + t * 2) / th;
+            cv_rect(x - hw, t0 + r - by0, hw, 1, RGB(34, 102, 46));
+            cv_rect(x, t0 + r - by0, hw + 1, 1, RGB(18, 72, 32));
+        }
+    }
+}
+static void map_rig(int32_t x, int32_t y, int32_t by0, int pump)   /* the mini sound system: a box, two cones */
+{
+    cv_rect(x - 8, y - 22 - by0, 16, 22, RASTA_GOLD);
+    cv_rect(x - 7, y - 21 - by0, 14, 20, RGB(24, 20, 28));
+    map_oval(x, y - 15, 4 + pump, 4 + pump, by0, RGB(150, 146, 160));
+    map_oval(x, y - 15, 1 + pump, 1 + pump, by0, RGB(10, 8, 12));
+    map_oval(x, y - 6, 3 + pump, 3 + pump, by0, RGB(150, 146, 160));
+    map_oval(x, y - 6, 1, 1, by0, RGB(10, 8, 12));
+    if (pump) {                              /* (the air moving) */
+        cv_rect(x - 12, y - 16 - by0, 2, 2, RASTA_GOLD), cv_rect(x + 10, y - 16 - by0, 2, 2, RASTA_GOLD);
+        cv_rect(x - 13, y - 8 - by0, 2, 2, RASTA_GREEN), cv_rect(x + 11, y - 8 - by0, 2, 2, RASTA_GREEN);
+    }
+}
+static void map_label(int32_t cx, int32_t y, const char *s, int32_t by0, uint16_t c)
+{
+    const int32_t x = cx - text_w(&FONT_XS, s) / 2;
+    cv_text(x + 1, y + 1 - by0, &FONT_XS, s, C_BLACK);
+    cv_text(x, y - by0, &FONT_XS, s, c);
+}
+static void map_node_px(uint32_t n, int32_t by0)   /* HOME's clearing, or a camp: its dirt, its rig, its flag, its name */
+{
+    const int32_t x = MAP_XY[n][0], y = MAP_XY[n][1];
+    if (n == MAP_HOME) {
+        map_oval(x, y, 26, 11, by0, RGB(56, 116, 48));
+        for (int32_t r = 0; r < 12; r++) cv_rect(x - 14 - r / 2, y - 14 + r - by0, r + 1, 1, RASTA_RED);   /* the tent */
+        return;
+    }
+    map_oval(x, y, 24, 10, by0, MAP_DIRT);
+    map_rig(x + 17, y + 2, by0, map_pulse);
+    cv_rect(x - 13, y - 20 - by0, 1, 21, RGB(200, 196, 210));   /* the flag: gold once its NPC is beaten */
+    cv_rect(x - 12, y - 20 - by0, 9, 6, map_ko(n) ? RASTA_GOLD : RASTA_RED);
+}
+static void map_trail_px(int32_t by0, int32_t h)   /* the trail's dirt and its dots, each leg's two halves */
+{
+    for (uint32_t s = 0; s + 1u < MAP_NODES; s++)
+        for (uint32_t half = 0; half < 2u; half++) {
+            const int32_t ax = half ? MAP_BEND[s][0] : MAP_XY[s][0], ay = half ? MAP_BEND[s][1] : MAP_XY[s][1];
+            const int32_t bx = half ? MAP_XY[s + 1u][0] : MAP_BEND[s][0], by = half ? MAP_XY[s + 1u][1] : MAP_BEND[s][1];
+            const int32_t l = map_len(bx - ax, by - ay);
+            if ((ay < by ? ay : by) - 4 >= by0 + h || (ay > by ? ay : by) + 4 < by0) continue;
+            for (int32_t d = 0; d <= l; d += 2) {
+                const int32_t x = ax + (bx - ax) * d / (l ? l : 1), y = ay + (by - ay) * d / (l ? l : 1);
+                cv_rect(x - 3, y - 3 - by0, 7, 7, MAP_DIRT);
+            }
+            for (int32_t d = 0; d <= l; d += 8) {
+                const int32_t x = ax + (bx - ax) * d / (l ? l : 1), y = ay + (by - ay) * d / (l ? l : 1);
+                cv_rect(x - 1, y - 1 - by0, 3, 3, MAP_DOT);
+            }
+        }
+}
+static void map_where(int32_t *x, int32_t *y)   /* Player1's feet now: map_q of the way from map_from to map_at */
+{
+    const uint32_t a = ui.map_from % MAP_NODES, b = ui.map_at % MAP_NODES;
+    if (a == b || ui.map_q >= 256u) { *x = MAP_XY[b][0], *y = MAP_XY[b][1]; return; }
+    {
+        const uint32_t s = a < b ? a : b;
+        const int32_t q = a < b ? (int32_t)ui.map_q : 256 - (int32_t)ui.map_q;   /* (along the leg, low node first) */
+        const int32_t l1 = map_len(MAP_BEND[s][0] - MAP_XY[s][0], MAP_BEND[s][1] - MAP_XY[s][1]);
+        const int32_t l2 = map_len(MAP_XY[s + 1u][0] - MAP_BEND[s][0], MAP_XY[s + 1u][1] - MAP_BEND[s][1]);
+        const int32_t d = q * (l1 + l2) / 256;
+        if (d < l1) {
+            *x = MAP_XY[s][0] + (MAP_BEND[s][0] - MAP_XY[s][0]) * d / (l1 ? l1 : 1);
+            *y = MAP_XY[s][1] + (MAP_BEND[s][1] - MAP_XY[s][1]) * d / (l1 ? l1 : 1);
+        } else {
+            *x = MAP_BEND[s][0] + (MAP_XY[s + 1u][0] - MAP_BEND[s][0]) * (d - l1) / (l2 ? l2 : 1);
+            *y = MAP_BEND[s][1] + (MAP_XY[s + 1u][1] - MAP_BEND[s][1]) * (d - l1) / (l2 ? l2 : 1);
+        }
+    }
+}
+static int map_right(void)               /* Player1 runs right (its WALK faces left: mirrored) */
+{
+    int32_t x0, y0, x1, y1;
+    const uint16_t q = ui.map_q;
+    if (!ui.map_step) return 0;
+    map_where(&x0, &y0);
+    ui.map_q = (uint16_t)(q + 16u > 256u ? 256u : q + 16u);
+    map_where(&x1, &y1);
+    ui.map_q = q;
+    return x1 > x0;
+}
+static void map_p1_px(int32_t X, int32_t Y, int32_t by0, int32_t h)   /* Player1, feet at (X, Y): the WALK frame now */
+{
+    const uint32_t f0 = sc_art_frame_of(SC_ART_PLAYER1, SC_ART_PLAYER1_WALK, 0);
+    const uint32_t f = sc_art_frame_of(SC_ART_PLAYER1, SC_ART_PLAYER1_WALK, ui.map_step);
+    const sc_art_frame a0 = sc_art_frame_at(f0), a = sc_art_frame_at(f);
+    const sc_art_lay l = sc_art_lay_of(f);
+    const int32_t ax = a0.x + a0.w / 2, ay = a0.y + a0.h, S = MAP_P1_H * 256 / (a0.h ? a0.h : 1), fl = map_right();
+    const int32_t stride = (a.w + 1) / 2;
+    int32_t dy0 = (a.y - ay) * S / 256, dy1 = (a.y + a.h - ay) * S / 256, dx0 = (a.x - ax) * S / 256, dx1 = (a.x + a.w - ax) * S / 256;
+    map_oval(X, Y, 8, 2, by0, RGB(10, 30, 14));
+    if (!sc_art_slot_px || S <= 0) return;
+    if (fl) { const int32_t t = -dx1; dx1 = -dx0, dx0 = t; }
+    {
+        const uint8_t *px = sc_art_slot_px + SC_ART_SLOT[SC_ART_PLAYER1] + a.off;
+        for (int32_t dy = dy0; dy < dy1; dy++) {
+            const int32_t sy = Y + dy - by0, v = ay + dy * 256 / S - a.y;
+            if (sy < 0 || sy >= h || v < 0 || v >= a.h) continue;
+            uint16_t *d = cv_px + sy * 240;
+            for (int32_t dx = dx0; dx < dx1; dx++) {
+                const int32_t sx = X + dx, u = (fl ? ax - dx * 256 / S : ax + dx * 256 / S) - a.x;
+                uint32_t c;
+                if (sx < 0 || sx >= 240 || u < 0 || u >= a.w) continue;
+                c = sc_art_lay_px(px + v * stride, &l, (uint32_t)u, (uint32_t)v);
+                if (c) d[sx] = SC_ART_PAL[c];
+            }
+        }
+    }
+}
+static void map_rows(int32_t y0, int32_t y1)   /* screen rows y0..y1 of the map, painted (bands of MAP_BAND) */
+{
+    int32_t px, py;
+    uint8_t fr[SC_ART_CHARS];
+    uint32_t i;
+    if (y0 < MAP_Y) y0 = MAP_Y;
+    if (y1 > MAP_Y1) y1 = MAP_Y1;
+    if (y0 >= y1) return;
+    map_trees();
+    for (i = 0; i < SC_ART_CHARS; i++) fr[i] = (uint8_t)sc_art_frame_of(i, SC_ART_IDLE[i], 0);
+    fr[SC_ART_PLAYER1] = (uint8_t)sc_art_frame_of(SC_ART_PLAYER1, SC_ART_PLAYER1_WALK, ui.map_step);
+    stage_load(fr);                          /* (Player1's frame in its slot) */
+    map_where(&px, &py);
+    for (; y0 < y1; y0 += MAP_BAND) {
+        const int32_t h = y1 - y0 < MAP_BAND ? y1 - y0 : MAP_BAND;
+        int p1 = 0;
+        cv_begin(240, (uint32_t)h, MAP_FLOOR);
+        map_trail_px(y0, h);
+        for (i = 0; i < MAP_NODES; i++)
+            if (MAP_XY[i][1] - 24 < y0 + h && MAP_XY[i][1] + 22 > y0) map_node_px(i, y0);
+        for (i = 0; i < map_ntree; i++) {    /* the trees, Player1 among them by depth */
+            if (!p1 && map_tree[i].y > py) { map_p1_px(px, py, y0, h); p1 = 1; }
+            if (map_tree[i].y - map_tree[i].h < y0 + h && map_tree[i].y + 2 > y0) map_tree_px(i, y0);
+        }
+        if (!p1) map_p1_px(px, py, y0, h);
+        for (i = 0; i < MAP_NODES; i++)      /* the names over all (a beaten NPC's gold) */
+            if (MAP_XY[i][1] + 8 < y0 + h && MAP_XY[i][1] + 22 > y0)
+                map_label(MAP_XY[i][0], MAP_XY[i][1] + 9, map_name(i), y0, map_ko(i) ? RASTA_GOLD : C_WHITE);
+        cv_blit(0, (uint32_t)y0);
+    }
+}
+static void map_p1_rows(int32_t *y0, int32_t *y1)   /* the rows Player1 takes now */
+{
+    int32_t x, y;
+    map_where(&x, &y);
+    *y0 = y - MAP_P1_H - 4, *y1 = y + 4;
+}
+static void map_draw(void)               /* the map, whole (the header drawn) */
+{
+    const int32_t h = (int32_t)hdr_h();
+    if (h < MAP_Y) lcd_fill(0, (uint32_t)h, 240, (uint32_t)(MAP_Y - h), C_BLACK);
+    map_rows(MAP_Y, MAP_Y1);
+    cv_begin(240, 240 - MAP_Y1, C_BLACK);
+    cv_text(120 - text_w(&FONT_XS, "OCT -/+ RUN  PLAY ENTER  SEQ HOME") / 2, 1, &FONT_XS, "OCT -/+ RUN  PLAY ENTER  SEQ HOME", C_GRAY);
+    cv_blit(0, MAP_Y1);
+}
+static void map_move(int32_t d)          /* OCT- / OCT+ (SEL): to the next node along the trail */
+{
+    const int32_t to = (int32_t)ui.map_at + d;
+    if (ui.map_step || to < 0 || to >= (int32_t)MAP_NODES) return;   /* (running: once there; the trail's ends) */
+    ui.map_from = ui.map_at, ui.map_at = (uint8_t)to;
+    ui.map_q = 0, ui.map_step = 1, ui.map_t = plat_ms();
+    hdr_owed = 1;
+}
+static void map_choose(void)             /* PLAY: the node's (running: not yet) */
+{
+    if (ui.map_step) return;
+    if (ui.map_at == MAP_HOME) { page_go(PAGE_HOME, PG_HOME); return; }
+    ui.camp = ui.map_at;                     /* (camp n: NPC n - 1, its venue and its setup) */
+    page_go(PAGE_CLASH, PG_TOGGLE);
+}
+static void map_turn(uint32_t now)       /* each pass on the map: Player1's sprint, the rigs on the beat */
+{
+    if (!ui.map || smk.on || ui.pb) return;
+    if (ui.map_step && now - ui.map_t >= MAP_STEP_MS) {
+        int32_t a0, a1, b0, b1;
+        const uint32_t a = ui.map_from % MAP_NODES, b = ui.map_at % MAP_NODES, s = a < b ? a : b;
+        const int32_t l = map_len(MAP_BEND[s][0] - MAP_XY[s][0], MAP_BEND[s][1] - MAP_XY[s][1])
+                        + map_len(MAP_XY[s + 1u][0] - MAP_BEND[s][0], MAP_XY[s + 1u][1] - MAP_BEND[s][1]);
+        const uint32_t q = ui.map_q + (uint32_t)(MAP_RUN_PX * 256 / (l > 0 ? l : 1));
+        map_p1_rows(&a0, &a1);
+        ui.map_t = now;
+        if (q >= 256u) { ui.map_q = 256u, ui.map_step = 0; hdr_owed = 1; map_said(); }
+        else ui.map_q = (uint16_t)q, ui.map_step = (uint8_t)(ui.map_step % 250u + 1u);
+        map_p1_rows(&b0, &b1);
+        map_rows(a0 < b0 ? a0 : b0, a1 > b1 ? a1 : b1);
+        return;                              /* (a pass a paint) */
+    }
+    {                                        /* the rigs: the cones out on each beat's first sixth, while the music plays */
+        const uint8_t p = (uint8_t)(music_on() && sc_eng.clock.tick % SC_PPQN < SC_PPQN / 6u);
+        if (p != map_pulse) {
+            map_pulse = p;
+            map_pumps++;
+            for (uint32_t n = 1; n < MAP_NODES; n++) map_rows(MAP_XY[n][1] - 22, MAP_XY[n][1] + 3);
+        }
+    }
+}
+
 static void draw(void)
 {
     char t[SC_STATUS_LEN];               /* >= 24: the status lines and the rest */
@@ -5286,6 +5680,11 @@ static void draw(void)
     if (ui.arp == ARP_PICK) {                /* ARP's player select: the whole screen its own */
         ui.stage_up = ui.home_up = 0;
         arp_draw(now);
+        return;
+    }
+    if (ui.map) {                            /* the Redwoods map: the whole screen its own */
+        ui.stage_up = ui.home_up = 0;
+        map_draw();
         return;
     }
     if (ui.page && ui.stage) {
@@ -5797,6 +6196,13 @@ static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unloc
     pb_unlock |= b;
     if (pb_commit(PB_OWE_BANK | PB_OWE_SET)) app_say("SAVE", "FAILED");   /* (failed: still owed, tried again later) */
     pb_say_slot("PRESET UNLOCKED", PB_USER + n % PB_NPCS);
+}
+static int pb_relock(void)               /* every NPC unbeaten again, both copies written now (the test hooks: APP_RELOCK,
+                                          * "pbank relock"): the map's 2 V 1 / 3 V 1 locks, ARP's select, the NPC presets */
+{
+    pb_unlock = 0, pb.unlock = 0, set.npc_unlock = 0;
+    if (pb.active >= PB_USER) pb.active = 0;  /* (an NPC's slot active: locked again, the player's first) */
+    return pb_commit(PB_OWE_BANK | PB_OWE_SET);
 }
 static void pb_recall(uint32_t s)        /* slot s's knobs on the engine (diffed), the active slot from now on */
 {
@@ -6605,6 +7011,46 @@ static void home_whole(void);
 static void stage_hud(void);
 static void header(uint32_t now);
 static int home_on(void);
+/* the smoke's tip, on its bands once they are black: a trick or a combo of the tutorial's (TIPS_P2, "BANK  NAME" and its
+ * recipe; its last page, SEQ's, not one): the header its name (in the trick name's font, as PULL-UP's), the footer
+ * "PRESS BANK:" (the button yellow) over its recipe (white); a combo "COMBO:" over its tricks. Straight to the LCD (the
+ * bands never smoked) */
+static uint32_t smk_tips_shown;           /* (the host checks: tips painted) */
+static void smk_tip_line(int32_t y, const char *a, const char *b, const char *c)   /* a white, b yellow, c white: centred */
+{
+    const felucca_font_t *f = &FONT_B;
+    int32_t w = text_w(f, a) + text_w(f, b) + text_w(f, c), x;
+    if (w > 236) f = &FONT_XS, w = text_w(f, a) + text_w(f, b) + text_w(f, c);   /* (too long: smaller, never cut) */
+    x = 120 - w / 2;
+    cv_text(x, y, f, a, C_WHITE), x += text_w(f, a);
+    cv_text(x, y, f, b, RASTA_GOLD), x += text_w(f, b);
+    cv_text(x, y, f, c, C_WHITE);
+}
+static void smk_tip_paint(void)
+{
+    const uint32_t n = sizeof TIPS_P2 / sizeof TIPS_P2[0] - 1u;   /* (SEQ's page left out) */
+    const tips_page *t = &TIPS_P2[smk_tip % n];
+    const char *sp = t->title;
+    while (*sp && !(sp[0] == ' ' && sp[1] == ' ')) sp++;   /* (its bank, then two spaces: no strstr on the device) */
+    if (!*sp) sp = 0;
+    char bank[16] = "";
+    const uint32_t bl = sp ? (uint32_t)(sp - t->title) : 0u;
+    const char *name = sp ? sp + 2 : t->title;
+    const int combo = !memcmp(t->title, "COMBO", 5);   /* (every title longer: no strncmp on the device) */
+    memcpy(bank, t->title, bl < sizeof bank - 1u ? bl : sizeof bank - 1u);
+    bank[bl < sizeof bank - 1u ? bl : sizeof bank - 1u] = 0;
+    cv_begin(240, SMK_HDR_Y1, C_BLACK);      /* the header: what it is, its name */
+    text_fx_at(TX_CENTRE, 120, 1, &FONT_XS, combo ? "LEARN A COMBO" : "LEARN A TRICK", RASTA_GOLD, C_BLACK, C_BLACK, 0);
+    text_fx_at(TX_CENTRE, 120, 15, &FONT_B, name, C_WHITE, C_BLACK, RASTA_RED, 0);
+    lcd_blit(0, 0, cv_w, cv_h, cv_px);
+    cv_begin(240, 240 - SMK_FOOT_Y, C_BLACK);   /* the footer: the button, its recipe */
+    smk_tip_line(3, combo ? "" : "PRESS ", combo ? "COMBO" : bank, ":");
+    smk_tip_line(21, "", "", t->txt);
+    lcd_blit(0, SMK_FOOT_Y, cv_w, cv_h, cv_px);
+    CV_GAP();
+    smk_tip_up = 1;
+    smk_tips_shown++;
+}
 static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen again (the views paint only what moved) */
 {
     smk.paint = 0;
@@ -6638,8 +7084,11 @@ static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen agai
         home_whole();
     } else if (ui.arp == ARP_PICK)
         arp_draw(now);
+    else if (ui.map)
+        map_draw();
     }
     smk_painting = 0;
+    if (smk.on && !smk_tip_up && smk_band_fade() >= 256u) smk_tip_paint();   /* (the bands black: the tip on them) */
 #if defined(APP_MON) && !defined(PLAT_HOST)
     { const uint32_t d = (fm1_ticks() - sp0) / 24u; if (d > art_prof[1]) art_prof[1] = d; }
     if (smk_prof.apply > art_prof[0]) art_prof[0] = smk_prof.apply;
@@ -6783,6 +7232,7 @@ static void app_frame_body(void)
         MON_SEC(5, meter_strip(now));        /* the strip alone, at most 20 times a second */
     MON_SEC(6, stage_turn(now));
     MON_SEC(7, arp_turn(now));
+    map_turn(now);
     MON_SEC(8, efx_turn(now));
     MON_SEC(9, gest_turn(now));
     MON_SEC(10, home_turn(now));
@@ -7349,6 +7799,22 @@ int app_expect(const char *what, int *got)
         *got = (int)npc_tricks;
     else if (!strcmp(what, "sc_page"))       /* 1: the clash page */
         *got = ui.page;
+    else if (!strcmp(what, "smk_tips"))      /* the smoke's tips painted on its black bands */
+        *got = (int)smk_tips_shown;
+    else if (!strcmp(what, "map"))           /* the Redwoods map: 1 up; map_at its node (0 HOME, n NPC n - 1's camp) */
+        *got = ui.map;
+    else if (!strcmp(what, "map_at"))
+        *got = ui.map_at;
+    else if (!strcmp(what, "map_run"))       /* ...Player1 sprinting (its step), 0 still */
+        *got = ui.map_step;
+    else if (!strcmp(what, "map_pumps"))     /* ...the rigs' cone changes (on the beat while the music plays) */
+        *got = (int)map_pumps;
+    else if (!strcmp(what, "camp"))          /* the camp CLASH was entered from (its NPC + 1), 0 none */
+        *got = ui.camp;
+    else if (!strcmp(what, "setup_crew"))    /* the setup's FORMAT (1..3 V 1); setup_max its lock */
+        *got = ui.setup_crew;
+    else if (!strcmp(what, "setup_max"))
+        *got = (int)setup_crew_max();
     else if (!strcmp(what, "sc_vs"))         /* CLASH: the VS bar up; the final card up (+ 16 x its winner: a character, 15 a draw) */
         *got = ui.vs_up;
     else if (!strcmp(what, "sc_final"))
@@ -7511,6 +7977,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
     if (!strcmp(cmd, "bgrand")) { bg_host = (uint8_t)(a && atoi(a) != 0); return 1; }   /* bgrand 1: the venue at random */
+    if (!strcmp(cmd, "map")) { map_host = (uint8_t)(a && atoi(a) != 0); return 1; }   /* map 1: HOME's SEQ to the map */
     if (!strcmp(cmd, "smoke")) { smk_host = (uint8_t)(a && atoi(a) != 0); return 1; }
     if (!strcmp(cmd, "smkskew")) { smk_skew = (uint32_t)atoi(a); return 1; }   /* smkskew MS: the smoke's stamp ahead (smoke.txt) */   /* smoke 1: the smoke-out on (smoke.txt) */
     if (!strcmp(cmd, "pbank")) {             /* pbank wipe: no bank (as before it, the one saved preset only);
@@ -7522,6 +7989,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
             pb_ship_on = 1;
             return 1;
         }
+        if (!strcmp(a, "relock")) return pb_relock() == 0;   /* pbank relock: no NPC beaten (written now) */
         if (!strcmp(a, "unlock") && b) {     /* pbank unlock N: NPC N's preset unlocked, as a KO does (written now) */
             pb_unlock |= (uint8_t)(1u << (atoi(b) % (int)PB_NPCS));
             return pb_commit(PB_OWE_BANK | PB_OWE_SET) == 0;

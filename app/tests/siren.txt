@@ -215,7 +215,22 @@ expect sc_siren_fine 303
 expect sc_siren_sync 0
 turn PRESET 1
 wait 30
+said SIREN PRESET RICOCHET
+expect sc_siren_eng 700
+expect sc_siren_fine 3838
+# J JUMP after it (the last: a turn past it kept there): no siren tone, LFO's tap fires the sfx engine's boingy JUMP
+expect sc_sfx_hits 0
 turn PRESET 1
+wait 30
+turn PRESET 1
+wait 30
+said SIREN PRESET JUMP
+expect sc_siren_eng 1930
+tap LFO
+wait 400
+expect sc_sfx_hits 1
+expect sc_fx_siren 0
+turn PRESET -1
 wait 30
 said SIREN PRESET RICOCHET
 expect sc_siren_eng 700

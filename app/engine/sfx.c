@@ -48,6 +48,12 @@ const sc_sfx_preset sc_sfx_presets[SC_SFX_COUNT] = {
         { 1, 0, 8, NZ, 150, 0, 0 },                                           // the click, soft
         { 150, 55, 60, SIN, 255, 220, F },                                    // the body's fast drop
         { 55, 38, 260, SIN, 220, 0, F } } },                                  // ...and its tail, dying
+    [SC_SFX_JUMP] = { 9, 220, 0, 128, 0, 0, 2600, 420, {                      // a boingy jump: a square sprung up in bounces,
+        { 300, 700, 40, SAW, 0, 235, F },                                     // each smaller and higher, through a resonant
+        { 700, 560, 25, SAW, 235, 0, 0 }, { 560, 900, 30, SAW, 235, 0, 0 },   // low-pass (rubbery); in from silence, out
+        { 900, 760, 25, SAW, 235, 0, 0 }, { 760, 1050, 30, SAW, 235, 0, 0 },  // dying (0.28 s)
+        { 1050, 930, 25, SAW, 235, 0, 0 }, { 930, 1150, 35, SAW, 0, 150, F },
+        { 1150, 1050, 30, SAW, 0, 70, F }, { 1050, 1200, 40, SAW, 0, 0, F } } },
 };
 #undef SAW
 #undef SIN

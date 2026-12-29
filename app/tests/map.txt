@@ -1,0 +1,120 @@
+# The Redwoods map (app.c map_*; "map 1": the device's way): HOME's SEQ opens it (no clash page, no random venue).
+# OCT+ / OCT- sprint Player1 to the next node (HOME, then the camps of NPC1, NPC2, NPC3); PLAY at a camp opens CLASH
+# on that NPC's own venue with its match setup, the NPC always in the draw. The setup's FORMAT locks: 1 V 1 always,
+# 2 V 1 once 2 NPCs are beaten (a round's KO each), 3 V 1 once all 3. "pbank relock" (the test image: RX_RELOCK=1)
+# starts from none beaten. The rigs pump on the beat while the music plays. SEQ / HOME on the map: HOME
+wait 600
+approach off
+map 1
+pbank relock
+wait 30
+expect pb_unlock 0
+listen
+tap SEQ
+wait 300
+expect map 1
+expect map_at 0
+expect sc_page 1
+expect sc_stage 0
+expect setup 0
+shot map-home.png
+# a sprint along the trail to NPC2's camp (two nodes); keys while running: dropped
+tap OCT+
+wait 60
+expect map_run >0
+tap OCT+
+wait 1500
+expect map_run 0
+expect map_at 1
+tap OCT+
+wait 1500
+expect map_at 2
+said ARK-201 PLAY: CLASH
+shot map-camp2.png
+# its rig pumps on the beat with the music on
+btin tone 16000
+wait 3000
+expect map_pumps >2
+# PLAY: CLASH on NPC2's venue, its setup at once (the walk-up off), the locks: 1 V 1 only
+tap PLAY
+wait 600
+expect map 0
+expect sc_page 1
+expect camp 2
+expect bg_rand 1
+expect setup 1
+expect setup_max 1
+expect setup_crew 1
+tap OCT+
+wait 30
+said 2 V 1 LOCKED KO 2 NPCS FIRST
+expect setup_crew 1
+shot map-setup-locked.png
+tap PLAY
+wait 100
+expect npc_in 2
+midi B9 6A 7F
+wait 30
+expect sc_clash 0
+# two NPCs beaten: 2 V 1 open (3 V 1 still locked), the camp's NPC in the draw
+npc_beaten 0
+npc_beaten 1
+wait 30
+expect setup_max 2
+tap PLAY
+wait 600
+expect setup 1
+tap OCT+
+wait 30
+expect setup_crew 2
+tap OCT+
+wait 30
+said 3 V 1 LOCKED KO ALL 3 NPCS
+expect setup_crew 2
+tap PLAY
+wait 100
+expect npc_in >2
+midi B9 6A 7F
+wait 30
+# all three: 3 V 1 open
+npc_beaten 2
+wait 30
+expect setup_max 3
+# HOME: home (the camp forgotten); SEQ: the map again, Player1 where it was
+tap HOME
+wait 300
+expect sc_page 0
+expect camp 0
+tap SEQ
+wait 300
+expect map 1
+expect map_at 2
+shot map-ko.png
+# SEQ on the map: HOME; PLAY at HOME's node: HOME
+tap SEQ
+wait 300
+expect map 0
+expect sc_page 0
+tap SEQ
+wait 300
+tap OCT-
+wait 1500
+tap OCT-
+wait 1500
+expect map_at 0
+tap PLAY
+wait 300
+expect map 0
+expect sc_page 0
+# ARP unchanged: from the map, its select
+tap SEQ
+wait 300
+tap ARP
+wait 300
+expect map 0
+expect arp 1
+# relocked: none beaten again (both copies written)
+pbank relock
+wait 30
+expect pb_unlock 0
+expect pb_unlock_set 0

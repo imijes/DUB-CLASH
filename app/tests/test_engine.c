@@ -906,6 +906,19 @@ static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 
         for (uint32_t i = 1; i < 1300u; i++) z += (h[i - 1] < 0) != (h[i] < 0);   /* the crack: noise */
         CHECK("sfx: SLAM lasts 0.29 s, <= -17 dBFS, a noisy crack first", sc_sfx_quiet(&s) && m >= 12780u && m <= 12800u + SC_RAMP_LEN + SC_BLOCK
               && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 3 && z > 300u);
+        /* JUMP (the siren's boingy jump): 0.28 s, a square springing up in bounces: higher by its end than its start */
+        SFX_RUN(SC_SFX_JUMP); hp = 0;
+        for (uint32_t i = 0; i < m; i++) { int a = h[i] < 0 ? -h[i] : h[i]; if (a > hp) hp = a; }
+        {
+            uint32_t z0 = 0, z1 = 0, zd = 0, zu = 0;
+            for (uint32_t i = 1; i < 1764u; i++) z0 += (h[i - 1] < 0) != (h[i] < 0);                  /* 0..40 ms: 300 -> 700 Hz */
+            for (uint32_t i = 10584u; i < 12348u && i < m; i++) z1 += (h[i - 1] < 0) != (h[i] < 0);   /* 240..280: ~1.1 kHz */
+            for (uint32_t i = 2205u; i < 2867u; i++) zd += (h[i - 1] < 0) != (h[i] < 0);              /* 50..65: falling ~600 */
+            for (uint32_t i = 3528u; i < 4190u; i++) zu += (h[i - 1] < 0) != (h[i] < 0);              /* 80..95: back up ~850 */
+            CHECK("sfx: JUMP lasts 0.28 s, <= -17 dBFS, springs up in bounces", sc_sfx_quiet(&s) && m >= 12300u
+                  && m <= 12348u + SC_RAMP_LEN + 2u * SC_BLOCK && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 3
+                  && z1 * 1764u > z0 * 1764u * 3u / 2u && zu > zd);
+        }
         /* the one-shot sample (the pull-up's backspin, backspin_pcm.h at 16 kHz): its length at the engine's rate, under
          * the sfx peak; a stop fades it out; the synth plays beside it */
         {
@@ -2000,9 +2013,9 @@ static void test_kill_pre_fx(void)
     sc_engine_render(&e, out, SC_BLOCK);
     { const int ok = e.dsiren.tune == SC_SIREN_HIGH && e.dsiren.fine == -7 && e.dsiren.next == SC_SIREN_RICO;
       CC10X(SC_CC_SIREN_TUNE, sc_siren_tune_cc(SC_SIREN_LOW, SC_SIREN_FINE_MAX)); CC10X(SC_CC_SIREN_MODE, 127); sc_engine_render(&e, out, SC_BLOCK);
-      const int ok2 = e.dsiren.tune == SC_SIREN_LOW && e.dsiren.fine == SC_SIREN_FINE_MAX && e.dsiren.next == SC_SIREN_CLASSIC;
+      const int ok2 = e.dsiren.tune == SC_SIREN_LOW && e.dsiren.fine == SC_SIREN_FINE_MAX && e.dsiren.next == SC_SIREN_JUMP;
       CC10X(SC_CC_SIREN_TUNE, 127); sc_engine_render(&e, out, SC_BLOCK);
-      CHECK("siren CCs: 108 TUNE + FINE, 109 MODE (A-I), the top clamped", ok && ok2 && e.dsiren.tune == SC_SIREN_HIGH && e.dsiren.fine == SC_SIREN_FINE_MAX);
+      CHECK("siren CCs: 108 TUNE + FINE, 109 MODE (A-J: J at 126-127), the top clamped", ok && ok2 && e.dsiren.tune == SC_SIREN_HIGH && e.dsiren.fine == SC_SIREN_FINE_MAX);
       CC10X(SC_CC_SIREN_TUNE, sc_siren_tune_cc(SC_SIREN_MID, 0)); CC10X(SC_CC_SIREN_MODE, sc_siren_mode_cc(SC_SIREN_SINE1)); sc_engine_render(&e, out, SC_BLOCK); }
     for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 0);
     tune_run(&e, out, 200, 0);

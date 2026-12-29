@@ -13,12 +13,15 @@ expect smoke 1
 expect smoke_duck 1
 expect sc_page 0
 expect sc_sfx_shots 1
+# the header and footer kept out of the smoke: black by ~1.3 s, a trick or a combo to learn on them till it clears
+expect smk_tips 1
 shot smoke-in.png
 tap SEQ
 wait 2100
 expect smoke 1
 expect sc_page 0
 shot smoke-cover.png
+expect smk_tips 1
 wait 400
 expect smoke 2
 expect sc_page 1

@@ -36,7 +36,8 @@
 enum { SC_SIREN_IDLE, SC_SIREN_ON, SC_SIREN_REL };
 enum { SC_SIREN_LOW, SC_SIREN_MID, SC_SIREN_HIGH, SC_SIREN_TUNES };                    // TUNE
 enum { SC_SIREN_SINE1, SC_SIREN_SINE2, SC_SIREN_TEST, SC_SIREN_SQUARE,                // MODE: A-D, the sirens;
-       SC_SIREN_LASER, SC_SIREN_GUN, SC_SIREN_HORN, SC_SIREN_RICO, SC_SIREN_CLASSIC, SC_SIREN_MODES };   // E-I
+       SC_SIREN_LASER, SC_SIREN_GUN, SC_SIREN_HORN, SC_SIREN_RICO, SC_SIREN_CLASSIC,     // E-I;
+       SC_SIREN_JUMP, SC_SIREN_MODES };   // J: no siren tone: its trigger fires the sfx engine's JUMP (engine.c)
 #define SC_SIREN_FINE_MIN (-21)
 #define SC_SIREN_FINE_MAX 20
 #define SC_SIREN_CTRL 16u         // samples: a lickshot's control step
@@ -53,9 +54,9 @@ enum { SC_SIREN_SLOW, SC_SIREN_MEDIUM, SC_SIREN_FAST, SC_SIREN_MANUAL, SC_SIREN_
 SC_AI int sc_siren_shot(uint32_t mode) { return mode >= SC_SIREN_LASER && mode <= SC_SIREN_RICO; }   // E-H
 SC_AI int sc_siren_square_lfo(uint32_t mode) { return mode != SC_SIREN_SINE1 && mode != SC_SIREN_CLASSIC; }
 SC_AI int sc_siren_both_switches(uint32_t mode) { return mode == SC_SIREN_SINE1 || mode == SC_SIREN_SQUARE || mode == SC_SIREN_LASER; }   // A, D, E
-// CC 108 (TUNE with FINE): 42 values a TUNE, FINE + 21 within it; CC 109 (MODE): 14 values a mode
+// CC 108 (TUNE with FINE): 42 values a TUNE, FINE + 21 within it; CC 109 (MODE): 14 values a mode (J: 126-127, the rest)
 SC_AI uint32_t sc_siren_tune_cc(uint32_t t, int32_t f) { return t * 42u + (uint32_t)(f + 21); }
-SC_AI uint32_t sc_siren_mode_cc(uint32_t m) { return m * 14u + 7u; }
+SC_AI uint32_t sc_siren_mode_cc(uint32_t m) { return m * 14u + 7u > 127u ? 127u : m * 14u + 7u; }
 typedef struct {
     uint32_t phase, sub, lfo, base;    // base: TUNE's phase increment
     uint32_t lfo_inc[SC_SIREN_LFOS], inc;   // inc: the LFO's step now (RATE's, or TEMPO SYNC's)

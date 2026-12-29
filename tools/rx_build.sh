@@ -62,6 +62,15 @@ p.write_text(s.replace("/* " + on + " */", on))
 EOF
     echo "rx: DEV IMAGE: SPEAKER EQ on the USB recording (RX_SPK_USB=1)"
 fi
+if [ "${RX_RELOCK:-0}" = "1" ]; then            # test: every boot forgets the NPCs beaten (app.h's switch line, this copy only)
+    "${PYTHON:-python3}" - "$rx/app/app.h" <<'EOF'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text(); on = "#define APP_RELOCK"
+assert s.count("/* " + on + " */") == 1, "app.h: the APP_RELOCK switch line is missing"
+p.write_text(s.replace("/* " + on + " */", on))
+EOF
+    echo "rx: TEST IMAGE: the NPCs beaten forgotten at every boot (RX_RELOCK=1)"
+fi
 "${PYTHON:-python3}" - "$rx/app" <<'EOF'
 import pathlib, re, sys
 app = pathlib.Path(sys.argv[1])
