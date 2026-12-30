@@ -2,7 +2,7 @@
 # the ear's held key lit on the keys (the mid level) once its key and scale are held at 50 % or more (kept to 45 %,
 # each change after 400 ms steady). GLO SYNTH's ALGO turns it on / off: ARP's dub and HOME on at boot, the CLASH page
 # off. The
-# CLASH setup's MELODICA row (on top, off at boot): side A's judged notes build a grind its next trick cashes in
+# CLASH's melodica grind (its normal play, no setup row): side A's judged notes build a grind its next trick cashes in
 # (x (16 + grind) / 16, on the rules' points), reset by an abort. A bass line (A2 / E2, R+5ths): the key A
 wait 600
 approach off
@@ -52,7 +52,8 @@ said KEY GUIDE ON
 expect guide 0
 wait 600
 expect guide >0
-# SEQ: CLASH (ARP's way, its walk-up off: the setup at once). The guide off there at boot, MELODICA off: no ear
+# SEQ: CLASH (ARP's way, its walk-up off: the setup at once). The melodica's grind CLASH's normal play (no setup row):
+# the ear on; the guide off there at boot
 usb_play off
 usb_play usbbass.wav
 tap SEQ
@@ -60,23 +61,8 @@ wait 700
 expect sc_page 1
 expect arp 0
 expect setup 1
-expect clash_mel 0
 wait 1000
-expect satta_on 0
-expect guide 0
-# MELODICA: the top row (SEL twice from FORMAT), OCT+ on
-tap SEL
-wait 30
-tap SEL
-wait 30
-expect setup 3
-said MELODICA OFF
-tap OCT+
-wait 30
-said MELODICA ON
-expect clash_mel 1
 shot melguide-setup.png
-wait 500
 expect satta_on 1
 expect guide 0
 # ...and the CLASH page's own guide on (GLO SYNTH's ALGO there: the bank still on the knobs)
@@ -89,8 +75,6 @@ wait 7000
 expect satta_lock 1
 expect guide >0
 # PLAY GO: side A. Notes before the round: none into the grind; the root, the 5th: the grind builds
-tap SEL
-wait 30
 expect setup 1
 key 4 down
 wait 200
@@ -139,15 +123,6 @@ midi B9 6A 7F
 wait 30
 expect sc_clash 0
 expect grind 0
-# MELODICA off: notes no longer judged into it
 tap PLAY
 wait 600
-tap SEL
-wait 30
-tap SEL
-wait 30
-tap OCT-
-wait 30
-said MELODICA OFF
-expect clash_mel 0
 usb_play off

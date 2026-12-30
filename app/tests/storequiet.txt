@@ -1,0 +1,36 @@
+# The unlocks' writes at a quiet moment (app.c pb_npc_beaten, pb_camp_played, pb_frame, smk_turn): a round's KO (or a
+# camp played) in RAM at once, the flash write owed, never mid-song (a write stalls the chip: the audio crackled, the
+# lights flickered); written at the smoke-out's swap (the music out, the room full), or once the music stops
+wait 600
+approach off
+smoke 1
+midi B9 28 00
+wait 30
+pbank relock
+wait 30
+btin tone 16000
+wait 1000
+tap SEQ
+wait 7000
+expect sc_page 1
+npc_beaten 0
+wait 100
+expect pb_unlock 1
+expect pb_unlock_set 0
+expect pb_owe 3
+wait 6000
+expect pb_owe 3
+expect pb_unlock_set 0
+# the smoke-out home: written under it
+tap SEQ
+wait 7000
+expect sc_page 0
+expect pb_owe 0
+expect pb_unlock_set 1
+# a camp played with the music stopped: written within the quiet retry
+camp_played 1
+wait 30
+expect pb_owe 3
+btin off
+wait 6500
+expect pb_owe 0

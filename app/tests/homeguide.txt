@@ -25,3 +25,64 @@ said KEY GUIDE ON
 expect guide_on 5
 wait 600
 expect guide >0
+# HOME's melodica grind (practice, no NPC): judged notes build the grind and score on HOME's chain, the next trick cashes it
+key 4 down
+wait 200
+key 4 up
+wait 100
+key 11 down
+wait 200
+key 11 up
+wait 100
+key 4 down
+wait 200
+key 4 up
+wait 100
+expect grind_notes 3
+expect grind >3
+expect pop_mel 4
+expect grind_pts >29
+shot home-grind.png
+midi B9 14 7F
+wait 30
+midi B9 14 00
+wait 300
+expect grind_cashed 1
+expect grind 0
+said MELODICA GRIND
+shot home-grind-cash.png
+# THPS's link: in-key notes keep the trick chain alive past its 5 s (the next trick HITS + 1); none: it lapses
+midi B9 16 7F
+wait 30
+midi B9 16 00
+wait 300
+expect gest_chain >0
+key 4 down
+wait 200
+key 4 up
+wait 1800
+key 11 down
+wait 200
+key 11 up
+wait 1800
+key 4 down
+wait 200
+key 4 up
+wait 1800
+key 11 down
+wait 200
+key 11 up
+wait 1800
+expect chain_links >3
+midi B9 14 7F
+wait 30
+midi B9 14 00
+wait 300
+expect gest_chain >2
+# (no notes: the chain lapses, begun again: this CC's on and off two moves, HITS 2 at most)
+wait 6000
+midi B9 16 7F
+wait 30
+midi B9 16 00
+wait 300
+expect gest_chain <3

@@ -1,0 +1,116 @@
+# The match setup's LEVEL (app.c setup_button, fumble_turn, npc_mel_note, npc_phrase_end): CHILL at boot; MILITANT
+# locked till all 3 NPCs are KO'd (the map's locks: map 1). MILITANT: a melodica run with no trick within 3 s of its
+# last note FUMBLEs (its chain's points off, FUMBLE! falling in red); CLASH's NPC plays the melodica (DUB VERSION's
+# phrases, its grind on side B's score, its trick cashing it) and, MILITANT, now and then fumbles too. Side B: Player1's
+# keys muted 3 s after the NPC's last note (held ones let go); outside it, Player1's melodica drains the NPC's score
+wait 600
+approach off
+midi B9 28 00
+wait 30
+listen
+usb_play usbbass.wav
+map 1
+pbank relock
+wait 7000
+expect satta_lock 1
+# (SEQ: the map; a camp's CLASH is the map's way: map off here, ARP's way in)
+map 0
+tap SEQ
+wait 700
+expect sc_page 1
+expect setup 1
+expect militant 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect setup 3
+said LEVEL CHILL
+# locked: none beaten
+map 1
+tap OCT+
+wait 30
+said MILITANT LOCKED
+expect militant 0
+shot militant-locked.png
+npc_beaten 0
+npc_beaten 1
+npc_beaten 2
+tap OCT+
+wait 30
+said LEVEL MILITANT
+expect militant 1
+shot militant-setup.png
+map 0
+tap PLAY
+wait 4100
+expect sc_clash 2
+expect sc_clash_side 0
+# notes, then no trick: FUMBLE, the chain's points gone
+key 4 down
+wait 200
+key 4 up
+wait 100
+key 11 down
+wait 200
+key 11 up
+wait 100
+expect fb_pts >0
+expect sc_clash_score_a >0
+wait 2800
+expect fumbles 1
+expect fumble_up 1
+expect sc_clash_score_a 0
+said FUMBLE! CHAIN DROPPED
+shot militant-fumble.png
+wait 1000
+expect fumble_up 0
+# notes, then a trick in time: landed, kept
+key 4 down
+wait 200
+key 4 up
+wait 500
+midi B9 14 7F
+wait 30
+midi B9 14 00
+wait 3500
+expect fumbles 1
+expect sc_clash_score_a >0
+# side B: the NPC's melodica, scored (the song again: 24 s long, the ear held on it)
+usb_play off
+usb_play usbbass.wav
+wait 25500
+# side B's gate: the NPC's melodica first, 3 s after its last note; a key held into it let go (muted), a new one muted
+key 4 down
+wait 500
+expect sc_clash_side 1
+wait 500
+expect npc_gate 1
+expect p1_muted 1
+key 4 up
+wait 30
+key 11 down
+wait 200
+key 11 up
+expect p1_muted 2
+expect p1_counter 0
+# (the song again: 24 s long)
+usb_play off
+usb_play usbbass.wav
+# the NPC quiet 3 s: Player1's melodica a counter, its points off the NPC's
+wait 3500
+expect npc_gate 0
+key 4 down
+wait 200
+key 4 up
+wait 100
+key 11 down
+wait 200
+key 11 up
+wait 100
+expect p1_counter >0
+expect p1_muted 2
+wait 18000
+expect satta_npc >0
+expect npc_mel_pts >0
+shot militant-npcmel.png

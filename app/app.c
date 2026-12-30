@@ -782,7 +782,6 @@ static struct {
                                             carousel's NPC; the one picked */
     int16_t arp_pos;                     /* ...the carousel's turn (Q8 NPCs), eased toward arp_cur * 256 */
     uint32_t arp_t;                      /* ...its last step */
-    uint8_t clash_mel;                   /* the CLASH setup's MELODICA (the grind chain): on (default off) */
     uint8_t guide_dub, guide_clash, guide_home;   /* the key guide (GLO SYNTH's ALGO): on in ARP's dub / on the CLASH page / on HOME */
     uint8_t grind;                       /* ...the grind (satta.h): side A's judged notes, cashed in by its next hit */
     uint8_t grind_run, pop_mel;          /* ...its notes since (the popup's NOTES); the popup a melodica note's (its grade + 1) */
@@ -815,6 +814,13 @@ static struct {
     uint8_t battler;                     /* side B's NPC dubbing this volley (SC_ART_SPEAKER..MC) */
     uint8_t setup_up, setup_row;         /* the match setup card (CLASH, between clashes): up; its row (SETUP_*) */
     uint8_t setup_crew, setup_songs;     /* ...its picks: 1..3 NPCs, 1..10 songs (volleys 16 bars, fixed) */
+    uint8_t militant;                    /* ...its DIFFICULTY: 0 CHILL (boot), 1 MILITANT (fumbles; the NPCs harder) */
+    uint8_t npc_grind;                   /* CLASH's NPC: its melodica's grind (side B), its next trick cashing it */
+    uint32_t fb_pts[2], fb_last[2];      /* MILITANT's fumble, a side's (0 Player1, 1 the NPC): its chain's points so far;
+                                          * its last melodica note (0: a trick last, landed) */
+    uint32_t fumble_t, fumble_pts;       /* a fumble's fall begun (0 none), the points it lost */
+    uint32_t npc_note_t, key_mute;       /* side B: the NPC's last melodica note (0 none: NPC_GATE_MS its alone); the keys
+                                          * held through it, muted till let go */
     uint8_t npc_in;                      /* the clash's NPCs (drawn at its setup, no repeats), a bit each */
     uint8_t bars_dark;                   /* the header's and HUD's see-through faded to black (0 as ever .. 16 black): the camera's zooms */
     uint32_t bars_t;
@@ -881,14 +887,20 @@ static void arp_step(int32_t d);
 static void arp_choose(void);
 static int arp_open(uint32_t n);
 static void satta_key(int32_t note, int on);
+static int p1_gated(uint32_t now);
+static int grind_live(void);
+static int clash_live(void);
 static sc_satta_guide sat_guide;          /* the key guide's hysteresis (satta.h) */
 static uint32_t guide_keys;               /* ...the keys it lights now (a bit a key, as plat_leds'): 0 none */
+static uint32_t chain_fumbles[2], npc_mel_pts;   /* (the host checks: fumbles a side's; the NPC's melodica's points) */
+static uint32_t chain_links;              /* (the host checks: in-key notes that kept the trick chain alive) */
 static uint32_t grind_cashed, grind_notes; /* (the host checks: hits the grind multiplied; notes judged into it) */
 static void arp_draw(uint32_t now);
 static void arp_turn(uint32_t now);
 static void map_choose(void);
 static void pb_camp_played(uint32_t n);
 static int pb_commit(uint32_t what);
+static uint8_t pb_owe;                   /* the store owed these (PB_OWE_*), written at a quiet moment or the next save */
 static void map_move(int32_t d);
 static void map_draw(void);
 static void map_turn(uint32_t now);
@@ -1977,6 +1989,8 @@ static void smk_turn(uint32_t now)       /* main loop: the smoke's phase and fra
         if (t >= SMK_BONG_MS) {              /* the bong over, the room full: the new page under the smoke (its venue now) */
             smk.ph = SMK_PH_OUT; smk.ph_t = now; smk.t = SMK_IN_MS + SMK_HOLD_MS;
             smk_cmd(2);                      /* ...the robot coughs twice (SC_CALL_COUGH; the page's own callout after it) */
+            if (pb_owe) (void)pb_commit(0);  /* (the quiet moment: the music out, the bong over, the
+                                              * room full: what is owed written, its stall unheard and unseen) */
             page_apply(smk.to, smk.kind);
         }
     } else {
@@ -1985,6 +1999,7 @@ static void smk_turn(uint32_t now)       /* main loop: the smoke's phase and fra
     }
     if (ms_since(now, smk.last) >= SMK_FRAME_MS || !smk.last) { smk.last = now ? now : 1u; smk.paint = 1; }
 }
+static uint32_t p1_muted, p1_counter_pts;   /* (the host checks: keys muted by the NPC's gate; side B's counter-points) */
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
@@ -1998,9 +2013,27 @@ static void input(void)
         btn &= ~(uint32_t)(1u << B_FX | 1u << B_SEL | 1u << B_ENV | 1u << B_LFO | 1u << B_EDIT);
     touch_poll();                            /* the sensed keys' presses, velocities and pressure */
     keys = touch_keys();
+    {
+        const int gate = p1_gated(plat_ms());
+        for (k = 0; k < NKEYS; k++) {        /* side B, the NPC's melodica: Player1's keys silent (held ones let go now,
+                                              * cleanly; new ones muted), each till it is let go */
+            const uint32_t bit = 1u << k;
+            const int32_t note = 53 + (int32_t)k + 12 * set.octave;
+            if (!(keys & bit)) { if (ui.key_mute & bit) ui.key_mute &= ~bit, ui.keys &= ~bit; continue; }
+            if (!gate || (ui.key_mute & bit)) continue;
+            if (ui.keys & bit) {
+                note_off(note);
+                satta_key(note, 0);
+                plat_midi_send(0x08u | 0x80u << 8 | (uint32_t)note << 16, TO_USB | TO_BLE);
+            }
+            ui.key_mute |= bit, ui.keys |= bit, ui.prs[k] = 0;
+            p1_muted++;
+        }
+    }
     for (k = 0; k < NKEYS; k++) {            /* key 0 is F3 (MIDI 53) */
         uint32_t bit = 1u << k, v;
         int32_t note = 53 + (int32_t)k + 12 * set.octave;
+        if (ui.key_mute & bit) continue;     /* (muted: the NPC's) */
         if ((keys & bit) && !(ui.keys & bit)) {
             v = vel_curve(touch_vel(k));
             ui.vel[k] = (uint8_t)v;
@@ -3609,7 +3642,7 @@ static void stage_turn(uint32_t now)
     {
         const uint32_t b = ui.battler % SC_CLASH_CREW;
         const int npc_live = ui.arp == ARP_DUB ? npc_dub() : cl->side && (cl->state == SC_CLASH_PLAYING || cl->state == SC_CLASH_RELOAD);
-        const int mel = ui.arp && (npc_mel_due() || ui.cast[b].clip >= SC_ART_IDLE[b] + NPC_MEL_UP);
+        const int mel = npc_mel_due() || ui.cast[b].clip >= SC_ART_IDLE[b] + NPC_MEL_UP;
         if (mel && (ui.npc_atk || ui.npc_combo == 1u))
             npc_mel_wins++;                  /* the melodica first: a trick or a combo triggered while it plays, dropped */
         if (!npc_live || mel)                /* outside the NPC's dub (side B's round, ARP's), or its melodica up: no attack owed */
@@ -3673,7 +3706,7 @@ static void stage_turn(uint32_t now)
         const uint32_t b = ui.battler % SC_CLASH_CREW;
         const int ready = !(m->ko >> b & 1u) && m->fade != b + 1u && !m->fade && ui.cast[b].clip == SC_ART_IDLE[b]
                           && !(stage_out() >> b & 1u);
-        if (ui.arp && npc_mel_due() && ready && m->to == want) {   /* its phrase: the melodica up */
+        if (npc_mel_due() && ready && m->to == want) {   /* its phrase: the melodica up */
             npc_mel_ups++;
             stage_attack(b, SC_ART_IDLE[b] + NPC_MEL_UP, now);
             return;
@@ -4061,10 +4094,10 @@ static void cont_turn(const sc_clash *cl, uint8_t seen, uint32_t now)   /* each 
  * of rounds, the cap CONTINUE? is asked at). Volleys stay 16 bars (longer, a song can turn over in side B's turn). SEL the next row, OCT- / OCT+ its
  * value, PLAY the clash on with them (clash.h SC_CLASH_SETUP, then START). Up on the page's entry (the air horn's) and
  * at PLAY between clashes; its keys ignored at first, so the press that came in (or cut the horn) never starts it */
-enum { SETUP_MEL, SETUP_FORMAT, SETUP_SONGS, SETUP_ROWS };   /* (MELODICA on top: the grind chain; the cursor opens on FORMAT) */
+enum { SETUP_FORMAT, SETUP_SONGS, SETUP_DIFF, SETUP_ROWS };   /* (the melodica's grind no row: always on, CLASH's normal play) */
 #define SETUP_GUARD_MS 400u
-static const sc_art_rect SET_R = {12, 92, 228, 190};   /* (three rows)  */
-static const char *const SETUP_ROW[SETUP_ROWS] = {"MELODICA", "FORMAT", "SONGS"};
+static const sc_art_rect SET_R = {12, 72, 228, 170};    /* (three rows; at rest the screen's middle, under the VS bar) */
+static const char *const SETUP_ROW[SETUP_ROWS] = {"FORMAT", "SONGS", "LEVEL"};
 static void pop_dim(sc_art_rect r, const sc_art_rect *band)   /* the canvas under part r dimmed as under the bars */
 {
     const sc_art_rect c = band ? *band : r;
@@ -4085,10 +4118,11 @@ static uint32_t setup_crew_max(void)
     if (!map_host) return SC_CLASH_CREW;
     return n >= SC_CLASH_CREW ? SC_CLASH_CREW : n >= 2u ? 2u : 1u;
 }
+static int militant_open(void) { return !map_host || npc_beaten_n() >= SC_CLASH_CREW; }   /* (MILITANT: all 3 KO'd) */
 static void setup_val(uint32_t row, char *v)   /* a row's value as shown */
 {
     v[0] = 0;
-    if (row == SETUP_MEL) { text_cat(v, ui.clash_mel ? "ON" : "OFF"); return; }
+    if (row == SETUP_DIFF) { text_cat(v, ui.militant ? "MILITANT" : "CHILL"); return; }
     if (row == SETUP_FORMAT) { v[0] = (char)('0' + ui.setup_crew); v[1] = 0; text_cat(v, " V 1"); return; }
     int_text((int32_t)ui.setup_songs, v);
 }
@@ -4119,22 +4153,38 @@ static void setup_draw(const sc_art_rect *band)
     }
     {                                        /* the keys; on FORMAT at its lock, what opens the next */
         const uint32_t hi = setup_crew_max();
-        const int lk = ui.setup_row == SETUP_FORMAT && ui.setup_crew >= hi && hi < SC_CLASH_CREW;
-        pop_text_at(TX_CENTRE, w / 2, h - 15, &FONT_XS, !lk ? "SEL ROW  OCT -/+  PLAY GO"
-                    : hi < 2u ? "2 V 1 LOCKED: KO 2 NPCS" : "3 V 1 LOCKED: KO ALL 3", lk ? RASTA_GOLD : C_WHITE, C_BLACK);
+        const int lk = ui.setup_row == SETUP_FORMAT && ui.setup_crew >= hi && hi < SC_CLASH_CREW,
+                  lm = ui.setup_row == SETUP_DIFF && !militant_open();
+        pop_text_at(TX_CENTRE, w / 2, h - 15, &FONT_XS, lm ? "MILITANT LOCKED: KO ALL 3" : !lk ? "SEL ROW  OCT -/+  PLAY GO"
+                    : hi < 2u ? "2 V 1 LOCKED: KO 2 NPCS" : "3 V 1 LOCKED: KO ALL 3", lk || lm ? RASTA_GOLD : C_WHITE, C_BLACK);
     }
     if (!band) cv_blit((uint32_t)R.x0, (uint32_t)R.y0);
 }
-/* the card slides: in from above the stage's top (it comes up), out off the stage's foot (PLAY GO: the clash starts),
- * SETUP_SLIDE_MS each, eased; each step the stage's bands under its last and new places repainted (stage_turn) */
-#define SETUP_SLIDE_MS 450u
+/* the card slides: in, dropped from above the stage's top under gravity, its foot hitting the footer's top, bounced back
+ * up to the middle with a jiggle (a damped spring) as it stops short; out off the stage's foot (PLAY GO: the clash starts),
+ * eased in; each step the stage's bands under its last and new places repainted (stage_turn) */
+#define SETUP_SLIDE_MS 450u              /* out */
+#define SETUP_FALL_MS 340u               /* in: its fall to the footer ... */
+#define SETUP_SETTLE_MS 620u             /* ... then its bounce back up and jiggle */
+static const int16_t SETUP_JIG[32] = {1000, 832, 612, 377, 155, -33, -174, -264, -305, -304, -270, -215, -150, -83, -22, 27, 62, 82, 89, 84, 72, 55, 35, 17, 1, -12, -20, -25, -25, -23, -19, 0};   /* e^-6.5t cos(2pi 2.6 t), x1000, each 20 ms */
+static uint32_t setup_slide_ms(void) { return ui.setup_slide == 1u ? SETUP_FALL_MS + SETUP_SETTLE_MS : SETUP_SLIDE_MS; }
 static int32_t setup_slide_y(uint32_t now)   /* the card's top now, by its slide */
 {
-    const int32_t h = SET_R.y1 - SET_R.y0, el = (int32_t)(now - ui.setup_st), T = (int32_t)SETUP_SLIDE_MS;
-    const int32_t t = el > T ? T : el, u = T - t;
-    if (ui.setup_slide == 1u)                /* in: eased out (fast, then settling) */
-        return SET_R.y0 - (SET_R.y0 - (SC_ART_MTR1 - h)) * u * u / (T * T);
-    return SET_R.y0 + (STAGE_HUD_Y - SET_R.y0) * t * t / (T * T);   /* out: eased in (gathering speed) */
+    const int32_t h = SET_R.y1 - SET_R.y0, el = (int32_t)(now - ui.setup_st);
+    if (ui.setup_slide == 1u) {
+        const int32_t y_hit = (int32_t)STAGE_HUD_Y - h, y_top = (int32_t)SC_ART_MTR1 - h, F = (int32_t)SETUP_FALL_MS;
+        if (el < F)                          /* falling: gathering speed (gravity, t squared) */
+            return y_top + (y_hit - y_top) * el * el / (F * F);
+        {                                    /* the hit: up from the footer, past the middle, back, a jiggle dying away */
+            const int32_t e = el - F, i = e / 20, f = e % 20;
+            if (i >= 31) return SET_R.y0;
+            return SET_R.y0 + (y_hit - SET_R.y0) * (SETUP_JIG[i] * (20 - f) + SETUP_JIG[i + 1] * f) / 20000;
+        }
+    }
+    {
+        const int32_t T = (int32_t)SETUP_SLIDE_MS, t = el > T ? T : el;
+        return SET_R.y0 + (STAGE_HUD_Y - SET_R.y0) * t * t / (T * T);   /* out: eased in (gathering speed) */
+    }
 }
 static void setup_slide_start(uint32_t dir, uint32_t now)
 {
@@ -4150,7 +4200,7 @@ static int setup_slide_step(uint32_t now)   /* stage_turn: the slide's next step
     if (!ui.setup_slide) return 0;
     a = setup_rect();
     y = setup_slide_y(now);
-    if (now - ui.setup_st >= SETUP_SLIDE_MS) {   /* there: at rest (in), or off the stage (out) */
+    if (now - ui.setup_st >= setup_slide_ms()) {   /* there: at rest (in), or off the stage (out) */
         const int in = ui.setup_slide == 1u;
         ui.setup_slide = 0;
         stage_pending(in ? sc_art_join(a, SET_R) : a);   /* (in: drawn at rest; out: its last place cleared) */
@@ -4201,7 +4251,7 @@ static void setup_open(uint32_t now)
  * record keep theirs). Player1's walk-in starts APPROACH_WAIT_MS late; APPROACH_SETUP_MS after it is in place the
  * match setup comes up (approach 2). The cut holds through all of it and PLAY GO's countdown (3, 2, 1 on the
  * beat): round 1's start (GO) drops the whole mix back in, as the knobs have it now; leaving the page (HOME) too */
-#define APPROACH_SETUP_MS 5000u
+#define APPROACH_SETUP_MS 2500u
 #define APPROACH_MAX_MS 20000u               /* (never stuck ducked: the walk never drawn) */
 static void approach_post(uint32_t b, uint8_t v)
 {
@@ -4280,8 +4330,14 @@ static int setup_button(uint32_t k, uint32_t now)   /* 1: the card's key (taken,
         return 1;
     if (k == B_PLAY) { setup_go(); return 1; }
     if (k == B_SEL) ui.setup_row = (uint8_t)((ui.setup_row + 1u) % SETUP_ROWS);
-    else if (ui.setup_row == SETUP_MEL) ui.clash_mel = (uint8_t)(k == B_OCTUP);   /* OCT+ on, OCT- off */
-    else {
+    else if (ui.setup_row == SETUP_DIFF) {   /* OCT+ MILITANT (once open), OCT- CHILL */
+        if (k == B_OCTUP && !militant_open()) {
+            app_say("MILITANT LOCKED", "KO ALL 3 NPCS");
+            setup_show();
+            return 1;
+        }
+        ui.militant = (uint8_t)(k == B_OCTUP);
+    } else {
         uint8_t *p = ui.setup_row == SETUP_FORMAT ? &ui.setup_crew : &ui.setup_songs;
         const int n = (int)*p + (k == B_OCTUP ? 1 : -1);
         const int hi = ui.setup_row == SETUP_FORMAT ? (int)setup_crew_max() : (int)SC_CLASH_SONGS_MAX;
@@ -4445,6 +4501,69 @@ static uint32_t efx_count(void) { uint32_t n = 0; for (uint32_t i = 0; i < SC_AR
 /* overlays: what a scene's bands carry on top of them, in order, each drawing its share of a band (a part it doesn't
  * meet: nothing); stage-only ones only on the clash page. A new card or popup: its row here */
 static void pop_band(const sc_art_rect *b) { if (ui.pop_up) pop_paint(ui.pop_up, plat_ms(), b); }
+/* MILITANT's fumble (THPS's bail): a side's melodica run, its last note with no trick after it within MEL_FUMBLE_MS:
+ * the chain dropped, none of its points counted (taken off the side's), its grind gone; FUMBLE! and the points lost
+ * in red, falling off the screen. The NPC's too (now and then it lets one go: npc_phrase_end) */
+#define MEL_FUMBLE_MS 3000u
+#define FUMBLE_MS 900u
+static sc_art_rect fumble_r(void)
+{
+    sc_art_rect r = pop_r(2);
+    r.y1 = r.y0 + 110 > STAGE_HUD_Y ? STAGE_HUD_Y : r.y0 + 110;
+    return r;
+}
+static void fumble_draw(uint32_t now, const sc_art_rect *band)   /* its fall now: whole (band 0) or a band's share */
+{
+    const sc_art_rect r = fumble_r();
+    const uint32_t el = now - ui.fumble_t < FUMBLE_MS ? now - ui.fumble_t : FUMBLE_MS;
+    const int32_t dy = (int32_t)(el * el / 7000u), w = r.x1 - r.x0 - 4;   /* (falling faster: ~115 px at the end) */
+    char t[16];
+    if (!pop_part(r, band)) return;
+    t[0] = '-';
+    num_text(ui.fumble_pts, t + 1);
+    pop_text_at(TX_RIGHT, w, dy, &FONT_B, "FUMBLE!", RASTA_RED, C_BLACK);
+    pop_text_at(TX_RIGHT, w, dy + 19, &FONT_B, t, RGB(255, 60, 60), C_BLACK);
+    if (!band) cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
+}
+static void fumble_band(const sc_art_rect *b) { if (ui.fumble_t) fumble_draw(plat_ms(), b); }
+static int fumble_live(void) { return ui.militant && ui.page && !ui.arp && !ui.map && clash_live(); }
+static void fumble_turn(uint32_t now)    /* each pass: a fumble due (the side playing's chain dropped), its fall drawn */
+{
+    const uint32_t sd = sc_eng.clash.side & 1u;
+    if (!fumble_live()) ui.fb_last[0] = ui.fb_last[1] = 0;
+    ui.fb_last[sd ^ 1u] = 0;                 /* (the other side's run: ended with its round) */
+    if (ui.fb_last[sd] && now - ui.fb_last[sd] >= MEL_FUMBLE_MS) {
+        const uint32_t p = ui.fb_pts[sd];
+        ui.fb_last[sd] = 0, ui.fb_pts[sd] = 0;
+        if (sd) ui.npc_grind = 0, npc_gest.chain = 0;
+        else ui.grind = ui.grind_run = 0, sc_gest_st.chain = 0;   /* (the chain gone: the next trick HITS 1) */
+        ui.clash_score[sd] = ui.clash_score[sd] > p ? ui.clash_score[sd] - p : 0u;
+        ui.match_score[sd] = ui.match_score[sd] > p ? ui.match_score[sd] - p : 0u;
+        ui.score_from = ui.score_to = ui.match_score[sd];
+        vs_paint();
+        chain_fumbles[sd]++;
+        app_say("FUMBLE!", sd ? NPC_NAME[ui.battler % SC_ART_CHARS] : "CHAIN DROPPED");
+        if (pop_scene()) {
+            pop_clear(POP_HITS | POP_SCORE);
+            ui.fumble_pts = p, ui.fumble_t = now | 1u;
+            fumble_draw(now, 0);
+        }
+        return;
+    }
+    if (!ui.fumble_t) return;
+    if (!pop_scene() || now - ui.fumble_t >= FUMBLE_MS) {   /* over: its rows the scene's again */
+        ui.fumble_t = 0;
+        if (pop_scene()) { const sc_art_rect r = fumble_r(); pop_bg(r); cv_blit((uint32_t)r.x0, (uint32_t)r.y0); }
+        return;
+    }
+    {
+        static uint32_t at;
+        if (now - at < POP_ANIM_MS) return;
+        at = now;
+        pop_bg(fumble_r());
+        fumble_draw(now, 0);
+    }
+}
 static void vs_band(const sc_art_rect *b) { if (ui.vs_up) vs_draw(b); }
 static void final_band(const sc_art_rect *b) { if (ui.final_up) final_draw(b); }
 static void cont_band(const sc_art_rect *b) { if (ui.cont_up) cont_draw(b); }
@@ -4482,7 +4601,7 @@ static void count_turn(uint32_t now)     /* each pass: the count as the engine h
     cv_blit((uint32_t)COUNT_R.x0, (uint32_t)COUNT_R.y0);
 }
 static const struct { uint8_t stage; void (*draw)(const sc_art_rect *band); } OVERLAY[] = {
-    {0, efx_band}, {0, pop_band}, {1, vs_band}, {1, final_band}, {1, cont_band}, {1, setup_band}, {1, count_band}};
+    {0, efx_band}, {0, pop_band}, {1, fumble_band}, {1, vs_band}, {1, final_band}, {1, cont_band}, {1, setup_band}, {1, count_band}};
 static void overlays_into(sc_art_rect band)
 {
     for (uint32_t i = 0; i < sizeof OVERLAY / sizeof OVERLAY[0]; i++)
@@ -4511,14 +4630,26 @@ static void pop_cool(uint8_t move, uint32_t now)   /* the banner: the move, COOL
 static void pop_show(const sc_gest_hit *h, uint32_t now)
 {
     sc_gest_hit cash;
-    if (ui.page && !ui.arp && ui.clash_mel && !(sc_eng.clash.side & 1u) && ui.grind && h->points) {   /* MELODICA: side A's
-                                              * grind cashed in on this hit (its points as the rules gave them: cap, halving) */
+    if (!ui.arp && !ui.map && (ui.page ? !(sc_eng.clash.side & 1u) : 1) && ui.grind && h->points) {
+                                              /* MELODICA: side A's grind (or HOME's) cashed in on this hit (its points as the
+                                              * rules gave them: cap, halving); HOME's chain score takes the extra too */
         const uint32_t p = sc_satta_grind_pts(h->points, ui.grind);
+        if (!ui.page) sc_gest_st.score += p - h->points;
         char t[12];
         cash = *h, cash.points = (uint16_t)(p > 0xFFFFu ? 0xFFFFu : p), h = &cash;
         t[0] = 'X'; t[1] = 0; int_text((int32_t)(16u + ui.grind) * 100 / 16, t + 1); text_cat(t, "%");
         app_say("MELODICA GRIND", t);
         ui.grind = 0, ui.grind_run = 0, grind_cashed++;
+    } else if (ui.page && !ui.arp && !ui.map && (sc_eng.clash.side & 1u) && ui.npc_grind && h->points) {
+        const uint32_t p = sc_satta_grind_pts(h->points, ui.npc_grind);   /* the NPC's grind: cashed on its trick alike */
+        cash = *h, cash.points = (uint16_t)(p > 0xFFFFu ? 0xFFFFu : p), h = &cash;
+        ui.npc_grind = 0;
+    }
+    if (ui.page && !ui.arp && !ui.map) {     /* a side's chain: its points so far (MILITANT's fumble's to lose), a trick
+                                              * last (landed: none owed) */
+        const uint32_t sd = sc_eng.clash.side & 1u;
+        if (h->chain <= 1u && !ui.fb_last[sd]) ui.fb_pts[sd] = 0;
+        ui.fb_pts[sd] += h->points, ui.fb_last[sd] = 0;
     }
     ui.pop_mel = 0;                          /* (a trick's popup: its own banner and HITS) */
     const uint32_t shown = ui.score_from + (ui.score_to - ui.score_from) * ((now - ui.pop_t) < POP_COUNT_MS ? now - ui.pop_t : POP_COUNT_MS) / POP_COUNT_MS;
@@ -4564,6 +4695,12 @@ static void pop_show(const sc_gest_hit *h, uint32_t now)
 }
 
 static uint32_t grind_pts_total;         /* (the host checks: the points the melodica's notes scored) */
+static void fb_note(uint32_t sd, const sc_gest *g, uint32_t pts, uint32_t now)   /* a side's melodica note: on its chain
+                                              * (a new chain, none up), a trick owed after it (MILITANT) */
+{
+    if (!ui.fb_last[sd] && (!g->chain || now - g->chain_t > SC_GEST_CHAIN_MS)) ui.fb_pts[sd] = 0;
+    ui.fb_pts[sd] += pts, ui.fb_last[sd] = now | 1u;
+}
 static void mel_pop(uint8_t gr, uint32_t now)   /* a melodica note judged in side A (MELODICA on): its points (THPS's grind:
                                               * as it builds, at the chain's multiplier) on the score, and the popup
                                               * (down with the score text, no banner: the notes' count, its grade, the
@@ -4572,10 +4709,12 @@ static void mel_pop(uint8_t gr, uint32_t now)   /* a melodica note judged in sid
     const uint32_t pts = sc_satta_grind_note_pts(gr, ui.grind);
     const uint32_t shown = ui.score_from + (ui.score_to - ui.score_from) * ((now - ui.pop_t) < POP_COUNT_MS ? now - ui.pop_t : POP_COUNT_MS) / POP_COUNT_MS;
     if (gr == SC_SATTA_GRACE || gr >= SC_SATTA_PEND) return;
+    if (ui.page) fb_note(0, &sc_gest_st, pts, now);
     if ((ui.pop_up & POP_BAN) && !ui.pop_mel && (int32_t)(now - ui.pop_until) < 0) {   /* a trick's banner up: kept, the
                                               * score alone counts (the chain shows on the next note's) */
         ui.score_from = shown;
-        ui.clash_score[0] += pts, ui.match_score[0] += pts, ui.score_to = ui.match_score[0];
+        if (ui.page) ui.clash_score[0] += pts, ui.match_score[0] += pts, ui.score_to = ui.match_score[0];
+        else sc_gest_st.score += pts, ui.score_to = sc_gest_st.score;
         grind_pts_total += pts;
         if (pts) vs_paint();
         return;
@@ -4587,9 +4726,9 @@ static void mel_pop(uint8_t gr, uint32_t now)   /* a melodica note judged in sid
     ui.pop_up |= POP_HITS | POP_SCORE;
     ui.pop_t = now;
     ui.score_from = shown;
-    ui.clash_score[0] += pts, ui.match_score[0] += pts;
-    ui.score_to = ui.match_score[0];
-    ui.chain_until = now + POP_MS;
+    if (ui.page) ui.clash_score[0] += pts, ui.match_score[0] += pts, ui.score_to = ui.match_score[0];
+    else sc_gest_st.score += pts, ui.score_to = sc_gest_st.score;   /* (HOME: the chain's score, as its tricks') */
+    ui.chain_until = now + (sc_gest_st.chain ? SC_GEST_CHAIN_MS : POP_MS);   /* (a linked chain: its HITS kept up) */
     grind_pts_total += pts;
     vs_paint();
 }
@@ -4623,7 +4762,24 @@ static void satta_offs(uint32_t tick, int all)
     for (uint32_t k = 0; k < SAT_NOTES; k++)
         if (satn.note[k] && (all || (int32_t)(tick - satn.off[k]) >= 0)) { key_post(SC_EV_NOTE_OFF, satn.note[k], 0); satn.note[k] = 0; }
 }
-static int npc_mel_due(void) { return ui.arp == ARP_DUB && satn.ph_on; }
+static void npc_phrase_end(void);
+static void npc_mel_note(uint32_t now)   /* CLASH: the NPC's melodica note (in key, composed so): its grind, scored on side B */
+{
+    const uint32_t pts = sc_satta_grind_note_pts(SC_SATTA_SCALE, ui.npc_grind);
+    ui.npc_grind = sc_satta_grind(ui.npc_grind, SC_SATTA_SCALE);
+    fb_note(1, &npc_gest, pts, now);
+    ui.npc_note_t = now | 1u;
+    ui.clash_score[1] += pts, ui.match_score[1] += pts, npc_mel_pts += pts;
+    if (pts) vs_paint();
+}
+static int npc_mel_clash(void) { return ui.page && !ui.arp && !ui.map && npc_on(); }   /* CLASH's side B: its melodica too */
+#define NPC_GATE_MS 3000u                /* side B: the NPC's melodica first, this long after its last note */
+static int p1_gated(uint32_t now)
+{
+    if (!npc_mel_clash()) { ui.npc_note_t = 0; return 0; }
+    return ui.npc_note_t && now - ui.npc_note_t < NPC_GATE_MS;
+}
+static int npc_mel_due(void) { return (ui.arp == ARP_DUB || npc_mel_clash()) && satn.ph_on; }
 static int npc_mel_sounding(void)
 {
     for (uint32_t k = 0; k < SAT_NOTES; k++)
@@ -4634,9 +4790,12 @@ static int npc_mel_sounding(void)
  * judge and the guide's key. The grind (satta.h sc_satta_grind): side A's round alone (the player's knobs, its tricks
  * scored), from 0 at each side, page, abort, and at a freeze that is not a trick's own (a dropped tune, the smoke, the
  * BT pause: a REWIND scrub, the backspin and SEL's pull-up are tricks, the grind kept for them to cash in) */
-static int clash_ear(void) { return ui.page && !ui.arp && !ui.map && (ui.clash_mel || ui.guide_clash); }
-static int home_ear(void) { return !ui.page && !ui.arp && !ui.map && ui.guide_home; }   /* HOME: the key guide alone (no judging) */
-static int grind_live(void) { return sc_ok && ui.clash_mel && ui.page && !ui.arp && !ui.map && clash_live() && !sc_eng.clash.side; }
+static int clash_ear(void) { return ui.page && !ui.arp && !ui.map && 1; }
+static int home_ear(void) { return !ui.page && !ui.arp && !ui.map; }   /* HOME: the ear on (its grind; its key guide if on) */
+static int grind_live(void)              /* the melodica's grind: CLASH's side A with MELODICA on, or HOME (practice, no NPC) */
+{
+    return sc_ok && !ui.arp && !ui.map && (ui.page ? clash_live() && !sc_eng.clash.side : !smk.on);
+}
 /* the NPC's beat lock: the song's beats where the clock's are not (BPM sync matches the tempo, not the phase). Each
  * strong onset (bpm.c's, through clkauto) binned by its tick in the clock's beat, the bins decaying: their peak (with
  * its neighbours) the song's beat; the NPC's 16th grid shifted onto it (its skanks on the song's off-beats). Too few
@@ -4666,7 +4825,7 @@ static void beat_phase_poll(uint32_t tick)
 }
 static void guide_turn(int dub)          /* the key guide: the held key's keys lit at the mid level (input: plat_lights_mid) */
 {
-    const int on = sat.on && (dub ? ui.guide_dub : ui.arp == ARP_OFF && ui.page && !ui.map ? ui.guide_clash : home_ear());
+    const int on = sat.on && (dub ? ui.guide_dub : ui.arp == ARP_OFF && ui.page && !ui.map ? ui.guide_clash : home_ear() && ui.guide_home);
     uint32_t pcs, k, m = 0;
     if (!on) { sat_guide = (sc_satta_guide){0, 0, 0}; guide_keys = 0; return; }
     pcs = sc_satta_guide_step(&sat_guide, &sat, plat_ms());
@@ -4706,18 +4865,20 @@ static void satta_turn(void)
 #endif
         }
     }
-    if (!dub || !npc_dub() || sat.frozen || !sat.locked) { satta_offs(tick, 1); satn.ph_on = 0; return; }   /* (the phrase dropped) */
+    if (!npc_mel_clash()) ui.npc_grind = 0;
+    if (!((dub && npc_dub()) || npc_mel_clash()) || sat.frozen || !sat.locked) { satta_offs(tick, 1); satn.ph_on = 0; return; }   /* (the phrase dropped) */
     satta_offs(tick, 0);
     if (st == satn.step) return;
     satn.step = st;
     if (!satn.rng) satn.rng = plat_ms() | 1u;
     {
-        const uint8_t style = (uint8_t)(ui.arp_npc % SC_SATTA_NSTYLE);
-        if (satn.ph_on && st - satn.ph_at >= satn.ph.bars * 16u) satn.ph_on = 0;   /* (played out: a breath till the next) */
+        const uint8_t style = (uint8_t)((ui.arp ? ui.arp_npc : ui.battler) % SC_SATTA_NSTYLE);
+        if (satn.ph_on && st - satn.ph_at >= satn.ph.bars * 16u) satn.ph_on = 0, npc_phrase_end();   /* (played out: a breath till the next) */
         if (!satn.ph_on && st % 16u == 0u) {     /* a bar line: DUB SATTA's call starts; DUB VERSION's spot now and then */
             const uint32_t r = (satn.rng = satn.rng * 1664525u + 1013904223u) >> 24;
             static const uint8_t SKANK_PCT[SC_SATTA_NSTYLE] = {70, 50, 40};   /* (a skank's share: TUBBY-BOT's most) */
-            if (ui.satta ? (int32_t)(st - satn.next) >= 0 : r < 43u) {   /* (DUB SATTA: a call, then the player's answer as long) */
+            if (ui.satta ? (int32_t)(st - satn.next) >= 0 : r < (npc_mel_clash() && ui.militant ? 77u : 43u)) {   /* (DUB SATTA: a call, then
+                                              * the player's answer as long; MILITANT's NPC: more often) */
                 const uint8_t kind = (r * 100u >> 8) % 100u < SKANK_PCT[style] ? SC_SATTA_PH_SKANK : SC_SATTA_PH_SOLO;
                 satn.ph_on = (uint8_t)sc_satta_compose(&sat, style, kind, &satn.rng, &satn.ph);
                 satn.ph_at = st;
@@ -4738,20 +4899,37 @@ static void satta_turn(void)
                                       : h.flags & SC_SATTA_F_LEGATO ? h.len16 * (SC_PPQN / 4u) + 1u  /* slurred: into the next */
                                       : h.len16 * (SC_PPQN / 4u) - 1u);
                 satta_npc_notes++;
+                if (npc_mel_clash()) npc_mel_note(plat_ms());
             }
     }
 }
-static void satta_key(int32_t note, int on)   /* the player's key in DUB SATTA, or CLASH's side A with MELODICA on:
-                                              * judged against the held key (CLASH's: into the grind) */
+static void satta_key(int32_t note, int on)   /* the player's key in DUB SATTA, CLASH's side A with MELODICA on, or HOME:
+                                              * judged against the held key (CLASH's and HOME's: into the grind) */
 {
     const int dub = ui.satta && ui.arp == ARP_DUB, grind = grind_live() && sat.on;
+    const int counter = npc_mel_clash() && sat.on && !p1_gated(plat_ms());   /* side B, the NPC not playing: a counter */
     uint8_t gr;
-    if ((!dub && !grind) || note < 0 || note > 127) return;
+    if ((!dub && !grind && !counter) || note < 0 || note > 127) return;
     gr = on ? sc_satta_note_on(&sat, (uint8_t)note, plat_ms()) : sc_satta_note_off(&sat, (uint8_t)note, plat_ms());
+    if (counter && gr != SC_SATTA_PEND) {    /* its points (no grind: base) off the NPC's (at 0 at least; the round's
+                                              * judge as ever) */
+        const uint32_t p = gr == SC_SATTA_GRACE ? 0u : sc_satta_grind_note_pts(gr, 0);
+        ui.clash_score[1] = ui.clash_score[1] > p ? ui.clash_score[1] - p : 0u;
+        ui.match_score[1] = ui.match_score[1] > p ? ui.match_score[1] - p : 0u;
+        p1_counter_pts += p;
+        if (p) vs_paint();
+        return;
+    }
     if (grind && gr != SC_SATTA_PEND) {
         ui.grind = sc_satta_grind(ui.grind, gr);
         ui.grind_run = (uint8_t)(gr == SC_SATTA_MISS ? 0u : ui.grind_run + (gr != SC_SATTA_GRACE && ui.grind_run < 99u));
         grind_notes++;
+        if (gr != SC_SATTA_MISS && gr != SC_SATTA_GRACE && sc_gest_st.chain) {   /* THPS's link: an in-key note keeps the
+                                              * trick chain alive (the next trick or combo within SC_GEST_CHAIN_MS of it:
+                                              * HITS + 1, the multiplier on); a wrong note does not (the grind halved) */
+            sc_gest_st.chain_t = plat_ms();
+            chain_links++;
+        }
         mel_pop(gr, plat_ms());
     }
 }
@@ -4889,6 +5067,7 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
         pop_show(&h, now);
         callout_post(sc_gest_callout(h.move), h.move >= SC_GM_SINGLES);   /* a combo's line every time (forced) */
     }
+    fumble_turn(now);
     if (sc_gest_st.cooled) {                 /* a move repeated too often: not scored for 15 s (said once, in the banner) */
         pop_cool(sc_gest_st.cooled, now);
         sc_gest_st.cooled = 0;
@@ -6354,7 +6533,6 @@ enum { PB_BROWSE = 1, PB_NAME, PB_COPY, PB_CONFIRM };
 enum { PB_OP_STORE = 1, PB_OP_ERASE };
 enum { PB_OWE_BANK = 1, PB_OWE_SET = 2 };
 static pbank_t pb;
-static uint8_t pb_owe;                   /* the store owed these (PB_OWE_*), written at a quiet moment or the next save */
 static uint8_t pb_load_to;               /* a LOAD waiting for the keys queue's room (1 + its slot) */
 static uint8_t pb_from_ver, pb_migrated, pb_reset;   /* the last load: its version (0 none), made from the settings, refused */
 static uint32_t pb_filled, pb_ro_refused, pb_lock_refused, pb_loads;   /* ...its slots filled; refusals; LOADs done */
@@ -6536,26 +6714,29 @@ static void pb_say_slot(const char *a, uint32_t s)   /* "05 NAME" after a */
     if (pb_npc(s) && !pb_open(s) && a != PB_LOCKED) text_cat(t, " LOCKED");   /* (not "LOCKED 30 X LOCKED") */
     app_say(a, t);
 }
-static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked, written now (between rounds); its
-                                          * backdrop CLASH's between clashes from now on (set.clash_bg, written too) */
+static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked (in RAM now: the map, ARP); its backdrop
+                                          * CLASH's between clashes from now on (set.clash_bg). Both owed, written at a quiet
+                                          * moment (pb_frame: the smoke-out's swap, or the music stopped): a flash write
+                                          * mid-song stalls the chip (the audio crackled, the lights flickered) */
 {
     const uint8_t b = (uint8_t)(1u << (n % PB_NPCS));
     const int bg = set.clash_bg != n % SC_CLASH_CREW;
     set.clash_bg = (uint8_t)(n % SC_CLASH_CREW);
     if (pb_unlock & b) {
-        if (bg && pb_commit(PB_OWE_SET)) app_say("SAVE", "FAILED");
+        if (bg) pb_owe |= PB_OWE_SET;
         return;
     }
     pb_unlock |= b;
-    if (pb_commit(PB_OWE_BANK | PB_OWE_SET)) app_say("SAVE", "FAILED");   /* (failed: still owed, tried again later) */
+    pb_owe |= PB_OWE_BANK | PB_OWE_SET;
     pb_say_slot("PRESET UNLOCKED", PB_USER + n % PB_NPCS);
 }
-static void pb_camp_played(uint32_t n)   /* a whole match at camp n: its sound system on the map from now on (written) */
+static void pb_camp_played(uint32_t n)   /* a whole match at camp n: its sound system on the map from now on (owed, as
+                                          * pb_npc_beaten's: written at a quiet moment) */
 {
     const uint8_t b = (uint8_t)(1u << (MAP_PLAYED + (n - 1u) % SC_CLASH_CREW));
     if (n == MAP_HOME || n >= MAP_NODES || (pb_unlock & b)) return;
     pb_unlock |= b;
-    if (pb_commit(PB_OWE_BANK | PB_OWE_SET)) app_say("SAVE", "FAILED");
+    pb_owe |= PB_OWE_BANK | PB_OWE_SET;
 }
 static int pb_relock(void)               /* every NPC unbeaten again, both copies written now (the test hooks: APP_RELOCK,
                                           * "pbank relock"): the map's 2 V 1 / 3 V 1 locks, ARP's select, the NPC presets */
@@ -6749,7 +6930,7 @@ static void pb_frame(void)               /* each frame: a LOAD waiting for room;
         ui.redraw = 1;
     }
     if (pb_owe && (int32_t)(now - next) >= 0 && (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
-        && !app_file_busy()) {
+        && !music_on() && !smk.on && !app_file_busy()) {   /* (the music stopped: no stall heard; else the smoke's swap) */
         next = now + 5000u;                  /* (a failed write: tried again in 5 s) */
         (void)pb_commit(0);
     }
@@ -7194,11 +7375,25 @@ static void npc_turn(uint32_t now)
         if (++npc.i >= npc.t->n) {
             npc.t = 0, npc_tricks++;         /* done: the next in a bar or two (after a pull-up, two or three: the
                                               * rewind and its backspin heard out, the tune back in) */
-            npc.next = tick + SC_CLASH_BAR * (npc.pulled ? 2u : 1u) + sc_art_rand(&npc.rng) % SC_CLASH_BAR;
+            npc.next = ui.militant && !ui.arp ? tick + SC_CLASH_BAR * (npc.pulled ? 3u : 2u) / 3u + sc_art_rand(&npc.rng) % (SC_CLASH_BAR / 2u)
+                                              /* (MILITANT: sooner) */
+                       : tick + SC_CLASH_BAR * (npc.pulled ? 2u : 1u) + sc_art_rand(&npc.rng) % SC_CLASH_BAR;
             npc.pulled = 0;
         } else
             npc.at += npc.t->s[npc.i].dt + sc_art_rand(&npc.rng) % 3u;
     }
+}
+static uint32_t npc_fumble_rolls;         /* (the host checks: phrases MILITANT's NPC let go untricked) */
+static void npc_phrase_end(void)         /* CLASH: its melodica's phrase played out: a trick after it to land the chain;
+                                              * MILITANT's NPC now and then fumbles it (a trick late, past MEL_FUMBLE_MS) */
+{
+    const uint32_t tick = sc_eng.clock.tick;
+    if (!npc_mel_clash() || npc.t) return;
+    if (ui.militant && sc_art_rand(&npc.rng) % 100u < 30u) {
+        npc.next = tick + (uint32_t)((uint64_t)(MEL_FUMBLE_MS + 900u) * sc_eng.clock.bpm_x100 * SC_PPQN / 6000000u);
+        npc_fumble_rolls++;
+    } else
+        npc.next = tick + SC_PPQN / 2u;      /* (half a beat: in time) */
 }
 _Static_assert(FX_CTLS == 16u, "settings_t.fx.fxv: FX_CTL's ten (a new knob: a new record version)");
 
@@ -8167,10 +8362,34 @@ int app_expect(const char *what, int *got)
         *got = ui.guide_dub + 2 * ui.guide_clash + 4 * ui.guide_home;
     else if (!strcmp(what, "guide_mid"))     /* ...lit at the mid level on the panel (plat_lights_mid's, held keys not) */
         *got = (int)(guide_keys & ~ui.keys);
-    else if (!strcmp(what, "clash_mel"))     /* the setup's MELODICA; grind its chain; grind_cashed / grind_notes counts */
-        *got = ui.clash_mel;
     else if (!strcmp(what, "grind"))
         *got = ui.grind;
+    else if (!strcmp(what, "fumbles"))       /* Player1's fumbles; npc_fumbles the NPC's; militant the setup's LEVEL */
+        *got = (int)chain_fumbles[0];
+    else if (!strcmp(what, "npc_fumbles"))
+        *got = (int)chain_fumbles[1];
+    else if (!strcmp(what, "npc_fumble_rolls"))
+        *got = (int)npc_fumble_rolls;
+    else if (!strcmp(what, "militant"))
+        *got = ui.militant;
+    else if (!strcmp(what, "fumble_up"))
+        *got = ui.fumble_t != 0;
+    else if (!strcmp(what, "fb_pts"))
+        *got = (int)ui.fb_pts[0];
+    else if (!strcmp(what, "npc_mel_pts"))   /* the CLASH NPC's melodica: its points; npc_grind its grind */
+        *got = (int)npc_mel_pts;
+    else if (!strcmp(what, "npc_grind"))
+        *got = ui.npc_grind;
+    else if (!strcmp(what, "p1_muted"))      /* side B: keys muted by the NPC's gate; p1_counter the points drained */
+        *got = (int)p1_muted;
+    else if (!strcmp(what, "p1_counter"))
+        *got = (int)p1_counter_pts;
+    else if (!strcmp(what, "npc_gate"))
+        *got = p1_gated(plat_ms());
+    else if (!strcmp(what, "chain_links"))   /* in-key notes that kept the trick chain alive; gest_chain its HITS */
+        *got = (int)chain_links;
+    else if (!strcmp(what, "gest_chain"))
+        *got = sc_gest_st.chain;
     else if (!strcmp(what, "grind_cashed"))
         *got = (int)grind_cashed;
     else if (what[0] == 'l' && what[1] == 'e' && what[2] == 'd' && what[3] == '_' && btn_named(what + 4) < NB) {

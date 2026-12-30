@@ -171,7 +171,8 @@ wait 32000
 expect sc_clash_wins0 1
 said PRESET UNLOCKED
 expect pb_unlock 1
-expect pb_owe 0
+# (the unlock in RAM at once, its write owed: a quiet moment's, never mid-song: storequiet.txt)
+expect pb_owe 3
 wait 3900
 expect sc_clash_side 1
 expect sc_npc_fx 3
@@ -186,7 +187,7 @@ wait 30
 expect sc_save_refused 2
 expect pb_mode 0
 expect pb_active 2
-expect store_writes 15
+expect store_writes 13
 # the clash aborted: the player's knobs back, the active slot kept (the unlock already written, between rounds)
 midi B9 6A 7F
 wait 30

@@ -86,8 +86,8 @@ expect sc_clash 1
 expect sc_clash_round 4
 expect sc_clash_draws 0
 expect sc_clash_wins1 2
-# (22: the NPCs' dice seeded by the clock at their first volley, a bar later since the setup card)
-expect sc_npc_hits 22
+# (24: the NPCs' dice seeded by the clock at their first volley; a melodica phrase's end brings its next trick in)
+expect sc_npc_hits 24
 expect sc_battler 2
 # an abort ends it here
 midi B9 6A 7F

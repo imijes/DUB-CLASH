@@ -1,6 +1,7 @@
-# The match setup's slides (app.c setup_slide_*): it comes up sliding down from the stage's top, 450 ms (eased; the
+# The match setup's slides (app.c setup_slide_*): it comes up dropped from the stage's top under gravity, its foot hitting the footer, bounced
+# back up to the middle with a jiggle (960 ms; the
 # stage not yet drawn: there at once), and on
-# PLAY GO slides on down off the stage's foot as the clash starts. setup_y: the card's top as last drawn (+100; at rest 92: three rows, MELODICA's on top)
+# PLAY GO slides on down off the stage's foot as the clash starts. setup_y: the card's top as last drawn (+100; at rest 72: the screen's middle, under the VS bar)
 wait 600
 approach off
 listen
@@ -16,7 +17,7 @@ said CLASH GO
 expect setup 0
 expect setup_slide 2
 wait 200
-expect setup_y >192
+expect setup_y >172
 shot slide-out.png
 wait 500
 expect setup_slide 0
@@ -29,11 +30,17 @@ tap PLAY
 wait 150
 expect setup 1
 expect setup_slide 1
-expect setup_y <192
+expect setup_y <172
 shot slide-in.png
-wait 600
+# (the fall: its foot on the footer's top, 198 - 98 high + 100)
+wait 190
+expect setup_y >180
+# (the bounce: up past the middle)
+wait 140
+expect setup_y <172
+wait 700
 expect setup_slide 0
-expect setup_y 192
+expect setup_y 172
 # again, then off the page mid-slide: no slide owed
 midi B9 6A 7F
 wait 30
