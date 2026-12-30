@@ -3,6 +3,8 @@
 # Kind 0: the DUBPLATE (fx_art.h SC_FX_DUBPLATE, drawn in code: ui/fx_draw.h)
 wait 600
 midi B9 76 00
+# (the old code-drawn effects: CC 46 on; ENERGY FX's own: energy.txt)
+midi B9 2E 7F
 wait 3000
 expect sc_fx_on 0
 fx 0 20,120 200,120 800,0,1

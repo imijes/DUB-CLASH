@@ -37,6 +37,10 @@ tap OCT+
 wait 30
 expect setup_pick 20616
 said SONGS 6
+# (SEL on past SONGS: MELODICA, the top row, then FORMAT)
+tap SEL
+wait 30
+expect setup 3
 tap SEL
 wait 30
 expect setup 1
@@ -48,8 +52,8 @@ expect setup 2
 tap OCT-
 wait 30
 expect setup_pick 30516
-# (the taps the ROUND row took, waited out: PLAY lands where it did)
-wait 770
+# (the taps the ROUND row took, waited out: PLAY lands where it did; MELODICA's stop 30 ms of it)
+wait 740
 # PLAY starts: the setup to the clash, the card off; armed, a bar later (2 s at 120 BPM) the round plays
 tap PLAY
 wait 30
@@ -108,7 +112,7 @@ expect sc_cue_sfx 1
 expect sc_clash 1
 tap SEQ
 wait 30
-said CLASH ON
+said MATCH ON
 expect sc_page 1
 expect sc_clash 1
 wait 3000

@@ -78,6 +78,7 @@ typedef struct {
     sc_clkauto cauto;             // the clock source picked by itself (clkauto.h; off by default) + beat telemetry
     struct { uint8_t ok, amt, decay, tone, level; int16_t send, fb; } space;   // SPACE (reverb.h): its amount over the knobs' values (ok: taken)
     uint8_t  bpm_say;             // CC 41 (clkauto.h): the BPM toast on (main loop reads it)
+    uint8_t  fx_old;              // CC 46 (SC_CC_FX_OLD) >= 64: the attacks' old code-drawn effects, not ENERGY FX (an A / B)
     int32_t  bpm_hp[2];           // the BPM tap's high-pass states (CPU0's, bpm.h sc_bpm_energy)
     sc_bpm  *bpm;                 // NULL, or the audio BPM detector (bpm.h, sc_engine_attach_bpm): taps the BT / USB sum
     sc_btin *bt;                  // NULL, or the Bluetooth audio in (btin.h, sc_engine_attach_btin): into dry, after the section
@@ -177,6 +178,7 @@ static inline void sc_engine_live(sc_engine *e, int live) { e->live = (uint8_t)(
 #define SC_SMOKE_FADE_UP   39690u       // ...and back in once the smoke has cleared, ~900 ms
 #define SC_CALL_STALE_TICKS (2u * SC_PPQN)   // a queued callout not said within two beats of its beat: dropped
 #define SC_CALL_PULL_TICKS (8u * SC_PPQN)    // a pull-up with no duck window (not BT): its callout after two bars
+#define SC_CC_FX_OLD 46u      // >= 64: the attacks drawn as before (fx_draw.h), not as ENERGY FX (app.c en_*); < 64 back
 #define SC_CC_SFX 42u         // 1..SC_SFX_COUNT-1 fires that one-shot sfx (sfx.h), 0 stops it (FX-gated)
 #define SC_CC_INT_LEVEL 53u    // the internal stream's level (the synth), as CC 9
 #define SC_CC_SLAM 107u        // the fader the REWIND + slam combo reads (<= SC_SLAM_LO, then >= SC_SLAM_HI); no level of its own

@@ -19,6 +19,9 @@
 /* #define APP_SPK_USB_TEST */               /* dev only, tools/rx_build.sh RX_SPK_USB=1: SPEAKER EQ on the USB recording too */
 /* #define APP_RELOCK */                     /* test only, tools/rx_build.sh RX_RELOCK=1: every boot forgets the NPCs beaten (the
                                           * map's 2 V 1 / 3 V 1 locks, ARP's select, the NPC presets) and writes that back */
+/* #define APP_RESET */                      /* one-shot only, tools/rx_build.sh RX_RESET=1: the boot puts the settings back to the
+                                          * defaults, every NPC unbeaten, no camp played, and writes that (install the normal
+                                          * image after: this one does it every boot); the presets kept */
 /* #define APP_BT_RECEIVER */                /* A2DP sink, SBC 44.1 kHz on CPU0: switched on only by tools/rx_build.sh,
                                           * which builds from a patched export of base/ (docs/BT_SBC_LIFT.md) */
 #ifdef APP_BT_RECEIVER

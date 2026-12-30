@@ -19,6 +19,7 @@ void sc_clkauto_onset(sc_clkauto *a, uint32_t tick)
     const int32_t t = (int32_t)(tick % SC_PPQN), off = t < (int32_t)SC_PPQN / 2 ? t : t - (int32_t)SC_PPQN;
     a->onset_off_x16 = (int16_t)(a->onset_off_x16 + (off * 16 - a->onset_off_x16) / 8);
     a->onsets++;
+    a->onset_tick = tick;
 }
 static uint32_t sat_add(uint32_t v, uint32_t n) { return v > UINT32_MAX - n ? UINT32_MAX : v + n; }
 

@@ -1,0 +1,57 @@
+# The buttons' lights (app.c scene_btn, btn_mapped; led_<BUTTON> 2 lit, 1 the mid level, 0 neither): the scene's own
+# button lit (HOME on HOME, ARP on its select and DUB VERSION, SEQ on CLASH), the others that do something there at the
+# mid level, REC never (its own: the tap tempo's meter); PLAY always lit, red with no music, green while it plays
+wait 600
+approach off
+listen
+pbank unlock 1
+wait 100
+expect led_HOME 2
+expect led_SEQ 1
+expect led_ARP 1
+expect led_FX 1
+tap ARP
+wait 400
+expect arp 1
+expect led_ARP 2
+expect led_HOME 1
+expect led_PLAY 2
+expect led_OCT- 1
+expect led_SEL 1
+# SEL there as on HOME / CLASH (its trick: a tap the next, held its PULL-UP / SLAM, BT's): the select kept
+tap SEL
+wait 100
+said TRICK
+expect arp 1
+turn SELECT 1
+wait 300
+tap PLAY
+wait 600
+expect arp 2
+expect led_ARP 2
+expect led_SEL 1
+expect led_HOME 1
+expect led_REC 0
+expect led_PLAY 2
+expect play_red 1
+usb_play usbbass.wav
+wait 3000
+expect play_red 0
+usb_play off
+wait 3000
+expect play_red 1
+tap ARP
+wait 400
+tap ARP
+wait 600
+expect arp 0
+tap SEQ
+wait 700
+expect sc_page 1
+expect led_SEQ 2
+expect led_FX 1
+# CLASH: HOME / ARP only while the clash takes them (between clashes: nothing)
+expect led_PLAY 2
+expect led_HOME 0
+expect led_ARP 0
+expect led_REC 0

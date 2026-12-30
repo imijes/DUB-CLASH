@@ -476,11 +476,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
     if (cc == SC_CC_USB_ROUTE) { sc_usbroute_want(&e->usbr, v >= 64u); return; }   // CC 3: USB audio routed in (usbroute.h)
     if (cc == SC_CC_CLASH_VERDICT) { clash_cmd(e, SC_CLASH_VERDICT, v); return; }
     if (sc_phaser_cc(&e->phaser, cc, v)) return;   // CC 93-95: the phaser (phaser.h)
-    if (cc == SC_CC_DSIREN) {                // (MODE J: the trigger the sfx's JUMP, a shot a press; no siren tone)
-        if (e->dsiren.next == SC_SIREN_JUMP) { if (v >= 64u) { sc_siren_release(&e->dsiren); sc_sfx_fire(&e->sfx, SC_SFX_JUMP); } return; }
-        if (v >= 64u) sc_siren_fire(&e->dsiren, v); else sc_siren_release(&e->dsiren);
-        return;
-    }
+    if (cc == SC_CC_DSIREN) { if (v >= 64u) sc_siren_fire(&e->dsiren, v); else sc_siren_release(&e->dsiren); return; }
     if (cc == SC_CC_REWIND) { if (v >= 64u) clash_cmd(e, SC_CLASH_REWIND, 0); return; }   // CC 92: REWIND (a press; FX-gated)
     if (cc == SC_CC_INT_LEVEL) { sc_ramp_to(&e->intl, v >= 127u ? SC_Q15_ONE : (int16_t)(v * 258), SC_RAMP_LEN); return; }   // CC 53
     if (cc == SC_CC_EXT_LEVEL) { sc_ramp_to(&e->ext, v >= 127u ? SC_Q15_ONE : (int16_t)(v * 258), SC_RAMP_LEN); return; }   // CC 9: BT + USB
@@ -507,6 +503,7 @@ static void clash_cc(sc_engine *e, uint8_t cc, uint8_t v)
         return;
     }
     if (cc == SC_CC_BPM_SAY) { e->bpm_say = v >= 64u; return; }
+    if (cc == SC_CC_FX_OLD) { e->fx_old = v >= 64u; return; }
     if (cc == SC_CC_BPM_SYNC) {           // CC 40 (clkauto.h): the audio BPM's say over the clock
         const uint8_t z = (uint8_t)(v >> 5);
         sc_clkauto_set(&e->cauto, &e->csrc, &e->clock, z == 3u);

@@ -100,4 +100,25 @@ int  sc_satta_npc_call(uint8_t style, uint32_t step16);   // 1: the NPC's call (
 uint32_t sc_satta_call_bars(uint32_t *rng);    // a phrase's bars: SC_SATTA_BARS_MIN .. _MAX, at random
 int  sc_satta_compose(const sc_satta *s, uint8_t style, uint8_t kind, uint32_t *rng, sc_satta_phrase *p);   // 1: composed (none frozen / no key / conf <= SC_SATTA_CONF_MIN)
 int  sc_satta_play(const sc_satta *s, sc_satta_phrase *p, uint32_t rel16, sc_satta_hit *h);   // the next event due at rel16 (call till 0)
+// - the key guide (main loop, sc_satta_guide_step): the held key's pitch classes to light on the keys, shown once the
+//   key and its scale family are held at SC_SATTA_GUIDE_ON % or more, kept till under SC_SATTA_GUIDE_OFF % (the
+//   hysteresis), and any change (on, off, a new key) only after it has held SC_SATTA_GUIDE_MS (the debounce): no strobe
+//   on a confidence that wobbles round the line, nor on a key flip mid-bar
+#define SC_SATTA_GUIDE_ON  50u     // %: lit from here
+#define SC_SATTA_GUIDE_OFF 45u     // %: ...till under this
+#define SC_SATTA_GUIDE_MS  400u    // a change waits this long, steady
+typedef struct { uint16_t shown, cand; uint32_t cand_at; } sc_satta_guide;
+uint32_t sc_satta_guide_step(sc_satta_guide *g, const sc_satta *s, uint32_t now_ms);   // the pitch classes lit (0: none)
+// - the grind (CLASH with MELODICA on, side A): each judged note of the player's builds a chain that the next trick or
+//   combo cashes in (sc_satta_grind_pts, then 0): a skank +3, a root / 5th +2, a scale tone +1, a grace nothing, a miss
+//   halves it (the dub FX's own rule); at most SC_SATTA_GRIND_MAX, x2 on the points there. It multiplies the points
+//   the rules already gave (the 3-use cap and its halving first): it never lifts a refused move
+#define SC_SATTA_GRIND_MAX 16u
+uint8_t  sc_satta_grind(uint8_t g, uint8_t grade);          // the chain after a judged note (PEND: as it was)
+uint32_t sc_satta_grind_pts(uint32_t pts, uint8_t g);       // a hit's points with the chain cashed in: pts x (16 + g) / 16
+// a judged note's own points as it grinds (THPS's grind: points as it builds, at the chain's multiplier): a scale tone
+// SC_SATTA_GRIND_SCALE, a root / 5th twice that, a skank four times, x (16 + g) / 16 at the chain after it; a grace or a
+// miss nothing
+#define SC_SATTA_GRIND_SCALE 5u
+uint32_t sc_satta_grind_note_pts(uint8_t grade, uint8_t g);
 #endif

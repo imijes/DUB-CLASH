@@ -26,6 +26,9 @@ _Static_assert(sizeof SC_ART_Z + sizeof SC_ART_FPACK + sizeof SC_ART_SLOT + size
                "the art (the stage's, the Home scene's, the opening scene's) over SC_ART_BYTES");
 _Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u && SC_ART_REDRAW_PX >= 240u, "the art's tables");
 typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
+// a pass over the background as drawn, before the cast goes on (0: none; app.c's DUB VISION), the band's px and rect
+static void (*sc_art_bg_post)(uint16_t *dst, sc_art_rect r);
+static void (*sc_art_fg_post)(uint16_t *dst, sc_art_rect r);   // (over the cast, under the effect objects: the app's energy fx)
 
 static inline uint32_t sc_art_px(const uint8_t *row, uint32_t x) { return x & 1u ? row[x >> 1] & 15u : row[x >> 1] >> 4; }
 
@@ -733,12 +736,14 @@ static inline void sc_art_scene_v(uint16_t *dst, sc_art_rect r, const sc_art_sce
     uint32_t i, k;
     uint8_t o[SC_ART_CHARS];
     SC_ART_PROF(0, sc_art_bg_v(dst, r, SC_ART_PAL, ox, oy, s));
+    if (sc_art_bg_post) sc_art_bg_post(dst, r);
     sc_art_order(sc->frame, o);
     SC_ART_PROF(1, for (k = 0; k < SC_ART_CHARS; k++) {
         i = o[k];
         sc_art_sprite_v(dst, r, sc->frame[i], ox - sc_art_dx_of(sc, i), oy, s,
                         sc_art_pal_of(sc, i), sc->keep[i]);
     });
+    if (sc_art_fg_post) sc_art_fg_post(dst, r);
     SC_ART_PROF(2, for (i = 0; i < sc->nfx && i < SC_ART_FX_MAX; i++) sc_art_fx_v(dst, r, &sc->fx[i], ox, oy, s));   /* the effects over the cast */
 }
 // a cast frame straight onto the screen through any view (v), at its own size and the view's together: each screen
@@ -808,12 +813,14 @@ static inline void sc_art_scene_sampled(uint16_t *dst, sc_art_rect r, const sc_a
         for (x = 0; x < r.x1 - r.x0; x++, xs += v.step) d[x] = row[xs >> 16];
     }
     });
+    if (sc_art_bg_post) sc_art_bg_post(dst, r);
     sc_art_order(sc->frame, o);
     SC_ART_PROF(4, for (k = 0; k < SC_ART_CHARS; k++) {
         i = o[k];
         sc_art_sprite_view(dst, r, sc->frame[i], sc_art_dx_of(sc, i), v,
                            sc_art_pal_of(sc, i), sc->keep[i]);
     });
+    if (sc_art_fg_post) sc_art_fg_post(dst, r);
     if (!sc->nfx) return;
     {   /* the effects' world boxes met by this band's world rect (an effect draws only inside its box): only those
          * cleared, drawn and sampled; none: no pass (the whole band's clear and second sampling were most of a zoomed

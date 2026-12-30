@@ -23,6 +23,7 @@ typedef struct {
     int16_t  onset_off_x16;              // the audio onsets' offset from the nearest clock beat (EMA, 1/16 tick; + late)
     uint32_t clk_idle, note_idle, drop;  // samples since MIDI clock / an external note; the audio lock's loss so far
     uint32_t bar, switches, demotes, onsets;
+    uint32_t onset_tick;                 // the last strong onset's clock tick (the NPC's beat lock: app.c beat_phase)
 } sc_clkauto;
 void sc_clkauto_init(sc_clkauto *a);
 static inline void sc_clkauto_clock_seen(sc_clkauto *a, uint8_t port) { a->clk_idle = 0; a->clk_port = port; }

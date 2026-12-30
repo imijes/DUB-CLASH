@@ -1,0 +1,56 @@
+# ENERGY FX (ui/energy.h, app.c en_*): the attacks as light on DUB VISION's field over the stage. A throw (kind 0 the
+# DUBPLATE, 2 the BLAST) becomes a plasma bolt, the stomp (3) the bass cannon, a speaker's waves (1) the pulse; no old
+# effect object up. A DUBPLATE SLAM shocks the stage. CC 46 >= 64: the old effects instead (the A / B)
+wait 600
+approach off
+midi B9 76 00
+midi B9 28 00
+wait 30
+btin tone 16000
+wait 1000
+listen
+tap SEQ
+wait 2300
+fx 0 60,130 190,130 800,1,0
+wait 300
+expect en_live 1
+expect efx_on 0
+expect en_lit >20
+shot en-bolt.png
+wait 1500
+expect en_live 0
+expect en_lit 0
+fx 3 60,170 190,170 850,1,0
+wait 300
+expect en_live 1
+shot en-cannon.png
+wait 1500
+fx 1 70,120 110,100 560,0,0
+wait 250
+expect en_live 1
+shot en-pulse.png
+wait 1500
+# the A / B: CC 46 on, the old effect objects
+midi B9 2E 7F
+wait 30
+fx 0 60,130 190,130 800,1,0
+wait 300
+expect efx_on 1
+expect en_live 0
+wait 1000
+midi B9 2E 00
+wait 30
+# the slam: the stage shocked (a clash on, SEL's trick held)
+tap PLAY
+wait 4100
+tap SEL
+wait 30
+press SEL
+wait 520
+release SEL
+wait 250
+expect sc_slams >99
+expect en_live 1
+shot en-slam.png
+wait 1500
+expect en_lit 0

@@ -1,0 +1,27 @@
+# HOME's key guide (app.c home_ear, guide_turn): the ear's held key lit on the keys at the mid level, as VERSION's, the
+# header as it was, no note judged; GLO SYNTH's ALGO turns HOME's own off and on (on at boot)
+wait 600
+midi B9 28 00
+wait 30
+listen
+usb_play usbbass.wav
+wait 7000
+expect sc_page 0
+expect guide_on 5
+expect satta_lock 1
+expect guide >0
+expect guide_mid >0
+tap GLO
+wait 30
+expect sc_glo 1
+turn ALGO -1
+wait 30
+said KEY GUIDE OFF
+expect guide_on 1
+expect guide 0
+turn ALGO 1
+wait 30
+said KEY GUIDE ON
+expect guide_on 5
+wait 600
+expect guide >0

@@ -405,3 +405,30 @@ int sc_satta_play(const sc_satta *s, sc_satta_phrase *p, uint32_t rel16, sc_satt
     }
     return 1;
 }
+uint32_t sc_satta_guide_step(sc_satta_guide *g, const sc_satta *s, uint32_t now_ms)
+{
+    const uint32_t lim = g->shown ? SC_SATTA_GUIDE_OFF : SC_SATTA_GUIDE_ON;   /* (on: kept down to OFF; off: lit from ON) */
+    const uint16_t want = (uint16_t)(s->locked && s->conf >= lim ? sc_satta_mask(s) & 0xFFFu : 0u);
+    if (want == g->shown) { g->cand = want; g->cand_at = now_ms; return g->shown; }
+    if (want != g->cand) { g->cand = want; g->cand_at = now_ms; return g->shown; }   /* (a new one: from now) */
+    if (now_ms - g->cand_at >= SC_SATTA_GUIDE_MS) g->shown = want;
+    return g->shown;
+}
+uint8_t sc_satta_grind(uint8_t g, uint8_t grade)
+{
+    static const uint8_t ADD[SC_SATTA_PEND] = {0, 0, 1, 2, 3};   /* MISS (halved, below), GRACE, SCALE, STRONG, SKANK */
+    uint32_t n = g;
+    if (grade == SC_SATTA_MISS) return (uint8_t)(g / 2u);
+    if (grade < SC_SATTA_PEND) n += ADD[grade];
+    return (uint8_t)(n > SC_SATTA_GRIND_MAX ? SC_SATTA_GRIND_MAX : n);
+}
+uint32_t sc_satta_grind_pts(uint32_t pts, uint8_t g)
+{
+    if (g > SC_SATTA_GRIND_MAX) g = SC_SATTA_GRIND_MAX;
+    return pts * (16u + g) / 16u;
+}
+uint32_t sc_satta_grind_note_pts(uint8_t grade, uint8_t g)
+{
+    const uint32_t base = grade == SC_SATTA_SKANK ? 4u : grade == SC_SATTA_STRONG ? 2u : grade == SC_SATTA_SCALE ? 1u : 0u;
+    return sc_satta_grind_pts(base * SC_SATTA_GRIND_SCALE, g);
+}

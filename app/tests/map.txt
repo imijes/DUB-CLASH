@@ -2,7 +2,8 @@
 # OCT+ / OCT- sprint Player1 to the next node (HOME, then the camps of NPC1, NPC2, NPC3); PLAY at a camp opens CLASH
 # on that NPC's own venue with its match setup, the NPC always in the draw. The setup's FORMAT locks: 1 V 1 always,
 # 2 V 1 once 2 NPCs are beaten (a round's KO each), 3 V 1 once all 3. "pbank relock" (the test image: RX_RELOCK=1)
-# starts from none beaten. The rigs pump on the beat while the music plays. SEQ / HOME on the map: HOME
+# starts from none beaten. Each camp opens once the NPC before it is beaten; its sound system shows once a whole
+# match was played there (camp_played N: as one), bouncing on the beat while the music plays. SEQ on the map: kept; HOME: HOME
 wait 600
 approach off
 map 1
@@ -18,20 +19,56 @@ expect sc_page 1
 expect sc_stage 0
 expect setup 0
 shot map-home.png
-# a sprint along the trail to NPC2's camp (two nodes); keys while running: dropped
+# SEL on the map: its trick (as HOME's and CLASH's), Player1 kept where it is
+tap SEL
+wait 60
+said TRICK
+expect map_at 0
+expect map_run 0
+expect map 1
+shot map-sel.png
+# a walk up the painted trail to CAMP 1 (keys while walking: dropped); CAMP 2 locked till CAMP 1's NPC is beaten
 tap OCT+
 wait 60
 expect map_run >0
 tap OCT+
-wait 1500
+wait 2500
 expect map_run 0
 expect map_at 1
 tap OCT+
-wait 1500
+wait 100
+said CAMP LOCKED KO TUBBY-BOT FIRST
+expect map_at 1
+expect map_run 0
+# no camp played yet: no sound systems; one played (a whole match there) or KO'd: its sound system by its marker
+expect camps_played 0
+shot map-camp1-none.png
+expect map_shown 0
+# CAMP 1's NPC beaten: CAMP 2 open; a KO'd camp counts as played (its sound system shown)
+npc_beaten 0
+wait 30
+expect map_shown 1
+expect camps_played 0
+tap OCT+
+wait 400
+shot map-walk-north.png
+expect map_p1 1
+wait 2100
 expect map_at 2
 said ARK-201 PLAY: CLASH
+camp_played 2
+camp_played 3
+wait 30
+expect camps_played 6
+expect map_shown 7
+map 1
+tap HOME
+wait 300
+tap SEQ
+wait 300
+expect map 1
 shot map-camp2.png
-# its rig pumps on the beat with the music on
+# the sound systems bounce on the beat with the music on
 btin tone 16000
 wait 3000
 expect map_pumps >2
@@ -53,6 +90,12 @@ shot map-setup-locked.png
 tap PLAY
 wait 100
 expect npc_in 2
+# SEQ in a match: kept (the header: HOLD HOME TO ABORT)
+tap SEQ
+wait 300
+said MATCH ON HOLD HOME TO ABORT
+expect map 0
+expect sc_page 1
 midi B9 6A 7F
 wait 30
 expect sc_clash 0
@@ -90,17 +133,23 @@ wait 300
 expect map 1
 expect map_at 2
 shot map-ko.png
-# SEQ on the map: HOME; PLAY at HOME's node: HOME
+# SEQ on the map: kept there; HOME: HOME; PLAY at HOME's node: HOME
 tap SEQ
+wait 300
+expect map 1
+tap HOME
 wait 300
 expect map 0
 expect sc_page 0
 tap SEQ
 wait 300
 tap OCT-
-wait 1500
+wait 600
+shot map-walk-south.png
+expect map_p1 >1
+wait 1900
 tap OCT-
-wait 1500
+wait 2500
 expect map_at 0
 tap PLAY
 wait 300
@@ -113,6 +162,38 @@ tap ARP
 wait 300
 expect map 0
 expect arp 1
+# SEQ from any screen (VERSION's select here): the map
+tap SEQ
+wait 300
+expect map 1
+expect arp 0
+# a camp's setup up, SEQ back to the map: the card gone, OCT walks the map again (not the setup)
+expect map_at 0
+tap OCT+
+wait 2500
+expect map_at 1
+tap PLAY
+wait 600
+expect setup 1
+tap SEQ
+wait 1500
+expect map 1
+expect setup 0
+tap PLAY
+wait 600
+expect map 0
+expect camp 1
+expect sc_clash 0
+expect setup 1
+tap SEQ
+wait 1500
+expect map 1
+expect sc_clash 0
+tap OCT-
+wait 100
+expect map_run >0
+wait 2500
+expect map_at 0
 # relocked: none beaten again (both copies written)
 pbank relock
 wait 30

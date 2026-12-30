@@ -906,19 +906,6 @@ static void test_sfx(void)   // one-shot sfx: the BUSY triad (950 / 1400 / 1800 
         for (uint32_t i = 1; i < 1300u; i++) z += (h[i - 1] < 0) != (h[i] < 0);   /* the crack: noise */
         CHECK("sfx: SLAM lasts 0.29 s, <= -17 dBFS, a noisy crack first", sc_sfx_quiet(&s) && m >= 12780u && m <= 12800u + SC_RAMP_LEN + SC_BLOCK
               && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 3 && z > 300u);
-        /* JUMP (the siren's boingy jump): 0.28 s, a square springing up in bounces: higher by its end than its start */
-        SFX_RUN(SC_SFX_JUMP); hp = 0;
-        for (uint32_t i = 0; i < m; i++) { int a = h[i] < 0 ? -h[i] : h[i]; if (a > hp) hp = a; }
-        {
-            uint32_t z0 = 0, z1 = 0, zd = 0, zu = 0;
-            for (uint32_t i = 1; i < 1764u; i++) z0 += (h[i - 1] < 0) != (h[i] < 0);                  /* 0..40 ms: 300 -> 700 Hz */
-            for (uint32_t i = 10584u; i < 12348u && i < m; i++) z1 += (h[i - 1] < 0) != (h[i] < 0);   /* 240..280: ~1.1 kHz */
-            for (uint32_t i = 2205u; i < 2867u; i++) zd += (h[i - 1] < 0) != (h[i] < 0);              /* 50..65: falling ~600 */
-            for (uint32_t i = 3528u; i < 4190u; i++) zu += (h[i - 1] < 0) != (h[i] < 0);              /* 80..95: back up ~850 */
-            CHECK("sfx: JUMP lasts 0.28 s, <= -17 dBFS, springs up in bounces", sc_sfx_quiet(&s) && m >= 12300u
-                  && m <= 12348u + SC_RAMP_LEN + 2u * SC_BLOCK && hp <= SC_SFX_PEAK && hp > SC_SFX_PEAK / 3
-                  && z1 * 1764u > z0 * 1764u * 3u / 2u && zu > zd);
-        }
         /* the one-shot sample (the pull-up's backspin, backspin_pcm.h at 16 kHz): its length at the engine's rate, under
          * the sfx peak; a stop fades it out; the synth plays beside it */
         {
@@ -2013,9 +2000,9 @@ static void test_kill_pre_fx(void)
     sc_engine_render(&e, out, SC_BLOCK);
     { const int ok = e.dsiren.tune == SC_SIREN_HIGH && e.dsiren.fine == -7 && e.dsiren.next == SC_SIREN_RICO;
       CC10X(SC_CC_SIREN_TUNE, sc_siren_tune_cc(SC_SIREN_LOW, SC_SIREN_FINE_MAX)); CC10X(SC_CC_SIREN_MODE, 127); sc_engine_render(&e, out, SC_BLOCK);
-      const int ok2 = e.dsiren.tune == SC_SIREN_LOW && e.dsiren.fine == SC_SIREN_FINE_MAX && e.dsiren.next == SC_SIREN_JUMP;
+      const int ok2 = e.dsiren.tune == SC_SIREN_LOW && e.dsiren.fine == SC_SIREN_FINE_MAX && e.dsiren.next == SC_SIREN_CLASSIC;
       CC10X(SC_CC_SIREN_TUNE, 127); sc_engine_render(&e, out, SC_BLOCK);
-      CHECK("siren CCs: 108 TUNE + FINE, 109 MODE (A-J: J at 126-127), the top clamped", ok && ok2 && e.dsiren.tune == SC_SIREN_HIGH && e.dsiren.fine == SC_SIREN_FINE_MAX);
+      CHECK("siren CCs: 108 TUNE + FINE, 109 MODE (A-I), the top clamped", ok && ok2 && e.dsiren.tune == SC_SIREN_HIGH && e.dsiren.fine == SC_SIREN_FINE_MAX);
       CC10X(SC_CC_SIREN_TUNE, sc_siren_tune_cc(SC_SIREN_MID, 0)); CC10X(SC_CC_SIREN_MODE, sc_siren_mode_cc(SC_SIREN_SINE1)); sc_engine_render(&e, out, SC_BLOCK); }
     for (uint8_t c = SC_CC_ISO_SUB; c <= SC_CC_ISO_TOPS; c++) CC10X(c, 0);
     tune_run(&e, out, 200, 0);
@@ -4470,6 +4457,41 @@ static void sat_hops(sc_satta *s, const int *seq, uint32_t nseq, uint32_t hops_e
 {
     for (uint32_t c = 0; c < cycles; c++) for (uint32_t k = 0; k < nseq; k++) for (uint32_t h = 0; h < hops_each; h++) sc_satta_hop(s, seq[k]);
 }
+static void test_satta_guide(void)   // the key guide's hysteresis and debounce; the grind's chain and its cash-in
+{
+    static sc_satta s; sc_satta_guide g = {0, 0, 0}; uint32_t t = 1000u, m;
+    sc_satta_init(&s);
+    s.locked = 1; s.root = 9; s.fam = SC_SATTA_MINOR; s.fam3 = SC_SATTA_MINOR; s.conf = 49;
+    m = sc_satta_guide_step(&g, &s, t); t += 500u; m |= sc_satta_guide_step(&g, &s, t);
+    CHECK("satta guide: under 50 % never lit", m == 0u);
+    s.conf = 50; (void)sc_satta_guide_step(&g, &s, t); t += 399u; m = sc_satta_guide_step(&g, &s, t);
+    const int wait = m == 0u;
+    t += 1u; m = sc_satta_guide_step(&g, &s, t);
+    CHECK("satta guide: at 50 % lit after 400 ms steady (A minor's pitch classes)", wait && m == (sc_satta_mask(&s) & 0xFFFu) && (m >> 9 & 1u) && (m >> 0 & 1u) && !(m >> 1 & 1u));
+    {   int strobe = 0;                  /* wobbling 46..52: kept lit throughout */
+        for (int i = 0; i < 40; i++) { s.conf = (uint8_t)(i & 1 ? 46 : 52); t += 50u; strobe |= sc_satta_guide_step(&g, &s, t) == 0u; }
+        s.conf = 44; t += 50u; const int held = sc_satta_guide_step(&g, &s, t) != 0u;   /* (under 45: off only after 400 ms) */
+        s.conf = 47; t += 50u; (void)sc_satta_guide_step(&g, &s, t); s.conf = 44;   /* (a blip back up: the wait from again) */
+        t += 300u; const int held2 = sc_satta_guide_step(&g, &s, t) != 0u; t += 400u;
+        CHECK("satta guide: hysteresis 45-50 % (no strobe), off under 45 % only after 400 ms steady",
+              !strobe && held && held2 && sc_satta_guide_step(&g, &s, t) == 0u); }
+    {   uint8_t c = 0;
+        c = sc_satta_grind(c, SC_SATTA_SKANK); c = sc_satta_grind(c, SC_SATTA_STRONG); c = sc_satta_grind(c, SC_SATTA_SCALE);
+        c = sc_satta_grind(c, SC_SATTA_GRACE); c = sc_satta_grind(c, SC_SATTA_PEND);
+        const int built = c == 6u;
+        c = sc_satta_grind(c, SC_SATTA_MISS);
+        const int halved = c == 3u;
+        for (int i = 0; i < 20; i++) c = sc_satta_grind(c, SC_SATTA_SKANK);
+        CHECK("satta grind: skank +3, root/5th +2, scale +1, grace / pending 0, a miss halves, capped at 16",
+              built && halved && c == SC_SATTA_GRIND_MAX);
+        CHECK("satta grind: cashed in x(16+g)/16 on the rules' points (x2 at the cap; 0 stays 0)",
+              sc_satta_grind_pts(100u, 0) == 100u && sc_satta_grind_pts(100u, 8) == 150u && sc_satta_grind_pts(100u, 16) == 200u
+              && sc_satta_grind_pts(100u, 40) == 200u && sc_satta_grind_pts(0u, 16) == 0u); }
+    CHECK("satta grind: a note's own points (scale 5, root/5th 10, skank 20, x the chain; grace / miss 0)",
+          sc_satta_grind_note_pts(SC_SATTA_SCALE, 0) == 5u && sc_satta_grind_note_pts(SC_SATTA_STRONG, 0) == 10u
+          && sc_satta_grind_note_pts(SC_SATTA_SKANK, 16) == 40u && sc_satta_grind_note_pts(SC_SATTA_STRONG, 8) == 15u
+          && sc_satta_grind_note_pts(SC_SATTA_GRACE, 16) == 0u && sc_satta_grind_note_pts(SC_SATTA_MISS, 16) == 0u);
+}
 static void test_satta(void)
 {
     static sc_midi_router r; static sc_engine e; static sc_satta s; static int16_t src[SC_BLOCK]; int16_t out[SC_BLOCK];
@@ -4614,7 +4636,7 @@ int main(void)
     test_guard(); test_siren(); test_siren_shots(); test_siren_sync(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_tune_usb(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck(); test_satta();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_tune_usb(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck(); test_satta(); test_satta_guide();
     test_preamp();
     test_echo();
     test_reverb();

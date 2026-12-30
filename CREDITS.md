@@ -31,6 +31,10 @@ DUB CLASH is MPL-2.0. These are the parts it is built on, and their authors.
   boot screen; `app/ui/home_art.h`): generated with PixelLab for DUB CLASH by imijes, then cropped, mapped to the
   stage's palette and deflate-packed by a local script (not committed, nor are the source images). The deflate
   decoder (`app/engine/inflate.c`) is DUB CLASH's own, written from RFC 1951.
+- **Redwoods overland map** (`app/ui/map_art.h`: the map backdrop, the three camps' sound systems and Tiny PLAYER1's
+  north and south walks): generated with PixelLab for DUB CLASH by imijes, then cropped, scaled, mapped to their own
+  palettes and deflate-packed by a local script (not committed, nor are the source images). The map's party light and
+  the ENERGY FX (`app/ui/dubvis.h`, `app/ui/energy.h`) are drawn by code, DUB CLASH's own.
 - **The HOME <-> CLASH smoke-out's smoke** (`app/app.c` smk_*): drawn by code (drifting value noise), DUB CLASH's own;
   it replaced a PixelLab puff (imijes' "DUB CLASH smoke-out puff"), no longer shipped.
 
