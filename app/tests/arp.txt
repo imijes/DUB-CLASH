@@ -35,8 +35,8 @@ tap OCT-
 wait 400
 expect arp_cur 1
 expect npc_fx 2
-# its header: DUB VERSION, its blinking line SELECT NPC (as CLASH's DUB CLASH / PRESS PLAY); said on arriving
-said SELECT NPC
+# its header: DUB VERSION, its blinking line PICK SELECTOR (as CLASH's DUB CLASH / PRESS PLAY); said on arriving
+said PICK SELECTOR
 wait 1400
 expect hdr_dub_version 3
 tap PLAY

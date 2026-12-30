@@ -66,6 +66,8 @@ enum { SC_CC_CLASH_START = 102, SC_CC_CLASH_RELOAD, SC_CC_CLASH_END, SC_CC_CLASH
 #define SC_CLASH_MAX_ROUNDS (2u * SC_CLASH_SONGS_DEF)   // the default cap (rounds shown 1..10), CONT asked after it with an NPC standing
 // SC_CLASH_SETUP's d2: crew 1..SC_CLASH_CREW, songs 1..SC_CLASH_SONGS_MAX (out of range, or bits 6-7 set: refused).
 // A volley is always 16 bars: longer, a song could end (and the next start) inside side B's turn
+// Bit 6, MILITANT: volleys of 32 bars, and the next song at each volley's start (side B's too: a song a volley)
+#define SC_CLASH_SETUP_MILITANT 0x40u
 static inline uint8_t sc_clash_setup_arg(uint32_t crew, uint32_t songs)
 {
     return (uint8_t)(((crew - 1u) & 3u) | ((songs - 1u) & 15u) << 2);
@@ -78,6 +80,7 @@ typedef struct {             // ticks are engine clock ticks (SC_PPQN 24: a 4/4 
                              // clash; rounds are open (ties, side B's wins: more)
     uint8_t  max_rounds;     // the cap: after this many rounds (each side's volley a round) with the crew standing,
                              // CONT (asked); 0: open
+    uint8_t  next_each;      // MILITANT (setup bit 6): the next song at side B's start too, not only side A's
     uint8_t  chain;          // Clash mode: volleys (rounds) back to back on bar lines, side A's then side B's,
                              // judged after each pair (CC 118); 0: a verdict after each round (v0.2)
 } sc_clash_cfg;

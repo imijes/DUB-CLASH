@@ -3,6 +3,10 @@
 # last): the camera on Player1's face (shot 9), never on the empty spot the last NPC stood on, and kept past the card.
 wait 600
 approach off
+# (the crew beaten before: this match no FOREST SOUND owed, mega.txt's)
+pbank unlock 0
+pbank unlock 1
+pbank unlock 2
 judge 3
 midi B9 76 00
 wait 30

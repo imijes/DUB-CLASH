@@ -615,6 +615,8 @@ static void clash_cues(sc_engine *e)
         const uint8_t was = e->clash.state, side = e->clash.side;
         sc_clash_step(&e->clash, e->clock.tick);
         const int b_end = was == SC_CLASH_PLAYING && side == 1u && e->clash.state == SC_CLASH_JUDGE;
+        if (e->clash.cfg.chain && e->clash.cfg.next_each && was == SC_CLASH_PLAYING && side == 0u && e->clash.side == 1u)
+            next_boundary(e);                // MILITANT: side B's volley on its own song (the stream's next, as side A's)
         if (e->clash.cfg.chain && b_end && e->swap_hold && e->clash.cfg.crew > 1u)
             e->next_held = 1;                // 2 V 1, 3 V 1: held for the stage's NPC swap (SC_CLASH_NEXT_NOW; side A's start at the latest)
         else if (e->clash.cfg.chain && b_end)

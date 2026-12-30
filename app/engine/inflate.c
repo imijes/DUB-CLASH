@@ -118,8 +118,10 @@ static void codes(st *s, const huff *lit, const huff *dist)   // a compressed bl
             const uint32_t d = DBASE[ds] + bits(s, DEXT[ds]);
             if (s->err) return;
             if (d > s->out_pos) { s->err = SC_INFLATE_ERR_DATA; return; }   // before the output's start
-            if (n > s->out_len - s->out_pos) { s->err = SC_INFLATE_ERR_OUT; return; }
-            for (uint32_t i = 0; i < n; i++, s->out_pos++) s->out[s->out_pos] = s->out[s->out_pos - d];   // may overlap: byte by byte
+            const uint32_t m = n > s->out_len - s->out_pos ? s->out_len - s->out_pos : n;   // (past out_len: up to it, then
+                                                                                              // the error: sc_inflate_head's)
+            for (uint32_t i = 0; i < m; i++, s->out_pos++) s->out[s->out_pos] = s->out[s->out_pos - d];   // may overlap: byte by byte
+            if (m < n) { s->err = SC_INFLATE_ERR_OUT; return; }
         }
     }
 }
@@ -133,8 +135,9 @@ static void stored(st *s)   // a stored block (3.2.4): to the byte, LEN and its 
     s->in_pos += 4u;
     if ((n ^ 0xFFFFu) != nc) { s->err = SC_INFLATE_ERR_DATA; return; }
     if (n > s->in_len - s->in_pos) { s->err = SC_INFLATE_ERR_IN; return; }
-    if (n > s->out_len - s->out_pos) { s->err = SC_INFLATE_ERR_OUT; return; }
-    for (uint32_t i = 0; i < n; i++) s->out[s->out_pos++] = s->in[s->in_pos++];
+    const uint32_t m = n > s->out_len - s->out_pos ? s->out_len - s->out_pos : n;
+    for (uint32_t i = 0; i < m; i++) s->out[s->out_pos++] = s->in[s->in_pos++];
+    if (m < n) s->err = SC_INFLATE_ERR_OUT;
 }
 
 static void fixed(st *s)   // the fixed codes (3.2.6)
@@ -196,6 +199,11 @@ int32_t sc_inflate(uint8_t *out, uint32_t out_len, const uint8_t *in, uint32_t i
         else s.err = SC_INFLATE_ERR_DATA;
     } while (!s.err && !last);
     return s.err ? (int32_t)s.err : (int32_t)s.out_pos;
+}
+int32_t sc_inflate_head(uint8_t *out, uint32_t out_len, const uint8_t *in, uint32_t in_len)
+{
+    const int32_t n = sc_inflate(out, out_len, in, in_len);
+    return n == SC_INFLATE_ERR_OUT ? (int32_t)out_len : n;   // (filled to out_len: its head whole)
 }
 
 uint32_t sc_crc32(const uint8_t *p, uint32_t n)   // bitwise, no table: the art's few checks only

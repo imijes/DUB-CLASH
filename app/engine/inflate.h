@@ -14,6 +14,9 @@
 
 // in[0..in_len) to out[0..out_len): the bytes written (>= 0), or an SC_INFLATE_ERR_*
 int32_t sc_inflate(uint8_t *out, uint32_t out_len, const uint8_t *in, uint32_t in_len);
+// ...only its first out_len bytes wanted (a stream longer than the buffer: its head; the rest not decoded): out_len once
+// filled, else as sc_inflate
+int32_t sc_inflate_head(uint8_t *out, uint32_t out_len, const uint8_t *in, uint32_t in_len);
 // CRC-32 (IEEE, as zlib.crc32), to check what came out against the converter's
 uint32_t sc_crc32(const uint8_t *p, uint32_t n);
 #endif

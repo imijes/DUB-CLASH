@@ -1,0 +1,167 @@
+# FOREST SOUND (app.c mega_*): DUB VERSION's hidden mode. The whole crew beaten in CLASH (CHILL or MILITANT): the
+# crew's last NPC's defeat owes it, straight in once its match's card is gone (through the smoke); then VERSION's select
+# offers it after the crew's cards. DUB VISION the stage's backdrop whole (its one field); the camps' three sound
+# systems fly in and stack, the four backpacks lock on top, the crew fades in round it. Then turns, 8 bars each on
+# DUB SATTA's bar lines: TUBBY-BOT, ARK-201, PROF-SCI, Player1; one at a time (an NPC's phrase never runs past its
+# turn, no trick in its last bar, Player1's keys muted out of its turn). HOME / ARP: out clean (turns, backdrop)
+wait 600
+approach off
+listen
+usb_play usbbass.wav
+map 0
+pbank relock
+wait 6000
+expect satta_lock 1
+tap SEQ
+wait 700
+expect sc_page 1
+expect militant 0
+# CHILL: two of the crew beaten: nothing owed, the select's card locked
+npc_lost 0
+npc_lost 1
+wait 200
+expect mega_open 0
+expect mega_due 0
+expect mega 0
+npc_lost 2
+expect mega_open 1
+wait 100
+expect mega_due 0
+expect mega 1
+expect arp 2
+wait 500
+expect mega_post 1
+shot mega-1.png
+wait 900
+shot mega-2.png
+wait 1100
+shot mega-3.png
+wait 1500
+shot mega-4.png
+wait 1400
+expect mega 2
+shot mega-5.png
+# HOME's clearing the backdrop (header and footer too), the pieces cut; wide: no DUB VISION; TUBBY-BOT and Player1 mirrored (facing in, on the right)
+expect mega_cut 1
+expect bg_tag 1
+expect cam_zoom 100
+expect dv_a 0
+expect bars_dark 0
+expect flip_rt 9
+# Player1: HOME's, sat at its FM-1, centre stage
+expect p1_home_frame 1
+# the turns: from the next bar line, TUBBY-BOT first (its preset on the knobs, its name in the header); the song again
+# (the test's is short)
+usb_play off
+wait 30
+usb_play usbbass.wav
+wait 5000
+expect baton 0
+expect npc_fx 1
+expect mega_post 1
+said STEPPING UP
+expect mega_overlap 0
+# its turn: its melodica (DUB SATTA's phrases), Player1's keys muted (a key here: none sounded, none judged; still sat)
+key 5 down
+wait 60
+expect p1_home_frame 1
+key 5 up
+expect p1_muted >0
+expect mega_overlap 0
+wait 6000
+# its melodica up: zoomed on it, the bars dark and DUB VISION whole over black, together
+wait 300
+expect cam_zoom 150
+expect bars_dark 16
+expect dv_a 32
+# ...the turn's one slid to centre stage, the others faded out
+expect mega_slid 16
+expect baton 0
+expect satta_npc >0
+expect npc_tricks >0
+# ARK-201's turn, PROF-SCI's: their presets; none of it out of its turn
+mega_next
+wait 400
+expect baton 1
+expect npc_fx 2
+mega_next
+wait 400
+expect baton 2
+expect npc_fx 3
+# Player1's: the NPC's knobs off (the player's), its keys open; the NPCs silent
+mega_next
+wait 400
+expect baton 3
+expect npc_fx 0
+said YOUR TURN
+key 5 down
+wait 300
+expect p1_home_frame 2
+key 5 up
+# its melodica up: zoomed on it as on an NPC's (slid to centre stage, the others faded, DUB VISION in)
+wait 1200
+expect mega_slid 16
+expect cam_zoom >100
+shot mega-p1mel.png
+# the stack's woofers kicked on the beat
+expect mega_kicks >0
+wait 3000
+expect mega_overlap 0
+expect mega_turns >3
+# ARP: back to the select, clean (no turns, no backdrop); FOREST SOUND its last card, open
+tap ARP
+wait 400
+expect arp 1
+expect mega 0
+expect baton 255
+expect mega_post 0
+expect arp_cur 3
+shot mega-select.png
+tap PLAY
+wait 400
+expect arp 2
+expect mega 1
+mega_skip
+wait 400
+expect mega 2
+# HOME: out clean
+tap HOME
+wait 400
+expect sc_page 0
+expect arp 0
+expect mega 0
+expect baton 255
+expect mega_post 0
+expect flip_rt 0
+# MILITANT: the crew relocked, beaten again at that LEVEL: owed the same
+pbank relock
+expect mega_open 0
+tap SEQ
+wait 700
+expect sc_page 1
+expect setup 1
+tap SEL
+wait 30
+tap SEL
+wait 30
+tap OCT+
+wait 30
+expect militant 1
+npc_lost 0
+npc_lost 1
+npc_lost 2
+expect mega_due 1
+wait 300
+expect mega 1
+expect arp 2
+# HOLD HOME: out clean too
+mega_skip
+wait 400
+expect mega 2
+press HOME
+wait 1200
+release HOME
+wait 400
+expect mega 0
+expect baton 255
+expect mega_post 0

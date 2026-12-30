@@ -80,8 +80,11 @@ int sc_clash_cmd(sc_clash *c, uint8_t cmd, uint8_t arg, uint32_t tick)
     case SC_CLASH_SETUP: {                  // the next clash's crew and songs; between clashes only
         const uint32_t crew = (arg & 3u) + 1u, songs = (arg >> 2 & 15u) + 1u;
         if ((c->state != SC_CLASH_IDLE && c->state != SC_CLASH_DONE) || crew > SC_CLASH_CREW
-            || songs > SC_CLASH_SONGS_MAX || (arg >> 6)) return refuse(c);
-        c->cfg.crew = (uint8_t)crew; c->cfg.max_rounds = (uint8_t)(2u * songs); return 1;
+            || songs > SC_CLASH_SONGS_MAX || (arg >> 7)) return refuse(c);
+        c->cfg.crew = (uint8_t)crew; c->cfg.max_rounds = (uint8_t)(2u * songs);
+        c->cfg.next_each = (uint8_t)!!(arg & SC_CLASH_SETUP_MILITANT);   // MILITANT: 32-bar volleys, a song each
+        c->cfg.round_ticks = (c->cfg.next_each ? 32u : 16u) * 96u;
+        return 1;
     }
     default: return refuse(c);
     }

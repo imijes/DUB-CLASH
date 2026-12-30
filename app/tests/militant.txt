@@ -41,6 +41,13 @@ wait 30
 said LEVEL MILITANT
 expect militant 1
 shot militant-setup.png
+# its rules: a popup, the first time a boot (PLAY: OK)
+expect note_up 5
+shot militant-rules.png
+tap PLAY
+wait 30
+expect note_up 0
+expect militant 1
 map 0
 tap PLAY
 wait 4100
@@ -80,11 +87,24 @@ expect sc_clash_score_a >0
 usb_play off
 usb_play usbbass.wav
 wait 25500
+# MILITANT: side A 32 bars (twice CHILL's)
+expect sc_clash_side 0
+expect sc_clash_cfg_bars 32
+usb_play off
+usb_play usbbass.wav
+wait 4000
+usb_play off
+usb_play usbbass.wav
+wait 23400
+usb_play off
+usb_play usbbass.wav
+wait 1000
+npc_mel_next
 # side B's gate: the NPC's melodica first, 3 s after its last note; a key held into it let go (muted), a new one muted
 key 4 down
 wait 500
 expect sc_clash_side 1
-wait 500
+wait 1500
 expect npc_gate 1
 expect p1_muted 1
 key 4 up
@@ -97,8 +117,8 @@ expect p1_counter 0
 # (the song again: 24 s long)
 usb_play off
 usb_play usbbass.wav
-# the NPC quiet 3 s: Player1's melodica a counter, its points off the NPC's
-wait 3500
+# the NPC quiet 3 s (its phrase over): Player1's melodica a counter, its points off the NPC's
+wait 10000
 expect npc_gate 0
 key 4 down
 wait 200

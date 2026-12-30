@@ -173,6 +173,23 @@ static uint8_t map_host;                  /* ...and HOME's SEQ to the Redwoods m
 #else
 static const uint8_t smk_host = 1, bg_host = 1, map_host = 1;
 #endif
+static uint8_t npc_mel_force;             /* (host scripts: npc_mel_next, the NPC's next bar line starts a phrase) */
+#define UNL_PRESET 1u                     /* the unlocks a defeat brought (note_unlock: its popup on the map) */
+#define UNL_CAMP 2u
+#define UNL_2V1 4u
+#define UNL_3V1 8u
+#define UNL_MILITANT 16u
+#define UNL_FOREST 32u
+static uint8_t unl_owed, unl_npc;         /* the unlocks owed their popup (map_host only), the NPC beaten for them */
+static uint32_t unl_t;                    /* the match they came in over (its card up): to the map NOTE_TRIP_MS after */
+static uint8_t militant_told;             /* MILITANT's rules shown (once a boot) */
+#define NOTE_LN 6
+static struct { uint8_t up, kind; char title[24], ln[NOTE_LN][28]; } note;   /* a popup over the scene: the unlocks
+                                          * (kind 1), MILITANT's rules (kind 2); PLAY or HOME closes it */
+static void note_band(const sc_art_rect *band);
+static void note_paint(void);
+static int note_button(uint32_t k);
+static void note_militant(void);
 static sc_btin_feed sc_bt_feed;           /* (defined below: the BT feed, polled between the smoke's strips) */
 /* ms from t0 to now, 0 while t0 is ahead of it: a stamp taken later in the pass than the caller's now (plat_ms() in
  * an input handler, the loop's now read before it; the first pass after BOOT is a long one) never reads as ~49 days */
@@ -815,6 +832,11 @@ static struct {
     uint8_t setup_up, setup_row;         /* the match setup card (CLASH, between clashes): up; its row (SETUP_*) */
     uint8_t setup_crew, setup_songs;     /* ...its picks: 1..3 NPCs, 1..10 songs (volleys 16 bars, fixed) */
     uint8_t militant;                    /* ...its DIFFICULTY: 0 CHILL (boot), 1 MILITANT (fumbles; the NPCs harder) */
+    uint8_t mega, mega_due, baton;       /* FOREST SOUND (DUB VERSION's hidden mode): 0 off, 1 assembling, 2 live; owed
+                                          * (the crew's last NPC beaten: after the match's card); whose turn (0..2 an
+                                          * NPC, MEGA_P1 Player1, MEGA_NONE none) */
+    uint32_t mega_t, mega_bar0;          /* ...its start; the bar last seen (mega_sync) */
+    uint16_t mega_n;                     /* ...its bar lines crossed (0: none yet; a song's restart only another) */
     uint8_t npc_grind;                   /* CLASH's NPC: its melodica's grind (side B), its next trick cashing it */
     uint32_t fb_pts[2], fb_last[2];      /* MILITANT's fumble, a side's (0 Player1, 1 the NPC): its chain's points so far;
                                           * its last melodica note (0: a trick last, landed) */
@@ -880,7 +902,17 @@ static void setup_open(uint32_t now);
 static int setup_slide_step(uint32_t now);
 static void approach_begin(uint32_t now);
 enum { ARP_OFF, ARP_PICK, ARP_DUB };
-enum { PAGE_HOME, PAGE_CLASH, PAGE_PICK, PAGE_DUB, PAGE_MAP };   /* page_go's targets (ARP's: PG_ARP; the map's: PG_MAP) */
+enum { PAGE_HOME, PAGE_CLASH, PAGE_PICK, PAGE_DUB, PAGE_MAP };
+#define MEGA_CARD 3u                         /* FOREST SOUND: VERSION's select's card after the crew's */
+#define MEGA_P1 3u                           /* ...its turns: 0..2 an NPC's, Player1's, none */
+#define MEGA_NONE 255u
+#define MEGA_IN_MS 4200u                     /* FOREST SOUND's assembly: its stack flown in, then the crew fades in */
+#define MEGA_FADE_MS 1200u
+#define MEGA_TURN_BARS 8u                    /* a turn's bars (phrase-aligned: none runs past it) */
+static struct { uint32_t t; int8_t bump, sh, cone; } megaf;   /* FOREST SOUND's frame: its clock, the stack's bounce and shake,
+                                              * latched with DUB VISION's (dv_turn): every repaint of the frame alike
+                                              * (a box repainted between: no rectangle of another moment) */
+static void npc_lost(uint32_t n);
 static int arp_any(void);
 static void arp_said(void);
 static void arp_step(int32_t d);
@@ -889,6 +921,8 @@ static int arp_open(uint32_t n);
 static void satta_key(int32_t note, int on);
 static int p1_gated(uint32_t now);
 static int grind_live(void);
+static int mega_npc_turn(void);
+static uint32_t mega_bars_left(void);
 static int clash_live(void);
 static sc_satta_guide sat_guide;          /* the key guide's hysteresis (satta.h) */
 static uint32_t guide_keys;               /* ...the keys it lights now (a bit a key, as plat_leds'): 0 none */
@@ -1593,6 +1627,7 @@ static void fx_turn(uint32_t knob, int32_t d)   /* K1..K4 on an FX subpage: the 
  * once a volley; between volleys the re-pull); refused ones counted and said as the page's commands are */
 static int gest_on(void);
 static const char *const TRICK_NAME[DECK_TRICKS] = {"PULL-UP", "DUBPLATE SLAM"};
+static void dv_kick(int mel);
 static void trick_fire(void)
 {
     sc_event e = sc_hud_event(SC_HUD_REPULL);
@@ -1608,6 +1643,7 @@ static void trick_fire(void)
         gest_cc(SC_CC_REWIND, 0);
     }
     app_say(TRICK_NAME[ui.trick % DECK_TRICKS], "GO");
+    dv_kick(0);
 }
 
 /* ENV's PREAMP page (either page): PRESET the echo send's HPF (CC 25), ALGO the reverb send's (CC 91), each stepped
@@ -1894,9 +1930,13 @@ enum { PG_TOGGLE, PG_OPEN, PG_HOME, PG_ARP, PG_MAP };   /* PG_ARP: ARP's player 
 static uint32_t bg_lfsr = 0x2545F491u;
 static void map_said(void);
 static void final_off(void);
+static void dv_off(void);
+static void mega_cut(void);
 static void page_apply(uint8_t to, uint8_t kind)
 {
     const int idle = sc_eng.clash.state == SC_CLASH_IDLE || sc_eng.clash.state == SC_CLASH_DONE;
+    ui.mega = 0, ui.baton = MEGA_NONE, sc_art_flip_rt = 0;   /* (FOREST SOUND left: its turns, PROF-SCI's mirror) */
+    dv_off();                                /* (DUB VISION's too: its backdrop off; begun anew where it is) */
     if (kind == PG_MAP) {                    /* the Redwoods map (HOME's SEQ, between clashes): the whole screen its own */
         final_off();
         approach_end();
@@ -1920,10 +1960,16 @@ static void page_apply(uint8_t to, uint8_t kind)
         ui.stage_cam.ko = ui.stage_cam.want_ko = ui.stage_cam.fade = 0;
         ui.arp = to == PAGE_DUB ? ARP_DUB : ARP_PICK;
         ui.satta = (uint8_t)(ui.arp == ARP_DUB);   /* (DUB VERSION: DUB SATTA's call-and-response, its notes scored) */
+        if (ui.arp == ARP_DUB && ui.arp_cur == MEGA_CARD) {   /* FOREST SOUND: freeform, the crew's turns (mega_turn) */
+            ui.mega = 1, ui.mega_t = plat_ms(), ui.satta = 0, ui.arp_npc = 0;
+            mega_cut();                      /* (its pieces from the venues, under the smoke) */
+            sc_art_flip_rt = (uint8_t)(1u << SC_ART_SPEAKER | 1u << SC_ART_PLAYER1);   /* (TUBBY-BOT and Player1, on the right:
+                                              * facing in) */
+        }
         if (ui.arp == ARP_DUB) sc_satta_init(&sat);   /* (a dub's ear from nothing: its key from its own music; off till then) */
         ui.page = 1, ui.stage = ui.arp == ARP_DUB, ui.stage_up = 0;
         if (ui.arp == ARP_DUB)               /* the NPC alone on its venue: its focal point first, as CLASH's opening */
-            ui.stage_npc = ui.battler = ui.arp_npc, ui.walk_delay = 1;
+            ui.stage_npc = ui.battler = ui.arp_npc, ui.walk_delay = (uint8_t)!ui.mega;
         else
             ui.arp_pos = (int16_t)(ui.arp_cur * 256), ui.arp_t = 0;
         ui.redraw = 1;
@@ -2005,7 +2051,8 @@ static void input(void)
     uint32_t keys, btn = plat_buttons(), k;
     int32_t e;
     const int locked = sc_ok && sc_eng.clash.state != SC_CLASH_CONT   /* (CONTINUE?: SEL its no, never held back) */
-                       && (ui.npc_fx || npc_on()) && !ui.arp;   /* side B's volley: the NPC's knobs; the player's wait
+                       && (ui.npc_fx || npc_on()) && (!ui.arp || ui.mega);   /* side B's volley (FOREST SOUND: an NPC's
+                                              * turn): the NPC's knobs; the player's wait
                                               * (ARP's NPC: the player's too) */
     if (locked && ui.pb)                     /* side B's NPC set up: the bank shut (its knobs are the NPC's) */
         pb_close();
@@ -2059,6 +2106,8 @@ static void input(void)
         if (!(btn & bit) || (ui.btn & bit))
             continue;
         if (intro_on() && intro_button())   /* the opening scene: any button its own (on to the title, READY, HOME) */
+            continue;
+        if (note.up && note_button(k))      /* a popup up: PLAY or HOME closes it (the rest wait) */
             continue;
         if (sc_ok && sc_eng.clash.state == SC_CLASH_CONT && (k == B_PLAY || k == B_SEL)) {   /* CONTINUE?: PLAY yes, SEL no */
             cont_answer(k == B_PLAY);
@@ -2488,13 +2537,14 @@ static uint32_t hdr_h(void) { return hdr_scene() ? HDR_SCENE_H : (uint32_t)SC_AR
 /* the see-through under a bar (the header, its meter, the tutorial footer, the stage's HUD, the wipe's sky): the scene
  * dimmed (sc_art_dim), one palette for HOME or CLASH, each scene's level (/ 256) set so the two read the same (the
  * stage's backdrop is darker: lit more) */
+static uint8_t home_bars_dark;             /* HOME's bars toward black (0..16): its DUB VISION's (home_dv_look) */
 #define DIM_HOME  64u                    /* 25 % */
 #define DIM_CLASH 141u                   /* 55 % */
 static const uint16_t *scene_dim_pal(void)
 {
     static uint16_t pal[16];
     static uint32_t made;                    /* the level it holds (0: none yet) */
-    const uint32_t k = ui.page || ui.pb ? DIM_CLASH * (16u - (ui.page ? ui.bars_dark : 0u)) / 16u : DIM_HOME;   /* (a zoom: to black) */
+    const uint32_t k = ui.page || ui.pb ? DIM_CLASH * (16u - (ui.page ? ui.bars_dark : 0u)) / 16u : DIM_HOME * (16u - home_bars_dark) / 16u;   /* (HOME's DUB VISION too) */   /* (a zoom: to black) */
     if (made != k) { sc_art_dim(pal, SC_ART_PAL, k); made = k; }
     return pal;
 }
@@ -2508,12 +2558,24 @@ static uint8_t draw_in;                  /* (draw() or header() drawing: their s
 static uint32_t smk_lone_mtr;            /* (...the VU strip drawn alone, between its frames, while it is up) */
 static const uint16_t *bar_pal(void) { return bars_hidden() ? SC_ART_PAL : scene_dim_pal(); }
 #define HDR_STAGE_OY (SC_ART_TOP + SC_ART_MTR1 - SC_ART_MTR0)
+static void home_bar_draw_to(uint16_t *dst, sc_art_rect r, const uint16_t *pal)   /* HOME's scene under a bar (the header,
+                                              * the footer, the tutorial's): its DUB VISION left out, the bars dark as FOREST
+                                              * SOUND's (the picture undimmed in them, stale till the bar was drawn again:
+                                              * the footer's odd see-through look) */
+{
+    void (*post)(uint16_t *, sc_art_rect) = sc_home_bg_post;
+    const uint8_t skip = sc_home_bg_skip;
+    sc_home_bg_post = 0, sc_home_bg_skip = 0;
+    sc_home_draw_d(&home_mem, dst, r, ui.home_pos, pal, ui.home_dx);
+    sc_home_bg_post = post, sc_home_bg_skip = skip;
+}
+static void home_bar_draw(sc_art_rect r) { home_bar_draw_to(cv_px, r, scene_dim_pal()); }
 static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)
 {
     const sc_art_rect r = {0, y0, 240, y1};
     if (ui.arp == ARP_PICK && !ui.pb) return;   /* (ARP's select: black under its header) */
     if (ui.map && !ui.pb) return;            /* (the map: black under its header, the venue's buffer the map's) */
-    if (!ui.page && !ui.pb) sc_home_draw_d(&home_mem, dst, r, ui.home_pos, bar_pal(), ui.home_dx);
+    if (!ui.page && !ui.pb) home_bar_draw_to(dst, r, bar_pal());
     else sc_art_bg_v(dst, r, bar_pal(), 0, HDR_STAGE_OY, 0);
 }
 /* strips: the rows a bar takes from a scene, the header's at the top (hdr_h) and the tutorial footer's at the bottom
@@ -2522,11 +2584,12 @@ static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)
  * still) */
 static int32_t strip_top(void) { return (int32_t)hdr_h(); }
 static int32_t strip_bot(void) { return !ui.page && ui.tips_vis && !bars_hidden() ? 240 - (int32_t)ui.tips_vis : 240; }
+static int tips_big(void);
 static int scene_clip(sc_art_rect *r)    /* r to the scene's own rows; 0: none left */
 {
     const int32_t t = strip_top(), b = strip_bot();
     if (r->y0 < t) { if (!ui.page) hdr_owed = 1; r->y0 = t; }
-    if (r->y1 > b) { ui.tips_dirty = 1; r->y1 = b; }
+    if (r->y1 > b) { if (!tips_big()) ui.tips_dirty = 1; r->y1 = b; }   /* (grown: the scene under it still, not owed) */
     return r->y0 < r->y1;
 }
 static void meter_strip(uint32_t now)
@@ -2683,14 +2746,16 @@ static void header(uint32_t now)
             arc_col(TX_CENTRE, "REDWOODS", RASTA_GOLD, map_name(ui.map_step ? 0xFFu : ui.map_at), C_WHITE);
         } else if (ui.arp) {                 /* ARP: the select | the NPC dubbing */
             if (ui.arp == ARP_PICK)
-                arc_col(TX_CENTRE, "DUB VERSION", RASTA_GOLD, ph == 33u ? "" : "SELECT NPC", C_WHITE);
+                arc_col(TX_CENTRE, "DUB VERSION", RASTA_GOLD, ph == 33u ? "" : "PICK SELECTOR", C_WHITE);
             else {
                 arc_col(TX_LEFT, "DUB", RASTA_RED, "VERSION", C_WHITE);   /* (the mode's name, as the select's DUB VERSION) */
-                if (sat.locked || ui.satta) {    /* the ear's lock: the bass now's R+5th, the key, its scale, how sure; frozen */
+                if ((sat.locked || ui.satta) && !ui.mega) {   /* the ear's lock: the bass now's R+5th, the key, its scale,
+                                              * how sure; frozen (FOREST SOUND: whose turn instead) */
                     satta_text(t, v);
                     arc_col(TX_CENTRE, t, RASTA_GOLD, v, sat.frozen ? RASTA_GOLD : C_WHITE);
                 } else
-                    arc_col(TX_CENTRE, "NOW DUBBING", RASTA_GOLD, NPC_NAME[ui.arp_npc % SC_ART_CHARS], C_WHITE);
+                    arc_col(TX_CENTRE, "NOW DUBBING", RASTA_GOLD, ui.mega ? (ui.baton < SC_CLASH_CREW ? NPC_NAME[ui.baton]
+                            : ui.baton == MEGA_P1 ? "DUB-1" : "FOREST SOUND") : NPC_NAME[ui.arp_npc % SC_ART_CHARS], C_WHITE);
                 right = 2;                       /* (freeform: no score shown; the BPM on the right) */
             }
         } else if (ui.page) {                /* the clash page: 1UP | ROUND | HI */
@@ -2763,7 +2828,24 @@ static void header(uint32_t now)
  * once. Painted whole when it comes up; then a frame's change redraws its dirty rectangle, a clash change the HUD band.
  * Main loop only: the render never waits for it. */
 #define STAGE_HUD_Y ((int32_t)SC_ART_HUD_Y)  /* the HUD band: rows 198..239, the art dimmed under it */
-static uint32_t stage_frame(uint32_t i) { return sc_art_frame_of(i, ui.cast[i].clip, ui.cast[i].pos); }
+static int music_on(void);
+#define MEGA_MEL_MS 3000u                    /* FOREST SOUND: Player1 stands with the melodica this long after a key */
+static uint32_t mega_p1_frame(void)      /* FOREST SOUND's Player1: HOME's, sat at the FM-1 (SITTING, on the beat), up
+                                          * with the melodica in its turn while it plays (PLAYING, its bob by the notes) */
+{
+    if (ui.baton == MEGA_P1 && ui.keys_t && plat_ms() - ui.keys_t < MEGA_MEL_MS)
+    {
+        static const uint8_t FIT[SC_BOB_FRAMES] = {0, 1, 2, 3, 4, 3, 4, 3, 0};   /* (the bob on PLAYING's first 5: the stage's
+                                              * slot holds those, sc_art_stage_load) */
+        return SC_ART_FRAMES + SC_HOME_PLAYING + FIT[ui.home_bob.f % SC_BOB_FRAMES];
+    }
+    return SC_ART_FRAMES + SC_HOME_SITTING + (music_on() ? sc_eng.clock.tick / (SC_HOME_LOOP_TICKS / 4u) % 4u : 0u);
+}
+static uint32_t stage_frame(uint32_t i)
+{
+    if (ui.mega && i == SC_ART_PLAYER1) return mega_p1_frame();
+    return sc_art_frame_of(i, ui.cast[i].clip, ui.cast[i].pos);
+}
 /* the music on (sc_engine_audible: the BT / USB stream inside its 2 s silence gate, or the synth playing): HOME's
  * Player1 sits for it; the stage's NPCs groove to it, else hold their key frame (their idle's frame 0, the attacks'
  * start) till it plays again */
@@ -2851,6 +2933,7 @@ static int stage_lined(void)             /* a match's line-up on the stage (PLAY
 }
 static uint8_t stage_out(void)           /* the NPCs off the stage, a bit each: all but the one on it (ui.stage_npc) */
 {
+    if (ui.mega) return 0;                   /* (FOREST SOUND: the whole crew) */
     return (uint8_t)(~(1u << (ui.stage_npc % SC_CLASH_CREW)) & ((1u << SC_ART_PLAYER1) - 1u));
 }
 /* the match's NPC positions: its NPCs take them in the stage's order (1 V 1: position 1 alone); between clashes the
@@ -2862,16 +2945,48 @@ static const stage_spot STAGE_SPOT[SC_CLASH_CREW][SC_CLASH_CREW] = {   /* by how
     { {74, 194, 171} },                      /* (the one NPC on the stage: 1 / 1.5, to Player1's perspective) */
     { {92, 194, 256}, {40, 190, 256} },
     { {94, 194, 184}, {34, 190, 184}, {168, 172, 168} } };
+#define MEGA_Q 150u                          /* FOREST SOUND: the whole crew one size, on one row */
+#define MEGA_FEET 188
+static const stage_spot MEGA_SPOT[SC_ART_CHARS] = { {212, MEGA_FEET, MEGA_Q}, {84, MEGA_FEET, MEGA_Q}, {28, MEGA_FEET, MEGA_Q},
+                                                    {156, MEGA_FEET, MEGA_Q} };   /* (Player1, TUBBY-BOT: mirrored, facing in) */   /* FOREST SOUND:
+                                              * round the stack (Player1 in its own place) */
+static uint8_t mega_slid;
+static uint8_t mega_br[SC_ART_CHARS];     /* each one's breath: 1 px down on the 8ths, a 16th off the frames' grid */                /* FOREST SOUND: the slide placed (its bars_dark, 0..16; 255: none) */
+static void mega_place(void)             /* FOREST SOUND's places: the crew on one row, one size; zoomed (the bars going
+                                          * dark, ui.bars_dark), the one whose turn it is slid to centre stage */
+{
+    const uint32_t s = ui.mega == 2u && ui.baton <= MEGA_P1 ? ui.bars_dark : 0u;
+    mega_slid = (uint8_t)s;
+    for (uint32_t c = 0; c < SC_ART_CHARS; c++) {
+        const stage_spot *p = &MEGA_SPOT[c];
+        const int32_t x = p->x + (c == ui.baton ? (120 - p->x) * (int32_t)s / 16 : 0);
+        sc_art_cs[c] = p->q;
+        if (c < SC_ART_PLAYER1) {
+            sc_art_cdx[c] = (int16_t)(x - sc_art_fx[c]), sc_art_cdy[c] = (int16_t)(p->feet - sc_art_fy[c] + mega_br[c]);
+            continue;
+        }
+        sc_art_cdx[c] = sc_art_cdy[c] = 0;   /* (Player1: HOME's frames, scaled and mirrored: its seat's box on the spot) */
+        sc_art_rect u = sc_art_box(SC_ART_FRAMES + SC_HOME_SITTING);
+        for (uint32_t k = 1; k < 4u; k++) u = sc_art_join(u, sc_art_box(SC_ART_FRAMES + SC_HOME_SITTING + k));
+        sc_art_cdx[c] = (int16_t)(x - (u.x0 + u.x1) / 2), sc_art_cdy[c] = (int16_t)(p->feet - u.y1 + mega_br[c]);
+        for (uint32_t k = 0; k < 9u; k++) u = sc_art_join(u, sc_art_box(SC_ART_FRAMES + SC_HOME_PLAYING + k % 5u));
+        u = sc_art_box(SC_ART_FRAMES + SC_HOME_SITTING);   /* (its zoom's body: its seat and its melodica, where they are) */
+        for (uint32_t k = 1; k < 9u; k++) u = sc_art_join(u, sc_art_box(SC_ART_FRAMES + (k < 4u ? SC_HOME_SITTING + k : SC_HOME_PLAYING + k - 4u)));
+        sc_art_p1_body = u;
+    }
+}
 static void stage_place(uint32_t lined)  /* each NPC's place and size for the line-up (lined: stage_lined() << 8 | stage_out()) */
 {
     const uint32_t out = lined & 0xFFu;
     uint32_t c, k = 0, n = 0;
     if (!sc_art_feet_ok) sc_art_feet();
+    sc_art_p1_body.x1 = 0;
+    if (ui.mega) { mega_place(); return; }
     for (c = 0; c < SC_ART_PLAYER1; c++) n += !(out >> c & 1u);
     for (c = 0; c < SC_ART_PLAYER1; c++) {
         const stage_spot *p = n && !(out >> c & 1u) ? &STAGE_SPOT[n - 1u][k++ % SC_CLASH_CREW] : 0;
-        sc_art_cdx[c] = (int8_t)(p ? p->x - sc_art_fx[c] : 0);
-        sc_art_cdy[c] = (int8_t)(p ? p->feet - sc_art_fy[c] : 0);
+        sc_art_cdx[c] = (int16_t)(p ? p->x - sc_art_fx[c] : 0);
+        sc_art_cdy[c] = (int16_t)(p ? p->feet - sc_art_fy[c] : 0);
         sc_art_cs[c] = p ? p->q : 256u;
     }
     sc_art_cdx[SC_ART_PLAYER1] = sc_art_cdy[SC_ART_PLAYER1] = 0, sc_art_cs[SC_ART_PLAYER1] = 256u;
@@ -2879,7 +2994,7 @@ static void stage_place(uint32_t lined)  /* each NPC's place and size for the li
 static void stage_bg_sync(void)          /* main loop, each pass: the stage's backdrop as the page needs it (and its cast) */
 {
     static uint32_t seen = 0xFFFFFFFFu;     /* (the first pass: placed) */
-    const uint32_t lined = (uint32_t)stage_lined() << 8 | stage_out();
+    const uint32_t lined = (uint32_t)stage_lined() << 8 | stage_out() | (uint32_t)!!ui.mega << 9;
     if (lined != seen) {                     /* the line-up changed: placed, the stage painted whole */
         seen = lined;
         stage_place(lined);
@@ -2888,10 +3003,13 @@ static void stage_bg_sync(void)          /* main loop, each pass: the stage's ba
     if (ui.map) return;                      /* (the map: its own backdrop in the buffer, map_img) */
     static uint8_t bad;                      /* a venue that would not unpack (its CRC): not tried again, the stage blank */
     const uint32_t bg = NPC_BG[stage_bg_npc() % SC_CLASH_CREW];
-    const uint8_t want = (uint8_t)(3u + bg);
+    const int home = ui.mega || ui.arp == ARP_PICK;   /* (FOREST SOUND: HOME's clearing, as sc_home_load's; the select:
+                                              * its card's redwood, arp_card) */
+    const uint8_t want = home ? 1u : (uint8_t)(3u + bg);
     sc_art_spot_x = BG_SPOT[bg % 3u][0], sc_art_spot_y = BG_SPOT[bg % 3u][1];   /* (the camera's opening shot on it) */
     if (ui.page && home_mem.img_ok != want && bad != want) {
-        const int ok = sc_art_unpack_z(home_mem.img, sizeof home_mem.img, &SC_CLASH_BG_PACK[bg], SC_CLASH_BG_Z);
+        const int ok = home ? sc_art_unpack(home_mem.img, sizeof home_mem.img, &SC_HOME_PACK[0])
+                               : sc_art_unpack_z(home_mem.img, sizeof home_mem.img, &SC_CLASH_BG_PACK[bg], SC_CLASH_BG_Z);
         home_mem.img_ok = ok ? want : 0u;
         if (!ok) bad = want;
     }
@@ -2915,7 +3033,15 @@ static void stage_paint(sc_art_rect r)   /* a rectangle of the stage into the ca
     }
     sc_art_cam_scene(&ui.stage_cam, &sc);
     for (i = 0; i < SC_ART_PLAYER1; i++) if (stage_out() >> i & 1u) sc.keep[i] = 0;   /* (not on the stage) */
-    if (ui.arp) sc.keep[SC_ART_PLAYER1] = 0;  /* (ARP: the NPC alone) */
+    if (ui.arp && !ui.mega) sc.keep[SC_ART_PLAYER1] = 0;  /* (ARP: the NPC alone) */
+    if (ui.mega == 1u) {                     /* FOREST SOUND assembling: the crew not yet, then faded in round it */
+        const uint32_t t = megaf.t, k = t < MEGA_IN_MS ? 0u : t >= MEGA_IN_MS + MEGA_FADE_MS ? 16u
+                         : (t - MEGA_IN_MS) * 16u / MEGA_FADE_MS;
+        for (i = 0; i < SC_ART_CHARS; i++) sc.keep[i] = (uint8_t)k;
+    } else if (ui.mega && mega_slid)         /* FOREST SOUND zooming: the others fade as the bars go dark */
+        for (i = 0; i < SC_ART_CHARS; i++)
+            if (i != ui.baton && sc.keep[i] > 16u - mega_slid) sc.keep[i] = (uint8_t)(16u - mega_slid);
+
     if (ui.swap && sc.keep[ui.stage_npc % SC_CLASH_CREW] > ui.swap_lvl) sc.keep[ui.stage_npc % SC_CLASH_CREW] = ui.swap_lvl;
     sc.p1_dx = (int16_t)stage_p1_dx();
     if (ui.cast[SC_ART_PLAYER1].hit_fl && !ui.arp) sc.flash = 1u << SC_ART_PLAYER1;   /* (hit: white for a moment) */
@@ -2943,10 +3069,18 @@ static int vs_on(void);
 #define FINAL_DRAW 0xFFu
 static uint32_t npc_battler(const sc_clash *cl);
 static void npc_fx_turn(const sc_clash *cl);
+#define BAND_MS 16u                          /* a scene's repaint, a pass's budget (bands on till it is spent): a band
+                                              * a pass and base's ~17 ms between ran a whole frame at 7-14 fps; the BT
+                                              * ring's least 34 ms at 16 (FOREST SOUND, hw) */
+#define ATOMIC_PX (240u * 110u)              /* a repaint up to this: whole, now (a figure never half drawn: smooth); past
+                                              * it (the scene whole): BAND_MS a pass, the rest the next passes' */
+static sc_art_rect stage_wrap;           /* a whole repaint's top, owed after the rest (stage_pending: one come in mid-way) */
 static void stage_band(void)             /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
     ui.stage_pend.y0 = r.y1;
+    if (ui.stage_pend.y0 >= ui.stage_pend.y1 && stage_wrap.y0 < stage_wrap.y1)
+        ui.stage_pend = stage_wrap, stage_wrap = (sc_art_rect){0, 0, 0, 0};
     if (!scene_clip(&r)) return;
     stage_paint(r);
     overlays_into(r);
@@ -2960,11 +3094,32 @@ static void stage_band(void)             /* the next band of what is pending */
  * it the new frame and the rest the old: a jitter); nothing, if it is off the stage */
 static void stage_pending(sc_art_rect r)
 {
+    const sc_art_rect q = ui.stage_pend;
+    if (q.y0 < q.y1 && !(r.x0 <= q.x0 && r.y0 <= q.y0 && r.x1 >= q.x1 && r.y1 >= q.y1)) {   /* (a frame's rest still
+                                              * pending, r not over all of it: r joined to it, not over it (DUB VISION's
+                                              * last frame was left on the stack, zooming out); r over it all (the
+                                              * smoke's frame, whole): painted now, as ever) */
+        if (r.x0 < r.x1 && r.y0 < r.y1) ui.stage_pend = sc_art_join(q, r);
+        return;
+    }
+    if (q.y0 < q.y1 && q.y0 > r.y0 && r.x0 < r.x1) {   /* (r over a repaint drawn part way: on down from where it is,
+                                              * r's top owed after: no restart from the top, its bottom never reached) */
+        const sc_art_rect top = {r.x0, r.y0, r.x1, q.y0};
+        stage_wrap = stage_wrap.y0 < stage_wrap.y1 ? sc_art_join(stage_wrap, top) : top;
+        r.y0 = q.y0;
+    }
     ui.stage_pend = r;
-    if (r.x0 < r.x1 && r.y0 < r.y1)
-        while (ui.stage_pend.y0 < ui.stage_pend.y1) stage_band();
-    else
+    if (r.x0 < r.x1 && r.y0 < r.y1) {        /* (BAND_MS of it now, the rest stage_turn's next passes: no long pass,
+                                              * the audio's ring kept fed) */
+        const uint32_t t0 = plat_ms(), big = (uint32_t)((r.x1 - r.x0) * (r.y1 - r.y0)) > ATOMIC_PX;
+        do stage_band(); while (ui.stage_pend.y0 < ui.stage_pend.y1 && (!big || plat_ms() - t0 < BAND_MS));
+    } else
         ui.stage_pend.y0 = ui.stage_pend.y1 = 0;
+}
+static void stage_owe(sc_art_rect r)     /* r to be drawn, in the passes' bands (BAND_MS a pass, stage_turn): not now */
+{
+    if (r.x0 >= r.x1 || r.y0 >= r.y1) return;
+    ui.stage_pend = ui.stage_pend.y0 < ui.stage_pend.y1 ? sc_art_join(ui.stage_pend, r) : r;
 }
 static void stage_attack(uint32_t i, uint32_t clip, uint32_t now)   /* character i's attack from its first frame, now */
 {
@@ -3084,28 +3239,48 @@ static const struct { const sc_art_cone *c; uint8_t n; } VENUE_CONES[3] = {
 #define CONE_FLIP_MS 45u                   /* out, in: ~11 Hz */
 #define CONE_A 56                          /* the lens at the centre: x 1.28 / 0.78 */
 #define CONE_HOLD_MS 140u                  /* a tap's push: the cones go on this long after it */
-static uint32_t cone_until, cone_t, cone_flips, npc_zaps;   /* (cone_flips, npc_zaps: the host checks) */
+static uint32_t cone_until, cone_t, cone_flips, cone_kicks, npc_zaps;   /* (cone_flips, npc_zaps: the host checks) */
 static uint32_t zap_rng = 0x2545F491u;
-static void cone_paint(void)              /* each cone's rect again, through the camera */
+static void stage_owe(sc_art_rect r);
+static void cone_paint(void)              /* the cones' rects again (joined: one repaint), through the camera, owed to the
+                                          * passes' bands (each cone at once, a ring step a beat's fifth: 100-210 ms
+                                          * passes in CLASH, underruns, hw) */
 {
+    sc_art_rect u = {0, 0, 0, 0};
     for (uint32_t k = 0; k < sc_art_ncones; k++) {
         const sc_art_cone *c = &sc_art_cones[k];
         const sc_art_rect w = {c->x - c->r - 1, c->y - c->r - 1, c->x + c->r + 2, c->y + c->r + 2};
-        stage_pending(sc_art_on_screen(w, sc_art_cam_view(&ui.stage_cam)));
+        u = u.x1 > u.x0 ? sc_art_join(u, w) : w;
     }
+    if (u.x1 > u.x0) stage_owe(sc_art_on_screen(u, sc_art_cam_view(&ui.stage_cam)));
 }
-static void cone_turn(uint32_t now)       /* each pass on the stage: the cones on while an NPC taps, flipped; then at rest */
+#define CONE_RING_MS 33u                   /* the beat's kick: a step of its ring this often */
+static int32_t cone_ring(int32_t a, uint32_t *beat_seen)   /* the woofers on the beat: kicked out (CONE_A) on its
+                                          * beat, then ringing out a step a frame: in, out, damped, at rest */
 {
+    if (music_on() && sc_eng.cauto.beat != *beat_seen) a = CONE_A, cone_kicks++;
+    else a = -a * 9 / 16;
+    *beat_seen = sc_eng.cauto.beat;
+    return a > -5 && a < 5 ? 0 : a;
+}
+static void cone_turn(uint32_t now)       /* each pass on the stage: the cones on while an NPC taps, flipped; else kicked
+                                          * on the beat (cone_ring); then at rest */
+{
+    static uint32_t beat_seen, ring_t;
     const uint32_t v = NPC_BG[stage_bg_npc()] % 3u;
-    sc_art_cones = VENUE_CONES[v].c, sc_art_ncones = VENUE_CONES[v].n;
+    sc_art_cones = VENUE_CONES[v].c, sc_art_ncones = ui.mega ? 0u : VENUE_CONES[v].n;   /* (FOREST SOUND: no venue's cones) */
     if (cone_until && (int32_t)(now - cone_until) < 0) {
         if (!sc_art_cone_a || ms_since(now, cone_t) >= CONE_FLIP_MS) {
             sc_art_cone_a = sc_art_cone_a > 0 ? -CONE_A : CONE_A, cone_t = now, cone_flips++;
             cone_paint();
         }
-    } else if (sc_art_cone_a || cone_until) {
+    } else if (cone_until) {
         cone_until = 0, sc_art_cone_a = 0;
         cone_paint();                        /* (at rest: as the backdrop is) */
+    } else if (sc_art_ncones && ms_since(now, ring_t) >= CONE_RING_MS) {   /* (VERSION, CLASH: on the beat) */
+        const int32_t a = cone_ring(sc_art_cone_a, &beat_seen);
+        ring_t = now;
+        if (a != sc_art_cone_a) sc_art_cone_a = a, cone_flips++, cone_paint();
     }
 }
 static void cone_off(void) { cone_until = 0, sc_art_cone_a = 0; }   /* (off the stage: nothing to repaint) */
@@ -3198,9 +3373,9 @@ static void stage_hud(void)              /* round and phase, reloads left, the p
     if (bars_hidden()) { cv_blit(0, (uint32_t)STAGE_HUD_Y); return; }   /* (hidden: black, as the header's) */
     sc_art_bg(cv_px, (sc_art_rect){0, STAGE_HUD_Y, 240, 240}, bar_pal());
     if (ui.arp) {                            /* ARP: the NPC dubbing, freeform (no rounds, no score); its keys */
-        cv_text(10, 1, &FONT_B, NPC_NAME[ui.arp_npc % SC_ART_CHARS], RASTA_GOLD);
-        cv_text(230 - text_w(&FONT_XS, "ARP: SELECT NPC"), 5, &FONT_XS, "ARP: SELECT NPC", C_GRAY);   /* (ARP: back to the select) */
-        cv_text(10, 21, &FONT_XS, "FREEFORM DUB", C_HI);
+        cv_text(10, 1, &FONT_B, ui.mega ? "FOREST SOUND" : NPC_NAME[ui.arp_npc % SC_ART_CHARS], RASTA_GOLD);
+        cv_text(230 - text_w(&FONT_XS, "ARP: PICK SELECTOR"), 5, &FONT_XS, "ARP: PICK SELECTOR", C_GRAY);   /* (ARP: back to the select) */
+        cv_text(10, 21, &FONT_XS, ui.mega ? "ONE AT A TIME" : "FREEFORM DUB", C_HI);
         cv_text(230 - text_w(&FONT_XS, "SAVE: KEEP ITS SET"), 21, &FONT_XS, "SAVE: KEEP ITS SET", C_WHITE);
         cv_rect(10, 36, 220, 4, C_LINE);
         cv_blit(0, STAGE_HUD_Y);
@@ -3379,16 +3554,232 @@ static int p1_centre_walk(uint32_t now)
  * NPC's dub) brings it in; it fades as the tail would: the echo's by its repeats (head 1's time, FEEDBACK), the
  * reverb's by its DECAY, at once when either sleeps. A ring flies out at each echo repeat, the reverb sparks and warps,
  * the beat draws a wave. ~20 frames a second, the stage painted whole each (a band a pass); off: no cost */
-#define DV_FRAME_MS 50u
+#define DV_FRAME_MS 33u                      /* (~30 frames a second: 50 before) */
+#define MEGA_DRIFT_PX 3                      /* the zoomed camera's drift: world px, across (half that up and down) */
+#define MEGA_DRIFT_X_MS 7000u
+#define MEGA_DRIFT_Y_MS 9000u
 #define DV_FULL 65536u
 static sc_dubvis dvis;                   /* 9.5 KB .bss: DUB VISION's, the map's party light's, ENERGY FX's (one at a time) */
 static uint8_t dvis_owner;               /* its user now: 1 DUB VISION, 2 the map, 3 ENERGY FX (another's: begun anew) */
 static struct {
     uint32_t e_echo, e_verb;             /* the tails, Q16 of full */
+    uint8_t kick_mel;                    /* the kick a melodica note's (HOME: Player1 up first, kept up till it fades) */
+    uint32_t e_kick, kick_t;             /* a trick's, a combo's, a melodica note's (HOME, FOREST SOUND: dv_kick), Q16;
+                                          * its stamp (held full DV_KICK_HOLD_MS from it) */
     uint32_t at, ring_at, frames;
     uint8_t a, beat, on, seed;           /* the blend 0..32; the clock's beat last seen; up; the venue's colours */
 } dv;
 static void dv_post(uint16_t *dst, sc_art_rect r) { sc_dv_blend(&dvis, dst, r.x0, r.y0, r.x1, r.y1, dv.a); }
+/* FOREST SOUND (DUB VERSION's hidden mode, the whole crew beaten): on HOME's clearing, the three camps' sound systems
+ * cut into their cabinets (rects of the venues' own backdrops, cut on the way in: no new art) and stacked anew as one,
+ * jumbled, each flying in and locking Voltron-style, bottom up; then the crew fades in round it. Wide: the clearing;
+ * zoomed (a trick's, a melodica's), DUB VISION over black fades in as the header and footer go dark (ui.bars_dark).
+ * The cut pieces: in the pool (MEGA_PX_BYTES), drawn through the camera. Then the crew takes turns (mega_turn) */
+typedef struct { uint8_t v, sx, sy, w, h, dx, dy; int16_t fx, fy; } mega_part;   /* venue, its rect; its place in
+                                              * the stack (world = the backdrop's px); where it flies in from */
+static const mega_part MEGA_PART[] = {        /* (bottom up: the order they lock in; in from the left or the right
+                                              * at their own height, the camera's view kept): a centre tower (bins,
+                                              * woofers, the orange cluster, two woofers, the CLASH banner) between two */
+    {0, 30, 151, 85, 30, 78, 160, -100, 160}, {1, 15, 92, 26, 58, 52, 132, -60, 132}, {2, 19, 95, 31, 55, 163, 135, 260, 135},
+    {0, 30, 124, 85, 27, 78, 133, 260, 133}, {0, 61, 101, 30, 22, 50, 110, -60, 110}, {0, 60, 60, 30, 34, 163, 101, 260, 101},
+    {2, 21, 40, 88, 35, 76, 98, -100, 98},    {1, 41, 80, 59, 40, 91, 58, 260, 58},   {1, 45, 22, 50, 28, 96, 30, -60, 30} };
+#define MEGA_PARTS (sizeof MEGA_PART / sizeof MEGA_PART[0])
+#define MEGA_PX_BYTES 8365u                  /* the pieces' pixels, 4 bpp, (w + 1) / 2 a row */
+#define MEGA_STEP_MS 300u                    /* a piece's start after the last's */
+#define MEGA_FLY_MS 700u                     /* its flight */
+_Static_assert(MEGA_PARTS * MEGA_STEP_MS + MEGA_FLY_MS <= MEGA_IN_MS, "the stack locked before the crew fades in");
+static uint8_t mega_px[MEGA_PX_BYTES] PLAT_POOL;
+static uint8_t mega_cut_ok, mega_shake;
+static void mega_cut(void)               /* the pieces cut from the venues (each unpacked into the backdrop buffer in
+                                          * turn: under the smoke-out; HOME's clearing unpacked after, stage_bg_sync) */
+{
+    uint32_t at = 0;
+    mega_cut_ok = 1;
+    for (uint32_t v = 0; v < SC_CLASH_BGS; v++) {
+        if (!sc_art_unpack_z(home_mem.img, sizeof home_mem.img, &SC_CLASH_BG_PACK[v], SC_CLASH_BG_Z)) mega_cut_ok = 0;
+        for (uint32_t k = 0, o = 0; k < MEGA_PARTS; k++) {
+            const mega_part *m = &MEGA_PART[k];
+            const uint32_t st = (m->w + 1u) / 2u;
+            if (m->v == v)
+                for (uint32_t y = 0; y < m->h; y++)
+                    for (uint32_t x = 0; x < m->w; x++) {
+                        const uint32_t c = sc_art_px(home_mem.img + (m->sy + y) * (SC_ART_W / 2u), m->sx + x);
+                        uint8_t *d = mega_px + o + y * st + x / 2u;
+                        *d = (uint8_t)(x & 1u ? (*d & 0xF0u) | c : (*d & 0x0Fu) | c << 4);
+                    }
+            o += st * m->h;
+            if (v == 0u && k + 1u == MEGA_PARTS) at = o;
+        }
+    }
+    if (at > MEGA_PX_BYTES) mega_cut_ok = 0;
+    home_mem.img_ok = 0;                     /* (the clearing next: stage_bg_sync) */
+}
+static int32_t mega_ease(uint32_t t, uint32_t dur)   /* 0..256 along a fly-in: fast, then settled (a little past: the lock) */
+{
+    if (t >= dur) return 256;
+    const int32_t u = (int32_t)(t * 256u / dur), e = 256 - (256 - u) * (256 - u) / 256;
+    return e + (u > 192 ? (256 - u) * (u - 192) / 64 : 0);
+}
+static int32_t mega_bump(void)           /* the stack on the bass (live): px up */
+{
+    const uint32_t lv = sc_meter_rms(&sc_eng.bus.post) / 1500u;
+    return ui.mega == 2u ? (int32_t)(lv > 3u ? 3u : lv) : 0;
+}
+#ifdef PLAT_HOST
+static uint32_t mega_turns, mega_overlap, mega_kicks;   /* (the host checks: FOREST SOUND's turns passed; a note or trick out of its turn) */
+#define MEGA_COUNT(v) ((v)++)
+#else
+#define MEGA_COUNT(v) ((void)0)
+#endif
+static int32_t mega_sin(uint32_t p)      /* p a turn in 65536: a sine, -256..256 (parabolic) */
+{
+    const int32_t x = (int32_t)(p & 0xFFFFu) - 32768, y = x < 0 ? -x : x;   /* (x -32768..32767) */
+    return (int32_t)(((int64_t)-x * (32768 - y)) >> 21);
+}
+static int mega_latch(uint32_t now)      /* FOREST SOUND's frame, once a DUB VISION frame: its clock, the stack's bounce,
+                                          * shake and cones, the camera's drift (zoomed). 1: the cones moved */
+{
+    static uint32_t beat_seen;
+    const int8_t cone0 = megaf.cone;
+    int32_t a = megaf.cone;
+    megaf.t = now - ui.mega_t, megaf.bump = (int8_t)(dv.a ? mega_bump() : 0);   /* (the bass bounce zoomed only: wide,
+                                              * a whole repaint a frame, the crew's frames late behind it) */
+    megaf.sh = (int8_t)(mega_shake ? (mega_shake & 1u ? 2 : -2) : 0);
+    if (mega_shake) mega_shake--;
+    if (ui.mega == 2u) a = cone_ring(a, &beat_seen);   /* (the woofers on the beat: the venues' own, cone_turn) */
+    else a = 0;
+    if (a == CONE_A) MEGA_COUNT(mega_kicks);
+    megaf.cone = (int8_t)a;
+    sc_art_bg_skip = (uint8_t)(dv.a >= 32u);   /* (zoomed whole: the clearing and stack all under DUB VISION) */
+    {   /* the camera's drift, zoomed: slow, sub-pixel, as much as DUB VISION is in (0 wide) */
+        const int32_t k = (int32_t)dv.a;
+        sc_art_nudge_x16 = mega_sin(now * 65536u / MEGA_DRIFT_X_MS) * MEGA_DRIFT_PX * k / 32 * 256;
+        sc_art_nudge_y16 = mega_sin(now * 65536u / MEGA_DRIFT_Y_MS) * MEGA_DRIFT_PX * k / 64 * 256;
+    }
+    return megaf.cone != cone0;
+}
+static void mega_cone_paint(void)        /* the stack's cones again (each piece's, their rects joined), wide */
+{
+    const sc_art_view vw = sc_art_cam_view(&ui.stage_cam);
+    for (uint32_t k = 0; k < MEGA_PARTS; k++) {
+        const mega_part *m = &MEGA_PART[k];
+        sc_art_rect u = {0, 0, 0, 0};
+        for (uint32_t q = 0; q < VENUE_CONES[m->v].n; q++) {
+            const sc_art_cone *c = &VENUE_CONES[m->v].c[q];
+            if (c->x <= m->sx || c->x >= m->sx + m->w || c->y <= m->sy || c->y >= m->sy + m->h) continue;
+            const int32_t x = m->dx + c->x - m->sx, y = m->dy + c->y - m->sy - megaf.bump;
+            const sc_art_rect w = {x - c->r - 1, y - c->r - 1, x + c->r + 2, y + c->r + 2};
+            u = u.x1 > u.x0 ? sc_art_join(u, w) : w;
+        }
+        if (u.x1 > u.x0) stage_owe(sc_art_on_screen(u, vw));
+    }
+}
+static void mega_post(uint16_t *dst, sc_art_rect r)   /* the stage's band over the clearing: the stack, then DUB VISION
+                                              * by the bars' dark (zoomed: all of it, over black) */
+{
+    const uint32_t t = ui.mega == 1u ? megaf.t : MEGA_IN_MS;
+    const int32_t bump = megaf.bump, sh = megaf.sh;
+    const sc_art_view vw = sc_art_cam_view(&ui.stage_cam);
+    const int32_t ca = megaf.cone;
+    if (mega_cut_ok && !sc_art_bg_skip)      /* (zoomed whole: DUB VISION over all of it, nothing under drawn) */
+        for (uint32_t k = 0, o = 0; k < MEGA_PARTS; o += (MEGA_PART[k].w + 1u) / 2u * MEGA_PART[k].h, k++) {
+            const mega_part *m = &MEGA_PART[k];
+            const sc_art_cone *cn = VENUE_CONES[m->v].c;
+            const uint32_t ncn = ca ? VENUE_CONES[m->v].n : 0u;
+            const uint32_t st = k * MEGA_STEP_MS, stride = (m->w + 1u) / 2u;
+            if (t < st) continue;
+            const int32_t e = mega_ease(t - st, MEGA_FLY_MS);
+            const int32_t wx = m->fx + (m->dx - m->fx) * e / 256 + sh, wy = m->fy + (m->dy - m->fy) * e / 256 - bump;
+            sc_art_rect b = sc_art_on_screen((sc_art_rect){wx, wy, wx + m->w, wy + m->h}, vw);
+            if (b.x0 < r.x0) b.x0 = r.x0;
+            if (b.x1 > r.x1) b.x1 = r.x1;
+            if (b.y0 < r.y0) b.y0 = r.y0;
+            if (b.y1 > r.y1) b.y1 = r.y1;
+            for (int32_t y = b.y0; y < b.y1; y++) {
+                const int32_t v = ((vw.y16 + (y - SC_ART_TOP) * vw.step) >> 16) - wy;
+                if (v < 0 || v >= m->h) continue;
+                const uint8_t *row = mega_px + o + (uint32_t)v * stride;
+                uint16_t *d = dst + (y - r.y0) * (r.x1 - r.x0) - r.x0;
+                int lens = 0;                /* (a cone over this row: its lens, as the venues' own, cone_turn) */
+                for (uint32_t q = 0; q < ncn; q++)
+                    lens |= m->sy + v > cn[q].y - cn[q].r && m->sy + v < cn[q].y + cn[q].r;
+                for (int32_t x = b.x0; x < b.x1; x++) {
+                    const int32_t u = ((vw.x16 + x * vw.step) >> 16) - wx;
+                    if (u < 0 || u >= m->w) continue;
+                    if (lens) {
+                        uint32_t q;
+                        for (q = 0; q < ncn; q++) {
+                            const int32_t dx = m->sx + u - cn[q].x, dy = m->sy + v - cn[q].y, r2 = (int32_t)cn[q].r * cn[q].r;
+                            const int32_t d2 = dx * dx + dy * dy;
+                            if (d2 >= r2) continue;
+                            const int32_t kk = 256 - ca * (r2 - d2) / r2;
+                            const int32_t nu = cn[q].x + (dx * kk + (dx < 0 ? -128 : 128)) / 256 - m->sx;
+                            const int32_t nv = cn[q].y + (dy * kk + (dy < 0 ? -128 : 128)) / 256 - m->sy;
+                            if (nu >= 0 && nu < m->w && nv >= 0 && nv < m->h) {
+                                d[x] = SC_ART_PAL[sc_art_px(mega_px + o + (uint32_t)nv * stride, (uint32_t)nu)];
+                                break;
+                            }
+                        }
+                        if (q < ncn) continue;
+                    }
+                    d[x] = SC_ART_PAL[sc_art_px(row, (uint32_t)u)];
+                }
+            }
+        }
+    if (dv.a) sc_dv_mix(&dvis, dst, r.x0, r.y0, r.x1, r.y1, dv.a);
+}
+static uint32_t mega_bar(void);
+static void mega_sync(void);
+static void mega_turn(uint32_t now)      /* stage_turn's: FOREST SOUND owed, assembling, its turns */
+{
+    const sc_clash *cl = &sc_eng.clash;
+    if (ui.mega_due && !unl_owed && !note.up && ui.page && !ui.map && !ui.final_up && !smk.on && !ui.arp
+        && (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)) {   /* the crew's last beaten, its match's card gone */
+        ui.mega_due = 0;
+        ui.arp_cur = MEGA_CARD;
+        page_go(PAGE_DUB, PG_ARP);
+        return;
+    }
+    if (!ui.mega) return;
+    if (ui.mega == 2u && (ui.baton <= MEGA_P1 ? ui.bars_dark : 0u) != mega_slid) {   /* (the slide on: placed again, the
+                                              * stage whole: DUB VISION's frame paints it) */
+        mega_place();
+        ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};
+    }
+    if (ui.mega == 2u)                       /* the crew breathing: a change, its box again (old and new) */
+        for (uint32_t c = 0; c < SC_ART_CHARS; c++) {
+            const uint8_t b = (uint8_t)(music_on() && sc_eng.clock.bpm_x100
+                                        ? (sc_eng.clock.tick + c * 3u + SC_PPQN / 4u) / (SC_PPQN / 2u) & 1u : 0u);
+            if (b == mega_br[c]) continue;
+            const sc_art_rect was = stage_box(c, stage_frame(c));
+            mega_br[c] = b;
+            mega_place();
+            stage_pending(sc_art_on_screen(sc_art_join(was, stage_box(c, stage_frame(c))), sc_art_cam_view(&ui.stage_cam)));
+        }
+    {   /* Player1's HOME frames: a change, its box again (old and new) */
+        static uint32_t seen;
+        sc_bob_tick(&ui.home_bob, now);
+        const uint32_t f = mega_p1_frame();
+        if (f != seen) {
+            const sc_art_rect was = seen ? stage_box(SC_ART_PLAYER1, seen) : stage_box(SC_ART_PLAYER1, f);
+            stage_pending(sc_art_on_screen(sc_art_join(was, stage_box(SC_ART_PLAYER1, f)), sc_art_cam_view(&ui.stage_cam)));
+            seen = f;
+        }
+    }
+    if (ui.mega == 1u) {
+        const uint32_t t = now - ui.mega_t;
+        static uint16_t landed;              /* (each piece's lock: the stack shaken a moment) */
+        if (t < 50u) landed = 0;
+        for (uint32_t i = 0; i < MEGA_PARTS; i++)
+            if (t >= i * MEGA_STEP_MS + MEGA_FLY_MS && !(landed >> i & 1u)) landed |= (uint16_t)(1u << i), mega_shake = 4;   /* (4 frames)*/
+        if (t >= MEGA_IN_MS + MEGA_FADE_MS) {
+            ui.mega = 2, ui.mega_bar0 = mega_bar(), ui.mega_n = 0, ui.baton = MEGA_NONE;
+            ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};
+        }
+        return;                              /* (its frames: DUB VISION's, dv_turn) */
+    }
+    mega_sync();
+}
 static uint32_t dv_fade(uint32_t e, uint32_t dt, uint32_t tau)   /* e x (1 - dt / tau), floored */
 {
     return dt >= tau ? 0u : (uint32_t)((uint64_t)e * (tau - dt) / tau);
@@ -3400,16 +3791,86 @@ static int dv_thrown(void)
     return ec->push || ec->held || rv->thrown || sc_ramp_gain(&ec->send) > ec->send_set + 4096
            || sc_ramp_gain(&rv->send) > rv->send_set + 4096;
 }
+static int mega_open(void);
+static int home_on(void);
+static int dv_home_here(void);
+#define DV_KICK_HOLD_MS 3000u            /* a kick: DUB VISION on, full, this long (user: 3 s) */
+#define DV_KICK_MS 300u                  /* ...then its fade (its tau) */
+#define DV_MEGA_KICK 24u                 /* FOREST SOUND wide: a kick's level (of 32: the stack kept behind it) */
+static void dv_kick(int mel)             /* a trick, a combo or a melodica note (mel): DUB VISION up (HOME unlocked, FOREST SOUND) */
+{
+    if (ui.mega || dv_home_here()) dv.e_kick = DV_FULL, dv.kick_t = plat_ms() | 1u, dv.kick_mel |= (uint8_t)!!mel;
+}
+static int dv_home_here(void)            /* HOME's DUB VISION: FOREST SOUND unlocked (the bonus), the clearing up */
+{
+    return sc_ok && !ui.page && !ui.map && home_on() && ui.home_up && !smk.on && !intro_on() && mega_open();
+}
+#define HOME_DV_ZOOM 256u                /* HOME's DUB VISION: Player1 as ever (Q8, 256: no zoom; user: 1.75x too far), as FOREST
+                                          * SOUND's camera; the clearing to black, the bars dark (ui.bars_dark), the picture
+                                          * over all of it (sc_dv_mix) */
+#define HOME_DV_CX 120
+#define HOME_DV_GAIN 340u                /* HOME: the picture's brightness (Q8: 1.33x, user: more intense) */
+#define HOME_DV_LIFT 384u                /* ...the music's level fed it (Q8: 1.5x) */
+#define HOME_DV_DOWN 4u                  /* HOME: its fade out, a frame's step (of 32: ~0.25 s) */
+static int home_standing(void)           /* HOME: Player1 on its feet (standing's loop, the melodica up or played) */
+{
+    const uint32_t p = ui.home_pos % SC_HOME_SEQ_LEN;
+    return (p >= SC_HOME_STANDING && p < SC_HOME_SITDOWN) || p >= SC_HOME_RAISE;
+}
+static int home_dv_hold(void)            /* HOME: DUB VISION wanted or up: Player1 kept standing (sat again after it) */
+{
+    if (dv.kick_mel && !dv.a && !dv.kick_t) dv.kick_mel = 0;   /* (the melodica's over, faded: sat again) */
+    return dv_home_here() && dv.kick_mel && (dv.a || dv.kick_t);
+}
+static void home_dv_post(uint16_t *dst, sc_art_rect r)   /* HOME: the picture over the clearing (its stage rows only) */
+{
+    const int32_t y0 = r.y0 > SC_ART_TOP ? r.y0 : SC_ART_TOP, y1e = SC_ART_TOP + (int32_t)SC_HOME_BG_H;
+    const int32_t y1 = r.y1 < y1e ? r.y1 : y1e;
+    if (y0 >= y1) return;
+    sc_dv_mix_rows(&dvis, dst + (y0 - r.y0) * (r.x1 - r.x0), r.x0, y0, r.x1, y1, dv.a, SC_ART_TOP, (int32_t)SC_HOME_BG_H);   /* (all
+                                              * its rows: the stage's 168 left the last 40 a texel row smeared down) */
+}
+static void header(uint32_t now);
+static void home_dv_look(uint32_t now)   /* FOREST SOUND's zoomed look on HOME, dv.a's share of it (0: HOME as ever) */
+{
+    const uint32_t t = (uint32_t)sc_art_ease((int32_t)(dv.a * 256u / 32u));   /* (0..256, eased) */
+    const uint8_t bars = (uint8_t)(dv.a / 2u);
+    sc_home_bg_post = dv.a ? home_dv_post : 0;
+    sc_home_bg_skip = dv.a >= 32u;
+    sc_home_zoom = (uint16_t)(256u + (HOME_DV_ZOOM - 256u) * t / 256u);
+    {
+        const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[ui.home_pos % SC_HOME_SEQ_LEN]];
+        const int32_t own = sc_home_x(a, ui.home_dx) + a->w / 2;
+        sc_home_zoom_cx = (int16_t)(dv.a ? own + (HOME_DV_CX - own) * (int32_t)t / 256 : -1);
+    }
+    if (home_bars_dark != bars) { home_bars_dark = bars; header(now); ui.tips_dirty = 1; }   /* (the footer dark with it) */
+}
+static sc_art_rect home_wrap;            /* HOME: a whole repaint's top, owed after the rest (home_dv_whole) */
+static void home_dv_whole(void)          /* HOME whole, for DUB VISION's frame: on down from a repaint part way, its top after */
+{
+    const sc_art_rect w = {0, SC_ART_TOP, 240, SC_ART_TOP + (int32_t)SC_HOME_BG_H}, q = ui.home_pend;
+    if (q.y0 < q.y1 && q.y0 > w.y0 && q.y0 < w.y1) {
+        const sc_art_rect top = {0, w.y0, 240, q.y0};
+        home_wrap = home_wrap.y0 < home_wrap.y1 ? sc_art_join(home_wrap, top) : top;
+        ui.home_pend = (sc_art_rect){0, q.y0, 240, w.y1 > q.y1 ? w.y1 : q.y1};
+    } else ui.home_pend = w;
+}
+static void dv_off(void)
+{
+    if (home_bars_dark) home_bars_dark = 0, ui.redraw = 1, ui.tips_dirty = 1;
+    sc_home_bg_skip = 0, sc_home_zoom = 256, sc_home_zoom_cx = -1;
+    if (dv.on) dv.on = 0, dv.a = 0, sc_art_bg_post = 0, sc_home_bg_post = 0, dv.e_echo = dv.e_verb = dv.e_kick = dv.kick_t = 0, dv.kick_mel = 0;
+    sc_art_bg_skip = 0, sc_art_nudge_x16 = sc_art_nudge_y16 = 0, megaf.cone = 0;   /* (FOREST SOUND's: off with it) */
+}
 static void dv_turn(uint32_t now)        /* stage_turn's: a frame due, the stage painted whole */
 {
-    const int here = sc_ok && ui.page && ui.arp == ARP_DUB && !smk.on;
+    const int home = dv_home_here();         /* (HOME: FOREST SOUND unlocked, the bonus: VERSION's, behind Player1) */
+    const int here = home || (sc_ok && ui.page && ui.arp == ARP_DUB && !smk.on);   /* (FOREST SOUND too: its backdrop, whole) */
     const sc_echo *ec = &sc_eng.echo;
     const sc_reverb *rv = &sc_eng.reverb;
-    if (!here) {
-        if (dv.on) dv.on = 0, dv.a = 0, sc_art_bg_post = 0, dv.e_echo = dv.e_verb = 0;
-        return;
-    }
-    if (!dv.on || dvis_owner != 1u) { dv.on = 1, dv.at = now, dv.seed = (uint8_t)ui.arp_npc; sc_dv_init(&dvis, dv.seed); dvis_owner = 1; }
+    if (!here) { dv_off(); return; }
+    if (!dv.on || dvis_owner != 1u) { dv.on = 1, dv.at = now, dv.seed = (uint8_t)(home ? 3u : ui.arp_npc);
+                                          sc_dv_init(&dvis, dv.seed); dvis_owner = 1; }   /* (the hue sweep: all colours, user) */
     if (ms_since(now, dv.at) < DV_FRAME_MS) return;
     {
         const uint32_t dt = ms_since(now, dv.at);
@@ -3425,9 +3886,51 @@ static void dv_turn(uint32_t now)        /* stage_turn's: a frame due, the stage
             dv.e_echo = ec->asleep ? dv.e_echo / 2u : dv_fade(dv.e_echo, dt, tau_e > 8000u ? 8000u : tau_e);
             dv.e_verb = rv->idle >= rv->idle_n ? dv.e_verb / 2u : dv_fade(dv.e_verb, dt, tau_r);
         }
-        want = (dv.e_echo > dv.e_verb ? dv.e_echo : dv.e_verb) * 32u / DV_FULL;
-        dv.a = (uint8_t)(want > dv.a ? (dv.a + 8u < want ? dv.a + 8u : want) : want);
-        if (!dv.a && !sc_art_bg_post) return;  /* (off, and the venue already repainted clean) */
+        if (dv.kick_t && ms_since(now, dv.kick_t) < DV_KICK_HOLD_MS) dv.e_kick = DV_FULL;
+        else dv.kick_t = 0, dv.e_kick = dv_fade(dv.e_kick, dt, DV_KICK_MS);
+        if (ui.mega) {                       /* (zoomed: over black, bars dark; wide: a kick's, the stack behind it) */
+            const uint32_t k = dv.e_kick * DV_MEGA_KICK / DV_FULL;
+            want = ui.bars_dark * 2u > k ? ui.bars_dark * 2u : k;
+        } else {
+            uint32_t e = dv.e_echo > dv.e_verb ? dv.e_echo : dv.e_verb;
+            if (dv.e_kick > e) e = dv.e_kick;
+            want = e * 32u / DV_FULL;
+        }
+        {
+            const uint8_t was = dv.a;
+            if (home && dv.kick_mel && !home_standing()) {   /* (a trick's, a combo's, a throw's: sat, at the FM-1) */  /* HOME: Player1 up first (home_dv_hold: stood up), then the fade in; the
+                                              * kick's 3 s from there */
+                want = 0;
+                if (dv.kick_t) dv.kick_t = now | 1u, dv.e_kick = DV_FULL;
+            }
+            dv.a = (uint8_t)(ui.mega ? want : want > dv.a ? (dv.a + 8u < want ? dv.a + 8u : want)
+                             : home && dv.a > want + HOME_DV_DOWN ? dv.a - HOME_DV_DOWN : want);   /* (HOME: faded out, then sat) */
+            if (ui.mega == 2u && !dv.a && !was) {   /* (FOREST SOUND wide: the stage still, nothing to repaint but the
+                                              * crew's own boxes and the cones; DUB VISION hidden, held: the time theirs) */
+                sc_art_bg_post = mega_post;
+                if (mega_latch(now)) mega_cone_paint();
+                return;
+            }
+        }
+        if (home) {                          /* HOME's: its scene whole again, in its own bands (home_turn's) */
+            if (!dv.a && !sc_home_bg_post) return;   /* (off, and the clearing already repainted clean) */
+            {                                /* (HOME's harder, user: a kick drives it as a throw would, the level lifted) */
+                const uint32_t ee = dv.e_kick > dv.e_echo ? dv.e_kick : dv.e_echo, ev = dv.e_kick * 3u / 4u > dv.e_verb ? dv.e_kick * 3u / 4u : dv.e_verb;
+                in.echo = (uint16_t)(ee >> 8), in.verb = (uint16_t)(ev >> 8);
+                lv = sc_meter_rms(&sc_eng.bus.post) * 256u * HOME_DV_LIFT / 6000u / 256u;
+                in.level = (uint16_t)(lv > 256u ? 256u : lv);
+                if (ee > DV_FULL / 16u && ms_since(now, dv.ring_at) >= (dv.e_kick ? head / 2u + 1u : head))
+                    dv.ring_at = now, in.ring = (uint8_t)(ee * 255u / DV_FULL);
+            }
+            if (sc_eng.cauto.beat != dv.beat) dv.beat = sc_eng.cauto.beat, in.beat = 1;
+            dvis.gain = HOME_DV_GAIN;
+            sc_dv_step(&dvis, &in);
+            dv.frames++;
+            home_dv_look(now);
+            home_dv_whole();
+            return;
+        }
+        if (!dv.a && !sc_art_bg_post && !ui.mega) return;  /* (off, and the venue already repainted clean) */
         in.echo = (uint16_t)(dv.e_echo >> 8), in.verb = (uint16_t)(dv.e_verb >> 8);
         lv = sc_meter_rms(&sc_eng.bus.post) * 256u / 6000u;
         in.level = (uint16_t)(lv > 256u ? 256u : lv);
@@ -3435,7 +3938,8 @@ static void dv_turn(uint32_t now)        /* stage_turn's: a frame due, the stage
         if (sc_eng.cauto.beat != dv.beat) dv.beat = sc_eng.cauto.beat, in.beat = 1;
         sc_dv_step(&dvis, &in);
         dv.frames++;
-        sc_art_bg_post = dv.a ? dv_post : 0;  /* (0: this last paint the venue alone again) */
+        sc_art_bg_post = ui.mega ? mega_post : dv.a ? dv_post : 0;  /* (0: this last paint the venue alone again) */
+        if (ui.mega) mega_latch(now);        /* (FOREST SOUND's frame latched with it) */
         ui.stage_pend = (sc_art_rect){0, SC_ART_MTR1, 240, STAGE_HUD_Y};
     }
 }
@@ -3444,7 +3948,7 @@ static void dv_turn(uint32_t now)        /* stage_turn's: a frame due, the stage
  * field there, the slam thrown into it). An effect fired (efx_fire) becomes one of these: its path in the world, through
  * the camera each frame. A frame each EN_MS: the field stepped, the light's box (and the last one) repainted, a band a
  * pass. CC 46 >= 64: the old code-drawn effects instead (an A / B) */
-#define EN_MS 40u
+#define EN_MS 33u
 typedef struct { uint8_t on, type, scr; int16_t x0, y0, x1, y1, px, py; uint32_t t0, dur; } en_fx;
 static en_fx enx[SC_EN_MAX];
 static struct {
@@ -3520,9 +4024,12 @@ static void en_turn(uint32_t now)        /* stage_turn's: a frame due, the light
         return;
     }
     if (en.pend.y0 < en.pend.y1) {          /* the last frame's repaint: a band now */
-        sc_art_rect r = sc_art_band(en.pend, en.pend.y0);
-        en.pend.y0 = r.y1;
-        if (scene_clip(&r)) { stage_paint(r); overlays_into(r); cv_blit((uint32_t)r.x0, (uint32_t)r.y0); }
+        const uint32_t t0 = plat_ms();       /* (bands on, BAND_MS a pass) */
+        do {
+            sc_art_rect r = sc_art_band(en.pend, en.pend.y0);
+            en.pend.y0 = r.y1;
+            if (scene_clip(&r)) { stage_paint(r); overlays_into(r); cv_blit((uint32_t)r.x0, (uint32_t)r.y0); }
+        } while (en.pend.y0 < en.pend.y1 && plat_ms() - t0 < BAND_MS);
         return;                              /* (the next frame once it is all drawn) */
     }
     if (ms_since(now, en.at) < EN_MS) return;
@@ -3565,6 +4072,7 @@ static void en_turn(uint32_t now)        /* stage_turn's: a frame due, the light
         }
     }
 }
+static void mega_turn(uint32_t now);
 static void stage_turn(uint32_t now)
 {
     uint32_t i, from, k, groove, want;
@@ -3584,10 +4092,13 @@ static void stage_turn(uint32_t now)
     ui.stage_groove = (uint8_t)groove;
     const int side_b = cl->side && cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;   /* only the NPC dubbing moves */
     if (ui.stage_pend.y0 < ui.stage_pend.y1) {
-        stage_band();
-        return;
+        const uint32_t t0 = plat_ms();       /* (bands on, BAND_MS a pass) */
+        do stage_band(); while (ui.stage_pend.y0 < ui.stage_pend.y1 && plat_ms() - t0 < BAND_MS);
+        if (ui.stage_pend.y0 < ui.stage_pend.y1) return;   /* (all of it drawn: the pass's turn on, a cone's owed
+                                              * repaint no pass lost) */
     }
     dv_turn(now);                            /* (DUB VISION's frame: the stage whole, the steps below joined into it) */
+    mega_turn(now);                          /* (FOREST SOUND's: its backdrop and stack, its turns) */
     en_turn(now);                            /* (ENERGY FX's frame: its light's box, joined in) */
     cone_turn(now);                          /* (after a pending band: its own repaints whole, at once) */
     if (stage_swap_turn(now))                /* the NPC swap's fade: its step */
@@ -3642,7 +4153,8 @@ static void stage_turn(uint32_t now)
     {
         const uint32_t b = ui.battler % SC_CLASH_CREW;
         const int npc_live = ui.arp == ARP_DUB ? npc_dub() : cl->side && (cl->state == SC_CLASH_PLAYING || cl->state == SC_CLASH_RELOAD);
-        const int mel = npc_mel_due() || ui.cast[b].clip >= SC_ART_IDLE[b] + NPC_MEL_UP;
+        const int mel = npc_mel_due() || (ui.cast[b].clip >= SC_ART_IDLE[b] + NPC_MEL_UP && (!ui.mega || mega_npc_turn()));   /* (FOREST
+                                              * SOUND: lowered out of its turn, no zoom) */
         if (mel && (ui.npc_atk || ui.npc_combo == 1u))
             npc_mel_wins++;                  /* the melodica first: a trick or a combo triggered while it plays, dropped */
         if (!npc_live || mel)                /* outside the NPC's dub (side B's round, ARP's), or its melodica up: no attack owed */
@@ -3660,7 +4172,10 @@ static void stage_turn(uint32_t now)
         const int p1_combo = ui.stage_p1 || (ui.stage_combo && ui.stage_tier > 1u) || ui.atk_tier > 1u;
         const int npc_combo = ui.npc_combo || ui.npc_atk == 2u || (!ui.arp && npc_hit_live());
         const int npc_single = ui.cast[b].clip == SC_ART_IDLE[b] + 1u;   /* (its ATTACK1 playing) */
+        const int p1_mel = ui.mega == 2u && ui.baton == MEGA_P1 && mega_p1_frame() >= SC_ART_FRAMES + SC_HOME_PLAYING;   /* (FOREST
+                                              * SOUND: Player1's melodica up, zoomed on as an NPC's is) */
         const int32_t who = ui.stage_combo && ui.stage_tier == 1u && (ui.stage_combo == 1u || ui.cam_trick.on) ? (int32_t)SC_ART_PLAYER1
+                          : p1_mel ? (int32_t)SC_ART_PLAYER1
                           : (ui.npc_atk == 1u && !ui.npc_combo) || (npc_single && ui.cam_trick.on) || mel ? (int32_t)b : -1;   /* (its
                                               melodica: zoomed on as a trick, up to lowered) */
         const uint32_t rule = sc_art_cam_rule(&ui.cam_trick, who, p1_combo || npc_combo, now);
@@ -3671,7 +4186,7 @@ static void stage_turn(uint32_t now)
                             : ui.spot_t ? SC_ART_HOLD_SPOT : rule;
         const uint32_t side_cam = stage_side_cam();   /* (wide, either side) */
         want = sc_art_cam_want(m, side_cam, hold);
-        if (bars_turn(want, hold >= SC_ART_HOLD_BODY && !m->fade, now))   /* a zoom: the bars to black first (a trick's: at
+        if (bars_turn(want, hold >= SC_ART_HOLD_BODY && !m->fade && !ui.mega, now))   /* a zoom: the bars to black first (a trick's: at
                                                                           * once); wide again: back, after the cooldown */
             return;
         k = sc_art_cam_tick(&ui.stage_cam, side_cam, cl->wins[0], hold, now);
@@ -3771,6 +4286,16 @@ static void stage_turn(uint32_t now)
             ui.stage_p1 = ui.stage_combo = 0;   /* (the knock-out it was for, or the camera back, next) */
         else if (ui.npc_combo == 2u)
             ui.npc_combo = 0;                /* (its ATTACK2 played: the camera back on it) */
+    } else if (i < SC_ART_PLAYER1 && ui.cast[i].clip == SC_ART_IDLE[i] && sc_eng.clock.bpm_x100) {
+        /* an NPC's idle on the song's own grid (the clock's ticks, not a timer's steps): each frame on its tick */
+        const uint32_t L = SC_ART_LOOP_BEATS * SC_PPQN, n = c->frame_count, t = sc_eng.clock.tick % L, p = t * n / L;
+        const uint32_t tick_ms = 6000000u / (sc_eng.clock.bpm_x100 * SC_PPQN) + 1u, nb = ((p + 1u) * L + n - 1u) / n;
+        const int moved = p != ui.cast[i].pos;
+        ui.cast[i].pos = (uint8_t)p;
+        ui.cast[i].due = now + (nb - t) * tick_ms;
+        if (moved)
+            stage_pending(sc_art_on_screen(sc_art_join(stage_box(i, from), stage_box(i, stage_frame(i))), sc_art_cam_view(m)));
+        return;
     } else {
         ui.cast[i].pos = (uint8_t)((ui.cast[i].pos + 1u) % c->frame_count);
         if (i == SC_ART_PLAYER1) {           /* footwork: a phase a step, at home in the wide shot only */
@@ -3859,7 +4384,8 @@ static sc_art_rect pop_r(uint32_t i)
     if (ui.page) r.y0 += POP_VS_DY, r.y1 += POP_VS_DY;
     return r;
 }
-static int pop_scene(void) { return ui.page ? ui.stage_up : ui.home_up; }   /* the scene it goes over is up: the stage's or HOME's */
+static int pop_scene(void) { return ui.page ? ui.stage_up : ui.home_up && !(ui.tips_vis && tips_big()); }   /* the scene it goes over is up: the stage's or
+                                              * HOME's (not under the grown tutorial: held off it) */
 static void pop_bg(sc_art_rect r)        /* the scene under it: the canvas starts as what the screen shows */
 {
     if (ui.page) {
@@ -4314,7 +4840,8 @@ static void setup_go(void)               /* PLAY: the NPCs drawn, the setup to t
     }
     ui.npc_in = mask;                        /* (they battle in the stage's order: the Speaker, the Selector, the MC) */
     ui.lineup = 1;                           /* (only they on the stage, till the next setup) */
-    e.d1 = SC_CLASH_SETUP, e.d2 = sc_clash_setup_arg(ui.setup_crew, ui.setup_songs);
+    e.d1 = SC_CLASH_SETUP, e.d2 = (uint8_t)(sc_clash_setup_arg(ui.setup_crew, ui.setup_songs) | (ui.militant ? SC_CLASH_SETUP_MILITANT : 0u));   /* (MILITANT: 32-bar
+                                              * volleys, a song each) */
     clash_send(e);
     clash_post(SC_HUD_START);
     ui.setup_up = 0;
@@ -4337,6 +4864,7 @@ static int setup_button(uint32_t k, uint32_t now)   /* 1: the card's key (taken,
             return 1;
         }
         ui.militant = (uint8_t)(k == B_OCTUP);
+        if (ui.militant && map_host && !militant_told) note_militant();   /* (its rules, the first time a boot) */
     } else {
         uint8_t *p = ui.setup_row == SETUP_FORMAT ? &ui.setup_crew : &ui.setup_songs;
         const int n = (int)*p + (k == B_OCTUP ? 1 : -1);
@@ -4351,6 +4879,7 @@ static int setup_button(uint32_t k, uint32_t now)   /* 1: the card's key (taken,
     setup_val(ui.setup_row, v);
     app_say(SETUP_ROW[ui.setup_row], v);
     setup_show();
+    if (note.up) note_paint();               /* (MILITANT's rules: over the card) */
     return 1;
 }
 static void setup_turn(const sc_clash *cl)   /* each pass: the card off once a clash runs (MIDI's START too), or off the page */
@@ -4389,6 +4918,7 @@ static void final_begin(const sc_clash *cl, uint32_t now)   /* the clash over: w
                                               * its sound system on the map from now on */
         hi_record(ui.match_score[0]);
         if (ui.camp) pb_camp_played(ui.camp);
+        if (unl_owed) unl_t = now | 1u;      /* (its unlocks: the map, once the winner's been seen) */
     }
     if (ui.page && ui.stage_up) {
         pop_clear(POP_BAN | POP_HITS | POP_SCORE);   /* (the last trick's popup off the card) */
@@ -4601,7 +5131,7 @@ static void count_turn(uint32_t now)     /* each pass: the count as the engine h
     cv_blit((uint32_t)COUNT_R.x0, (uint32_t)COUNT_R.y0);
 }
 static const struct { uint8_t stage; void (*draw)(const sc_art_rect *band); } OVERLAY[] = {
-    {0, efx_band}, {0, pop_band}, {1, fumble_band}, {1, vs_band}, {1, final_band}, {1, cont_band}, {1, setup_band}, {1, count_band}};
+    {0, efx_band}, {0, pop_band}, {1, fumble_band}, {1, vs_band}, {1, final_band}, {1, cont_band}, {1, setup_band}, {1, count_band}, {0, note_band}};
 static void overlays_into(sc_art_rect band)
 {
     for (uint32_t i = 0; i < sizeof OVERLAY / sizeof OVERLAY[0]; i++)
@@ -4745,7 +5275,8 @@ static int npc_dub(void)                 /* an NPC's tricks played: side B's rou
                                           * the music plays (none: it stands on its key frame, waiting; a trick under way
                                           * cut short, its knobs back) */
 {
-    return npc_on() || (sc_ok && ui.arp == ARP_DUB && ui.stage_up && !smk.on && !ui.spot_t && music_on());
+    return npc_on() || (sc_ok && ui.arp == ARP_DUB && ui.stage_up && !smk.on && !ui.spot_t && music_on()
+                        && (!ui.mega || mega_npc_turn()));   /* (FOREST SOUND: its turn's NPC only) */
 }
 /* DUB SATTA (satta.h), main loop: the ear on in ARP's dub (DUB VERSION or DUB SATTA) with BT / USB the source, else no
  * work at all (nor in the render); frozen by the BT pause (music_on: at once, as ARP's NPC) and SEL's pull-up (the
@@ -4756,6 +5287,33 @@ static int npc_dub(void)                 /* an NPC's tricks played: side B's rou
 #define SAT_NOTES 6u
 static struct { uint32_t step, rng, ph_at, next; uint8_t ph_on; sc_satta_phrase ph; uint8_t note[SAT_NOTES]; uint32_t off[SAT_NOTES]; uint32_t sig, hdr_at;     uint32_t shift;                      /* the beat lock's shift (ticks) the phrase plays on */
 } satn;
+static uint32_t mega_bar(void)           /* the bar now, on DUB SATTA's bar lines (its phrases') */
+{
+    const uint32_t tick = sc_eng.clock.tick;
+    return (tick >= satn.shift ? tick - satn.shift : 0u) / (SC_PPQN * 4u);
+}
+static void mega_sync(void)              /* FOREST SOUND's turn as the bars stand now (whoever asks first: none stale):
+                                          * TUBBY-BOT, ARK-201, PROF-SCI, Player1, MEGA_TURN_BARS each from the first
+                                          * bar line; no music, Player1's */
+{
+    if (ui.mega != 2u) return;
+    const uint32_t b = mega_bar();
+    if (b != ui.mega_bar0) ui.mega_bar0 = b, ui.mega_n++;
+    const uint8_t want = !music_on() ? (uint8_t)MEGA_P1 : !ui.mega_n ? (uint8_t)MEGA_NONE
+                       : (uint8_t)((ui.mega_n - 1u) / MEGA_TURN_BARS % 4u);
+    if (want == ui.baton) return;
+    ui.baton = want, MEGA_COUNT(mega_turns);
+    if (want < SC_CLASH_CREW) ui.battler = want;   /* (its tricks, its phrases' style) */
+    hdr_owed = 1;
+    if (want == MEGA_P1) app_say("DUB-1", "YOUR TURN");
+    else if (want < SC_CLASH_CREW) app_say(NPC_NAME[want], "STEPPING UP");
+}
+static int mega_npc_turn(void) { mega_sync(); return ui.mega == 2u && ui.baton < SC_CLASH_CREW; }
+static uint32_t mega_bars_left(void)     /* the turn's bars still to come, this one's included */
+{
+    mega_sync();
+    return ui.mega_n ? MEGA_TURN_BARS - (ui.mega_n - 1u) % MEGA_TURN_BARS : 0u;
+}
 static uint32_t satta_npc_notes;             /* the NPC's melodica notes played (the host checks) */
 static void satta_offs(uint32_t tick, int all)
 {
@@ -4776,6 +5334,7 @@ static int npc_mel_clash(void) { return ui.page && !ui.arp && !ui.map && npc_on(
 #define NPC_GATE_MS 3000u                /* side B: the NPC's melodica first, this long after its last note */
 static int p1_gated(uint32_t now)
 {
+    if (ui.mega) return ui.baton != MEGA_P1;   /* FOREST SOUND: Player1's keys its turn's only */
     if (!npc_mel_clash()) { ui.npc_note_t = 0; return 0; }
     return ui.npc_note_t && now - ui.npc_note_t < NPC_GATE_MS;
 }
@@ -4872,15 +5431,18 @@ static void satta_turn(void)
     satn.step = st;
     if (!satn.rng) satn.rng = plat_ms() | 1u;
     {
-        const uint8_t style = (uint8_t)((ui.arp ? ui.arp_npc : ui.battler) % SC_SATTA_NSTYLE);
+        const uint8_t style = (uint8_t)((ui.arp && !ui.mega ? ui.arp_npc : ui.battler) % SC_SATTA_NSTYLE);
         if (satn.ph_on && st - satn.ph_at >= satn.ph.bars * 16u) satn.ph_on = 0, npc_phrase_end();   /* (played out: a breath till the next) */
         if (!satn.ph_on && st % 16u == 0u) {     /* a bar line: DUB SATTA's call starts; DUB VERSION's spot now and then */
             const uint32_t r = (satn.rng = satn.rng * 1664525u + 1013904223u) >> 24;
             static const uint8_t SKANK_PCT[SC_SATTA_NSTYLE] = {70, 50, 40};   /* (a skank's share: TUBBY-BOT's most) */
-            if (ui.satta ? (int32_t)(st - satn.next) >= 0 : r < (npc_mel_clash() && ui.militant ? 77u : 43u)) {   /* (DUB SATTA: a call, then
+            if (ui.satta ? (int32_t)(st - satn.next) >= 0 : (npc_mel_force || r < (ui.mega ? 192u : npc_mel_clash() && ui.militant ? 77u : 43u))) {   /* (DUB SATTA: a call, then
                                               * the player's answer as long; MILITANT's NPC: more often) */
                 const uint8_t kind = (r * 100u >> 8) % 100u < SKANK_PCT[style] ? SC_SATTA_PH_SKANK : SC_SATTA_PH_SOLO;
+                npc_mel_force = 0;
                 satn.ph_on = (uint8_t)sc_satta_compose(&sat, style, kind, &satn.rng, &satn.ph);
+                if (ui.mega && satn.ph_on && satn.ph.bars > mega_bars_left()) satn.ph_on = 0;   /* (FOREST SOUND: one that
+                                              * would run past its turn not begun: the next one's space left clear) */
                 satn.ph_at = st;
                 satn.next = st + 32u * satn.ph.bars;
             }
@@ -4899,6 +5461,7 @@ static void satta_turn(void)
                                       : h.flags & SC_SATTA_F_LEGATO ? h.len16 * (SC_PPQN / 4u) + 1u  /* slurred: into the next */
                                       : h.len16 * (SC_PPQN / 4u) - 1u);
                 satta_npc_notes++;
+                if (ui.mega && !mega_npc_turn()) MEGA_COUNT(mega_overlap);
                 if (npc_mel_clash()) npc_mel_note(plat_ms());
             }
     }
@@ -4907,6 +5470,8 @@ static void satta_key(int32_t note, int on)   /* the player's key in DUB SATTA, 
                                               * judged against the held key (CLASH's and HOME's: into the grind) */
 {
     const int dub = ui.satta && ui.arp == ARP_DUB, grind = grind_live() && sat.on;
+    if (on && ui.mega && ui.baton != MEGA_P1) MEGA_COUNT(mega_overlap);   /* (FOREST SOUND: a key out of Player1's turn) */
+    if (on) dv_kick(1);                       /* (a melodica note: HOME's, FOREST SOUND's DUB VISION) */
     const int counter = npc_mel_clash() && sat.on && !p1_gated(plat_ms());   /* side B, the NPC not playing: a counter */
     uint8_t gr;
     if ((!dub && !grind && !counter) || note < 0 || note > 127) return;
@@ -4980,7 +5545,8 @@ static void clash_judge(uint32_t now)    /* CLASH: a new pair of rounds scores f
         if (cl->wins[0] < wins_seen || cl->state == SC_CLASH_IDLE) ui.npc_ko = 0;   /* a new clash: the crew back */
         else if (cl->wins[0] > wins_seen) {
             ui.npc_ko |= (uint8_t)(1u << (ui.battler % SC_CLASH_CREW));   /* (still its NPC) */
-            pb_npc_beaten(ui.battler % SC_CLASH_CREW);   /* ...its preset unlocked in the bank (written now) */
+            npc_lost(ui.battler % SC_CLASH_CREW);   /* ...its preset unlocked in the bank (written now); the crew's last:
+                                              * FOREST SOUND owed */
         }
         wins_seen = cl->wins[0];
         ui.stage_cam.want_ko = ui.npc_ko;
@@ -5065,6 +5631,7 @@ static void gest_turn(uint32_t now)      /* each pass: MIDI's CCs read, a hit sh
     was = 1;
     if (sc_gest_take(&sc_gest_st, &h) || sc_gest_take(&npc_gest, &h)) {
         pop_show(&h, now);
+        dv_kick(0);                          /* (a trick, a combo: HOME's, FOREST SOUND's DUB VISION) */
         callout_post(sc_gest_callout(h.move), h.move >= SC_GM_SINGLES);   /* a combo's line every time (forced) */
     }
     fumble_turn(now);
@@ -5092,7 +5659,10 @@ static void home_band_n(uint32_t px)     /* the next band of what is pending, at
     const int32_t w = r.x1 - r.x0, n = w > 0 && (int32_t)px / w > 0 ? (int32_t)px / w : 1;
     if (r.y1 > r.y0 + n) r.y1 = r.y0 + n;
     ui.home_pend.y0 = r.y1;
-    if (r.y1 >= ui.home_pend.y1) ui.home_whole = 1;
+    if (r.y1 >= ui.home_pend.y1) {
+        ui.home_whole = 1;
+        if (home_wrap.y0 < home_wrap.y1) ui.home_pend = home_wrap, home_wrap = (sc_art_rect){0, 0, 0, 0};   /* (its top, owed) */
+    }
     if (!scene_clip(&r)) return;             /* (the header's and the footer's rows: theirs, owed) */
     cv_begin((uint32_t)(r.x1 - r.x0), (uint32_t)(r.y1 - r.y0), C_BLACK);
     sc_home_draw_d(&home_mem, cv_px, r, ui.home_pos, SC_ART_PAL, ui.home_dx);
@@ -5100,11 +5670,18 @@ static void home_band_n(uint32_t px)     /* the next band of what is pending, at
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void home_band(void) { home_band_n(SC_ART_REDRAW_PX); }   /* (the whole scene: a band a pass) */
-static void home_whole(void) { while (ui.home_pend.y0 < ui.home_pend.y1) home_band_n(HOME_WHOLE_PX); }
+static void home_whole(void)             /* (BAND_MS of it now, the rest home_turn's next passes) */
+{
+    const sc_art_rect q = ui.home_pend;
+    const uint32_t t0 = plat_ms(), big = (uint32_t)((q.x1 - q.x0) * (q.y1 - q.y0)) > ATOMIC_PX;
+    while (ui.home_pend.y0 < ui.home_pend.y1 && (!big || plat_ms() - t0 < BAND_MS)) home_band_n(HOME_WHOLE_PX);
+}
 static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its dirty box, the first band now */
 {
     const int32_t dx = sc_home_walk_dx(pos, 0u);
-    ui.home_pend = sc_art_join(sc_home_box_d(ui.home_pos, ui.home_dx), sc_home_box_d(pos, dx));
+    const sc_art_rect box = sc_art_join(sc_home_box_d(ui.home_pos, ui.home_dx), sc_home_box_d(pos, dx));
+    ui.home_pend = ui.home_pend.y0 < ui.home_pend.y1 ? sc_art_join(ui.home_pend, box) : box;   /* (a whole scene pending:
+                                              * joined to it, not over it) */
     ui.home_pos = (uint8_t)(pos % SC_HOME_SEQ_LEN), ui.home_dx = (int16_t)dx, ui.home_step_t = now;
     ui.home_due = now + SC_HOME_FRAME_MS;
     home_whole();
@@ -5115,10 +5692,17 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or Player
 {
     if (!home_on() || !ui.home_up)
         return;
-    if (ui.home_pend.y0 < ui.home_pend.y1)
-        home_band();
-    else {                                   /* the tempo: the engine clock's (the audio's under BPM SYNC FOLLOW / AUTO) */
-        const int aud = music_on(), tch = ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS;
+    if (dv_home_here() || dv.on) dv_turn(now);   /* DUB VISION's frame (FOREST SOUND unlocked), due: the scene whole,
+                                              * rolled on from a repaint part way (home_dv_whole: Player1's keys'
+                                              * repaints never hold its frames back) */
+    if (ui.home_pend.y0 < ui.home_pend.y1) {
+        const uint32_t t0 = plat_ms();       /* (bands on, BAND_MS a pass) */
+        do home_band(); while (ui.home_pend.y0 < ui.home_pend.y1 && plat_ms() - t0 < BAND_MS);
+    }
+    if (ui.home_pend.y0 >= ui.home_pend.y1 || dv.a) {   /* (DUB VISION's frames whole, back to back: Player1's steps on
+                                              * all the same, joined into them: it stands, it plays) */
+                                               /* the tempo: the engine clock's (the audio's under BPM SYNC FOLLOW / AUTO) */
+        const int aud = music_on() && !home_dv_hold(), tch = ui.touch_t && now - ui.touch_t < HOME_TOUCH_MS;   /* (DUB VISION: stood, as in silence) */
         const int kys = ui.keys || (ui.keys_t && now - ui.keys_t < HOME_KEYS_MS);   /* the keys played: the melodica */
         const uint32_t loop = sc_home_loop_at(ui.home_pos, sc_eng.clock.tick, aud, tch || kys);
         sc_bob_tick(&ui.home_bob, now);
@@ -5760,17 +6344,21 @@ static void intro_frame(uint32_t now)
  * its stock preset on the knobs, dubbing the BT music with its tricks as in side B's volley (npc_turn) but freeform:
  * no rounds, no bar limit, no score. The knobs stay the player's (a tweak is the NPC's setting till ARP is left; SAVE
  * keeps it in a player's slot). ARP again: the select; HOME: HOME; SEQ: CLASH (each through the smoke-out) */
-#define ARP_ROSTER SC_CLASH_CREW               /* the roster: every NPC (a new one: its art, preset, tricks, venue) */
+#define ARP_ROSTER (SC_CLASH_CREW + 1u)        /* the roster: every NPC (a new one: its art, preset, tricks, venue),
+                                              * then FOREST SOUND (MEGA_CARD: Player1's face; the whole crew beaten) */
 #define ARP_CAR_Y 40                         /* the carousel's rows (screen), below the header */
 #define ARP_CAR_H 120
 #define ARP_FOOT_Y (ARP_CAR_Y + ARP_CAR_H)   /* ...then the name and the keys */
 #define ARP_CARD 92                          /* the front card's side (px); the others smaller with their depth */
 #define ARP_FACE_W 50                        /* the art's px across a card's face */
+#define ARP_TREE_X 150                       /* FOREST SOUND's card: HOME's clearing from here, ARP_TREE_W square (a redwood) */
+#define ARP_TREE_Y 30
+#define ARP_TREE_W 90
 #define ARP_RX 78                            /* the carousel's radius (px) */
 #define ARP_SPIN_MS 33u
 #define ARP_BLINK_MS 450u
 #define ARP_SIL RGB(58, 52, 84)              /* a locked NPC's silhouette */
-static const int8_t ARP_FACE[ARP_ROSTER][2] = {{19, -23}, {19, -23}, {19, -19}};   /* each face's centre from its idle
+static const int8_t ARP_FACE[ARP_ROSTER][2] = {{19, -23}, {19, -23}, {19, -19}, {0, -30}};   /* each face's centre from its idle
                                               * frame 0's centre, art px (a new NPC: its own) */
 static uint16_t arp_dim(uint16_t c, uint32_t lvl)   /* a UI colour (RGB) dimmed: the art's dim, its bytes the other way */
 {
@@ -5778,9 +6366,11 @@ static uint16_t arp_dim(uint16_t c, uint32_t lvl)   /* a UI colour (RGB) dimmed:
     c = sc_art_dim1(c, lvl);
     return (uint16_t)(c >> 8 | c << 8);
 }
-static int arp_open(uint32_t n) { return pb_unlock >> (n % ARP_ROSTER) & 1u; }
-static int arp_any(void) { return (pb_unlock & ((1u << ARP_ROSTER) - 1u)) != 0; }
-static void arp_said(void) { app_say(ui.satta ? "DUB VERSION" : "ARP", ui.arp == ARP_DUB ? NPC_NAME[ui.arp_npc % SC_ART_CHARS] : "SELECT NPC"); }
+static int mega_open(void) { return (pb_unlock & 7u) == 7u; }   /* FOREST SOUND: the whole crew beaten (CHILL or MILITANT) */
+static int arp_open(uint32_t n) { return n % ARP_ROSTER == MEGA_CARD ? mega_open() : pb_unlock >> (n % ARP_ROSTER) & 1u; }
+static int arp_any(void) { return (pb_unlock & ((1u << SC_CLASH_CREW) - 1u)) != 0; }
+static const char *arp_name(uint32_t n) { return n % ARP_ROSTER == MEGA_CARD ? "FOREST SOUND" : NPC_NAME[n % SC_ART_CHARS]; }
+static void arp_said(void) { app_say(ui.satta || ui.mega ? "DUB VERSION" : "ARP", ui.mega ? "FOREST SOUND" : ui.arp == ARP_DUB ? NPC_NAME[ui.arp_npc % SC_ART_CHARS] : "PICK SELECTOR"); }
 static int32_t arp_sin(int32_t a)            /* a: 1024 a turn; Q14 (Bhaskara's) */
 {
     int32_t sg = 1, x;
@@ -5811,8 +6401,23 @@ static void arp_card(int32_t cx, int32_t cy, int32_t side, uint32_t n, uint32_t 
         pal[x] = sc_art_dim1(open ? SC_ART_PAL[x] : (uint16_t)(ARP_SIL >> 8 | ARP_SIL << 8), lvl);
     cv_rect(x0, y0, side, side, edge);
     cv_rect(x0 + 2, y0 + 2, in, in, arp_dim(open ? RGB(26, 22, 40) : RGB(8, 6, 12), lvl));
-    if (!sc_art_slot_px || in <= 0) return;
-    {
+    if (in <= 0) return;
+    if (n == MEGA_CARD) {                    /* FOREST SOUND's: a photo of a redwood (HOME's clearing, its right-hand trunk
+                                              * in the light: no art of its own); locked, in the dark */
+        if (home_mem.img_ok != 1u)
+            home_mem.img_ok = sc_art_unpack(home_mem.img, sizeof home_mem.img, &SC_HOME_PACK[0]) ? 1u : 0u;
+        if (home_mem.img_ok != 1u) return;
+        for (x = 0; x < 16; x++) pal[x] = sc_art_dim1(SC_ART_PAL[x], open ? lvl : lvl / 4u);
+        for (y = 0; y < in; y++) {
+            const int32_t sy = y0 + 2 + y, v = ARP_TREE_Y + y * ARP_TREE_W / in;
+            if (sy < 0 || sy >= ARP_CAR_H) continue;
+            uint16_t *d = cv_px + sy * 240;
+            for (x = 0; x < in; x++) {
+                const int32_t sx = x0 + 2 + x, u = ARP_TREE_X + x * ARP_TREE_W / in;
+                if (sx >= 0 && sx < 240) d[sx] = pal[sc_art_px(home_mem.img + v * (SC_ART_W / 2), (uint32_t)u)];
+            }
+        }
+    } else if (sc_art_slot_px) {
         const uint8_t *px = sc_art_slot_px + SC_ART_SLOT[n] + a.off;
         const sc_art_lay l = sc_art_lay_of(f);   /* (its backpack under it) */
         for (y = 0; y < in; y++) {
@@ -5861,11 +6466,13 @@ static void arp_foot(uint32_t now)       /* the name under the front card, its s
     const uint32_t n = ui.arp_cur % ARP_ROSTER;
     const int open = arp_open(n), on = (now / ARP_BLINK_MS & 1u) == 0;
     cv_begin(240, 240 - ARP_FOOT_Y, C_BLACK);
-    text_fx_at(TX_CENTRE, 120, 2, &FONT_L, open ? NPC_NAME[n] : "? ? ?", open ? RASTA_GOLD : C_GRAY, C_BLACK, RASTA_RED, POP_TX);
+    text_fx_at(TX_CENTRE, 120, 2, n == MEGA_CARD && open ? &FONT_B : &FONT_L, open ? arp_name(n) : "? ? ?", open ? RASTA_GOLD : C_GRAY, C_BLACK, RASTA_RED, POP_TX);
     if (open && on) text_fx_at(TX_CENTRE, 120, 34, &FONT_B, "PRESS PLAY", C_WHITE, C_BLACK, RASTA_RED, POP_TX);
     else if (!open) text_fx_at(TX_CENTRE, 120, 34, &FONT_B, "LOCKED", RASTA_RED, C_BLACK, C_BLACK, POP_TX);
-    cv_text(120 - text_w(&FONT_XS, open ? "SELECT TURN  PLAY DUB  ARP EXIT" : "BEAT IT IN CLASH TO UNLOCK") / 2, 60, &FONT_XS,
-            open ? "SELECT TURN  PLAY DUB  ARP EXIT" : "BEAT IT IN CLASH TO UNLOCK", C_GRAY);
+    {
+        const char *k = open ? "SELECT TURN  PLAY DUB  ARP EXIT" : n == MEGA_CARD ? "BEAT THE WHOLE CREW TO UNLOCK" : "BEAT IT IN CLASH TO UNLOCK";
+        cv_text(120 - text_w(&FONT_XS, k) / 2, 60, &FONT_XS, k, C_GRAY);
+    }
     cv_blit(0, ARP_FOOT_Y);
 }
 static void arp_draw(uint32_t now)       /* the select, whole (the header drawn) */
@@ -5893,12 +6500,12 @@ static void arp_step(int32_t d)          /* the carousel turned d NPCs (SELECT, 
 {
     const int32_t n = (int32_t)ARP_ROSTER;
     ui.arp_cur = (uint8_t)((((int32_t)ui.arp_cur + d) % n + n) % n);
-    app_say(arp_open(ui.arp_cur) ? NPC_NAME[ui.arp_cur % SC_ART_CHARS] : "? ? ?", arp_open(ui.arp_cur) ? "PLAY: DUB" : "LOCKED");
+    app_say(arp_open(ui.arp_cur) ? arp_name(ui.arp_cur) : "? ? ?", arp_open(ui.arp_cur) ? "PLAY: DUB" : "LOCKED");
 }
 static void arp_choose(void)             /* PLAY: the NPC at the front, to its venue (locked: said) */
 {
-    if (!arp_open(ui.arp_cur)) { app_say("LOCKED", "BEAT IT IN CLASH"); return; }
-    ui.arp_npc = ui.arp_cur;
+    if (!arp_open(ui.arp_cur)) { app_say("LOCKED", ui.arp_cur == MEGA_CARD ? "BEAT THE WHOLE CREW" : "BEAT IT IN CLASH"); return; }
+    ui.arp_npc = (uint8_t)(ui.arp_cur % SC_CLASH_CREW);
     page_go(PAGE_DUB, PG_ARP);
 }
 
@@ -6105,6 +6712,7 @@ static void map_rows(int32_t y0, int32_t y1)   /* screen rows y0..y1 of the map,
                 map_spr_px(id, x, py + sp->dy, fl, y0, h);
             }
         }
+        { const sc_art_rect b = {0, y0, 240, y0 + h}; note_band(&b); }   /* (a popup over it) */
         cv_blit(0, (uint32_t)y0);
     }
 }
@@ -6144,6 +6752,106 @@ static void map_choose(void)             /* PLAY: the node's (walking: not yet) 
     if (ui.map_at == MAP_HOME) { page_go(PAGE_HOME, PG_HOME); return; }
     ui.camp = ui.map_at;                     /* (camp n: NPC n - 1, its venue and its setup) */
     page_go(PAGE_CLASH, PG_TOGGLE);
+}
+static const sc_art_rect NOTE_R = {14, 40, 226, 196};
+#define NOTE_TRIP_MS 4500u                   /* a defeat's match over: the winner's card this long, then to the map */
+static void note_band(const sc_art_rect *band)   /* the popup: its share of a scene's band (0: whole, now) */
+{
+    if (!note.up) return;
+    const int32_t w = NOTE_R.x1 - NOTE_R.x0, h = NOTE_R.y1 - NOTE_R.y0;
+    if (band) {
+        if (!pop_part(NOTE_R, band)) return;
+    } else return;
+    pop_rect(0, 0, w, h, note.kind == 2u ? RASTA_RED : RASTA_GOLD);
+    pop_rect(2, 2, w - 4, h - 4, RGB(14, 10, 26));
+    pop_text_at(TX_CENTRE, w / 2, 6, &FONT_B, note.title, RASTA_GOLD, RASTA_RED);
+    for (uint32_t i = 0; i < NOTE_LN && note.ln[i][0]; i++) {
+        const felucca_font_t *f = text_w(&FONT_B, note.ln[i]) <= w - 12 ? &FONT_B : &FONT_XS;
+        pop_text_at(TX_CENTRE, w / 2, 30 + (int32_t)i * 17, f, note.ln[i], C_WHITE, C_BLACK);
+    }
+    pop_text_at(TX_CENTRE, w / 2, h - 15, &FONT_XS, "PLAY: OK", C_GRAY, C_BLACK);
+}
+static void note_paint(void)             /* the popup's rect again, in the scene's own bands (it, or what was under it) */
+{
+    if (ui.map) map_rows(NOTE_R.y0, NOTE_R.y1);
+    else if (ui.page && ui.stage && ui.stage_up) stage_pending(NOTE_R);
+    else if (!ui.page && home_on() && ui.home_up) {
+        ui.home_pend = ui.home_pend.y0 < ui.home_pend.y1 ? sc_art_join(ui.home_pend, NOTE_R) : NOTE_R;
+        home_whole();
+    } else ui.redraw = 1;
+}
+static void note_open(uint8_t kind, const char *title)
+{
+    memset(&note, 0, sizeof note);
+    note.kind = kind;
+    text_cat(note.title, title);
+}
+static void note_line(uint32_t i, const char *a, const char *b)
+{
+    if (i >= NOTE_LN) return;
+    note.ln[i][0] = 0;
+    text_cat(note.ln[i], a);
+    if (b) text_cat(note.ln[i], b);
+}
+static void note_show(void)
+{
+    char t[sizeof note.title + NOTE_LN * (sizeof note.ln[0] + 2u)] = "";   /* (all of it: the title, each line) */
+    note.up = 1;
+    note_paint();
+    text_cat(t, note.title);
+    for (uint32_t i = 0; i < NOTE_LN && note.ln[i][0]; i++) { text_cat(t, ". "); text_cat(t, note.ln[i]); }
+    if (ann_on()) ann_say(t, 0, ANN_NOW);
+    app_say(note.title, note.ln[0]);
+}
+static void note_unlock(void)            /* the unlocks owed: their popup */
+{
+    const char *n = NPC_NAME[unl_npc % SC_ART_CHARS];
+    uint32_t i = 0;
+    note_open(1, "UNLOCKED!");
+    if (unl_owed & UNL_PRESET) note_line(i++, n, " PRESET"), note_line(i++, n, " ON DUB VERSION");
+    if (unl_owed & UNL_CAMP) note_line(i++, NPC_NAME[(unl_npc + 1u) % SC_ART_CHARS], " CAMP OPEN");
+    if (unl_owed & UNL_2V1) note_line(i++, "2 V 1 MATCHES", 0);
+    if (unl_owed & UNL_3V1) note_line(i++, "3 V 1 MATCHES", 0);
+    if (unl_owed & UNL_MILITANT) note_line(i++, "MILITANT LEVEL", 0);
+    if (unl_owed & UNL_FOREST) note_line(i++, "FOREST SOUND AND", 0), note_line(i++, "DUB VISION ON HOME", 0);
+    unl_owed = 0, unl_t = 0;
+    note_show();
+}
+static void note_militant(void)          /* MILITANT's rules: short */
+{
+    militant_told = 1;
+    note_open(2, "MILITANT");
+    note_line(0, "THE NPCS PLAY TOUGHER.", 0);
+    note_line(1, "LIT KEYS GRIND YOUR", 0);
+    note_line(2, "MULTIPLIER UP: A TRICK", 0);
+    note_line(3, "CASHES IT IN.", 0);
+    note_line(4, "NO TRICK IN 3 SECONDS:", 0);
+    note_line(5, "FUMBLE! THE CHAIN DROPS.", 0);
+    note_show();
+}
+static int note_button(uint32_t k)       /* 1: taken (the popup's own) */
+{
+    if (k != B_PLAY && k != B_HOME) return 1;   /* (the rest wait: nothing behind it runs) */
+    note.up = 0;
+    note_paint();
+    if (ui.mega_due && note.kind == 1u && !unl_owed) {   /* the crew's last: FOREST SOUND's assembly now */
+        ui.mega_due = 0;
+        ui.arp_cur = MEGA_CARD;
+        page_go(PAGE_DUB, PG_ARP);
+    }
+    if (note.kind == 2u) setup_show();       /* (the card under it again) */
+    return 1;
+}
+static void note_turn(uint32_t now)      /* each pass: a defeat's unlocks, to the map and its popup */
+{
+    const sc_clash *cl = &sc_eng.clash;
+    if (!unl_owed || note.up || smk.on || ui.pb || intro_on()) return;
+    if (ui.map || (!ui.page && home_on() && ui.home_up)) { note_unlock(); return; }
+    if (unl_t && ui.page && !ui.arp && (cl->state == SC_CLASH_IDLE || cl->state == SC_CLASH_DONE)
+        && now - unl_t >= NOTE_TRIP_MS) {
+        unl_t = 0;
+        page_go(PAGE_MAP, PG_MAP);           /* (the smoke-out back to the map: its popup there) */
+    }
 }
 static void map_turn(uint32_t now)       /* each pass on the map: Player1's walk, the sound systems on the beat */
 {
@@ -6714,6 +7422,20 @@ static void pb_say_slot(const char *a, uint32_t s)   /* "05 NAME" after a */
     if (pb_npc(s) && !pb_open(s) && a != PB_LOCKED) text_cat(t, " LOCKED");   /* (not "LOCKED 30 X LOCKED") */
     app_say(a, t);
 }
+static void npc_lost(uint32_t n)         /* NPC n lost a round (CHILL or MILITANT): unlocked; the whole crew's last one: FOREST
+                                          * SOUND's assembly owed (mega_turn: once the match is over, its card gone) */
+{
+    const uint32_t before = pb_unlock & 7u;
+    pb_npc_beaten(n);
+    if (before != 7u && (pb_unlock & 7u) == 7u) ui.mega_due = 1;
+    if (map_host && before != (pb_unlock & 7u)) {   /* new: its popup owed (on the map, once the match is over) */
+        const uint32_t k = npc_beaten_n();
+        unl_npc = (uint8_t)(n % SC_CLASH_CREW);
+        unl_owed |= (uint8_t)(UNL_PRESET
+                              | (k == 2u ? UNL_2V1 : 0u) | (k >= SC_CLASH_CREW ? UNL_3V1 | UNL_MILITANT | UNL_FOREST : 0u));
+        if (n + 2u <= SC_CLASH_CREW) unl_owed |= UNL_CAMP;   /* (camp n + 2: open now, NPC n beaten) */
+    }
+}
 static void pb_npc_beaten(uint32_t n)    /* NPC n lost a round: its preset unlocked (in RAM now: the map, ARP); its backdrop
                                           * CLASH's between clashes from now on (set.clash_bg). Both owed, written at a quiet
                                           * moment (pb_frame: the smoke-out's swap, or the music stopped): a flash write
@@ -6983,8 +7705,11 @@ static void pb_draw(void)                /* the bank: 8 slots round the cursor, 
  * (held on its first frame; or sat, the music already on), no round on: a footer slides up over the scene's bottom
  * rows (the clash page's HUD band, the scene dimmed under it as there). It reads the context, never the player: its
  * stage only goes forward, CONNECT (pair a phone as a speaker) until the BT link is up, MUSIC (a playlist, then play)
- * until the stream is heard, then DUB (a trick for each top-row button, a few combos, the arena). One page at a time,
- * typed on; OCT+ the stage's next page (round), OCT- closes it (slid down). The rest of the panel plays on under it.
+ * until the stream is heard: the compact footer, a line typed on, OCT+ the stage's next page (round), OCT- closes it
+ * (slid down). Then DUB: the footer grown up to the header's foot at once (TIPS_PB: a scene or a mode a page, in the
+ * header's value font, FONT_B; drawn in two bands, only as the gate flips or the page turns, the scene under it still
+ * and HOME's popups held off it); OCT+ next, OCT- back, past either end closed. The tricks are the smoke-outs' to
+ * teach (smk_tip), not repeated here. The rest of the panel plays on under it.
  * Leaving HOME (SEQ, a round, the preset bank) closes it at once. Main loop only; flash for the lines. */
 #define TIPS_TYPE_MS 30u
 #define TIPS_SLIDE_MS 250u
@@ -7002,7 +7727,8 @@ static const tips_page TIPS_P1[] = {
     {"2  CUE UP THE MUSIC", "CONNECTED! OPEN A MUSIC APP"}, {"2  CUE UP THE MUSIC", "MAKE A PLAYLIST TO DUB OUT"},
     {"2  CUE UP THE MUSIC", "READY? HIT PLAY ON IT"},
 };
-static const tips_page TIPS_P2[] = {   /* every single, then the combos, the banks jumbled: a hop each page */
+static const tips_page TIPS_P2[] = {   /* the smoke-outs' tips (smk_tip_paint): every single, then the combos, the banks
+                                          * jumbled; the last (SEQ's) left out there */
     {"ENV  DROP-OUT", "K1 KILLS THE SUB, THEN BACK IN"},     {"LFO  SIREN STAB", "TAP LFO ON THE BEAT"},
     {"EDIT SENDS  ECHO THROW", "K1 UP FAST, THEN DOWN"},     {"SEL  PULL-UP", "HOLD SEL: REWIND THE TUNE"},
     {"FX PHASER  PHASER SWEEP", "TURN K3 DEPTH UP"},         {"ENV  SLAM BACK", "K2 KILL, THEN BACK ON THE 1"},
@@ -7016,12 +7742,36 @@ static const tips_page TIPS_P2[] = {   /* every single, then the combos, the ban
     {"COMBO  BLACK ARK SWELL", "SPLASH, KILL, SLAM, THROW"}, {"COMBO  VERSION ARCH", "TUBBY, SLOW: 12 S OR MORE"},
     {"SEQ  THE DUB ARENA", "READY? CLASH THE CREW"},
 };
+#define TIPS_LINES 7
+typedef struct { const char *title, *ln[TIPS_LINES]; } tips_bpage;
+static const tips_bpage TIPS_PB[] = {   /* DUB: the story first (TIPS_STORY_N pages: FOREST SOUND, the old crew,
+                                          * DUB-1, the quest), then HOW TO PLAY if the player asks (OCT+ on the story's
+                                          * last; HOME there: playing). A point a string, '|' its line breaks, '^' a
+                                          * centred name (lime: FOREST SOUND's), '*' round a name in a line (the
+                                          * header's PULL-UP's red shadow); 7 lines a page at most; no trick recipes (the smoke-outs') */
+    {"WELCOME TO DUB CLASH", {"LONG AGO, ONE GREAT|SOUND SYSTEM PLAYED|IN THE REDWOODS:", "^FOREST SOUND", "A STORM CUT THE POWER,|AND THE CREW SPLIT INTO|THREE SOUND SYSTEMS."}},
+    {"THE OLD CREW", {"EACH RUNS ITS OWN CAMP:", "*TUBBY-BOT*: HEAVY|DUBPLATES, BOOMING BASS.", "*ARK-201*: DEEP ECHO AND|SPARKLING TREBLE.", "*PROF-SCI*: BASS THAT|ROLLS LIKE THUNDER."}},
+    {"MEET DUB-1", {"YOU ARE *DUB-1*, LAST ROBOT|BUILT FOR FOREST SOUND.", "YOU HAVE A SPEAKER STACK|ON YOUR BACK, A MELODICA,|AND AN FM-1 DUB PREAMP|MIXER."}},
+    {"YOUR QUEST", {"OUT-DUB THE OLD CREW IN|SOUNDCLASHES: THE CROWD|CHEERS FOR THE BEST DUB.", "WIN THEM ALL BACK, AND|FOREST SOUND RISES AGAIN!", "OCT+: LEARN HOW TO PLAY.", "HOME: START DUBBING NOW."}},
+    {"HOW TO DUB", {"DUB IS REGGAE REMIXED|LIVE, AS IT PLAYS.", "DROP A PART OUT, THEN|BRING IT BACK IN.", "SEND SOUNDS INTO THE|ECHO, LEAVE SPACE, AND|CHANGE THINGS ON THE 1."}},
+    {"TRICKS AND CHAINS", {"FX, SEL, ENV AND LFO|GIVE THE KNOBS NEW JOBS.", "NAMED DUB MOVES ARE|TRICKS: THEY SCORE.", "DO THEM QUICKLY IN A ROW|TO RAISE YOUR MULTIPLIER.", "THE SMOKE TEACHES TRICKS."}},
+    {"THE MELODICA", {"PLAY THE LIT KEYS: A|GRIND THAT GROWS YOUR|MULTIPLIER.", "YOUR NEXT TRICK CASHES|IT IN AS POINTS.", "WRONG NOTES CUT IT|IN HALF."}},
+    {"THE MAP AND MATCHES", {"SEQ OPENS THE MAP. OCT+|AND OCT- WALK THE TRAIL.", "PLAY AT A CAMP: A MATCH|CARD DROPS. SEL PICKS A|LINE, OCT CHANGES IT,|PLAY STARTS.", "HOLD HOME TO QUIT."}},
+    {"A MATCH", {"SIDE A: YOU DUB.", "SIDE B: THEY DUB. EACH TIME|THEY PLAY MELODICA, YOURS|LOCKS FOR 3 SECONDS. PLAY|YOURS IN THEIR GAPS TO|TAKE POINTS.", "MOST POINTS WINS."}},
+    {"WINNING", {"EACH WIN OPENS THE NEXT|CAMP, AND THAT CREW CAN|DUB WITH YOU ON ARP.", "WIN ALL 3 FOR MILITANT:|TOUGHER, AND NOTES WITH|NO TRICK IN 3 SECONDS|LOSE YOUR CHAIN."}},
+    {"SAVE AND SETTINGS", {"HOLD SAVE TO KEEP YOUR|SETTINGS. TAP: PRESETS.", "TIPS OFF: GLO 4 TIMES,|FIRST KNOB, HOLD SAVE.", "HAVE FUN DUBBING!"}},
+};
+#define TIPS_STORY_N 4u
+#define TIPS_LIME RGB(150, 255, 40)            /* FOREST SOUND's name on the story's first page (ENERGY FX's lime) */
+#define TIPS_PB_N (sizeof TIPS_PB / sizeof TIPS_PB[0])
 static const struct { const tips_page *p; uint8_t n; } TIPS_ST[TIPS_STAGES] = {
     {TIPS_P0, sizeof TIPS_P0 / sizeof TIPS_P0[0]}, {TIPS_P1, sizeof TIPS_P1 / sizeof TIPS_P1[0]},
-    {TIPS_P2, sizeof TIPS_P2 / sizeof TIPS_P2[0]},
+    {0, (uint8_t)TIPS_PB_N},
 };
-_Static_assert(sizeof TIPS_P2 / sizeof TIPS_P2[0] <= 99u, "the footer's count is two digits");
-static const tips_page *tips_cur(void) { return &TIPS_ST[ui.tips_stage].p[ui.tips_pg]; }
+_Static_assert(TIPS_PB_N <= 99u, "the footer's count is two digits");
+static const tips_page *tips_cur(void) { return &TIPS_ST[ui.tips_stage].p[ui.tips_pg]; }   /* (compact stages only) */
+static int tips_big(void) { return ui.tips_stage == TIPS_DUB; }   /* the gate passed: grown to the header (HOME only) */
+static uint32_t tips_hmax(void) { return tips_big() ? 240u - hdr_h() : (uint32_t)TIPS_H; }
 static void hint_off(void) { if (!set.tips_off) app_say("BOOT TIPS", "OFF IN GLOBAL"); }
 static void tips_show(uint32_t pg, uint32_t now)   /* the stage's page pg up: typed on from now; to a screen reader, whole */
 {
@@ -7029,7 +7779,7 @@ static void tips_show(uint32_t pg, uint32_t now)   /* the stage's page pg up: ty
     ui.tips_at = now;
     ui.tips_chars = 0;
     ui.tips_dirty = 1;
-    if (ann_on()) ann_say(tips_cur()->txt, 0, 0);
+    if (ann_on()) ann_say(tips_big() ? TIPS_PB[ui.tips_pg % TIPS_PB_N].title : tips_cur()->txt, 0, 0);
 }
 static uint32_t tips_sense(void)         /* the stage the context is at: the music heard, else a link, else none */
 {
@@ -7042,6 +7792,7 @@ static uint32_t tips_sense(void)         /* the stage the context is at: the mus
 static uint32_t tips_slid(uint32_t now)   /* the slide's rows by now: up while open, down after a close */
 {
     const uint32_t d = now - ui.tips_slide_at, k = d >= TIPS_SLIDE_MS ? (uint32_t)TIPS_H : d * (uint32_t)TIPS_H / TIPS_SLIDE_MS;
+    if (tips_big()) return ui.tips ? tips_hmax() : 0u;   /* (grown, closed: at once, the rows painted once) */
     return ui.tips ? k : (uint32_t)TIPS_H - k;
 }
 static void tips_slide(uint32_t now)     /* a slide from where the footer is now (half way: as far back) */
@@ -7059,14 +7810,95 @@ static void tips_close(void)             /* slid down (HOME on the screen), else
 static int tips_oct_fx(void) { return !ui.glo && (ui.fx == FX_ECHO || ui.fx == FX_REVERB); }   /* OCT's the FX's here */
 static int tips_button(uint32_t k)       /* the tutorial up, a button: 1 its own (OCT- / OCT+); 0 the button's own */
 {
+    if (k == B_HOME && tips_big()) { tips_close(); hint_off(); return 1; }   /* HOME: closed (its own press taken) */
     if (tips_oct_fx()) return 0;         /* (FX ECHO's PUSH / HOLD, REVERB's THROW: the lessons need them) */
+    if (tips_big()) {                        /* OCT+ next, OCT- back; past either end: closed */
+        if (k == B_OCTUP && ui.tips_pg + 1u < TIPS_PB_N) { tips_show(ui.tips_pg + 1u, plat_ms()); return 1; }
+        if (k == B_OCTDN && ui.tips_pg) { tips_show(ui.tips_pg - 1u, plat_ms()); return 1; }
+        if (k == B_OCTUP || k == B_OCTDN) { tips_close(); hint_off(); return 1; }
+        return 0;
+    }
     if (k == B_OCTDN) { tips_close(); hint_off(); return 1; }
     if (k == B_OCTUP) { tips_show((ui.tips_pg + 1u) % TIPS_ST[ui.tips_stage].n, plat_ms()); return 1; }
     return 0;
 }
 static int tips_round(void) { return sc_eng.clash.state != SC_CLASH_IDLE && sc_eng.clash.state != SC_CLASH_DONE; }
+#define TIPS_LN_X 20                     /* the grown pages' points: indented past their bullets, */
+#define TIPS_LN_Y 34                     /* from here, */
+#define TIPS_LN_DY 18                    /* a line's pitch, */
+#define TIPS_PT_DY 4                     /* and a gap after a point (each point its own) */
+#define TIPS_BAND 100                    /* the grown panel in bands this tall (the canvas: 144 rows at most) */
+static uint32_t tips_big_paints;         /* (the host checks: the grown panel's paints, each its two bands) */
+static void tips_paint_big(void)         /* the grown panel: the scene still and dimmed, the page's title, count, lines, keys */
+{
+    const tips_bpage *b = &TIPS_PB[ui.tips_pg % TIPS_PB_N];
+    const int32_t y0 = 240 - (int32_t)ui.tips_vis, h = ui.tips_vis;
+    const int fx = tips_oct_fx();
+    char n[8], m[4];
+    {                                        /* the count in its part: the story's, or HOW TO PLAY's */
+        const uint32_t st = ui.tips_pg < TIPS_STORY_N, at = st ? ui.tips_pg : ui.tips_pg - TIPS_STORY_N;
+        int_text((int32_t)at + 1, n); text_cat(n, "/");
+        int_text((int32_t)(st ? TIPS_STORY_N : TIPS_PB_N - TIPS_STORY_N), m); text_cat(n, m);
+    }
+    ui.tips_dirty = 0;
+    ui.tips_octfx = (uint8_t)fx;
+    tips_big_paints++;
+    for (int32_t by = 0; by < h; by += TIPS_BAND) {
+        const int32_t bh = h - by < TIPS_BAND ? h - by : TIPS_BAND;
+        cv_begin(240, (uint32_t)bh, C_BLACK);
+        home_bar_draw((sc_art_rect){0, y0 + by, 240, y0 + by + bh});
+        pox = 0, poy = -by;
+        pop_text_at(TX_LEFT, 8, 6, &FONT_B, b->title, RASTA_GOLD, RASTA_RED);
+        pop_text_at(TX_RIGHT, 232, 10, &FONT_XS, n, C_GRAY, C_BLACK);
+        {
+            int32_t y = TIPS_LN_Y;
+            for (uint32_t i = 0; i < TIPS_LINES && b->ln[i]; i++, y += TIPS_PT_DY) {   /* a point: a gold bullet on its
+                                              * first line, its next lines under its text (no bullet), a gap after */
+                const char *l = b->ln[i];
+                if (*l == '^') {                 /* a name: centred, no bullet, lime (FOREST SOUND's green), shadowed */
+                    pop_text_at(TX_CENTRE, 120, y, &FONT_B, l + 1, TIPS_LIME, RGB(30, 110, 0));
+                    y += TIPS_LN_DY;
+                    continue;
+                }
+                pop_rect(9, y + 5, 5, 5, C_BLACK), pop_rect(10, y + 6, 3, 3, RASTA_GOLD);
+                for (;;) {
+                    char t[32];
+                    uint32_t n = 0;
+                    while (l[n] && l[n] != '|' && n < sizeof t - 1u) t[n] = l[n], n++;
+                    t[n] = 0;
+                    {                    /* (its parts: a '*' name in the header's PULL-UP's red shadow) */
+                        int32_t x = TIPS_LN_X;
+                        uint32_t a = 0, name = 0;
+                        while (t[a]) {
+                            char p[32];
+                            uint32_t k = 0;
+                            while (t[a] && t[a] != '*') p[k++] = t[a++];
+                            p[k] = 0;
+                            if (k) x = pop_text_at(TX_LEFT, x, y, &FONT_B, p, C_WHITE, name ? RASTA_RED : C_BLACK);
+                            if (t[a] == '*') a++, name ^= 1u;
+                        }
+                    }
+                    if (l[n] != '|') break;
+                    l += n + 1u, y += TIPS_LN_DY;
+                }
+                y += TIPS_LN_DY;
+            }
+        }
+        pop_text_at(TX_CENTRE, 120, h - 16, &FONT_XS, fx ? "OCT IS FX ON THIS BANK   HOME CLOSE"
+                    : !ui.tips_pg ? "OCT+ NEXT   HOME CLOSE" : ui.tips_pg + 1u == TIPS_STORY_N ? "OCT+ HOW TO PLAY   HOME PLAY"
+                    : ui.tips_pg + 1u >= TIPS_PB_N ? "OCT- BACK   HOME CLOSE"
+                    : "OCT- BACK   OCT+ NEXT   HOME CLOSE", ui.tips_pg + 1u == TIPS_STORY_N ? RASTA_GOLD : C_GRAY, C_BLACK);
+        pox = poy = 0;
+        cv_blit(0, (uint32_t)(y0 + by));
+    }
+}
 static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene dimmed, the title and the count, the line, the keys */
 {
+    if (tips_big()) {
+        if (bars_hidden()) return;           /* (the smoke up: owed, painted after it) */
+        if (ui.tips_vis) tips_paint_big(); else ui.tips_dirty = 0;
+        return;
+    }
     char n[8], m[4], s[32];
     const tips_page *h = tips_cur();
     const int32_t y0 = 240 - ui.tips_vis;
@@ -7079,7 +7911,7 @@ static void tips_paint(uint32_t now)     /* the footer's rows shown: the scene d
     ui.tips_dirty = 0;
     if (!ui.tips_vis) return;
     cv_begin(240, ui.tips_vis, C_BLACK);
-    sc_home_draw_d(&home_mem, cv_px, (sc_art_rect){0, y0, 240, 240}, ui.home_pos, scene_dim_pal(), ui.home_dx);
+    home_bar_draw((sc_art_rect){0, y0, 240, 240});
     cv_text(8, 2, &FONT_XS, h->title, C_HI);
     int_text((int32_t)ui.tips_pg + 1, n); text_cat(n, "/"); int_text((int32_t)TIPS_ST[ui.tips_stage].n, m); text_cat(n, m);
     cv_text(232 - text_w(&FONT_XS, n), 2, &FONT_XS, n, C_GRAY);
@@ -7106,7 +7938,7 @@ static void tips_frame(uint32_t now)     /* each frame: opened once a boot when 
             ui.tips_vis = (uint8_t)v;
             ui.tips_dirty = 1;
         }
-        if (ui.home_up && (ui.tips_dirty || (ui.tips && ui.tips_chars < 31u && tips_cur()->txt[ui.tips_chars]
+        if (ui.home_up && (ui.tips_dirty || (ui.tips && !tips_big() && ui.tips_chars < 31u && tips_cur()->txt[ui.tips_chars]
                                               && (int32_t)(now - ui.tips_at) > 0
                                               && (now - ui.tips_at) / TIPS_TYPE_MS > ui.tips_chars)))
             tips_paint(now);
@@ -7122,17 +7954,29 @@ static void tips_frame(uint32_t now)     /* each frame: opened once a boot when 
     ui.tips_stage = (uint8_t)tips_sense();
     tips_slide(now);
     app_say("BOOT TIPS", "OCT+ NEXT");
-    tips_show(0, now + TIPS_SLIDE_MS);   /* (typed on once it is up) */
+    tips_show(0, tips_big() ? now : now + TIPS_SLIDE_MS);   /* (typed on once it is up) */
 }
 static int32_t tips_widest(void)         /* (the host's check: every line fits the footer; a title beside its count) */
 {
     int32_t w = 0, x;
     uint32_t s, i;
     for (s = 0; s < TIPS_STAGES; s++)
-        for (i = 0; i < TIPS_ST[s].n; i++) {
+        for (i = 0; TIPS_ST[s].p && i < TIPS_ST[s].n; i++) {
             if ((x = 8 + text_w(&FONT_XS, TIPS_ST[s].p[i].txt)) > w) w = x;
             if ((x = 8 + text_w(&FONT_XS, TIPS_ST[s].p[i].title) + 8 + text_w(&FONT_XS, "23/23")) > w) w = x;
         }
+    for (i = 0; i < TIPS_PB_N; i++) {        /* the grown pages: FONT_B as drawn (its outline and gaps) */
+        if ((x = 8 + text_fx_w(&FONT_B, TIPS_PB[i].title, POP_TX) + 8 + text_w(&FONT_XS, "23/23")) > w) w = x;
+        for (s = 0; s < TIPS_LINES && TIPS_PB[i].ln[s]; s++)
+            for (const char *l = TIPS_PB[i].ln[s]; *l; ) {   /* (each of a point's lines) */
+                char t[32];
+                uint32_t n = 0;
+                while (l[n] && l[n] != '|' && n < sizeof t - 1u) t[n] = l[n], n++;
+                t[n] = 0;
+                if ((x = TIPS_LN_X + text_fx_w(&FONT_B, t, POP_TX)) > w) w = x;
+                l += n + (l[n] == '|');
+            }
+    }
     return w;
 }
 
@@ -7149,11 +7993,13 @@ _Static_assert(SC_ART_SPEAKER == NPC_SPEAKER && SC_ART_SELECTOR == NPC_SELECTOR 
                "the NPCs: the stage's, the presets', the clash's crew");
 static void npc_fx_turn(const sc_clash *cl)   /* the knobs: side B's NPC preset from its turn on; side A's, the clash over: the player's saved */
 {
-    const uint8_t want = ui.arp == ARP_DUB ? (uint8_t)(1u + ui.arp_npc % SC_CLASH_CREW)   /* ARP: its NPC's, stock */
+    const uint8_t want = ui.arp == ARP_DUB ? (ui.mega ? (mega_npc_turn() ? (uint8_t)(1u + ui.baton) : 0u)   /* FOREST SOUND: the turn's
+                                             * NPC's; Player1's turn (or none): the player's */
+                                              : (uint8_t)(1u + ui.arp_npc % SC_CLASH_CREW))   /* ARP: its NPC's, stock */
                        : ui.arp == ARP_PICK ? (smk.on ? ui.npc_fx   /* its select: the NPC at the front auditioned (locked: the
                                              * player's), once the smoke has cleared (a switch under it redrew the
                                              * header and footer between its frames: a flicker) */
-                                              : arp_open(ui.arp_cur) ? (uint8_t)(1u + ui.arp_cur % SC_CLASH_CREW) : 0u)
+                                              : arp_open(ui.arp_cur) && ui.arp_cur < SC_CLASH_CREW ? (uint8_t)(1u + ui.arp_cur % SC_CLASH_CREW) : 0u)
                        : cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE && cl->side
                        ? (uint8_t)(1u + npc_battler(cl)) : 0u;
     static fx_rec_t p1;                  /* the player's knobs as side B found them (RAM; SAVE's record untouched) */
@@ -7351,6 +8197,8 @@ static void npc_turn(uint32_t now)
     if (!npc.next) npc.next = tick + SC_PPQN * 2u;   /* a couple of beats in, the first */
     if (!npc.t) {
         if ((int32_t)(tick - npc.next) < 0) return;
+        if (ui.mega && mega_bars_left() <= 1u) return;   /* (FOREST SOUND: none begun in its turn's last bar) */
+        if (ui.mega && !mega_npc_turn()) MEGA_COUNT(mega_overlap);
         {
             const uint8_t *pool = NPC_POOL[ui.battler % NPC_PRESETS];
             const uint32_t nb = pool[1];
@@ -7360,7 +8208,7 @@ static void npc_turn(uint32_t now)
                 if (npc_gest.uses[NPC_TRICK[c].move] < npc_gest.uses[NPC_TRICK[best].move]) best = c;
             }
             npc.t = &NPC_TRICK[best];
-            if (ui.arp)                      /* (ARP: no popups; a trick or a combo, its ATTACK1 alike: no Player1 to
+            if (ui.arp)                      /* (ARP, FOREST SOUND: no popups; a trick or a combo, its ATTACK1 alike: no Player1 to
                                               * throw at, no wide combo) */
                 ui.npc_atk = 1u;
         }
@@ -7788,6 +8636,7 @@ static void app_frame_body(void)
     MON_SEC(6, stage_turn(now));
     MON_SEC(7, arp_turn(now));
     map_turn(now);
+    note_turn(now);
     MON_SEC(8, efx_turn(now));
     MON_SEC(9, gest_turn(now));
     MON_SEC(10, home_turn(now));
@@ -7922,8 +8771,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "bt_rew_rel"))
         *got = (int)rx_hold_rel;
 #endif
-    else if (!strcmp(what, "hdr_dub_version"))   /* the header's centre: 1 "DUB VERSION", + 2 its line "SELECT NPC" */
-        *got = !strcmp(hdr_seen_lab, "DUB VERSION") + 2 * !strcmp(hdr_seen_val, "SELECT NPC");
+    else if (!strcmp(what, "hdr_dub_version"))   /* the header's centre: 1 "DUB VERSION", + 2 its line "PICK SELECTOR" */
+        *got = !strcmp(hdr_seen_lab, "DUB VERSION") + 2 * !strcmp(hdr_seen_val, "PICK SELECTOR");
     else if (!strcmp(what, "hdr_left_dub_version"))   /* the header's left: 1 "DUB" over "VERSION" (ARP's dub) */
         *got = !strcmp(hdr_seen_left, "DUB VERSION");
     else if (!strcmp(what, "hdr_dub_clash"))     /* ...1 "DUB CLASH" (the clash page's) */
@@ -8067,6 +8916,14 @@ int app_expect(const char *what, int *got)
         *got = set.usb_off;
     else if (!strcmp(what, "set_tips_off"))  /* BOOT TIPS as kept (1 off) */
         *got = set.tips_off;
+    else if (!strcmp(what, "tips_big"))      /* the tutorial grown (the DUB stage); tips_paints its paints; tips_line1 page n's first line */
+        *got = tips_big() && ui.tips_vis;
+    else if (!strcmp(what, "tips_paints"))
+        *got = (int)tips_big_paints;
+    else if (!strcmp(what, "tips_pages"))
+        *got = (int)TIPS_PB_N;
+    else if (!strcmp(what, "tips_widest"))   /* the widest line's right edge, px */
+        *got = (int)tips_widest();
     else if (!strcmp(what, "sc_tips_fit"))   /* the hints' lines all inside the footer (4 px spare): 1 */
         *got = tips_widest() <= 232;
     else if (!strcmp(what, "sc_glo"))        /* GLO's subpage on the main page (0: closed) */
@@ -8255,6 +9112,8 @@ int app_expect(const char *what, int *got)
         *got = (int)smk_bar_text;
     else if (!strcmp(what, "npc_zaps"))      /* the NPCs' ATTACK1 sparks fired */
         *got = (int)npc_zaps;
+    else if (!strcmp(what, "cone_kicks"))    /* the cones kicked on the beat (cone_ring: the venues', FOREST SOUND's) */
+        *got = cone_kicks;
     else if (!strcmp(what, "cone_flips"))    /* the backdrop's cones' flips (their vibration) */
         *got = (int)cone_flips;
     else if (!strcmp(what, "cone_on"))       /* the cones' lens now: 1 out, 2 in, 0 at rest */
@@ -8372,6 +9231,43 @@ int app_expect(const char *what, int *got)
         *got = (int)npc_fumble_rolls;
     else if (!strcmp(what, "militant"))
         *got = ui.militant;
+    else if (!strcmp(what, "mega"))          /* FOREST SOUND: 0 off, 1 assembling, 2 its turns */
+        *got = ui.mega;
+    else if (!strcmp(what, "mega_due"))
+        *got = ui.mega_due;
+    else if (!strcmp(what, "mega_open"))
+        *got = mega_open();
+    else if (!strcmp(what, "baton"))
+        *got = ui.baton;
+    else if (!strcmp(what, "mega_turns"))
+        *got = (int)mega_turns;
+    else if (!strcmp(what, "mega_overlap"))
+        *got = (int)mega_overlap;
+    else if (!strcmp(what, "mega_slid"))     /* FOREST SOUND's zoom: the turn's one slid in, the others faded (0..16) */
+        *got = mega_slid;
+    else if (!strcmp(what, "home_standing")) /* HOME: Player1 on its feet (DUB VISION waits for it) */
+        *got = (uint32_t)home_standing();
+    else if (!strcmp(what, "sc_clash_cfg_bars"))   /* a volley's bars (MILITANT 32, CHILL 16) */
+        *got = sc_eng.clash.cfg.round_ticks / SC_CLASH_BAR;
+    else if (!strcmp(what, "note_up"))       /* a popup: 1 up, + its kind x 2 (1 the unlocks, 2 MILITANT's rules) */
+        *got = note.up ? 1u | (uint32_t)note.kind << 1 : 0u;
+    else if (!strcmp(what, "unl_owed"))      /* the unlocks owed their popup (UNL_*) */
+        *got = unl_owed;
+    else if (!strcmp(what, "mega_kicks"))    /* FOREST SOUND: the woofers kicked on the beat (mega_latch) */
+        *got = mega_kicks;
+    else if (!strcmp(what, "mega_cut"))      /* FOREST SOUND's pieces cut from the venues */
+        *got = mega_cut_ok;
+    else if (!strcmp(what, "bg_tag"))        /* the backdrop buffer's: 1 HOME's, 2 BOOT's, 3 + a venue, 9 the map's */
+        *got = home_mem.img_ok;
+    else if (!strcmp(what, "dv_a"))          /* DUB VISION's blend 0..32 */
+        *got = dv.a;
+    else if (!strcmp(what, "p1_home_frame")) {   /* FOREST SOUND's Player1: 1 sat (FM-1), 2 the melodica, 0 neither */
+        const uint32_t f = ui.mega ? mega_p1_frame() - SC_ART_FRAMES : 0u;
+        *got = !ui.mega ? 0 : f >= SC_HOME_PLAYING ? 2 : f >= SC_HOME_SITTING && f < SC_HOME_SITTING + 4u ? 1 : 0;
+    } else if (!strcmp(what, "flip_rt"))       /* the characters mirrored at run time */
+        *got = sc_art_flip_rt;
+    else if (!strcmp(what, "mega_post"))     /* the stage's backdrop FOREST SOUND's (1), DUB VISION's (2), none */
+        *got = sc_art_bg_post == mega_post ? 1 : sc_art_bg_post == dv_post ? 2 : 0;
     else if (!strcmp(what, "fumble_up"))
         *got = ui.fumble_t != 0;
     else if (!strcmp(what, "fb_pts"))
@@ -8603,6 +9499,22 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     }
     if (!strcmp(cmd, "camp_played")) {       /* camp_played N: a whole match played at camp N (its sound system shown) */
         pb_camp_played((uint32_t)atoi(a));
+        return 1;
+    }
+    if (!strcmp(cmd, "mega_next")) {         /* mega_next: FOREST SOUND's turn passed on now (its bars skewed one turn) */
+        ui.mega_n = (uint16_t)(ui.mega_n + MEGA_TURN_BARS);
+        return 1;
+    }
+    if (!strcmp(cmd, "mega_skip")) {         /* mega_skip: FOREST SOUND's assembly over (its clock skewed past it) */
+        ui.mega_t -= MEGA_IN_MS + MEGA_FADE_MS;
+        return 1;
+    }
+    if (!strcmp(cmd, "npc_mel_next")) {      /* npc_mel_next: the NPC's next bar line starts a melodica phrase (no dice) */
+        npc_mel_force = 1;
+        return 1;
+    }
+    if (!strcmp(cmd, "npc_lost")) {          /* npc_lost N: NPC N lost a round in a clash (the crew's last: FOREST SOUND owed) */
+        npc_lost((uint32_t)atoi(a));
         return 1;
     }
     if (!strcmp(cmd, "npc_beaten")) {        /* npc_beaten N: NPC N beaten, as a knock-out (its unlock, CLASH's backdrop) */

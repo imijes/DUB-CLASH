@@ -28,6 +28,12 @@ _Static_assert(SC_ART_FRAMES <= 255u && SC_ART_HUD_Y <= 240u && SC_ART_REDRAW_PX
 typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
 // a pass over the background as drawn, before the cast goes on (0: none; app.c's DUB VISION), the band's px and rect
 static void (*sc_art_bg_post)(uint16_t *dst, sc_art_rect r);
+static void (*sc_home_bg_post)(uint16_t *dst, sc_art_rect r);   // HOME's: after its backdrop, under Player1 (0: none)
+static uint8_t sc_home_bg_skip;          // HOME: its backdrop not drawn (black: DUB VISION over all of it, sc_home_bg_post)
+static uint16_t sc_home_zoom = 256;      // HOME: Player1 drawn at this, Q8 (256 1:1), about its feet, slid by sc_home_zoom_cx
+static int16_t sc_home_zoom_cx = -1;     // ...its centre's x then (-1: its own)
+static uint8_t sc_art_bg_skip;          // 1: the backdrop not drawn (all of it covered after, by sc_art_bg_post: app.c FOREST SOUND zoomed)
+static int32_t sc_art_nudge_x16, sc_art_nudge_y16;   // the camera's drift, 16.16 world px (app.c FOREST SOUND zoomed; 0 else)
 static void (*sc_art_fg_post)(uint16_t *dst, sc_art_rect r);   // (over the cast, under the effect objects: the app's energy fx)
 
 static inline uint32_t sc_art_px(const uint8_t *row, uint32_t x) { return x & 1u ? row[x >> 1] & 15u : row[x >> 1] >> 4; }
@@ -180,6 +186,9 @@ static inline uint32_t sc_art_frame_of(uint32_t chr, uint32_t clip, uint32_t pos
  * stage, its pixels HOME's clip unpacked whole into Player1's slot (the first: HOME's offsets). sc_art_slot_px: the
  * buffer (0: nothing loaded, the cast not drawn) */
 static const uint8_t *sc_art_slot_px;
+static int16_t sc_art_cdx[SC_ART_CHARS];
+static int16_t sc_art_cdy[SC_ART_CHARS];      // ...px down from it
+static uint16_t sc_art_cs[SC_ART_CHARS];     // ...its size, Q8 (0 or 256: 1:1), about its feet (sc_art_feet: drawn by sampling)
 static inline int sc_art_from_home(uint32_t f) { return f >= SC_ART_FRAMES; }
 static inline uint32_t sc_art_home_step(uint32_t f) { return (f - SC_ART_FRAMES) % SC_HOME_SEQ_LEN; }
 static inline sc_art_frame sc_art_frame_at(uint32_t f)   // frame f's box in the world (its own, or HOME's moved)
@@ -188,7 +197,11 @@ static inline sc_art_frame sc_art_frame_at(uint32_t f)   // frame f's box in the
     if (!sc_art_from_home(f)) return SC_ART_FRAME[f % SC_ART_FRAMES];
     a = SC_HOME_FRAME[SC_HOME_SEQ[sc_art_home_step(f)]];
     a.x = (uint8_t)((int32_t)a.x + SC_ART_P1_HOME_DX), a.y = (uint8_t)((int32_t)a.y + SC_ART_P1_HOME_DY);
-    if (a.y + a.h > SC_ART_HUD_Y) a.h = (uint8_t)(SC_ART_HUD_Y - a.y);   /* (the stage's rows only, as its own frames) */
+    {   /* (the stage's rows only, as its own frames: where it is moved to, sc_art_cdy) */
+        const int32_t y = (int32_t)a.y + sc_art_cdy[SC_ART_PLAYER1];
+        if (y + a.h > (int32_t)SC_ART_HUD_Y && (!sc_art_cs[SC_ART_PLAYER1] || sc_art_cs[SC_ART_PLAYER1] == 256u))   /* (scaled:
+                                                 * the screen's bands clip it) */ a.h = (uint8_t)(y < (int32_t)SC_ART_HUD_Y ? (int32_t)SC_ART_HUD_Y - y : 0);
+    }
     return a;
 }
 static uint8_t sc_art_chr_tab[SC_ART_FRAMES + 1u];   // each frame's character, + 1 (0: not yet looked up); [FRAMES]: filled
@@ -214,10 +227,11 @@ static inline uint32_t sc_art_frame_chr(uint32_t f)   // whose frame f is (its c
 }
 static inline int32_t sc_art_axis2(uint32_t chr)   // a character's mirror axis, doubled: its idle's first frame's centre
 {
-    const sc_art_frame *a = &SC_ART_FRAME[SC_ART_SEQ[SC_ART_CLIP[SC_ART_IDLE[chr % SC_ART_CHARS]].seq]];
-    return 2 * (int32_t)a->x + (int32_t)a->w;
+    const sc_art_frame a = sc_art_frame_at(SC_ART_SEQ[SC_ART_CLIP[SC_ART_IDLE[chr % SC_ART_CHARS]].seq]);   // (Player1's: HOME's)
+    return 2 * (int32_t)a.x + (int32_t)a.w;
 }
-static inline int sc_art_flipped(uint32_t f) { return SC_ART_FLIP ? (int)(SC_ART_FLIP >> sc_art_frame_chr(f) & 1u) : 0; }
+static uint8_t sc_art_flip_rt;           // ...and these too (a bit a character; app.c: FOREST SOUND's PROF-SCI, to the centre)
+static inline int sc_art_flipped(uint32_t f) { return (int)((SC_ART_FLIP | sc_art_flip_rt) >> sc_art_frame_chr(f) & 1u); }
 /* ---- the backpack layer (clash_art.h SC_ART_LAYER, the converter's "layer"): a character's rigid pixels kept once, raw
  * 4 bpp in flash (no pool), at each frame's own place in its box (SC_ART_FLAY). A frame's transparent pixel inside it
  * shows the layer's: the frame over its layer is the frame as drawn (lossless). Every cast drawer reads a frame's
@@ -248,9 +262,6 @@ static inline uint32_t sc_art_lay_px(const uint8_t *row, const sc_art_lay *l, ui
 }
 // each character's place on the stage: px right of where its art stands (the caller's: a match's NPCs to its
 // positions; 0, the crew's own places)
-static int8_t sc_art_cdx[SC_ART_CHARS];
-static int8_t sc_art_cdy[SC_ART_CHARS];      // ...px down from it
-static uint16_t sc_art_cs[SC_ART_CHARS];     // ...its size, Q8 (0 or 256: 1:1), about its feet (sc_art_feet: drawn by sampling)
 static int16_t sc_art_fx[SC_ART_CHARS], sc_art_fy[SC_ART_CHARS];   // each one's feet where its art stands: its idle's bottom centre
 static uint8_t sc_art_feet_ok;
 static void sc_art_feet(void)            // (once: each idle's frames' boxes joined)
@@ -525,9 +536,12 @@ static inline sc_art_rect sc_art_combo_box(void)
 }
 /* a character's full body for its trick (ATTACK1, a single: its FM-1 raised and tapped): its idle's frames and its
  * ATTACK1's, where it stands now (moved, sized: sc_art_box). NPC i's ATTACK1 is its idle's clip + 1 */
+static sc_art_rect sc_art_p1_body;       // Player1's full body when it plays other frames (app.c: FOREST SOUND's HOME
+                                          // poses where it put them; x1 0: its own)
 static inline sc_art_rect sc_art_body_box(uint32_t chr)
 {
     const uint32_t c = chr % SC_ART_CHARS, a1 = c == SC_ART_PLAYER1 ? (uint32_t)SC_ART_PLAYER1_ATTACK1 : SC_ART_IDLE[c] + 1u;
+    if (c == SC_ART_PLAYER1 && sc_art_p1_body.x1) return sc_art_p1_body;
     sc_art_rect r = sc_art_idle_box(c);
     if (SC_ART_CLIP[a1 % SC_ART_CLIPS].baked && SC_ART_CLIP[a1 % SC_ART_CLIPS].chr == c) r = sc_art_join(r, sc_art_clip_box(a1));
     return r;
@@ -735,7 +749,7 @@ static inline void sc_art_scene_v(uint16_t *dst, sc_art_rect r, const sc_art_sce
 {
     uint32_t i, k;
     uint8_t o[SC_ART_CHARS];
-    SC_ART_PROF(0, sc_art_bg_v(dst, r, SC_ART_PAL, ox, oy, s));
+    if (!sc_art_bg_skip) SC_ART_PROF(0, sc_art_bg_v(dst, r, SC_ART_PAL, ox, oy, s));
     if (sc_art_bg_post) sc_art_bg_post(dst, r);
     sc_art_order(sc->frame, o);
     SC_ART_PROF(1, for (k = 0; k < SC_ART_CHARS; k++) {
@@ -803,7 +817,7 @@ static inline void sc_art_scene_sampled(uint16_t *dst, sc_art_rect r, const sc_a
     sw = w.x1 - w.x0;
     if ((uint32_t)(sw * (w.y1 - w.y0)) > tmp_px)
         return;                                  /* (cannot happen with step <= 1x: tmp holds a band's rect and more) */
-    SC_ART_PROF(3, {
+    if (!sc_art_bg_skip) SC_ART_PROF(3, {
     SC_ART_COUNT(0);
     sc_art_bg_v(tmp, w, SC_ART_PAL, 0, SC_ART_TOP, 0);
     for (y = r.y0; y < r.y1; y++) {
@@ -890,8 +904,13 @@ _Static_assert(sizeof(sc_art_cam) <= 16u, "the camera's state");
 enum { SC_ART_CAM_IDLE, SC_ART_CAM_FRAME, SC_ART_CAM_FADE };
 static inline sc_art_view sc_art_cam_view(const sc_art_cam *c)
 {
-    return c->from == c->to ? sc_art_shot(c->to, c->ko)
-                            : sc_art_tween(sc_art_shot(c->from, c->ko), sc_art_shot(c->to, c->ko), sc_art_ease(c->u));
+    sc_art_view v = c->from == c->to ? sc_art_shot(c->to, c->ko)
+                                     : sc_art_tween(sc_art_shot(c->from, c->ko), sc_art_shot(c->to, c->ko), sc_art_ease(c->u));
+    if ((sc_art_nudge_x16 | sc_art_nudge_y16) && v.step < (1 << 16)) {   // (zoomed only: kept on the world, as a shot)
+        v.x16 = sc_art_clamp(v.x16 + sc_art_nudge_x16, 0, (SC_ART_W << 16) - SC_ART_W * v.step);
+        v.y16 = sc_art_clamp(v.y16 + sc_art_nudge_y16, SC_ART_TOP << 16, ((int32_t)SC_ART_HUD_Y << 16) - SC_ART_STAGE_H * v.step);
+    }
+    return v;
 }
 enum { SC_ART_HOLD_NONE, SC_ART_HOLD_WIDE, SC_ART_HOLD_P1, SC_ART_HOLD_FACE };   // Player1's attacks: wide (a round win),
                                      // on it (a combo); FACE + i: the clash's winner, close up
@@ -1138,7 +1157,11 @@ static inline uint32_t sc_art_stage_load(uint8_t *buf, uint16_t key[SC_ART_CHARS
         const uint32_t f = frame[i];
         const uint32_t k = sc_art_from_home(f) ? 0x100u + sc_home_clip(sc_art_home_step(f)) : f + 1u;
         if (key[i] == k) continue;
-        bad += sc_art_from_home(f) ? !sc_art_unpack(buf + SC_ART_SLOT[i], SC_ART_SLOT_LEN[i], &SC_HOME_PACK[1u + k - 0x100u])
+        const sc_art_pack *hp = &SC_HOME_PACK[1u + (k - 0x100u) % (SC_HOME_CLIPS + SC_BOOT_PACKS)];
+        bad += sc_art_from_home(f) ? (hp->len <= SC_ART_SLOT_LEN[i] ? !sc_art_unpack(buf + SC_ART_SLOT[i], SC_ART_SLOT_LEN[i], hp)
+                                      : sc_inflate_head(buf + SC_ART_SLOT[i], SC_ART_SLOT_LEN[i], SC_HOME_Z + hp->z, hp->zlen)
+                                        != (int32_t)SC_ART_SLOT_LEN[i])   /* (HOME's PLAYING, longer than the slot: its
+                                                                           * head, the frames that fit: FOREST SOUND's) */
                                    : !sc_art_unpack_z(buf + SC_ART_SLOT[i], SC_ART_SLOT_LEN[i], &SC_ART_FPACK[f % SC_ART_FRAMES], SC_ART_Z);
         key[i] = (uint16_t)k;
     }
@@ -1225,8 +1248,15 @@ static inline void sc_home_draw_d(sc_home_mem *m, uint16_t *dst, sc_art_rect r, 
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
     sc_home_load(m, sc_home_clip(pos % SC_HOME_SEQ_LEN));
-    sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
-    sc_art_px4_vf(dst, r, sc_home_x(a, dx), a->y, a->w, a->h, m->clip + a->off, pal, 0, SC_HOME_FLIP);
+    if (!sc_home_bg_skip) sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
+    if (sc_home_bg_post) sc_home_bg_post(dst, r);   // (app.c: DUB VISION behind Player1, FOREST SOUND unlocked)
+    if (sc_home_zoom > 256u) {               // (zoomed, as FOREST SOUND's camera: about its feet, slid to sc_home_zoom_cx)
+        const int32_t x0 = sc_home_x(a, dx), q = sc_home_zoom, w = a->w * q / 256, h = a->h * q / 256;
+        const int32_t cx = sc_home_zoom_cx >= 0 ? sc_home_zoom_cx : x0 + a->w / 2, by = a->y + a->h;
+        const sc_art_rect b = {cx - w / 2, by - h, cx - w / 2 + w, by};
+        sc_art_px4_world(dst, r, b, a->w, a->h, m->clip + a->off, 0, SC_ART_TOP, 0, pal, 16u, SC_HOME_FLIP, (uint32_t)q);
+    } else
+        sc_art_px4_vf(dst, r, sc_home_x(a, dx), a->y, a->w, a->h, m->clip + a->off, pal, 0, SC_HOME_FLIP);
 }
 static inline void sc_home_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)
 {
@@ -1248,7 +1278,8 @@ static inline void sc_boot_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, ui
 }
 static inline void sc_home_sky(sc_home_mem *m, uint16_t *dst, sc_art_rect r, const uint16_t *pal)   // r: screen rows 0..SC_HOME_SKY_H - 1
 {
-    sc_home_load(m, SC_HOME_CLIPS);
+    sc_home_load(m, 0xFFu);                  // (the backdrop only: no clip. SC_HOME_CLIPS was BOOT's first since BOOT's streams
+                                             // joined the pack: each header unpacked it over Player1's, ~33 KB, then Player1's again)
     sc_art_px4_v(dst, r, 0, 0, SC_ART_W, (int32_t)SC_HOME_SKY_H, m->img, pal, 1);
 }
 #endif

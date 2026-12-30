@@ -1,8 +1,8 @@
 # The tutorial (BOOT TIPS, GLO GLOBAL's K1, default ON): once a boot, on HOME after Player1's one STANDING loop
 # (held on its first frame), a footer slides up over the scene's bottom rows (the clash HUD's band, the scene dimmed).
 # Its stage reads the context, only forward: CONNECT until a link (BT, or USB audio here), MUSIC until the stream is
-# heard, DUB (the tricks, the combos, the arena) after. OCT+ the stage's next page (round), OCT- closes it (slid
-# down); other buttons, knobs and audio leave it up; leaving HOME closes it. BOOT TIPS OFF (saved) keeps it shut.
+# heard, DUB after: grown to the header, a scene or a mode a page, OCT+ next, OCT- back, past either end closed (the
+# tricks: the smoke-outs'). Compact: OCT+ the stage's next page (round), OCT- closes it (slid down); other buttons, knobs and audio leave it up; leaving HOME closes it. BOOT TIPS OFF (saved) keeps it shut.
 listen
 wait 600
 expect sc_home 1
@@ -37,16 +37,32 @@ expect sc_tips 1
 expect sc_tips_stage 0
 midi 80 3C 00
 wait 60
-# the music heard (the BT stream): the DUB stage, its first page
+# the music heard (the BT stream): the gate passed, the DUB stage: the footer grown up to the header's foot at once,
+# a scene or a mode a page (FONT_B), painted once (two bands), not again while it stands
+expect sc_tips_vis 42
 btin tone 16000
 wait 3000
 expect sc_tips_stage 2
 expect sc_tips 1
-wait 1200
+expect tips_big 1
+expect sc_tips_vis 200
+expect tips_pages 11
+expect tips_paints 1
+wait 3000
+expect tips_paints 1
 shot tips-dub.png
+# a trick under it: scored, its popup held off the panel (no paint over it)
+midi B9 14 7F
+wait 30
+midi B9 14 00
+wait 600
+expect tips_paints 1
+expect sc_tips_vis 200
 tap OCT+
 wait 30
 expect sc_tips 2
+expect tips_paints 2
+shot tips-dub2.png
 # FX ECHO on the knobs: OCT is its (HOLD on, then let go: a FREEZE DROP), the page stays; another bank: the tutorial's
 tap FX
 wait 30
@@ -65,28 +81,66 @@ wait 30
 tap OCT+
 wait 30
 expect sc_tips 3
+# OCT- back a page
+tap OCT-
+wait 30
+expect sc_tips 2
+tap OCT+
+wait 30
 # the music gone: the stage stays (only forward)
 btin off
 wait 3000
 expect sc_tips_stage 2
-# OCT- closes it, slid down (the octave kept); its hint says where it goes off; the scene back in its rows
+# to the last page (11: HOW TO PLAY's last); HOME closes it, at once; the scene back in its rows
+tap OCT+
+wait 30
+tap OCT+
+wait 30
+tap OCT+
+wait 30
+tap OCT+
+wait 30
+tap OCT+
+wait 30
+tap OCT+
+wait 30
+tap OCT+
+wait 30
+tap OCT+
+wait 30
+expect sc_tips 11
+shot tips-last.png
+# HOME closes it (its press taken: HOME's own not done)
+tap HOME
+wait 30
+expect sc_tips 0
+expect sc_page 0
+expect octave 0
+said BOOT TIPS OFF IN GLOBAL
+wait 60
+expect sc_tips_vis 0
+wait 600
+expect sc_home 1
+shot tips-closed.png
+# once a boot
+wait 5000
+expect sc_tips 0
+# a reboot: owed again (compact: no music); OCT- closes it, slid down
+reboot
+wait 6000
+expect sc_tips >0
+expect tips_big 0
+wait 900
 tap OCT-
 wait 30
 expect sc_tips 0
-expect octave 0
-said BOOT TIPS OFF IN GLOBAL
 wait 90
 expect sc_tips_vis >0
 expect sc_tips_vis <42
 shot tips-slide.png
 wait 600
 expect sc_tips_vis 0
-expect sc_home 1
-shot tips-closed.png
-# once a boot
-wait 5000
-expect sc_tips 0
-# a reboot: owed again; leaving HOME (SEQ: the clash page) closes it at once
+# again: leaving HOME (SEQ) closes it at once
 reboot
 wait 6000
 expect sc_tips >0

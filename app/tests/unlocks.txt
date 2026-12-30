@@ -1,0 +1,84 @@
+# A defeat's unlocks (app.c note_*: map_host only): each NPC newly beaten owes a popup of what came with it (its preset,
+# it on DUB VERSION, the next camp, 2 V 1 / 3 V 1, MILITANT, FOREST SOUND and HOME's DUB VISION); shown on the map or
+# HOME (after a match: the winner's card, then the smoke-out to the map). PLAY closes it; the crew's last: on into
+# FOREST SOUND. FOREST SOUND unlocked: HOME's DUB VISION, VERSION's (an echo throw melts the clearing behind Player1)
+wait 600
+approach off
+map 1
+listen
+usb_play usbbass.wav
+pbank relock
+wait 300
+# not unlocked: no DUB VISION on HOME
+midi B9 1E 7F
+wait 300
+midi B9 1E 00
+wait 400
+expect dv_frames 0
+# the first: on the map, its popup (the preset, VERSION, the next camp)
+tap SEQ
+wait 400
+expect map 1
+npc_lost 0
+wait 100
+expect unl_owed 0
+expect note_up 3
+said UNLOCKED! TUBBY-BOT PRESET
+shot unlocks-1.png
+tap OCT+
+wait 100
+expect note_up 3
+tap PLAY
+wait 100
+expect note_up 0
+expect map 1
+# the second and the third, on HOME: then FOREST SOUND
+tap HOME
+wait 600
+expect sc_page 0
+npc_lost 1
+wait 100
+expect note_up 3
+tap PLAY
+wait 100
+expect note_up 0
+expect mega_due 0
+npc_lost 2
+wait 100
+expect note_up 3
+expect mega_due 1
+shot unlocks-3.png
+tap PLAY
+wait 400
+expect note_up 0
+expect mega 1
+expect arp 2
+# HOME again: its DUB VISION now (the bonus), on an echo throw
+tap HOME
+wait 800
+expect sc_page 0
+expect mega 0
+expect dv_a 0
+expect home_standing 0
+# a throw while sat (the music on): Player1 stays sat at the FM-1, the fade to black and the picture over it
+midi B9 1E 7F
+wait 300
+expect dv_a >0
+expect home_standing 0
+shot unlocks-homedv.png
+midi B9 1E 00
+wait 6000
+expect dv_a 0
+expect home_standing 0
+# a melodica note: up first, then DUB VISION 3 s on its own, faded, then sat again
+key 4 down
+wait 50
+key 4 up
+wait 100
+expect dv_a 0
+wait 2900
+expect dv_a 32
+wait 4500
+expect dv_a 0
+wait 3000
+expect home_standing 0

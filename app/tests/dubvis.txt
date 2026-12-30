@@ -21,6 +21,8 @@ wait 3000
 expect arp 2
 expect dv_a 0
 expect dv_frames 0
+# the venue's woofers kicked on the beat (no NPC tapping)
+expect cone_kicks >0
 # the throw: in, frames drawn (~20 a second)
 midi B9 1E 7F
 wait 400

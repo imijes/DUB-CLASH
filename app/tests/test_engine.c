@@ -591,9 +591,12 @@ static void test_clash(void)
               && m.cfg.max_rounds == 2u * SC_CLASH_SONGS_DEF && SC_CLASH_MAX_ROUNDS == 10u && m.cfg.round_ticks == 16u * SC_CLASH_BAR);
         CHECK("clash setup: out of range refused (0 or 4 NPCs, 11 songs, a length bit), the cfg kept",
               !sc_clash_cmd(&m, SC_CLASH_SETUP, 3u, 0) && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 11), 0)
-              && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1) | 1u << 6, 0) && m.rejected == 3u && m.cfg.crew == 3u);
-        CHECK("clash setup: 1 V 1, 1 song, still 16 bars (no other length)", sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1), 0)
-              && m.cfg.crew == 1u && m.cfg.max_rounds == 2u && m.cfg.round_ticks == 16u * SC_CLASH_BAR
+              && !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1) | 1u << 7, 0) && m.rejected == 3u && m.cfg.crew == 3u);
+        CHECK("clash setup: MILITANT (bit 6): 32-bar volleys, a song each", sc_clash_cmd(&m, SC_CLASH_SETUP,
+              sc_clash_setup_arg(2, 3) | SC_CLASH_SETUP_MILITANT, 0) && m.cfg.round_ticks == 32u * SC_CLASH_BAR && m.cfg.next_each
+              && m.cfg.crew == 2u && m.cfg.max_rounds == 6u);
+        CHECK("clash setup: 1 V 1, 1 song, 16 bars again (CHILL)", sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(1, 1), 0)
+              && m.cfg.crew == 1u && m.cfg.max_rounds == 2u && m.cfg.round_ticks == 16u * SC_CLASH_BAR && !m.cfg.next_each
               && sc_clash_setup_arg(3, 10) == (2u | 9u << 2));
         sc_clash_cmd(&m, SC_CLASH_START, 0, 0);
         CHECK("clash setup: refused mid-clash", !sc_clash_cmd(&m, SC_CLASH_SETUP, sc_clash_setup_arg(3, 5), 1) && m.cfg.crew == 1u);
@@ -1837,6 +1840,23 @@ static void test_tubby_clash(void)   // side A's volley on BT: once a volley; th
     const int on4 = e.tubby.on;
     CC10X(SC_CC_CLASH_ABORT, 127); tune_run(&e, out, 2, 1);
     CHECK("tubby clash: ABORT (back to HOME) in it: put back, the kills open, not left on", on4 && !e.tubby.on && e.pre.kill == 0);
+}
+static void test_next_militant(void)   // MILITANT (setup bit 6): 32-bar volleys, the next song at side B's start too
+{
+    static sc_midi_router r; static sc_engine e; static sc_btin b; static int16_t ring[2 * 4096]; int16_t out[SC_BLOCK];
+    sc_midi_init(&r, 0x07, 0, 0xFFFF);
+    sc_engine_init(&e, 44100, 12000, &r.in, 0, dub_buf, 1024); e.clash.cfg.chain = 1;
+    sc_btin_init(&b, ring, 4096); sc_engine_attach_btin(&e, &b);
+    bt_feed(&b, 2048); tune_run(&e, out, 1000, 1);
+    sc_event su = { e.clock.tick, SC_EV_CLASH, 0, 0, SC_CLASH_SETUP, (uint8_t)(sc_clash_setup_arg(1, 2) | SC_CLASH_SETUP_MILITANT), SC_TRACK_GLOBAL };
+    sc_evq_push(&r.in, &su); tune_run(&e, out, 2, 1);
+    CC10X(SC_CC_CLASH_START, 127);
+    for (int i = 0; i < 20000 && e.clash.state != SC_CLASH_PLAYING; i++) tune_run(&e, out, 1, 1);
+    const uint32_t req = e.handoff.req, t0 = e.clash.t0;
+    for (int i = 0; i < 200000 && e.clash.side == 0; i++) tune_run(&e, out, 1, 1);
+    tune_run(&e, out, 50, 1);
+    CHECK("militant: side A's 32 bars, then side B on its own song (a NEXT at its start)", e.clash.cfg.round_ticks == 32u * SC_CLASH_BAR
+          && e.clash.side == 1 && e.clash.t0 - t0 == 32u * SC_CLASH_BAR && e.handoff.req == req + 1u);
 }
 static void test_next_owed(void)   // hw 2026-12-23: a pull-up's duck on a volley boundary held its NEXT: the old tune played on
 {
@@ -4636,7 +4656,7 @@ int main(void)
     test_guard(); test_siren(); test_siren_shots(); test_siren_sync(); test_sfx(); test_callouts(); test_btin(); test_btin_feed(); test_asrc();
     test_route_cmds();
     test_hud();
-    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_tune_usb(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck(); test_satta(); test_satta_guide();
+    test_live_routing(); test_clocksrc(); test_bpm(); test_clkauto(); test_clash_mode(); test_tune(); test_tune_usb(); test_next_militant(); test_next_owed(); test_live_bt(); test_handoff(); test_stage_c(); test_kill_pre_fx(); test_scrub(); test_scrub_open(); test_satan(); test_tubby_gest(); test_tubby(); test_tubby_clash(); test_smoke(); test_call_mute(); test_scrub_duck(); test_satta(); test_satta_guide();
     test_preamp();
     test_echo();
     test_reverb();
