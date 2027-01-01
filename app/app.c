@@ -2553,14 +2553,13 @@ static uint32_t hdr_h(void) { return hdr_scene() ? HDR_SCENE_H : (uint32_t)SC_AR
 /* the see-through under a bar (the header, its meter, the tutorial footer, the stage's HUD, the wipe's sky): the scene
  * dimmed (sc_art_dim), one palette for HOME or CLASH, each scene's level (/ 256) set so the two read the same (the
  * stage's backdrop is darker: lit more) */
-static uint8_t home_bars_dark;             /* HOME's bars toward black (0..16): its DUB VISION's (home_dv_look) */
 #define DIM_HOME  64u                    /* 25 % */
 #define DIM_CLASH 141u                   /* 55 % */
 static const uint16_t *scene_dim_pal(void)
 {
     static uint16_t pal[16];
     static uint32_t made;                    /* the level it holds (0: none yet) */
-    const uint32_t k = ui.page || ui.pb ? DIM_CLASH * (16u - (ui.page ? ui.bars_dark : 0u)) / 16u : DIM_HOME * (16u - home_bars_dark) / 16u;   /* (HOME's DUB VISION too) */   /* (a zoom: to black) */
+    const uint32_t k = ui.page || ui.pb ? DIM_CLASH * (16u - (ui.page ? ui.bars_dark : 0u)) / 16u : DIM_HOME;   /* (a zoom: to black) */
     if (made != k) { sc_art_dim(pal, SC_ART_PAL, k); made = k; }
     return pal;
 }
@@ -2580,10 +2579,9 @@ static void home_bar_draw_to(uint16_t *dst, sc_art_rect r, const uint16_t *pal) 
                                               * the footer's odd see-through look) */
 {
     void (*post)(uint16_t *, sc_art_rect) = sc_home_bg_post;
-    const uint8_t skip = sc_home_bg_skip;
-    sc_home_bg_post = 0, sc_home_bg_skip = 0;
+    sc_home_bg_post = 0;
     sc_home_draw_d(&home_mem, dst, r, ui.home_pos, pal, ui.home_dx);
-    sc_home_bg_post = post, sc_home_bg_skip = skip;
+    sc_home_bg_post = post;
 }
 static void home_bar_draw(sc_art_rect r) { home_bar_draw_to(cv_px, r, scene_dim_pal()); }
 static void hdr_under(uint16_t *dst, int32_t y0, int32_t y1)
@@ -3872,8 +3870,6 @@ static void home_dv_whole(void)          /* HOME whole, for DUB VISION's frame: 
 }
 static void dv_off(void)
 {
-    if (home_bars_dark) home_bars_dark = 0, ui.redraw = 1, ui.tips_dirty = 1;
-    sc_home_bg_skip = 0, sc_home_zoom = 256, sc_home_zoom_cx = -1;
     if (dv.on) dv.on = 0, dv.a = 0, sc_art_bg_post = 0, sc_home_bg_post = 0, dv.e_echo = dv.e_verb = dv.e_kick = dv.kick_t = 0, dv.kick_mel = 0;
     sc_art_bg_skip = 0, sc_art_nudge_x16 = sc_art_nudge_y16 = 0, megaf.cone = 0;   /* (FOREST SOUND's: off with it) */
 }

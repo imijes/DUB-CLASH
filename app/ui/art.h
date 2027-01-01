@@ -29,9 +29,6 @@ typedef struct { int32_t x0, y0, x1, y1; } sc_art_rect;
 // a pass over the background as drawn, before the cast goes on (0: none; app.c's DUB VISION), the band's px and rect
 static void (*sc_art_bg_post)(uint16_t *dst, sc_art_rect r);
 static void (*sc_home_bg_post)(uint16_t *dst, sc_art_rect r);   // HOME's: after its backdrop, under Player1 (0: none)
-static uint8_t sc_home_bg_skip;          // HOME: its backdrop not drawn (black: DUB VISION over all of it, sc_home_bg_post)
-static uint16_t sc_home_zoom = 256;      // HOME: Player1 drawn at this, Q8 (256 1:1), about its feet, slid by sc_home_zoom_cx
-static int16_t sc_home_zoom_cx = -1;     // ...its centre's x then (-1: its own)
 static uint8_t sc_art_bg_skip;          // 1: the backdrop not drawn (all of it covered after, by sc_art_bg_post: app.c FOREST SOUND zoomed)
 static int32_t sc_art_nudge_x16, sc_art_nudge_y16;   // the camera's drift, 16.16 world px (app.c FOREST SOUND zoomed; 0 else)
 static void (*sc_art_fg_post)(uint16_t *dst, sc_art_rect r);   // (over the cast, under the effect objects: the app's energy fx)
@@ -1251,15 +1248,9 @@ static inline void sc_home_draw_d(sc_home_mem *m, uint16_t *dst, sc_art_rect r, 
 {
     const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[pos % SC_HOME_SEQ_LEN]];
     sc_home_load(m, sc_home_clip(pos % SC_HOME_SEQ_LEN));
-    if (!sc_home_bg_skip) sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
+    sc_art_px4_v(dst, r, 0, 0, SC_ART_W, 240, m->img, pal, 1);
     if (sc_home_bg_post) sc_home_bg_post(dst, r);   // (app.c: DUB VISION behind Player1, FOREST SOUND unlocked)
-    if (sc_home_zoom > 256u) {               // (zoomed, as FOREST SOUND's camera: about its feet, slid to sc_home_zoom_cx)
-        const int32_t x0 = sc_home_x(a, dx), q = sc_home_zoom, w = a->w * q / 256, h = a->h * q / 256;
-        const int32_t cx = sc_home_zoom_cx >= 0 ? sc_home_zoom_cx : x0 + a->w / 2, by = a->y + a->h;
-        const sc_art_rect b = {cx - w / 2, by - h, cx - w / 2 + w, by};
-        sc_art_px4_world(dst, r, b, a->w, a->h, m->clip + a->off, 0, SC_ART_TOP, 0, pal, 16u, SC_HOME_FLIP, (uint32_t)q);
-    } else
-        sc_art_px4_vf(dst, r, sc_home_x(a, dx), a->y, a->w, a->h, m->clip + a->off, pal, 0, SC_HOME_FLIP);
+    sc_art_px4_vf(dst, r, sc_home_x(a, dx), a->y, a->w, a->h, m->clip + a->off, pal, 0, SC_HOME_FLIP);
 }
 static inline void sc_home_draw(sc_home_mem *m, uint16_t *dst, sc_art_rect r, uint32_t pos, const uint16_t *pal)
 {
