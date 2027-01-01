@@ -938,6 +938,7 @@ static int pb_commit(uint32_t what);
 static uint8_t pb_owe;                   /* the store owed these (PB_OWE_*), written at a quiet moment or the next save */
 static void map_move(int32_t d);
 static void map_draw(void);
+static uint8_t map_drawn;                /* the map whole on screen under a header this tall (0: owed whole) */
 static void map_turn(uint32_t now);
 static const char *map_name(uint32_t n);
 static void approach_end(void);
@@ -1945,7 +1946,7 @@ static void page_apply(uint8_t to, uint8_t kind)
         ui.npc_ko = 0;
         ui.stage_cam.ko = ui.stage_cam.want_ko = ui.stage_cam.fade = 0;
         ui.arp = ARP_OFF, ui.satta = 0;
-        ui.map = 1, ui.camp = 0, ui.map_step = 0, ui.map_q = 256u, ui.map_from = ui.map_at;
+        ui.map = 1, ui.camp = 0, ui.map_step = 0, ui.map_q = 256u, ui.map_from = ui.map_at, map_drawn = 0;
         ui.page = 1, ui.stage = 0, ui.stage_up = 0;
         ui.redraw = 1;
         map_said();
@@ -3556,6 +3557,8 @@ static int p1_centre_walk(uint32_t now)
  * reverb's by its DECAY, at once when either sleeps. A ring flies out at each echo repeat, the reverb sparks and warps,
  * the beat draws a wave. ~20 frames a second, the stage painted whole each (a band a pass); off: no cost */
 #define DV_FRAME_MS 33u                      /* (~30 frames a second: 50 before) */
+#define HOME_DV_FRAME_MS 66u                 /* HOME's, blended over the clearing (user): a frame's ~30 ms of LCD sends,
+                                              * its bands and Player1's between (hw, 8C53AFAA: a blit 5-16 ms a band) */
 #define MEGA_DRIFT_PX 3                      /* the zoomed camera's drift: world px, across (half that up and down) */
 #define MEGA_DRIFT_X_MS 7000u
 #define MEGA_DRIFT_Y_MS 9000u
@@ -3806,10 +3809,6 @@ static int dv_home_here(void)            /* HOME's DUB VISION: FOREST SOUND unlo
 {
     return sc_ok && !ui.page && !ui.map && home_on() && ui.home_up && !smk.on && !intro_on() && mega_open();
 }
-#define HOME_DV_ZOOM 256u                /* HOME's DUB VISION: Player1 as ever (Q8, 256: no zoom; user: 1.75x too far), as FOREST
-                                          * SOUND's camera; the clearing to black, the bars dark (ui.bars_dark), the picture
-                                          * over all of it (sc_dv_mix) */
-#define HOME_DV_CX 120
 #define HOME_DV_GAIN 340u                /* HOME: the picture's brightness (Q8: 1.33x, user: more intense) */
 #define HOME_DV_LIFT 384u                /* ...the music's level fed it (Q8: 1.5x) */
 #define HOME_DV_DOWN 4u                  /* HOME: its fade out, a frame's step (of 32: ~0.25 s) */
@@ -3828,28 +3827,25 @@ static void home_dv_post(uint16_t *dst, sc_art_rect r)   /* HOME: the picture ov
     const int32_t y0 = r.y0 > SC_ART_TOP ? r.y0 : SC_ART_TOP, y1e = SC_ART_TOP + (int32_t)SC_HOME_BG_H;
     const int32_t y1 = r.y1 < y1e ? r.y1 : y1e;
     if (y0 >= y1) return;
-    sc_dv_mix_rows(&dvis, dst + (y0 - r.y0) * (r.x1 - r.x0), r.x0, y0, r.x1, y1, dv.a, SC_ART_TOP, (int32_t)SC_HOME_BG_H);   /* (all
+    sc_dv_blend_rows(&dvis, dst + (y0 - r.y0) * (r.x1 - r.x0), r.x0, y0, r.x1, y1, dv.a, SC_ART_TOP, (int32_t)SC_HOME_BG_H);   /* (all
                                               * its rows: the stage's 168 left the last 40 a texel row smeared down) */
 }
 static void header(uint32_t now);
-static void home_dv_look(uint32_t now)   /* FOREST SOUND's zoomed look on HOME, dv.a's share of it (0: HOME as ever) */
+static void home_dv_look(uint32_t now)   /* VERSION's look on HOME (user): the picture through the clearing, bright texels
+                                          * over it, dark ones letting it show (sc_dv_blend's); no fade to black, the bars
+                                          * as ever (their rows without it: home_bar_draw_to) */
 {
-    const uint32_t t = (uint32_t)sc_art_ease((int32_t)(dv.a * 256u / 32u));   /* (0..256, eased) */
-    const uint8_t bars = (uint8_t)(dv.a / 2u);
+    (void)now;
     sc_home_bg_post = dv.a ? home_dv_post : 0;
-    sc_home_bg_skip = dv.a >= 32u;
-    sc_home_zoom = (uint16_t)(256u + (HOME_DV_ZOOM - 256u) * t / 256u);
-    {
-        const sc_art_frame *a = &SC_HOME_FRAME[SC_HOME_SEQ[ui.home_pos % SC_HOME_SEQ_LEN]];
-        const int32_t own = sc_home_x(a, ui.home_dx) + a->w / 2;
-        sc_home_zoom_cx = (int16_t)(dv.a ? own + (HOME_DV_CX - own) * (int32_t)t / 256 : -1);
-    }
-    if (home_bars_dark != bars) { home_bars_dark = bars; header(now); ui.tips_dirty = 1; }   /* (the footer dark with it) */
 }
 static sc_art_rect home_wrap;            /* HOME: a whole repaint's top, owed after the rest (home_dv_whole) */
 static void home_dv_whole(void)          /* HOME whole, for DUB VISION's frame: on down from a repaint part way, its top after */
 {
-    const sc_art_rect w = {0, SC_ART_TOP, 240, SC_ART_TOP + (int32_t)SC_HOME_BG_H}, q = ui.home_pend;
+    const int32_t fb = strip_bot() < SC_ART_TOP + (int32_t)SC_HOME_BG_H ? strip_bot() : SC_ART_TOP + (int32_t)SC_HOME_BG_H;
+    const int32_t ft = strip_top() > SC_ART_TOP ? strip_top() : SC_ART_TOP;   /* (the header's foot: it too owed nothing) */
+    const sc_art_rect w = {0, ft, 240, fb}, q = ui.home_pend;   /* (down to the footer's top only: the picture is
+                                              * not under the footer, so its frames owe the footer nothing: past it, every
+                                              * frame redrew the footer whole, its stutter) */
     if (q.y0 < q.y1 && q.y0 > w.y0 && q.y0 < w.y1) {
         const sc_art_rect top = {0, w.y0, 240, q.y0};
         home_wrap = home_wrap.y0 < home_wrap.y1 ? sc_art_join(home_wrap, top) : top;
@@ -3872,7 +3868,9 @@ static void dv_turn(uint32_t now)        /* stage_turn's: a frame due, the stage
     if (!here) { dv_off(); return; }
     if (!dv.on || dvis_owner != 1u) { dv.on = 1, dv.at = now, dv.seed = (uint8_t)(home ? 3u : ui.arp_npc);
                                           sc_dv_init(&dvis, dv.seed); dvis_owner = 1; }   /* (the hue sweep: all colours, user) */
-    if (ms_since(now, dv.at) < DV_FRAME_MS) return;
+    if (ms_since(now, dv.at) < (home ? HOME_DV_FRAME_MS : DV_FRAME_MS)) return;
+    if (home && ui.home_pend.y0 < ui.home_pend.y1) return;   /* (HOME: the last frame sent whole first: one rolled on
+                                              * over a part-sent one showed its bands, hw) */
     {
         const uint32_t dt = ms_since(now, dv.at);
         const uint32_t head = (uint32_t)(ec->m / 44.1f) + 1u;   /* head 1's time, ms */
@@ -5671,11 +5669,14 @@ static void home_band_n(uint32_t px)     /* the next band of what is pending, at
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void home_band(void) { home_band_n(SC_ART_REDRAW_PX); }   /* (the whole scene: a band a pass) */
+static uint32_t home_pass_t0;             /* home_turn's pass start: its band loops share one BAND_MS (0: none) */
 static void home_whole(void)             /* (BAND_MS of it now, the rest home_turn's next passes) */
 {
     const sc_art_rect q = ui.home_pend;
-    const uint32_t t0 = plat_ms(), big = (uint32_t)((q.x1 - q.x0) * (q.y1 - q.y0)) > ATOMIC_PX;
-    while (ui.home_pend.y0 < ui.home_pend.y1 && (!big || plat_ms() - t0 < BAND_MS)) home_band_n(HOME_WHOLE_PX);
+    const uint32_t t0 = home_pass_t0 ? home_pass_t0 : plat_ms(), big = (uint32_t)((q.x1 - q.x0) * (q.y1 - q.y0)) > ATOMIC_PX;
+    const uint32_t px = dv.a ? SC_ART_REDRAW_PX : HOME_WHOLE_PX;   /* (DUB VISION over the backdrop, blended: a big band's
+                                              * cost ran a pass past BAND_MS, the BT ring starved: hw, 80-110 ms passes) */
+    while (ui.home_pend.y0 < ui.home_pend.y1 && (!big || plat_ms() - t0 < BAND_MS)) home_band_n(px);
 }
 static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its dirty box, the first band now */
 {
@@ -5689,16 +5690,16 @@ static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its 
 }
 #define HOME_TOUCH_MS 1000u
 #define HOME_KEYS_MS 1000u                /* the keys let go this long: Player1 lowers the melodica */
-static void home_turn(uint32_t now)      /* each pass: a pending band, or Player1's next step (art.h sc_home_next) */
+static void home_turn_in(uint32_t now)      /* each pass: a pending band, or Player1's next step (art.h sc_home_next) */
 {
     if (!home_on() || !ui.home_up)
         return;
     if (dv_home_here() || dv.on) dv_turn(now);   /* DUB VISION's frame (FOREST SOUND unlocked), due: the scene whole,
                                               * rolled on from a repaint part way (home_dv_whole: Player1's keys'
                                               * repaints never hold its frames back) */
+    home_pass_t0 = plat_ms() | 1u;           /* (one BAND_MS for the pass: its two loops each had one, 60-80 ms passes, hw) */
     if (ui.home_pend.y0 < ui.home_pend.y1) {
-        const uint32_t t0 = plat_ms();       /* (bands on, BAND_MS a pass) */
-        do home_band(); while (ui.home_pend.y0 < ui.home_pend.y1 && plat_ms() - t0 < BAND_MS);
+        do home_band(); while (ui.home_pend.y0 < ui.home_pend.y1 && plat_ms() - home_pass_t0 < BAND_MS);
     }
     if (ui.home_pend.y0 >= ui.home_pend.y1 || dv.a) {   /* (DUB VISION's frames whole, back to back: Player1's steps on
                                               * all the same, joined into them: it stands, it plays) */
@@ -5730,6 +5731,7 @@ static void home_turn(uint32_t now)      /* each pass: a pending band, or Player
         }
     }
 }
+static void home_turn(uint32_t now) { home_turn_in(now); home_pass_t0 = 0; }   /* (its pass's budget done with) */
 static void home_draw(uint32_t now)       /* the scene fills the screen under the header (its state up there) */
 {
     if (!ui.home_up) {                       /* the walk-in's first step (after it, STANDING), painted whole, a band a pass */
@@ -6670,6 +6672,7 @@ static int map_img(void)                 /* the backdrop in home_mem's buffer (u
     }
     return home_mem.img_ok == MAP_IMG_TAG;
 }
+static int32_t map_cx0, map_cx1 = 240;   /* map_rows: the columns sent (the rest drawn, not sent): a camp's light its own */
 static void map_rows(int32_t y0, int32_t y1)   /* screen rows y0..y1 of the map, painted (bands of MAP_BAND) */
 {
     int32_t px, py;
@@ -6714,7 +6717,16 @@ static void map_rows(int32_t y0, int32_t y1)   /* screen rows y0..y1 of the map,
             }
         }
         { const sc_art_rect b = {0, y0, 240, y0 + h}; note_band(&b); }   /* (a popup over it) */
-        cv_blit(0, (uint32_t)y0);
+        if (map_cx0 > 0 || map_cx1 < 240) {  /* (the columns packed down the canvas, in place: the LCD's sends the cost,
+                                              * a frame of three camps' full rows ran passes to 98 ms, hw) */
+            const uint32_t w = (uint32_t)(map_cx1 - map_cx0);
+            for (int32_t q = 0; q < h; q++) {   /* (forward, a row's each to no later than itself: no memmove, not linked) */
+                uint16_t *d = cv_px + (uint32_t)q * w; const uint16_t *sp = cv_px + q * 240 + map_cx0;
+                for (uint32_t i = 0; i < w; i++) d[i] = sp[i];
+            }
+            cv_w = w;
+            cv_blit((uint32_t)map_cx0, (uint32_t)y0);
+        } else cv_blit(0, (uint32_t)y0);
     }
 }
 static void map_p1_rows(int32_t *y0, int32_t *y1)   /* the rows Player1 takes now */
@@ -6726,6 +6738,9 @@ static void map_p1_rows(int32_t *y0, int32_t *y1)   /* the rows Player1 takes no
 static void map_draw(void)               /* the map, whole (the header drawn) */
 {
     const int32_t h = (int32_t)hdr_h();
+    if (map_drawn == (uint8_t)h && !smk.on) return;   /* (a redraw's other asks: the header alone, drawn; a whole map a
+                                              * redraw, 66 ms, every pass for a minute, hw: its own strips move it) */
+    map_drawn = smk.on ? 0u : (uint8_t)h;
     if (h < MAP_Y) lcd_fill(0, (uint32_t)h, 240, (uint32_t)(MAP_Y - h), C_BLACK);
     map_rows(MAP_Y, MAP_Y1);
     cv_begin(240, 240 - MAP_Y1, C_BLACK);
@@ -6901,8 +6916,15 @@ static void map_turn(uint32_t now)       /* each pass on the map: Player1's walk
             if (map_played(n)) {
                 int32_t x, y;
                 const int32_t sh = SC_MAP_SPR[SC_MAP_CAMP + (n - 1u) % SC_CLASH_CREW].h;
+                const int32_t sw = SC_MAP_SPR[SC_MAP_CAMP + (n - 1u) % SC_CLASH_CREW].w;
                 map_camp_box(n, &x, &y);
+                {                            /* (its light's box and the sprite's, the shake's and outline's px round) */
+                    const int32_t c = x + sw / 2, rx = MAP_GLOW_RX > sw / 2 ? MAP_GLOW_RX : sw / 2;
+                    map_cx0 = c - rx - 4 < 0 ? 0 : (c - rx - 4) & ~1;
+                    map_cx1 = c + rx + 5 > 240 ? 240 : c + rx + 5;
+                }
                 map_rows(y + sh / 2 - MAP_GLOW_RY - 2, y + sh / 2 + MAP_GLOW_RY + 3);
+                map_cx0 = 0, map_cx1 = 240;
             }
     }
 }
@@ -6914,12 +6936,12 @@ static void draw(void)
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
     header(now);
     if (ui.pb) {                             /* the preset bank over either page (the scene painted whole after it) */
-        ui.stage_up = ui.home_up = 0;        /* (the header over its rows: SAVE's own) */
+        ui.stage_up = ui.home_up = 0, map_drawn = 0;        /* (the header over its rows: SAVE's own) */
         pb_draw();
         return;
     }
     if (ui.arp == ARP_PICK) {                /* ARP's player select: the whole screen its own */
-        ui.stage_up = ui.home_up = 0;
+        ui.stage_up = ui.home_up = 0, map_drawn = 0;
         arp_draw(now);
         return;
     }

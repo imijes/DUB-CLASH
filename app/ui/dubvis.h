@@ -241,12 +241,14 @@ static inline void sc_dv_mix(const sc_dubvis *v, uint16_t *dst, int32_t x0, int3
 {
     sc_dv_mix_rows(v, dst, x0, y0, x1, y1, a, SC_DV_Y0, (int32_t)(SC_DV_H * SC_DV_SCALE));
 }
-static inline void sc_dv_blend(const sc_dubvis *v, uint16_t *dst, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t a)
+// ...stretched over the screen rows top..top + rows (HOME's scene: 208 rows, not the stage's 168)
+static inline void sc_dv_blend_rows(const sc_dubvis *v, uint16_t *dst, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t a,
+                                    int32_t top, int32_t rows)
 {
     const uint8_t *p = v->px[v->cur];
     if (!a) return;
     for (int32_t y = y0; y < y1; y++) {
-        const int32_t ty = (y - SC_DV_Y0) / (int32_t)SC_DV_SCALE;
+        const int32_t ty = (y - top) * (int32_t)SC_DV_H / rows;
         uint16_t *d = dst + (y - y0) * (x1 - x0);
         if (ty < 0 || ty >= (int32_t)SC_DV_H) continue;
         const uint8_t *row = p + (uint32_t)ty * SC_DV_W;
@@ -260,6 +262,10 @@ static inline void sc_dv_blend(const sc_dubvis *v, uint16_t *dst, int32_t x0, in
             *d = (uint16_t)(r >> 8 | r << 8);
         }
     }
+}
+static inline void sc_dv_blend(const sc_dubvis *v, uint16_t *dst, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t a)
+{
+    sc_dv_blend_rows(v, dst, x0, y0, x1, y1, a, SC_DV_Y0, (int32_t)(SC_DV_H * SC_DV_SCALE));
 }
 static inline uint16_t sc_dv_hue(uint32_t h)   // a full-saturation colour round the wheel (h: Q8 of a turn)
 {
@@ -278,6 +284,8 @@ static inline uint16_t sc_dv_hue(uint32_t h)   // a full-saturation colour round
 // the picture as light round a point (the map's sound systems): 1:1 texels, its centre at (cx, cy) in screen px, into
 // a band of the canvas (its rows by0.., h of them, 240 wide, byte-swapped), an oval mask fading to its rim (rx, ry px:
 // at most half the field); pal_off turns its colours (each camp its own)
+#define SC_DV_GLOW_GAIN 512u   // the map's party light, Q8: 2x (the morphing presets' centres darker than the one
+                               // field before: the camps' light faint, user)
 static inline void sc_dv_glow(const sc_dubvis *v, uint16_t *dst, int32_t by0, int32_t h, int32_t cx, int32_t cy,
                               int32_t rx, int32_t ry, uint32_t a, uint32_t pal_off)
 {
@@ -293,7 +301,8 @@ static inline void sc_dv_glow(const sc_dubvis *v, uint16_t *dst, int32_t by0, in
             const int32_t f = 256 - (dx * dx * 256 / (rx * rx) + dy * dy * 256 / (ry * ry));   // (256 centre .. 0 rim)
             if (f <= 0 || sx < 0 || sx >= 240 || tx < 0 || tx >= (int32_t)SC_DV_W) continue;
             {
-                const uint32_t b = row[tx], k = a * b / 255u * (uint32_t)(f > 160 ? 256 : f * 8 / 5) / 256u;   // 0..32
+                const uint32_t b = row[tx], bb = b * SC_DV_GLOW_GAIN / 256u > 255u ? 255u : b * SC_DV_GLOW_GAIN / 256u;
+                const uint32_t k = a * bb / 255u * (uint32_t)(f > 160 ? 256 : f * 8 / 5) / 256u;   // 0..32
                 if (k < 2u) continue;
                 {   /* light: added (saturating), not painted over: dark trees lit, the stack's colours kept */
                     const uint32_t c = sc_dv_hue(b / 2u + pal_off + v->frames * 3u), o = (uint32_t)(uint16_t)(d[sx] >> 8 | d[sx] << 8);
