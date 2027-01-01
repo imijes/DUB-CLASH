@@ -46,6 +46,7 @@ void sc_btin_mix(sc_btin *b, int16_t *dry, uint32_t n, uint32_t *clips);   // ad
 enum { SC_BTIN_OPEN, SC_BTIN_HOLD = 2, SC_BTIN_SCRUB };
 void sc_btin_duck(sc_btin *b, int on);      // per block: 0 open; 2 held silent (Clash mode's stream dropped),
                                             // faded over SC_BTIN_HOLD_LEN; 3 scrubbed (a REWIND hold, scrub.h SC_SCRUB_DUCK_Q15)
+void sc_btin_rate(sc_btin *b, uint32_t hz);  // the stream's rate (44100, 48000: read down to ours by the ASRC)
 void sc_btin_panic(sc_btin *b);             // gain ramps to 0, the read position jumps to the write position
 void sc_btin_open(sc_btin *b);              // the engine's hold is over: gain ramps back to nominal
 static inline int sc_btin_quiet(const sc_btin *b) { return sc_ramp_done(&b->fade) && !sc_ramp_gain(&b->fade); }

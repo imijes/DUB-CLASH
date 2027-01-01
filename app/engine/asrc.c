@@ -5,7 +5,7 @@
 
 void sc_asrc_init(sc_asrc *a, uint32_t target, uint32_t span)
 {
-    a->target = target; a->kp = (int32_t)(SC_ASRC_TRIM_MAX / (span ? span : 1u)); a->trim = 0;
+    a->target = target; a->kp = (int32_t)(SC_ASRC_TRIM_MAX / (span ? span : 1u)); a->trim = 0; a->base = 0;
     sc_asrc_prime(a, 0);
 }
 

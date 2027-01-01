@@ -5,7 +5,8 @@
 enum { BTR_IDLE, BTR_CONFIGURED, BTR_OPEN, BTR_STREAMING };
 enum { BTR_CODEC_NONE, BTR_CODEC_SBC, BTR_CODEC_AAC, BTR_CODEC_APTX, BTR_CODEC_APTX_HD, BTR_CODEC_LDAC };
 struct btr_profile { uint8_t state, media, codec, seid, conf[11]; };
-static const uint8_t BTR_CAPS[4] = {0x2f, 0xff, 2, 250}; /* DUB CLASH: 44.1 only (was 0x3f, 44.1/48); all SBC modes/blocks/subbands/allocation */
+static const uint8_t BTR_CAPS[4] = {0x3f, 0xff, 2, 250}; /* DUB CLASH: 44.1 and 48 kHz (48 read down by app/engine/asrc.h: TVs send 48); all SBC modes/blocks/subbands/allocation */
+void app_bt_rate(uint32_t rate);   /* DUB CLASH (app.c): the stream's sample rate, set on each (re)configure, the audio IRQ excluded */
 uint32_t btr_signal(struct btr_profile *s, const uint8_t *p, uint32_t n, uint8_t out[64]);
 uint32_t btr_frame_size(const uint8_t *p, uint32_t n, const uint8_t conf[4]);
 void btr_audio_reset(uint32_t rate); /* caller excludes audio IRQ for this small reset */

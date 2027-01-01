@@ -1301,12 +1301,13 @@ static double asrc_gain_db(double hz, uint32_t frac)
     }
     return 10.0 * log10(so / si);
 }
-static int asrc_drift(double ppm, int32_t *trim, uint32_t *fill_lo, uint32_t *fill_hi, int *d2max, sc_btin *b)
+static uint32_t asrc_cross;               // the last run's rising zero crossings, its settled 60 s (pitch: 1 kHz = 60000)
+static int asrc_drift_hz(double ppm, uint32_t hz, int32_t *trim, uint32_t *fill_lo, uint32_t *fill_hi, int *d2max, sc_btin *b)
 {
     static int16_t ring[2 * 4096]; int16_t d[SC_BLOCK], f[2 * 128]; double acc = 0, ph = 0;
-    const double w = 2.0 * 3.14159265358979 * 1000.0 / 44100.0, rate = 1.0 + ppm * 1e-6;
+    const double w = 2.0 * 3.14159265358979 * 1000.0 / (double)hz, rate = (double)hz / 44100.0 * (1.0 + ppm * 1e-6);
     int y1 = 0, y2 = 0, have = 0; uint32_t blocks = 120u * 44100u / SC_BLOCK;   // 120 s
-    sc_btin_init(b, ring, 4096); *fill_lo = 4096; *fill_hi = 0; *d2max = 0;
+    sc_btin_init(b, ring, 4096); sc_btin_rate(b, hz); *fill_lo = 4096; *fill_hi = 0; *d2max = 0; asrc_cross = 0;
     for (uint32_t k = 0; k < blocks; k++) {
         for (acc += SC_BLOCK * rate; acc >= 128.0; acc -= 128.0) {               // the source: 128-frame SBC bursts
             for (uint32_t i = 0; i < 128u; i++, ph += w) { f[2 * i] = f[2 * i + 1] = (int16_t)lrint(16000.0 * sin(ph)); }
@@ -1317,11 +1318,16 @@ static int asrc_drift(double ppm, int32_t *trim, uint32_t *fill_lo, uint32_t *fi
         uint32_t fl = sc_btin_avail(b); if (fl < *fill_lo) *fill_lo = fl; if (fl > *fill_hi) *fill_hi = fl;
         for (uint32_t i = 0; i < SC_BLOCK; i++) {
             if (have >= 2) { int dd = d[i] - 2 * y1 + y2; if (dd < 0) dd = -dd; if (dd > *d2max) *d2max = dd; }
+            if (have >= 1 && y1 < 0 && d[i] >= 0) asrc_cross++;
             y2 = y1; y1 = d[i]; have++;
         }
     }
     *trim = b->src.trim;
     return !b->underruns && !b->overruns;
+}
+static int asrc_drift(double ppm, int32_t *trim, uint32_t *fill_lo, uint32_t *fill_hi, int *d2max, sc_btin *b)
+{
+    return asrc_drift_hz(ppm, 44100u, trim, fill_lo, fill_hi, d2max, b);
 }
 static void test_asrc(void)
 {
@@ -1366,6 +1372,15 @@ static void test_asrc(void)
         double got = (double)trim / 4294967296.0 * 1e6;
         char name[96]; snprintf(name, sizeof name, "asrc drift %+g ppm: no underrun/overrun, trim %+.1f ppm, fill %u..%u, no click (d2 %d)", ppm[i], got, lo, hi, d2);
         CHECK(name, ok && fabs(got - ppm[i]) < 20.0 && lo > 128u && hi < 4096u - 128u && d2 < 250);
+    }
+    // a 48 kHz stream (a TV's): read down to 44.1 by the base step, its drift trimmed as ever, its pitch kept
+    for (unsigned i = 0; i < 2u; i++) {
+        static sc_btin b; int32_t trim; uint32_t lo, hi; int d2; const double pp = i ? -800 : 800;
+        int ok = asrc_drift_hz(pp, 48000u, &trim, &lo, &hi, &d2, &b);
+        double got = (double)trim / 4294967296.0 * 1e6;   /* (of an output sample: the source ppm x 48 / 44.1) */
+        char name[128]; snprintf(name, sizeof name, "asrc 48 kHz %+g ppm: no underrun/overrun, trim %+.1f ppm, fill %u..%u, 1 kHz kept (%u crossings / 60 s), d2 %d",
+                                 pp, got, lo, hi, asrc_cross, d2);
+        CHECK(name, ok && lo > 128u && hi < 4096u - 128u && d2 < 250 && asrc_cross > 59940u && asrc_cross < 60060u);
     }
 }
 

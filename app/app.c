@@ -330,6 +330,7 @@ static sc_btin_feed sc_bt_feed;
 /* the A2DP sink's decoder output (plat.h, platform/0001): the Bluetooth foreground on CPU0 is then the ring's one
  * writer, so the feeder stays detached (sc_bt_feed.pull 0) while the receiver is on */
 uint32_t app_bt_pcm(const int16_t *lr, uint32_t frames) { return sc_btin_write(&sc_bt, lr, frames); }
+void app_bt_rate(uint32_t rate) { sc_btin_rate(&sc_bt, rate); }   /* (the receiver's: 48 kHz, a TV's, read down to 44.1) */
 #endif
 static sc_midi_router sc_router;         /* in: the engine's queue */
 static sc_evq sc_keys_q;                 /* keys -> engine */

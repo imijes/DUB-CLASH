@@ -35,6 +35,11 @@ void sc_btin_duck(sc_btin *b, int on)
         sc_ramp_to(&b->duck, g, g == 0 || g > b->duck.target ? SC_BTIN_HOLD_LEN : SC_BTIN_DUCK_IN);
 }
 
+void sc_btin_rate(sc_btin *b, uint32_t hz)   // writer side, the reader excluded (its IRQ off): a stream (re)configured
+{
+    b->src.base = hz == 48000u ? SC_ASRC_48K : 0u;
+}
+
 void sc_btin_panic(sc_btin *b)
 {
     sc_ramp_to(&b->gain, 0, SC_RAMP_LEN);
