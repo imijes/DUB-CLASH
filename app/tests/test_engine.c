@@ -4000,7 +4000,7 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
         ok &= q == (p + 1u < SC_HOME_SITDOWN ? p + 1u : SC_HOME_STANDING) && h; p = q;
     }
     ok &= sc_home_due_idle(SC_HOME_STANDING + 1u, 12000, 0) == SC_HOME_IDLE_MS && sc_home_due_idle(SC_HOME_STANDING + 1u, 12000, 1) == 250u
-          && sc_home_due_idle(SC_HOME_SITDOWN, 12000, 0) == 250u;
+          && sc_home_due_idle(SC_HOME_SITDOWN, 12000, 0) == SC_HOME_SIT_MS;   /* (the stand-up: its own pace) */
     CHECK("home clips: STANDING loops in silence at its own pace (SC_HOME_IDLE_MS; a touch changes nothing)", ok);
     h = 0;
     ok = sc_home_next(SC_HOME_STANDING, 1, 0, &h) == SC_HOME_STANDING + 1u && sc_home_next(SC_HOME_SITDOWN - 1u, 1, 0, &h) == SC_HOME_STANDING && h
@@ -4024,6 +4024,8 @@ static void test_home_clips(void)   // Player1's clips at home (art.h sc_home_ne
          && sc_home_step_ms(60000) == 80u && sc_home_step_ms(0) == SC_HOME_FRAME_MS
          && sc_home_due_ms(0, 12000) == SC_HOME_WALK_MS && sc_home_due_ms(SC_HOME_STANDING - 1u, 7500) == SC_HOME_WALK_MS
          && sc_home_due_ms(SC_HOME_STANDING, 12000) == 250u
+         && sc_home_due_ms(SC_HOME_SITDOWN, 7500) == SC_HOME_SIT_MS && sc_home_due_ms(SC_HOME_SITTING - 1u, 12000) == SC_HOME_SIT_MS
+         && sc_home_due_ms(SC_HOME_SITTING, 7500) == 320u
          // the stage's idle / groove loops (5 frames) once in two beats: 200 ms at 120 BPM (the old fixed pace), 320 at 75
          && sc_art_beat_step_ms(12000, 5, SC_ART_LOOP_BEATS) == 200u && sc_art_beat_step_ms(7500, 5, SC_ART_LOOP_BEATS) == 320u
          && sc_art_beat_step_ms(6000, 5, SC_ART_LOOP_BEATS) == SC_ART_LOOP_MS_MAX;

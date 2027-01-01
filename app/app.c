@@ -269,14 +269,17 @@ static void mon_feed(void) { const uint32_t t = fm1_ticks(); if (mon.t_feed) { c
 static void smk_blit(uint32_t x, uint32_t y)
 {
 #ifndef PLAT_HOST
-    {   /* the A2DP stream's packets, decoded into the ring, mid-pass: the receiver runs in the main loop (plat_yield ->
-         * ble_poll -> bti_poll), so a 60-110 ms pass (a smoke frame's whole screen, the stage's) ran it dry, hw. Only
-         * app_bt_pcm / app_bt_rate come back into the app from there, both safe mid-draw. (The host: plat_yield is its
-         * millisecond, not here) */
+#ifdef APP_BT_RECEIVER
+    {   /* the A2DP stream's packets, decoded into the ring, mid-pass: the receiver runs in the main loop, so a 60-130 ms
+         * pass (a smoke frame's whole screen, the stage's) ran it dry, hw */
         static uint32_t yld;
         const uint32_t t = plat_ms();
-        if (t - yld >= DRAW_YIELD_MS) { yld = t; plat_yield(); }
+        if (t - yld >= DRAW_YIELD_MS) { yld = t; plat_yield(); }   /* (its whole ble_poll: the media-only pump,
+                                              * plat_bt_receiver_service, stops at the first other packet in the FIFO, BLE
+                                              * MIDI's beside it: 11 underruns, hw, 0 with this. Its signalling and saves
+                                              * mid-draw: the draw reads none of their state) */
     }
+#endif
 #endif
     sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);   /* (the BT ring kept fed mid-frame: every strip, a long repaint never starves it) */
     MON_FEED();
@@ -3090,7 +3093,8 @@ static void npc_fx_turn(const sc_clash *cl);
 static sc_art_rect stage_wrap;           /* a whole repaint's top, owed after the rest (stage_pending: one come in mid-way) */
 static uint32_t stage_pass_t0;           /* stage_turn's pass start: its band loops share one BAND_MS (0: none, a loop's own;
                                           * each its own ran passes to 130 ms, hw, as HOME's) */
-static uint32_t stage_t0(void) { return stage_pass_t0 ? stage_pass_t0 : plat_ms(); }
+static uint8_t stage_pass_on;            /* (set: stage_pass_t0 the pass's; a flag of its own: t0 | 1 ran 1 ms ahead, review) */
+static uint32_t stage_t0(void) { return stage_pass_on ? stage_pass_t0 : plat_ms(); }
 static void stage_band(void)             /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
@@ -4335,7 +4339,7 @@ static void stage_turn_in(uint32_t now)
                                               * the shot: nothing) */
     if (i < SC_ART_PLAYER1) npc_atk_fx(i, now);   /* an attack's effects: on its frames */
 }
-static void stage_turn(uint32_t now) { stage_pass_t0 = plat_ms() | 1u; stage_turn_in(now); stage_pass_t0 = 0; }   /* (one BAND_MS a pass) */
+static void stage_turn(uint32_t now) { stage_pass_t0 = plat_ms(), stage_pass_on = 1; stage_turn_in(now); stage_pass_on = 0; }   /* (one BAND_MS a pass) */
 
 /* the settings line and the last MIDI in (OCT, PRESET, VOL; MIDI IN, the clash), rows y and y + 12 of the canvas */
 static void status_lines(int32_t y, uint32_t pct)
@@ -5684,11 +5688,12 @@ static void home_band_n(uint32_t px)     /* the next band of what is pending, at
     cv_blit((uint32_t)r.x0, (uint32_t)r.y0);
 }
 static void home_band(void) { home_band_n(SC_ART_REDRAW_PX); }   /* (the whole scene: a band a pass) */
-static uint32_t home_pass_t0;             /* home_turn's pass start: its band loops share one BAND_MS (0: none) */
+static uint32_t home_pass_t0;             /* home_turn's pass start: its band loops share one BAND_MS */
+static uint8_t home_pass_on;              /* (set: home_pass_t0 the pass's; t0 | 1 ran 1 ms ahead, review) */
 static void home_whole(void)             /* (BAND_MS of it now, the rest home_turn's next passes) */
 {
     const sc_art_rect q = ui.home_pend;
-    const uint32_t t0 = home_pass_t0 ? home_pass_t0 : plat_ms(), big = (uint32_t)((q.x1 - q.x0) * (q.y1 - q.y0)) > ATOMIC_PX;
+    const uint32_t t0 = home_pass_on ? home_pass_t0 : plat_ms(), big = (uint32_t)((q.x1 - q.x0) * (q.y1 - q.y0)) > ATOMIC_PX;
     const uint32_t px = dv.a ? SC_ART_REDRAW_PX : HOME_WHOLE_PX;   /* (DUB VISION over the backdrop, blended: a big band's
                                               * cost ran a pass past BAND_MS, the BT ring starved: hw, 80-110 ms passes) */
     while (ui.home_pend.y0 < ui.home_pend.y1 && (!big || plat_ms() - t0 < BAND_MS)) home_band_n(px);
@@ -5697,10 +5702,19 @@ static void home_step(uint32_t pos, uint32_t now)   /* Player1 to step pos: its 
 {
     const int32_t dx = sc_home_walk_dx(pos, 0u);
     const sc_art_rect box = sc_art_join(sc_home_box_d(ui.home_pos, ui.home_dx), sc_home_box_d(pos, dx));
-    ui.home_pend = ui.home_pend.y0 < ui.home_pend.y1 ? sc_art_join(ui.home_pend, box) : box;   /* (a whole scene pending:
-                                              * joined to it, not over it) */
     ui.home_pos = (uint8_t)(pos % SC_HOME_SEQ_LEN), ui.home_dx = (int16_t)dx, ui.home_step_t = now;
     ui.home_due = now + SC_HOME_FRAME_MS;
+    if (ui.home_pend.y0 < ui.home_pend.y1) {  /* (a repaint under way, DUB VISION's: Player1's frame whole now, on its
+                                              * own, the repaint left as it was: joined to it, its head waited passes
+                                              * behind the bands, cut off, hw) */
+        const sc_art_rect q = ui.home_pend, w = home_wrap;
+        const uint8_t wh = ui.home_whole;
+        ui.home_pend = box, home_wrap = (sc_art_rect){0, 0, 0, 0};
+        while (ui.home_pend.y0 < ui.home_pend.y1) home_band_n(HOME_WHOLE_PX);
+        ui.home_pend = q, home_wrap = w, ui.home_whole = wh;
+        return;
+    }
+    ui.home_pend = box;
     home_whole();
 }
 #define HOME_TOUCH_MS 1000u
@@ -5712,7 +5726,7 @@ static void home_turn_in(uint32_t now)      /* each pass: a pending band, or Pla
     if (dv_home_here() || dv.on) dv_turn(now);   /* DUB VISION's frame (FOREST SOUND unlocked), due: the scene whole,
                                               * rolled on from a repaint part way (home_dv_whole: Player1's keys'
                                               * repaints never hold its frames back) */
-    home_pass_t0 = plat_ms() | 1u;           /* (one BAND_MS for the pass: its two loops each had one, 60-80 ms passes, hw) */
+    home_pass_t0 = plat_ms(), home_pass_on = 1;   /* (one BAND_MS for the pass: its two loops each had one, 60-80 ms passes, hw) */
     if (ui.home_pend.y0 < ui.home_pend.y1) {
         do home_band(); while (ui.home_pend.y0 < ui.home_pend.y1 && plat_ms() - home_pass_t0 < BAND_MS);
     }
@@ -5746,7 +5760,7 @@ static void home_turn_in(uint32_t now)      /* each pass: a pending band, or Pla
         }
     }
 }
-static void home_turn(uint32_t now) { home_turn_in(now); home_pass_t0 = 0; }   /* (its pass's budget done with) */
+static void home_turn(uint32_t now) { home_turn_in(now); home_pass_on = 0; }   /* (its pass's budget done with) */
 static void home_draw(uint32_t now)       /* the scene fills the screen under the header (its state up there) */
 {
     if (!ui.home_up) {                       /* the walk-in's first step (after it, STANDING), painted whole, a band a pass */

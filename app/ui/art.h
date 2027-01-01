@@ -1225,8 +1225,11 @@ static inline uint32_t sc_home_step_ms(uint32_t bpm_x100)
 }
 #define SC_HOME_IDLE_MS 260u     // STANDING's step in silence (the idle's own pace: four frames, about a second)
 static inline uint32_t sc_home_due_idle(uint32_t pos, uint32_t bpm_x100, int audible);
+#define SC_HOME_SIT_MS 110u      // SITDOWN's step, down or back up: a move of its own, not the beat's (at reggae's tempos
+                                 // the loop pace's 320 ms cap: 1.3 s a move at 3 fps, slow and choppy: user)
 static inline uint32_t sc_home_due_ms(uint32_t pos, uint32_t bpm_x100)   // how long step pos shows (timer-driven)
 {
+    if (pos >= SC_HOME_SITDOWN && pos < SC_HOME_SITTING) return SC_HOME_SIT_MS;
     return pos < SC_HOME_STANDING || pos >= SC_HOME_RAISE ? SC_HOME_WALK_MS : sc_home_step_ms(bpm_x100);   // (RAISE, PLAYING: the keys' pace)
 }
 static inline uint32_t sc_home_due_idle(uint32_t pos, uint32_t bpm_x100, int audible)   // ...STANDING in silence: its own pace
