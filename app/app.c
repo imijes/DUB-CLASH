@@ -265,8 +265,19 @@ static void mon_feed(void) { const uint32_t t = fm1_ticks(); if (mon.t_feed) { c
 #define MON_FEED() do {} while (0)
 #define MON_SEC(id, call) do { call; } while (0)
 #endif
+#define DRAW_YIELD_MS 5u                  /* a long pass: Bluetooth's turn (its audio's packets) at most this far apart */
 static void smk_blit(uint32_t x, uint32_t y)
 {
+#ifndef PLAT_HOST
+    {   /* the A2DP stream's packets, decoded into the ring, mid-pass: the receiver runs in the main loop (plat_yield ->
+         * ble_poll -> bti_poll), so a 60-110 ms pass (a smoke frame's whole screen, the stage's) ran it dry, hw. Only
+         * app_bt_pcm / app_bt_rate come back into the app from there, both safe mid-draw. (The host: plat_yield is its
+         * millisecond, not here) */
+        static uint32_t yld;
+        const uint32_t t = plat_ms();
+        if (t - yld >= DRAW_YIELD_MS) { yld = t; plat_yield(); }
+    }
+#endif
     sc_btin_feed_poll(&sc_bt_feed, SC_BTIN_CPU0);   /* (the BT ring kept fed mid-frame: every strip, a long repaint never starves it) */
     MON_FEED();
     if (!smk.on) { cv_blit(x, y); return; }
