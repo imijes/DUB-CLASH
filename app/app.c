@@ -3088,6 +3088,9 @@ static void npc_fx_turn(const sc_clash *cl);
 #define ATOMIC_PX (240u * 110u)              /* a repaint up to this: whole, now (a figure never half drawn: smooth); past
                                               * it (the scene whole): BAND_MS a pass, the rest the next passes' */
 static sc_art_rect stage_wrap;           /* a whole repaint's top, owed after the rest (stage_pending: one come in mid-way) */
+static uint32_t stage_pass_t0;           /* stage_turn's pass start: its band loops share one BAND_MS (0: none, a loop's own;
+                                          * each its own ran passes to 130 ms, hw, as HOME's) */
+static uint32_t stage_t0(void) { return stage_pass_t0 ? stage_pass_t0 : plat_ms(); }
 static void stage_band(void)             /* the next band of what is pending */
 {
     sc_art_rect r = sc_art_band(ui.stage_pend, ui.stage_pend.y0);
@@ -3124,7 +3127,7 @@ static void stage_pending(sc_art_rect r)
     ui.stage_pend = r;
     if (r.x0 < r.x1 && r.y0 < r.y1) {        /* (BAND_MS of it now, the rest stage_turn's next passes: no long pass,
                                               * the audio's ring kept fed) */
-        const uint32_t t0 = plat_ms(), big = (uint32_t)((r.x1 - r.x0) * (r.y1 - r.y0)) > ATOMIC_PX;
+        const uint32_t t0 = stage_t0(), big = (uint32_t)((r.x1 - r.x0) * (r.y1 - r.y0)) > ATOMIC_PX;
         do stage_band(); while (ui.stage_pend.y0 < ui.stage_pend.y1 && (!big || plat_ms() - t0 < BAND_MS));
     } else
         ui.stage_pend.y0 = ui.stage_pend.y1 = 0;
@@ -4034,7 +4037,7 @@ static void en_turn(uint32_t now)        /* stage_turn's: a frame due, the light
         return;
     }
     if (en.pend.y0 < en.pend.y1) {          /* the last frame's repaint: a band now */
-        const uint32_t t0 = plat_ms();       /* (bands on, BAND_MS a pass) */
+        const uint32_t t0 = stage_t0();      /* (bands on, BAND_MS a pass) */
         do {
             sc_art_rect r = sc_art_band(en.pend, en.pend.y0);
             en.pend.y0 = r.y1;
@@ -4083,7 +4086,7 @@ static void en_turn(uint32_t now)        /* stage_turn's: a frame due, the light
     }
 }
 static void mega_turn(uint32_t now);
-static void stage_turn(uint32_t now)
+static void stage_turn_in(uint32_t now)
 {
     uint32_t i, from, k, groove, want;
     const sc_art_clip *c;
@@ -4102,7 +4105,7 @@ static void stage_turn(uint32_t now)
     ui.stage_groove = (uint8_t)groove;
     const int side_b = cl->side && cl->state != SC_CLASH_IDLE && cl->state != SC_CLASH_DONE;   /* only the NPC dubbing moves */
     if (ui.stage_pend.y0 < ui.stage_pend.y1) {
-        const uint32_t t0 = plat_ms();       /* (bands on, BAND_MS a pass) */
+        const uint32_t t0 = stage_t0();      /* (bands on, BAND_MS a pass) */
         do stage_band(); while (ui.stage_pend.y0 < ui.stage_pend.y1 && plat_ms() - t0 < BAND_MS);
         if (ui.stage_pend.y0 < ui.stage_pend.y1) return;   /* (all of it drawn: the pass's turn on, a cone's owed
                                               * repaint no pass lost) */
@@ -4332,6 +4335,7 @@ static void stage_turn(uint32_t now)
                                               * the shot: nothing) */
     if (i < SC_ART_PLAYER1) npc_atk_fx(i, now);   /* an attack's effects: on its frames */
 }
+static void stage_turn(uint32_t now) { stage_pass_t0 = plat_ms() | 1u; stage_turn_in(now); stage_pass_t0 = 0; }   /* (one BAND_MS a pass) */
 
 /* the settings line and the last MIDI in (OCT, PRESET, VOL; MIDI IN, the clash), rows y and y + 12 of the canvas */
 static void status_lines(int32_t y, uint32_t pct)
@@ -8509,7 +8513,7 @@ static void smk_paint(uint32_t now)      /* a smoke frame: the whole screen agai
         for (int32_t y = 0; y < 240; y += 48) { cv_begin(240, 48, C_BLACK); cv_blit(0, (uint32_t)y); }
         smk_solid_frames++;
     } else {
-    header(now);
+    if (smk_band_fade() < 256u) header(now);   /* (the bands black: its strips never sent, smk_blit; 2-11 ms a frame, hw) */
 #if defined(APP_MON) && !defined(PLAT_HOST)
     { const uint32_t d = (fm1_ticks() - sp0) / 24u; if (d > art_prof[2]) art_prof[2] = d; }
 #endif
